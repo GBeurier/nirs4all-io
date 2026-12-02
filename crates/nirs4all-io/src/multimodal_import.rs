@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
 use nirs4all_io_core::materialize::envi::{envi_cube_names, envi_table_refusal, ENVI_CUBE_FORMAT};
-use nirs4all_io_core::materialize::hyperspectral::validate_voxel_layout;
+use nirs4all_io_core::materialize::hyperspectral::{validate_voxel_layout, validate_voxel_masks};
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::file_manifest::{
     assemble_file_manifest, file_decode_requests, BoundHyperspectral, FileDataset, FileManifest,
@@ -45,7 +45,7 @@ pub fn load_file_manifest(
     max_decoded_bytes: usize,
 ) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
     let mut scenes = EnviBindings::new(files, companion_bytes(files), u64::MAX, limits.max_cells);
-    load_file_manifest_with_hyperspectral_decoder(
+    load_manifest_with_decoder(
         manifest,
         files,
         limits,
@@ -87,7 +87,7 @@ pub fn load_file_manifest_with_ranges<S: Read + Seek>(
         limits.max_decoded_file_bytes,
         limits.max_cells,
     );
-    load_file_manifest_with_hyperspectral_decoder(
+    load_manifest_with_decoder(
         manifest,
         files,
         limits.tabular(),
@@ -104,6 +104,38 @@ pub fn load_file_manifest_with_ranges<S: Read + Seek>(
 /// Ordinary CSV, PNG and VCF sources use the same materialization as the
 /// default decoder. The caller owns raw inputs and vendor decoder dispatch.
 pub fn load_file_manifest_with_hyperspectral_decoder(
+    manifest: &FileManifest,
+    files: &BTreeMap<String, Vec<u8>>,
+    limits: TabularReadLimits,
+    max_decoded_bytes: usize,
+    mut decode: impl FnMut(
+        &HyperspectralDeclaration,
+        usize,
+    ) -> Result<BoundHyperspectral<HyperspectralCubeRegion>, SpecError>,
+) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
+    load_manifest_with_decoder(
+        manifest,
+        files,
+        limits,
+        max_decoded_bytes,
+        |decl, remaining| {
+            let bound = decode(decl, remaining)?;
+            for (binding, region) in decl.regions.iter().zip(&bound.regions) {
+                validate_voxel_masks(region.dtype, &region.values, &region.validity).map_err(
+                    |error| {
+                        SpecError::new(format!(
+                            "hyperspectral source '{}' sample '{}': {}",
+                            decl.id, binding.sample_id, error.message
+                        ))
+                    },
+                )?;
+            }
+            Ok(bound)
+        },
+    )
+}
+
+fn load_manifest_with_decoder(
     manifest: &FileManifest,
     files: &BTreeMap<String, Vec<u8>>,
     limits: TabularReadLimits,
@@ -137,6 +169,7 @@ fn validate_hyperspectral_binding(
     declaration: &HyperspectralDeclaration,
     bound: &BoundHyperspectral<HyperspectralCubeRegion>,
 ) -> Result<(), SpecError> {
+    let mut retained_bytes = 0usize;
     for (binding, region) in declaration.regions.iter().zip(&bound.regions) {
         let failure = |detail: &str| {
             SpecError::new(format!(
@@ -156,6 +189,10 @@ fn validate_hyperspectral_binding(
             region.validity.len(),
         )
         .map_err(|error| failure(&error.message))?;
+        retained_bytes = retained_bytes
+            .checked_add(region.values.len())
+            .and_then(|bytes| bytes.checked_add(region.validity.len()))
+            .ok_or_else(|| failure("voxel buffer byte count overflow"))?;
         for (axis, extent) in [&region.rows, &region.columns, &region.bands]
             .into_iter()
             .zip(region.shape)
@@ -193,6 +230,12 @@ fn validate_hyperspectral_binding(
                 )));
             }
         }
+    }
+    if retained_bytes > bound.decoded_bytes {
+        return Err(SpecError::new(format!(
+            "hyperspectral source '{}' decoder reported {} decoded bytes for {retained_bytes} voxel buffer bytes",
+            declaration.id, bound.decoded_bytes
+        )));
     }
     Ok(())
 }

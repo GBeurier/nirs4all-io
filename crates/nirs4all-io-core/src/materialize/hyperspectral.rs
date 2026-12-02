@@ -83,6 +83,38 @@ pub fn validate_voxel_layout(
     Ok(())
 }
 
+/// Admit canonical buffers from an external decoder before projecting them.
+pub fn validate_voxel_masks(
+    dtype: HyperspectralCubeDType,
+    values: &[u8],
+    validity: &[u8],
+) -> Result<(), SpecError> {
+    use HyperspectralCubeDType::{F32, F64};
+    let width = dtype.element_size();
+    if validity.len().checked_mul(width) != Some(values.len()) {
+        return Err(SpecError::new(
+            "hyperspectral voxel buffer lengths do not match the dtype and mask",
+        ));
+    }
+    for (bytes, &valid) in values.chunks_exact(width).zip(validity) {
+        let canonical = match (dtype, valid) {
+            (_, 0) => bytes.iter().all(|&byte| byte == 0),
+            (F32, 1) => {
+                f32::from_le_bytes(bytes.try_into().expect("validated f32 width")).is_finite()
+            }
+            (F64, 1) => {
+                f64::from_le_bytes(bytes.try_into().expect("validated f64 width")).is_finite()
+            }
+            (_, 1) => true,
+            _ => false,
+        };
+        if !canonical {
+            return Err(SpecError::new("hyperspectral voxels must use finite valid values, zero masked storage and a bool-byte mask"));
+        }
+    }
+    Ok(())
+}
+
 /// Resolved measurement metadata shared by hyperspectral projections.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

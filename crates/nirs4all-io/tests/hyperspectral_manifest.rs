@@ -11,8 +11,9 @@ use nirs4all_io::multimodal_import::{
 };
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::file_manifest::{
-    BoundHyperspectral, FileManifest, FilePayload,
+    BoundHyperspectral, FileManifest, FilePayload, HyperspectralDeclaration,
 };
+use nirs4all_io_core::SpecError;
 use serde_json::json;
 
 const MANIFEST: &str = r#"{
@@ -38,56 +39,53 @@ fn a_whole_scene_format_can_be_bound_by_a_host_decoder_without_io_changes() {
         .message
         .contains("unsupported native format 'reference-cube'"));
 
-    let dataset = load_file_manifest_with_hyperspectral_decoder(
-        &manifest,
-        &files,
-        limits,
-        1024,
-        |decl, remaining| {
-            assert_eq!(decl.format, "reference-cube");
-            assert_eq!(decl.regions[0].sample_id, "002");
-            assert!(decl.regions[1].window.is_none());
-            assert!(remaining >= 4);
-            let mut file_sha256 = BTreeMap::new();
-            let regions = decl
-                .regions
-                .iter()
-                .map(|binding| {
-                    let path = &binding.files["container"];
-                    let values = &files[path];
-                    let file = SourceFile::from_bytes(path, values, "container");
-                    file_sha256.insert(path.clone(), file.sha256.clone());
-                    HyperspectralCubeRegion {
-                        shape: [1, 1, 1],
-                        origin: [0, 0],
-                        dtype: HyperspectralCubeDType::U8,
-                        values: values.clone(),
-                        validity: vec![1],
-                        rows: SpectralAxis::new(vec![100.0], "m", AxisKind::Index).unwrap(),
-                        columns: SpectralAxis::new(vec![20.0], "m", AxisKind::Index).unwrap(),
-                        bands: SpectralAxis::new(vec![700.0], "nm", AxisKind::Wavelength).unwrap(),
-                        metadata: BTreeMap::new(),
-                        profile: HyperspectralProfile::default(),
-                        provenance: Provenance {
-                            format: decl.format.clone(),
-                            reader: "reference-test".into(),
-                            reader_version: "1".into(),
-                            sources: vec![file],
-                            parsed_at_utc: None,
-                            record_schema_version: "1".into(),
-                            warnings: vec![],
-                        },
-                    }
-                })
-                .collect();
-            Ok(BoundHyperspectral {
-                regions,
-                decoded_bytes: 4,
-                file_sha256,
+    let decode = |decl: &HyperspectralDeclaration, remaining: usize| -> Result<_, SpecError> {
+        assert_eq!(decl.format, "reference-cube");
+        assert_eq!(decl.regions[0].sample_id, "002");
+        assert!(decl.regions[1].window.is_none());
+        assert!(remaining >= 4);
+        let mut file_sha256 = BTreeMap::new();
+        let regions = decl
+            .regions
+            .iter()
+            .map(|binding| {
+                let path = &binding.files["container"];
+                let values = &files[path];
+                let file = SourceFile::from_bytes(path, values, "container");
+                file_sha256.insert(path.clone(), file.sha256.clone());
+                HyperspectralCubeRegion {
+                    shape: [1, 1, 1],
+                    origin: [0, 0],
+                    dtype: HyperspectralCubeDType::U8,
+                    values: values.clone(),
+                    validity: vec![1],
+                    rows: SpectralAxis::new(vec![100.0], "m", AxisKind::Index).unwrap(),
+                    columns: SpectralAxis::new(vec![20.0], "m", AxisKind::Index).unwrap(),
+                    bands: SpectralAxis::new(vec![700.0], "nm", AxisKind::Wavelength).unwrap(),
+                    metadata: BTreeMap::new(),
+                    profile: HyperspectralProfile::default(),
+                    provenance: Provenance {
+                        format: decl.format.clone(),
+                        reader: "reference-test".into(),
+                        reader_version: "1".into(),
+                        sources: vec![file],
+                        parsed_at_utc: None,
+                        record_schema_version: "1".into(),
+                        warnings: vec![],
+                    },
+                }
             })
-        },
-    )
-    .unwrap();
+            .collect();
+        Ok(BoundHyperspectral {
+            regions,
+            decoded_bytes: 4,
+            file_sha256,
+        })
+    };
+    let dataset =
+        load_file_manifest_with_hyperspectral_decoder(&manifest, &files, limits, 1024, decode)
+            .unwrap();
+
     assert_eq!(dataset.cohort.sample_ids, ["002", "001"]);
     assert_eq!(dataset.sources[0].presence, [true, true]);
     assert_eq!(dataset.file_sha256.len(), 3);
@@ -101,4 +99,34 @@ fn a_whole_scene_format_can_be_bound_by_a_host_decoder_without_io_changes() {
         serde_json::to_value(&regions[0].profile).unwrap(),
         json!({"calibration":null,"dataIgnoreValue":null})
     );
+
+    let error = load_file_manifest_with_hyperspectral_decoder(
+        &manifest,
+        &files,
+        limits,
+        1024,
+        |decl, remaining| {
+            let mut bound = decode(decl, remaining)?;
+            bound.decoded_bytes -= 1;
+            Ok(bound)
+        },
+    )
+    .unwrap_err();
+    assert!(error
+        .message
+        .contains("reported 3 decoded bytes for 4 voxel buffer bytes"));
+
+    let error = load_file_manifest_with_hyperspectral_decoder(
+        &manifest,
+        &files,
+        limits,
+        1024,
+        |decl, remaining| {
+            let mut bound = decode(decl, remaining)?;
+            bound.regions[0].validity[0] = 0;
+            Ok(bound)
+        },
+    )
+    .unwrap_err();
+    assert!(error.message.contains("zero masked storage"));
 }
