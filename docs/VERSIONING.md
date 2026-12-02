@@ -24,7 +24,7 @@ the docs and the code cannot drift.
 2. **Goldens are append-only.** A canonical-JSON or schema bump re-blesses the
    golden corpus in the same PR that bumps the constant.
 3. **Crate semver != ABI version.** The cargo workspace version
-   (`0.3.0`) tracks the Rust crates; the C ABI tracks
+   tracks the Rust crates; the C ABI tracks
    `N4IO_ABI_VERSION`. They move independently.
 4. **A compatibility change is never a patch release.** Crate versions are
    `X.Y.Z`. A **patch** (`Z`) carries fixes and purely additive,
@@ -45,12 +45,21 @@ floor is allowed when a fix or feature from that patch is required; moving to a
 new minor is an explicit, tested consumer decision. Exact, reproducible versions live only in
 lockfiles (`Cargo.lock`, `bindings/*/Cargo.lock`, `bindings/r/Cargo.lock.rust`,
 uv/pip locks, `package-lock.json`) and in the release order. This repository
-consumes `nirs4all-formats = "0.4"`, `dag-ml-data`/`dag-ml-data-provider =
-"0.2"` and, in Python, `dag-ml-data>=0.2,<0.3` and the oracle extra
+consumes `nirs4all-formats = "0.4"` and the Rust `dag-ml-data` and
+`dag-ml-data-provider` 0.3 series. The Python `dagml` extra selects
+`dag-ml-data>=0.3,<0.4`, and the oracle Formats extra selects
 `nirs4all-formats>=0.4,<0.5`. Its own crates and bindings (`nirs4all-io-core`,
 `nirs4all-io`, `nirs4all-io-dagml`, the C ABI, CLI, Python, WASM, R and MATLAB
 bindings) are versioned in lockstep by `scripts/bump_version.sh`; those
 internal pins are not cross-repository constraints.
+
+For local candidate qualification, use Cargo patches to the exact DMD source
+checkout and resolve a lockfile in an isolated candidate tree. Verify the
+selected package versions and source paths with `cargo metadata`. After the
+DMD crates are published, resolve the IO release lockfile against crates.io.
+For Python's optional DMD integration, install the paired `dag-ml-data` wheel
+from the qualified source before running the IO tests. The independently
+published `dag-ml-data-provider` ctypes wheel is a separate artifact.
 
 Consumers (Datasets, Core, the SDK, Studio, Web) therefore never release just
 to accept an IO patch. The full policy is

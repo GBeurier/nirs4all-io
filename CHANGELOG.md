@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The candidate package series is 0.5.0. The ENVI refusal changes tabular
+admission, and declared delimited identity columns now preserve leading-zero
+identifiers. The Rust bridge pairs with DMD 0.3 for typed projections.
+
 - Declared multimodal imports reject predictors that reuse a target, identity,
   group, partition or time column from the same named input. Imports also
   reject source options that the selected profile cannot apply.

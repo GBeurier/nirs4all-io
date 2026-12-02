@@ -34,7 +34,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dagml = ["dag-ml-data>=0.2,<0.3"]
+dagml = ["dag-ml-data>=0.3,<0.4"]
 parquet = ["pyarrow>=14.0.0"]
 excel = ["openpyxl>=3.1.0"]
 matlab = ["scipy>=1.10.0", "h5py>=3.8.0"]
