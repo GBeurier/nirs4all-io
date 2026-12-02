@@ -8,7 +8,7 @@ use dag_ml_data::{
 };
 use dag_ml_data_provider::DagMlDataProvider;
 use nirs4all_io::materialize::{read_envi_cube_region, CubeWindow, EnviCubeRegion, LoadLimits};
-use nirs4all_io_dagml::TensorSourceProvider;
+use nirs4all_io_dagml::SourceProvider;
 use serde_json::json;
 
 fn region(scene: &str, row: usize) -> EnviCubeRegion {
@@ -28,7 +28,7 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
     let a = SampleId::new("001").unwrap();
     let b = SampleId::new("002").unwrap();
     let source = SourceId::new("cubes").unwrap();
-    let provider = TensorSourceProvider::from_envi_regions(
+    let provider = SourceProvider::from_envi_regions(
         &source,
         vec![
             (a.clone(), region("scene_a", 1)),
@@ -113,7 +113,7 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
 
 #[test]
 fn envi_provider_refuses_misaligned_windows() {
-    let error = TensorSourceProvider::from_envi_regions(
+    let error = SourceProvider::from_envi_regions(
         &SourceId::new("cubes").unwrap(),
         vec![
             (SampleId::new("a").unwrap(), region("scene_a", 1)),
@@ -124,4 +124,15 @@ fn envi_provider_refuses_misaligned_windows() {
     .unwrap();
     assert!(error.message.contains("sample `b`"));
     assert!(error.message.contains("ROI origin"));
+
+    let duplicate = SourceProvider::from_envi_regions(
+        &SourceId::new("cubes").unwrap(),
+        vec![
+            (SampleId::new("a").unwrap(), region("scene_a", 1)),
+            (SampleId::new("b").unwrap(), region("scene_a", 1)),
+        ],
+    )
+    .err()
+    .unwrap();
+    assert!(duplicate.message.contains("repeats a header/payload pair"));
 }

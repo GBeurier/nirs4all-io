@@ -9,13 +9,14 @@ use dag_ml_data::{
 use nirs4all_io::materialize::envi::{
     AxisKind as FormatsAxisKind, AxisOrder, EnviCubeDType, EnviCubeRegion, SpectralAxis,
 };
+use nirs4all_io_core::materialize::envi::ENVI_CUBE_FORMAT;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 
 use crate::err;
-use crate::imported_source::{observation_id, tensor_pair, TensorSourceProvider};
+use crate::imported_source::{content_digest, observation_id, tensor_pair, SourceProvider};
 
-impl TensorSourceProvider {
+impl SourceProvider {
     /// Project IO's native ENVI windows as an unlabeled `cube_hwb` source.
     ///
     /// One window supplies each exact sample ID. The windows must share dtype,
@@ -64,13 +65,15 @@ impl TensorSourceProvider {
             .checked_mul(dtype.element_size())
             .ok_or_else(|| err("ENVI region byte count overflow"))?;
         let mut unique = BTreeSet::new();
+        let mut scenes = BTreeMap::new();
+        let mut seen_files = BTreeSet::new();
         for (sample, region) in &regions {
             if !unique.insert(sample) {
                 return Err(err(format!(
                     "ENVI source `{source_id}` repeats sample `{sample}`"
                 )));
             }
-            if region.provenance.format != "envi-standard-cube"
+            if region.provenance.format != ENVI_CUBE_FORMAT
                 || region.dtype != first.dtype
                 || region.origin != first.origin
                 || region.shape != first.shape
@@ -87,6 +90,19 @@ impl TensorSourceProvider {
                     "ENVI source `{source_id}` sample `{sample}` has unaligned voxel values or validity"
                 )));
             }
+            let mut hashes = region
+                .provenance
+                .sources
+                .iter()
+                .map(|file| file.sha256.clone())
+                .collect::<Vec<_>>();
+            hashes.sort();
+            if !seen_files.insert(hashes.clone()) {
+                return Err(err(format!(
+                    "ENVI source `{source_id}` sample `{sample}` repeats a header/payload pair"
+                )));
+            }
+            scenes.insert(sample.to_string(), hashes);
         }
 
         let mut values = Vec::new();
@@ -135,7 +151,13 @@ impl TensorSourceProvider {
             validity,
         )?;
         let schema = DatasetSchema {
-            dataset_id: source_id.to_string(),
+            dataset_id: format!(
+                "envi.{}",
+                content_digest(
+                    b"nirs4all-io.envi-cohort.v1\0",
+                    json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]})
+                )?,
+            ),
             sample_ids,
             sources: vec![SourceDescriptor {
                 id: source_id.clone(),
@@ -160,8 +182,9 @@ impl TensorSourceProvider {
             schema,
             SampleRelationTable { rows: relations },
             store,
-            None,
+            (Vec::new(), BTreeMap::new()),
             json!({"window_origin": origin}),
+            None,
         )
     }
 }

@@ -11,7 +11,7 @@ use dag_ml_data_provider::DagMlDataProvider;
 use nirs4all_io::multimodal_import::load_multimodal_files;
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::{ImportManifest, ImportedDataset};
-use nirs4all_io_dagml::TensorSourceProvider;
+use nirs4all_io_dagml::SourceProvider;
 use serde_json::{json, Value};
 
 const LIMITS: TabularReadLimits = TabularReadLimits::new(1024, 1024, 100, 100, 4096);
@@ -55,8 +55,14 @@ fn projected(
     source: &str,
 ) -> (NdTensorBlock, NdTensorBlock, Value, Value) {
     let source_id = SourceId::new(source).unwrap();
-    let provider = TensorSourceProvider::from_dataset(dataset, &source_id).unwrap();
+    let provider = SourceProvider::from_dataset(dataset, &source_id).unwrap();
     let envelope = provider.envelope();
+    assert!(envelope.data_content_fingerprint.is_some());
+    assert!(envelope.target_content_fingerprint.is_some());
+    assert_eq!(
+        envelope.metadata["io.dataset_schema"]["groups"][0]["column"],
+        "group_id"
+    );
     let data = provider
         .materialize(&CoordinatorDataMaterializationRequest {
             run_id: "mixed-import".into(),
@@ -122,6 +128,22 @@ fn projected(
     let meta = &envelope.metadata["io.import_projection"]["provenance"];
     assert_eq!(meta["target"]["classes"], json!(["ripe", "green"]));
     assert_eq!(meta["target"]["unit"], "class");
+    let test = provider
+        .make_view(
+            data,
+            &DataView {
+                partition: Some("test".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .handle
+        .handle;
+    let test_rows = provider.view_identity(test).unwrap().records;
+    assert_eq!(test_rows.len(), 1);
+    assert_eq!(test_rows[0].sample_id.as_str(), "010");
+    assert_eq!(test_rows[0].group_id.as_ref().unwrap().as_str(), "g2");
+    assert!(provider.release(test));
     let mut invalid_view = selection;
     invalid_view.columns = Some(vec!["rain".into()]);
     assert!(provider.make_view(data, &invalid_view).is_err());
@@ -178,6 +200,8 @@ fn declared_mixed_import_projects_series_rgb_and_dosage_by_exact_identity() {
     let (rgb, rgb_valid, source, _) = projected(&dataset, "rgb");
     assert_eq!(rgb.representation_id.as_str(), "rgb_image");
     assert_eq!(rgb.dtype, NdTensorDType::U8);
+    assert_eq!(rgb.sample_ids, weather.sample_ids);
+    assert_ne!(rgb.observation_ids, weather.observation_ids);
     assert_eq!(rgb.shape, [3, 1, 2, 3]);
     assert_eq!(
         rgb.data,
@@ -217,6 +241,28 @@ fn declared_mixed_import_projects_series_rgb_and_dosage_by_exact_identity() {
         .as_str()
         .unwrap()
         .contains("phase discarded"));
+}
+
+#[test]
+fn import_payload_identity_distinguishes_changed_data_with_the_same_name() {
+    let (manifest, mut files) = fixture();
+    let first = load_multimodal_files(&manifest, &files, LIMITS, MAX_DECODE_BYTES).unwrap();
+    let original = std::str::from_utf8(&files["weather.csv"]).unwrap();
+    let changed = original.replace("002,0,4,43", "002,0,4,44");
+    files.insert("weather.csv".into(), changed.into_bytes());
+    let second = load_multimodal_files(&manifest, &files, LIMITS, MAX_DECODE_BYTES).unwrap();
+    assert_eq!(first.name, second.name);
+    let source = SourceId::new("weather").unwrap();
+    let first = SourceProvider::from_dataset(&first, &source).unwrap();
+    let second = SourceProvider::from_dataset(&second, &source).unwrap();
+    assert_ne!(
+        first.envelope().data_content_fingerprint,
+        second.envelope().data_content_fingerprint
+    );
+    assert_eq!(
+        first.envelope().target_content_fingerprint,
+        second.envelope().target_content_fingerprint
+    );
 }
 
 #[test]

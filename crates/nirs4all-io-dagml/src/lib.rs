@@ -50,7 +50,10 @@ use sha2::{Digest, Sha256};
 #[cfg(feature = "cli")]
 mod cube_region;
 mod imported_source;
-pub use imported_source::TensorSourceProvider;
+mod mixed_table;
+mod packed_dataset;
+pub use imported_source::SourceProvider;
+pub use mixed_table::MixedTableField;
 
 fn err<E: std::fmt::Display>(e: E) -> SpecError {
     SpecError::new(e.to_string())
@@ -1625,56 +1628,12 @@ impl PackageProvider {
                 "complete multi-target records keep one DMD matrix target; project it with target_block".into(),
             ));
         }
-        let relations = self.provider.view_identity(view_handle)?;
-        let universe = self.target_ids.iter().collect::<BTreeSet<_>>();
-        let mut seen = BTreeSet::new();
-        let sample_ids = relations
-            .records
-            .iter()
-            .filter(|relation| {
-                relation
-                    .target_id
-                    .as_ref()
-                    .is_none_or(|target_id| universe.contains(target_id))
-            })
-            .filter(|relation| seen.insert(relation.sample_id.clone()))
-            .map(|relation| relation.sample_id.clone())
-            .collect::<Vec<_>>();
-        if sample_ids.is_empty() {
-            return Err(DataError::Validation(format!(
-                "view `{view_handle}` contains no samples for requested targets"
-            )));
-        }
-        let mut values = Vec::with_capacity(self.target_ids.len());
-        let mut validity_masks = Vec::with_capacity(self.target_ids.len());
-        for target_id in &self.target_ids {
-            let observed = self
-                .target_tables
-                .get(target_id)
-                .map(|table| {
-                    table
-                        .values
-                        .iter()
-                        .map(|value| (&value.sample_id, &value.value))
-                        .collect::<BTreeMap<_, _>>()
-                })
-                .unwrap_or_default();
-            let (target_values, validity): (Vec<_>, Vec<_>) = sample_ids
-                .iter()
-                .map(|sample_id| match observed.get(sample_id) {
-                    Some(value) => ((*value).clone(), true),
-                    None => (Value::Null, false),
-                })
-                .unzip();
-            values.push(target_values);
-            validity_masks.push(validity);
-        }
-        Ok(CoordinatorMultiTargetBlock {
-            target_ids: self.target_ids.clone(),
-            sample_ids,
-            values,
-            validity_masks,
-        })
+        project_target_tables(
+            self.provider.view_identity(view_handle)?,
+            &self.target_ids,
+            &self.target_tables,
+            view_handle,
+        )
     }
 
     pub fn executed_projection(
@@ -1713,6 +1672,62 @@ impl PackageProvider {
         self.provider
             .feature_block_f64(view_handle, &self.feature_set_id)
     }
+}
+
+fn project_target_tables(
+    relations: CoordinatorRelationSet,
+    target_ids: &[TargetId],
+    target_tables: &BTreeMap<TargetId, CoordinatorTargetTable>,
+    view_handle: u64,
+) -> dag_ml_data::Result<CoordinatorMultiTargetBlock> {
+    let universe = target_ids.iter().collect::<BTreeSet<_>>();
+    let mut seen = BTreeSet::new();
+    let sample_ids = relations
+        .records
+        .iter()
+        .filter(|relation| {
+            relation
+                .target_id
+                .as_ref()
+                .is_none_or(|target_id| universe.contains(target_id))
+        })
+        .filter(|relation| seen.insert(relation.sample_id.clone()))
+        .map(|relation| relation.sample_id.clone())
+        .collect::<Vec<_>>();
+    if sample_ids.is_empty() {
+        return Err(DataError::Validation(format!(
+            "view `{view_handle}` contains no samples for requested targets"
+        )));
+    }
+    let mut values = Vec::with_capacity(target_ids.len());
+    let mut validity_masks = Vec::with_capacity(target_ids.len());
+    for target_id in target_ids {
+        let observed = target_tables
+            .get(target_id)
+            .map(|table| {
+                table
+                    .values
+                    .iter()
+                    .map(|value| (&value.sample_id, &value.value))
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let (target_values, validity): (Vec<_>, Vec<_>) = sample_ids
+            .iter()
+            .map(|sample_id| match observed.get(sample_id) {
+                Some(value) => ((*value).clone(), true),
+                None => (Value::Null, false),
+            })
+            .unzip();
+        values.push(target_values);
+        validity_masks.push(validity);
+    }
+    Ok(CoordinatorMultiTargetBlock {
+        target_ids: target_ids.to_vec(),
+        sample_ids,
+        values,
+        validity_masks,
+    })
 }
 
 fn preflight_package_payloads(package: &DatasetPackage) -> Result<(), SpecError> {

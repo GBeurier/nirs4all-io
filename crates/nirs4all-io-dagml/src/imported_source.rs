@@ -5,12 +5,13 @@ use dag_ml_data::{
     genotype_dosage_matrix, rgb_image, series_mv, target_categorical, target_numeric,
     CoordinateDType, CoordinateSpec, CoordinateValues, CoordinatorDataHandleRecord,
     CoordinatorDataMaterializationRequest, CoordinatorDataPlanEnvelope, CoordinatorDataViewRecord,
-    CoordinatorFeatureBlock, CoordinatorRelationSet, CoordinatorTargetBlock,
-    CoordinatorTargetTable, CoordinatorTargetValue, DataError, DataPlan, DataPlanStep,
-    DataPlanStepKind, DataView, DatasetSchema, FitScope, GroupId, NdTensorBlock, NdTensorDType,
-    NdTensorInput, NdTensorStore, NumericFeatureBufferStore, ObservationId, RepresentationSpec,
-    SampleId, SampleRelation, SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId,
-    TargetId, REPRESENTATION_SERIES_MV,
+    CoordinatorFeatureBlock, CoordinatorMultiTargetBlock, CoordinatorRelationSet,
+    CoordinatorTargetBlock, CoordinatorTargetTable, CoordinatorTargetValue, DataError, DataPlan,
+    DataPlanStep, DataPlanStepKind, DataView, DatasetSchema, FitScope, GroupId, GroupKind,
+    GroupSpec, MixedTable, MixedTableBlock, NdTensorBlock, NdTensorDType, NdTensorInput,
+    NdTensorStore, NumericFeatureBufferStore, ObservationId, PackedSeries, PackedSeriesBlock,
+    RepresentationSpec, SampleId, SampleRelation, SampleRelationTable, SourceDescriptor,
+    SourceGranularity, SourceId, TargetId, REPRESENTATION_SERIES_MV,
 };
 use dag_ml_data_provider::{DagMlDataProvider, InMemoryProvider};
 use nirs4all_io_core::multimodal_import::{ImportedDataset, ImportedSource};
@@ -18,24 +19,32 @@ use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::{err, sanitize};
+use crate::{err, project_target_tables, sanitize};
 
 const VALUES: &str = "values";
 const VALIDITY: &str = "validity";
 
-/// One fixed-shape source projected from IO into a DMD provider.
+/// One selected source projected from IO into a DMD provider.
 ///
-/// The backing DMD provider owns both tensors. The values and per-element
-/// validity have identical geometry and follow the same observation IDs in
-/// each view. The envelope keeps the source's declared metadata and provenance.
-pub struct TensorSourceProvider {
+/// Fixed tensors return a value block and its element-validity block. Packed
+/// series and mixed tables return their native DMD blocks. All use the same
+/// materialization and view lifecycle.
+pub struct SourceProvider {
     envelope: CoordinatorDataPlanEnvelope,
     source_id: SourceId,
-    target_id: Option<TargetId>,
+    target_ids: Vec<TargetId>,
+    target_tables: BTreeMap<TargetId, CoordinatorTargetTable>,
+    matrix_target: bool,
     provider: InMemoryProvider,
+    row_payload: Option<RowPayload>,
 }
 
-impl TensorSourceProvider {
+pub(super) enum RowPayload {
+    Series(PackedSeries),
+    Table(MixedTable),
+}
+
+impl SourceProvider {
     /// Project fixed series, HWC RGB, or diploid biallelic dosage from
     /// `nirs4all.multimodal-import.v1`. All declared samples must have a row
     /// in the selected source. Missing cells within that row stay masked.
@@ -60,6 +69,9 @@ impl TensorSourceProvider {
             .collect::<dag_ml_data::Result<Vec<_>>>()
             .map_err(err)?;
         let (representation, dtype) = source_representation(source, source_id, sample_ids.len())?;
+        representation
+            .validate()
+            .map_err(|error| source_error(source_id, &error.to_string()))?;
         let (target, mut target_repr, target_metadata) =
             imported_target(&dataset.target, &sample_ids)?;
         target_repr.axes[0].size = Some(sample_ids.len());
@@ -67,7 +79,7 @@ impl TensorSourceProvider {
         let (relations, tensor_rows) =
             imported_relations(dataset, source, source_id, &sample_ids, &target_id)?;
         let schema = DatasetSchema {
-            dataset_id: dataset.name.clone(),
+            dataset_id: format!("import.{}", dataset.fingerprint),
             sample_ids,
             sources: vec![SourceDescriptor {
                 id: source_id.clone(),
@@ -93,7 +105,11 @@ impl TensorSourceProvider {
             targets: BTreeMap::from([(target_id.clone(), target_repr)]),
             metadata: BTreeMap::new(),
             metadata_schema: None,
-            groups: Vec::new(),
+            groups: if dataset.group_ids.is_some() {
+                vec![declared_groups("group_id")?]
+            } else {
+                Vec::new()
+            },
             folds: Vec::new(),
         };
         let store = tensor_store(source, source_id, &representation, dtype, tensor_rows)?;
@@ -102,12 +118,18 @@ impl TensorSourceProvider {
             schema,
             relations,
             store,
-            Some(target),
+            (
+                vec![target_id.clone()],
+                BTreeMap::from([(target_id, target)]),
+            ),
             json!({
+                "import_name": dataset.name,
                 "import_fingerprint": dataset.fingerprint,
                 "import_provenance": dataset.provenance,
+                "declared_partitions": dataset.partitions.as_ref().map(|parts| parts.iter().collect::<BTreeSet<_>>()),
                 "target": target_metadata,
             }),
+            None,
         )
     }
 
@@ -116,8 +138,9 @@ impl TensorSourceProvider {
         schema: DatasetSchema,
         relations: SampleRelationTable,
         store: NdTensorStore,
-        target: Option<CoordinatorTargetTable>,
+        targets: (Vec<TargetId>, BTreeMap<TargetId, CoordinatorTargetTable>),
         provenance: Value,
+        payload: Option<(RowPayload, String)>,
     ) -> Result<Self, SpecError> {
         let source = &schema.sources[0];
         let source_id = source.id.clone();
@@ -139,26 +162,45 @@ impl TensorSourceProvider {
         };
         let mut envelope = CoordinatorDataPlanEnvelope::from_parts(&schema, plan, Some(&relations))
             .map_err(err)?;
+        let manifests = store.manifests().map_err(err)?;
+        let (row_payload, payload_digest) =
+            payload.map_or((None, None), |(rows, digest)| (Some(rows), Some(digest)));
+        if let Some(digest) = payload_digest {
+            envelope.data_content_fingerprint = Some(digest);
+        } else if !manifests.is_empty() {
+            envelope.data_content_fingerprint = Some(content_digest(
+                b"nirs4all-io.tensor-source.v1\0",
+                json!(manifests),
+            )?);
+        }
+        let (target_ids, target_tables) = targets;
+        if !target_ids.is_empty() {
+            envelope.target_content_fingerprint = Some(content_digest(
+                b"nirs4all-io.target-source.v1\0",
+                json!({"targets": target_ids, "tables": target_tables, "schema": schema.targets, "target_metadata": provenance.get("target")}),
+            )?);
+        }
+        let matrix_target = schema.targets.len() == 1
+            && schema
+                .targets
+                .values()
+                .next()
+                .is_some_and(|target| target.rank == Some(2));
         envelope
             .metadata
             .insert("io.dataset_schema".into(), json!(schema));
-        envelope.metadata.insert(
-            "io.import_projection".into(),
-            json!({
-                "profile": profile,
-                "source_id": source_id,
-                "provenance": provenance,
-                "values_tensor": VALUES,
-                "validity_tensor": VALIDITY
-            }),
-        );
-        let target_id = target.as_ref().map(|table| table.target_id.clone());
+        let mut projection =
+            json!({"profile": profile, "source_id": source_id, "provenance": provenance});
+        if !manifests.is_empty() {
+            projection["values_tensor"] = json!(VALUES);
+            projection["validity_tensor"] = json!(VALIDITY);
+        }
+        envelope
+            .metadata
+            .insert("io.import_projection".into(), projection);
         let provider = InMemoryProvider::new_with_tensors(
             envelope.clone(),
-            target
-                .into_iter()
-                .map(|table| (table.target_id.clone(), table))
-                .collect(),
+            target_tables.clone(),
             NumericFeatureBufferStore::default(),
             store,
         )
@@ -166,8 +208,11 @@ impl TensorSourceProvider {
         Ok(Self {
             envelope,
             source_id,
-            target_id,
+            target_ids,
+            target_tables,
+            matrix_target,
             provider,
+            row_payload,
         })
     }
 
@@ -181,9 +226,30 @@ impl TensorSourceProvider {
         &self.source_id
     }
 
-    /// Scalar target identity, when the source has declared targets.
+    /// Target identity when the source declares a single target block.
     pub fn target_id(&self) -> Option<&TargetId> {
-        self.target_id.as_ref()
+        let [target] = self.target_ids.as_slice() else {
+            return None;
+        };
+        Some(target)
+    }
+
+    /// Project declared scalar targets with per-target validity masks.
+    pub fn multi_target_block(
+        &self,
+        view: u64,
+    ) -> dag_ml_data::Result<CoordinatorMultiTargetBlock> {
+        if self.target_ids.is_empty() || self.matrix_target {
+            return Err(DataError::Validation(
+                "masked target projection requires declared scalar target tables".into(),
+            ));
+        }
+        project_target_tables(
+            self.provider.view_identity(view)?,
+            &self.target_ids,
+            &self.target_tables,
+            view,
+        )
     }
 
     /// Return the owned row-major values and bool validity tensors for a view.
@@ -194,9 +260,29 @@ impl TensorSourceProvider {
             self.provider.nd_tensor_block(view, VALIDITY, None)?,
         ))
     }
+
+    /// Project packed series values, time, offsets and masks by observation identity.
+    pub fn packed_series_block(&self, view: u64) -> dag_ml_data::Result<PackedSeriesBlock> {
+        let Some(RowPayload::Series(series)) = &self.row_payload else {
+            return Err(DataError::Validation(
+                "source has no packed series payload".into(),
+            ));
+        };
+        series.project(&self.provider.view_identity(view)?)
+    }
+
+    /// Project mixed columns and per-field validity by observation identity.
+    pub fn mixed_table_block(&self, view: u64) -> dag_ml_data::Result<MixedTableBlock> {
+        let Some(RowPayload::Table(table)) = &self.row_payload else {
+            return Err(DataError::Validation(
+                "source has no mixed table payload".into(),
+            ));
+        };
+        table.project(&self.provider.view_identity(view)?)
+    }
 }
 
-impl DagMlDataProvider for TensorSourceProvider {
+impl DagMlDataProvider for SourceProvider {
     fn materialize(
         &self,
         request: &CoordinatorDataMaterializationRequest,
@@ -211,7 +297,7 @@ impl DagMlDataProvider for TensorSourceProvider {
     ) -> dag_ml_data::Result<CoordinatorDataViewRecord> {
         if view.columns.is_some() {
             return Err(DataError::Validation(
-                "the IO tensor projection only supports whole row selection".into(),
+                "the IO source projection only supports whole row selection".into(),
             ));
         }
         self.provider.make_view(data, view)
@@ -235,7 +321,7 @@ impl DagMlDataProvider for TensorSourceProvider {
         _name: &str,
     ) -> dag_ml_data::Result<CoordinatorFeatureBlock> {
         Err(DataError::Validation(
-            "the IO tensor source exports typed features through tensor_blocks".into(),
+            "the IO source exports typed blocks through its payload-specific projection".into(),
         ))
     }
 
@@ -246,6 +332,25 @@ impl DagMlDataProvider for TensorSourceProvider {
 
 fn source_error(id: &SourceId, detail: &str) -> SpecError {
     err(format!("imported source `{id}` {detail}"))
+}
+
+pub(super) fn declared_groups(column: &str) -> Result<GroupSpec, SpecError> {
+    Ok(GroupSpec {
+        id: GroupId::new("io.sample_group").map_err(err)?,
+        kind: GroupKind::Custom,
+        column: column.into(),
+        source_id: None,
+        strict: true,
+        metadata: BTreeMap::new(),
+    })
+}
+
+pub(super) fn content_digest(domain: &[u8], mut value: Value) -> Result<String, SpecError> {
+    value.sort_all_objects();
+    let mut digest = Sha256::new();
+    digest.update(domain);
+    digest.update(serde_json::to_vec(&value).map_err(err)?);
+    Ok(format!("{:x}", digest.finalize()))
 }
 
 fn source_representation(
@@ -342,7 +447,17 @@ fn imported_target(
         Some("categorical") => Some(
             target["classes"]
                 .as_array()
-                .filter(|classes| classes.len() >= 2 && classes.iter().all(Value::is_string))
+                .filter(|classes| {
+                    if classes.len() < 2 {
+                        return false;
+                    }
+                    let mut unique = BTreeSet::new();
+                    classes.iter().all(|label| {
+                        label
+                            .as_str()
+                            .is_some_and(|label| !label.trim().is_empty() && unique.insert(label))
+                    })
+                })
                 .ok_or_else(|| {
                     err("imported categorical target needs an ordered class vocabulary")
                 })?,
@@ -399,7 +514,10 @@ fn imported_relations(
 ) -> Result<(SampleRelationTable, Vec<ObservationId>), SpecError> {
     let dataset_ids: BTreeSet<_> = dataset.sample_ids.iter().collect();
     let source_ids: BTreeSet<_> = source.sample_ids.iter().collect();
-    if source_ids != dataset_ids || source_ids.len() != source.sample_ids.len() {
+    if source_ids != dataset_ids
+        || source_ids.len() != source.sample_ids.len()
+        || dataset_ids.len() != dataset.sample_ids.len()
+    {
         return Err(source_error(
             source_id,
             "requires one row for every imported sample",
@@ -420,6 +538,7 @@ fn imported_relations(
         let mut metadata = BTreeMap::new();
         if let Some(partitions) = &dataset.partitions {
             metadata.insert("partition".into(), json!(partitions[index]));
+            metadata.insert("io.partition".into(), json!(partitions[index]));
         }
         let group_id = dataset
             .group_ids
@@ -427,6 +546,9 @@ fn imported_relations(
             .map(|groups| GroupId::new(&groups[index]))
             .transpose()
             .map_err(err)?;
+        if let Some(group) = &group_id {
+            metadata.insert("group_id".into(), json!(group));
+        }
         rows.push(SampleRelation {
             observation_id: observation(sample.as_str())?,
             sample_id: sample.clone(),
