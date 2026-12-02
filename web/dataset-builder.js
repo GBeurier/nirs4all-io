@@ -9,6 +9,7 @@
  * components. It has no table parser, no role or partition heuristic, no numerical method and no
  * missing-value logic: unsupported behaviours are refused visibly, never silently dropped.
  */
+import { fmtInt, missingSummary, renderPartitionCards } from "./dataset-preview.js";
 import { mountSavedSpec } from "./saved-spec.js";
 import { mountColumnMapping } from "./vendor/ui-columns/column-mapping.mjs";
 
@@ -202,10 +203,6 @@ function sameBytes(a, b) {
   if (a.byteLength !== b.byteLength) return false;
   for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
   return true;
-}
-
-function fmtInt(n) {
-  return Number.isFinite(n) ? Math.round(n).toLocaleString("en-US") : "-";
 }
 
 function fmtBytes(n) {
@@ -1250,68 +1247,6 @@ function renderDeclarations() {
   host.replaceChildren(...parts);
 }
 
-function missingSummary(assembled) {
-  const lines = [];
-  const report = (partition, label, isMissing, total) => {
-    const rows = [];
-    for (let row = 0; row < total; row++) if (isMissing(row)) rows.push(row + 1);
-    if (rows.length) lines.push({ partition, label, rows });
-  };
-  for (const [partition, block] of Object.entries(assembled.blocks || {})) {
-    (block.x || []).forEach((matrix, index) => {
-      report(partition, `X ${block.source_ids?.[index] || index + 1}`, (row) => {
-        for (let col = 0; col < matrix.n_cols; col++) if (Number.isNaN(matrix.data[row * matrix.n_cols + col])) return true;
-        return false;
-      }, matrix.n_rows);
-    });
-    const width = (block.y_headers || []).length;
-    (block.y_headers || []).forEach((header, col) => {
-      report(partition, `y '${header}'`, (row) => Number.isNaN(block.y.data[row * width + col]), block.n_samples);
-    });
-    for (const column of block.metadata?.columns || []) {
-      report(partition, `metadata '${column.name}'`, (row) => column.values[row] == null, column.values.length);
-    }
-  }
-  return lines;
-}
-
-function blockView(part, block, assembled) {
-  const sources = (block.x || []).map((matrix, index) => ({ id: block.source_ids?.[index] ?? `source ${index + 1}`, cols: Number(matrix.n_cols) || 0 }));
-  const xCols = sources.reduce((sum, item) => sum + item.cols, 0);
-  const rows = Number(block.n_samples);
-  const yCols = block.y ? Number(block.y.columns.length) : null;
-  const metaCols = block.metadata?.columns?.length || 0;
-  const task = typeof assembled.task_type === "string" && assembled.task_type ? assembled.task_type : null;
-  const stats = [
-    { id: "samples", label: "Rows", value: fmtInt(rows), detail: "observations, not unique samples", tone: "default" },
-    { id: "features", label: "X columns", value: fmtInt(xCols), detail: sources.length ? sources.map((item) => `${item.id}: ${fmtInt(item.cols)}`).join(" · ") : null, tone: "default" },
-  ];
-  if (yCols !== null) stats.push({ id: "targets", label: "y columns", value: fmtInt(yCols), detail: (block.y_headers || []).join(", ") || null, tone: "default" });
-  const badges = [{ id: "partition", label: part, tone: "muted" }];
-  if (task) badges.push({ id: "task", label: task, tone: "default" });
-  return {
-    id: `partition-${part}`,
-    title: part,
-    description: [yCols === null ? "no y" : null, metaCols ? `${fmtInt(metaCols)} metadata column${metaCols === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ") || null,
-    taskKind: "unknown",
-    taskLabel: task || "Task not declared",
-    sampleCount: Number.isFinite(rows) ? rows : null,
-    sampleCountLabel: Number.isFinite(rows) ? `${fmtInt(rows)} rows` : null,
-    featureCount: xCols,
-    featureCountLabel: `${fmtInt(xCols)} columns`,
-    targetCount: yCols,
-    targetCountLabel: yCols === null ? null : `${fmtInt(yCols)} columns`,
-    classCount: null,
-    classCountLabel: null,
-    spectralRangeLabel: null,
-    splitCounts: [],
-    splitSummaryLabel: null,
-    tags: [],
-    badges,
-    stats,
-  };
-}
-
 /** Identity and alignment provenance as the owner specification and the confirmed pairings state them. */
 function provenanceLines() {
   if (!state.canonical || !state.result) return [];
@@ -1346,30 +1281,14 @@ function renderPreview() {
     }
     if (state.previewKeptMissing) {
       for (const line of missingSummary(assembled)) {
-        notes.push(msg("", `${line.partition} · ${line.label}: missing at row ${line.rows.slice(0, 10).join(", ")}${line.rows.length > 10 ? ` … (${line.rows.length} rows)` : ""} (position within the materialized partition)`));
+        notes.push(msg("", `${line.partition} · ${line.label}: missing at row ${line.rows.join(", ")}${line.count > line.rows.length ? ` … (${line.count} rows)` : ""} (position within the materialized partition)`));
       }
     }
   }
   for (const line of provenanceLines()) notes.push(msg("", line));
   $("#preview-notes").replaceChildren(...notes);
 
-  renderPartitionCards(assembled, previewMounts, $("#preview-cards"));
-}
-
-function renderPartitionCards(assembled, mounts, container) {
-  const parts = assembled ? Object.keys(assembled.blocks || {}) : [];
-  for (const [part, mount] of [...mounts]) {
-    if (!parts.includes(part)) { mount.handle.unmount(); mount.el.remove(); mounts.delete(part); }
-  }
-  const ui = window.Nirs4allUIBrowser;
-  for (const part of parts) {
-    const view = blockView(part, assembled.blocks[part], assembled);
-    const existing = mounts.get(part);
-    if (existing) { existing.handle.update({ view }); continue; }
-    const el = h("div", { dataset: { partition: part } });
-    container.append(el);
-    mounts.set(part, { el, handle: ui.mountDatasetPreview(el, { view }) });
-  }
+  renderPartitionCards(assembled, previewMounts, $("#preview-cards"), window.Nirs4allUIBrowser?.mountDatasetPreview);
 }
 
 /**
@@ -1494,7 +1413,7 @@ const resetSavedSpec = mountSavedSpec($("#saved-spec"), async () => {
   return io;
 }, (dataset) => {
   state.reopenedDataset = dataset;
-  renderPartitionCards(dataset, savedPreviewMounts, $("#saved-preview"));
+  renderPartitionCards(dataset, savedPreviewMounts, $("#saved-preview"), window.Nirs4allUIBrowser?.mountDatasetPreview);
 });
 
 $("#add-files").addEventListener("click", () => $("#file-input").click());
