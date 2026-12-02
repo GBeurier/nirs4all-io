@@ -18,6 +18,7 @@ fn select_view(
     provider: &impl DagMlDataProvider,
     envelope: &CoordinatorDataPlanEnvelope,
     samples: &[&str],
+    phase: &str,
 ) -> (u64, u64) {
     let source = envelope.plan.steps[0].source_id.clone().unwrap();
     let handle = provider
@@ -25,7 +26,7 @@ fn select_view(
             run_id: "handoff".into(),
             node_id: "witness".into(),
             input_name: "features".into(),
-            phase: "fit".into(),
+            phase: phase.into(),
             variant_id: None,
             fold_id: None,
             request_id: "handoff-view".into(),
@@ -68,7 +69,12 @@ fn joined_tabular_metadata_weights_masks_and_spectra_follow_the_same_ids() {
         package_with_limits_and_storage(&spec, &root, LoadLimits::default(), &Default::default())
             .unwrap();
     let provider = PackageProvider::from_package_source(&package, "nir").unwrap();
-    let (handle, view) = select_view(&provider, provider.envelope(), &["010", "002", "001"]);
+    let (handle, view) = select_view(
+        &provider,
+        provider.envelope(),
+        &["010", "002", "001"],
+        "fit",
+    );
     let rows = provider.view_identity(view).unwrap().records;
     assert_eq!(
         rows.iter()
@@ -124,7 +130,8 @@ fn joined_tabular_metadata_weights_masks_and_spectra_follow_the_same_ids() {
         table.envelope().plan.output_representation.as_str(),
         "tabular_mixed"
     );
-    let (table_handle, table_view) = select_view(&table, table.envelope(), &["010", "002", "001"]);
+    let (table_handle, table_view) =
+        select_view(&table, table.envelope(), &["010", "002", "001"], "fit");
     let mixed = table.mixed_table_block(table_view).unwrap();
     assert_eq!(mixed.schema_version, 1);
     assert_eq!(mixed.observation_ids, features.observation_ids);
@@ -187,7 +194,7 @@ fn v2_packed_series_projection_preserves_offsets_times_presence_and_targets() {
         provider.envelope().plan.output_representation.as_str(),
         "series_mv"
     );
-    let (handle, view) = select_view(&provider, provider.envelope(), &["c", "d", "a"]);
+    let (handle, view) = select_view(&provider, provider.envelope(), &["c", "d", "a"], "fit");
     let block = provider.packed_series_block(view).unwrap();
     assert_eq!(block.schema_version, 1);
     assert_eq!(
@@ -222,4 +229,64 @@ fn v2_packed_series_projection_preserves_offsets_times_presence_and_targets() {
     // the separate masked ragged contract.
     record["dataset"]["sources"][1]["array"]["values"][0][0] = Value::Null;
     assert!(SourceProvider::from_packed_dataset_v2(&record, &source).is_err());
+}
+
+#[test]
+fn v3_packed_series_projection_keeps_the_cell_mask_with_reordered_samples() {
+    let mut record: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v3-masked-ragged.json"
+    ))
+    .unwrap();
+    record["dataset"]["groups"] =
+        json!({"dtype":"<U5", "shape":[3], "values":["grp_a","grp_b","grp_c"]});
+    let source = SourceId::new("weather").unwrap();
+    assert!(SourceProvider::from_packed_dataset_v2(&record, &source).is_err());
+    let provider = SourceProvider::from_packed_dataset_v3(&record, &source).unwrap();
+    assert_eq!(
+        provider.envelope().metadata["io.import_projection"]["profile"],
+        "nirs4all-io.packed-series.v3"
+    );
+    assert!(provider.target_id().is_none());
+    let (handle, view) = select_view(&provider, provider.envelope(), &["c", "b", "a"], "predict");
+    let block = provider.packed_series_block(view).unwrap();
+    assert_eq!(
+        block
+            .sample_ids
+            .iter()
+            .map(SampleId::as_str)
+            .collect::<Vec<_>>(),
+        ["c", "b", "a"]
+    );
+    assert_eq!(block.data.offsets, [0, 2, 2, 3]);
+    assert_eq!(block.data.presence, [true, false, true]);
+    assert_eq!(block.data.values, [3.5, 0.0, 0.0, 6.25, 0.0, 0.0]);
+    assert_eq!(
+        block.data.validity.as_deref(),
+        Some([true, false, false, true, true, false].as_slice())
+    );
+    assert_eq!(
+        block.data.time.as_deref(),
+        Some([0.25, 1.5, 12.0].as_slice())
+    );
+    assert_eq!(block.data.time_unit.as_deref(), Some("h"));
+    let relations = provider.view_identity(view).unwrap();
+    assert_eq!(
+        relations
+            .records
+            .iter()
+            .map(|row| row.group_id.as_ref().unwrap().as_str())
+            .collect::<Vec<_>>(),
+        ["grp_c", "grp_b", "grp_a"]
+    );
+    assert_eq!(
+        relations
+            .records
+            .iter()
+            .map(|row| row.metadata["input_origin_id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["oc", "ob", "oa"]
+    );
+    assert!(provider.release(view));
+    assert!(provider.packed_series_block(view).is_err());
+    assert!(provider.release(handle));
 }

@@ -12,6 +12,7 @@ explicitly when an import contains several measurement families.
 | Genetics `numeric_csv`, `vcf_gt_dosage` | `dosage_matrix` | f32, sample × variant, exact 0/1/2 dosage |
 | Native ENVI window | `cube_hwb` | u8, i32, f32 or f64, sample × height × width × band |
 | Public dataset v2 packed series | `series_mv` | f64 packed point × channel values, optional f64 time |
+| Opt-in masked public dataset v3 packed series | `series_mv` | f64 packed point × channel values, optional f64 time and a cell-validity mask |
 | Selected DatasetSpec metadata | `tabular_mixed` | Boolean, exact i64 and f64, text or declared categoricals |
 
 Use the provider's envelope to construct the DMD materialization request,
@@ -55,6 +56,8 @@ in the region metadata independently of voxel observation validity.
 selects one packed source. The DMD view keeps offsets, time units, channel
 order and absent sequences. Packed v2 declares all stored measurements
 observed. Masked scalar targets remain available through `multi_target_block`.
+`SourceProvider::from_packed_dataset_v3` additionally preserves cell
+validity in the same point order. The v2 entry point refuses v3 input.
 
 `SourceProvider::from_package_metadata` selects ordered typed fields from
 a joined DatasetSpec package, alongside its separate numeric feature

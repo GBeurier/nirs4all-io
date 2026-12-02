@@ -8,7 +8,7 @@ use dag_ml_data::{
     SampleRelation, SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId, TargetId,
     REPRESENTATION_SERIES_MV,
 };
-use nirs4all_io_core::public_dataset::normalize_dataset;
+use nirs4all_io_core::public_dataset::{normalize_dataset, normalize_masked_ragged_dataset};
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 
@@ -26,6 +26,15 @@ impl SourceProvider {
             return Err(err("packed series projection requires nirs4all.dataset.v2"));
         }
         let normalized = normalize_dataset(record).map_err(err)?;
+        packed_provider(&normalized, source_id)
+    }
+
+    /// Project the opt-in v3 packed f64 source with its cell validity mask.
+    ///
+    /// IO validates the mask alongside each packed segment before DMD gathers
+    /// the selected observations. Missing cells retain canonical zero storage.
+    pub fn from_packed_dataset_v3(record: &Value, source_id: &SourceId) -> Result<Self, SpecError> {
+        let normalized = normalize_masked_ragged_dataset(record).map_err(err)?;
         packed_provider(&normalized, source_id)
     }
 }
@@ -59,6 +68,20 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
         serde_json::from_value(source["channel_names"].clone()).map_err(err)?;
     let channel_count = source["array"]["shape"][1].as_u64().unwrap() as usize;
     let time_unit = source["time_unit"].as_str().map(str::to_owned);
+    let validity = source.get("value_validity").map(|mask| {
+        mask["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|point| {
+                point
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|valid| valid.as_bool().unwrap())
+            })
+            .collect()
+    });
     let series = PackedSeries::new(
         source_id.clone(),
         observation_ids.clone(),
@@ -69,7 +92,7 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
             channel_units: None,
             presence: serde_json::from_value(source["presence_mask"]["values"].clone())
                 .map_err(err)?,
-            validity: None,
+            validity,
             values: source["array"]["values"]
                 .as_array()
                 .unwrap()
@@ -160,9 +183,20 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
             })
         })
         .collect::<Result<Vec<_>, SpecError>>()?;
-    let fingerprint = content_digest(b"nirs4all-io.packed-series.v2\0", source.clone())?;
+    let (profile, domain): (&str, &[u8]) = if normalized["schema_version"] == 3 {
+        (
+            "nirs4all-io.packed-series.v3",
+            b"nirs4all-io.packed-series.v3\0",
+        )
+    } else {
+        (
+            "nirs4all-io.packed-series.v2",
+            b"nirs4all-io.packed-series.v2\0",
+        )
+    };
+    let fingerprint = content_digest(domain, source.clone())?;
     SourceProvider::new(
-        "nirs4all-io.packed-series.v2",
+        profile,
         DatasetSchema {
             dataset_id: format!("series.{fingerprint}"),
             sample_ids,
