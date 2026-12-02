@@ -5,6 +5,8 @@ materializes axes, identities, values and masks. The Rust implementation is the
 production owner. The Python implementation in `src/nirs4all_io` is an
 independent reference for parity checks.
 
+For an agent-assisted contribution, see [Developing with a coding agent](AGENT_OPERATIONS.md).
+
 ## Where a change belongs
 
 | Change | Entry point and evidence |
