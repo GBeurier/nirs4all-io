@@ -17,7 +17,8 @@ required-features = ["cli"]
 
 [features]
 default = ["cli"]
-cli = ["dep:nirs4all-io", "dep:clap", "dep:anyhow"]
+native-materialize = ["dep:nirs4all-io"]
+cli = ["native-materialize", "dep:clap", "dep:anyhow"]
 
 [dependencies]
 nirs4all-io-core.workspace = true

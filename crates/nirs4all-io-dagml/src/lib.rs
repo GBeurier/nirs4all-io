@@ -2,9 +2,9 @@
 //! `to_dag_ml_data`: build a dag-ml-data `CoordinatorDataPlanEnvelope` from a
 //! nirs4all-io [`AssembledDataset`] (EPIC 10, D-R8, ADR-0001).
 //!
-//! The library depends directly on the pure `nirs4all-io-core`. The default
-//! `cli` feature enables the file-IO facade and `emit-dagml` binary; portable
-//! callers can disable default features.
+//! The library depends directly on `nirs4all-io-core`. Enable
+//! `native-materialize` to project the native file-backed dataset and cube
+//! types. The default `cli` feature also builds the `emit-dagml` binary.
 //!
 //! io owns the assembled → envelope bridge. It maps the `AssembledDataset` onto a
 //! `DatasetSchema` (+ `SourceDescriptor`/`RepresentationSpec`/`AxisSpec`;
@@ -19,8 +19,8 @@
 //!
 //! This bridge resolves `dag-ml-data` from crates.io by default. The cross-CLI
 //! conformance harness patches Cargo to the sibling checkout when it is present.
-//! It remains a separate `publish = false` crate so the published `nirs4all-io`
-//! CLI does not grow a hard dag-ml-data dependency.
+//! The bridge is a separate crate, so the `nirs4all-io` CLI has no hard
+//! dependency on dag-ml-data.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,11 +47,11 @@ use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-#[cfg(feature = "cli")]
+#[cfg(feature = "native-materialize")]
 mod cube_region;
-#[cfg(feature = "cli")]
+#[cfg(feature = "native-materialize")]
 mod envi_source;
-#[cfg(feature = "cli")]
+#[cfg(feature = "native-materialize")]
 mod file_dataset;
 mod imported_source;
 mod mixed_table;

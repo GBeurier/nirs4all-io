@@ -43,7 +43,8 @@ DMD identifier grammar. The dense DatasetPackage provider remains a separate
 entry point with its own supported payloads.
 
 Use `SourceProvider::from_file_dataset` to project a source from an admitted
-`nirs4all.multimodal-import.v2` manifest. The same `cube_hwb` projection accepts
+`nirs4all.multimodal-import.v2` manifest. Library hosts can enable
+`native-materialize` with default features disabled. The same `cube_hwb` projection accepts
 hyperspectral acquisitions from any bound decoder. Each source shares one
 storage dtype, ROI origin, shape, ordered axes and normalized measurement
 profile. The view preserves source presence, voxel validity, and per-sample

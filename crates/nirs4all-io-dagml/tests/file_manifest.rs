@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CECILL-2.1 OR AGPL-3.0-or-later
-#![cfg(feature = "cli")]
+#![cfg(feature = "native-materialize")]
 
 use std::collections::BTreeMap;
 use std::path::Path;
