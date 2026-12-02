@@ -10,7 +10,6 @@ use nirs4all_io_core::multimodal_import::{
     assemble_multimodal_files as assemble_core, multimodal_decode_requests, DecodedAsset,
     ImportManifest,
 };
-use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
