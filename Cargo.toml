@@ -35,7 +35,7 @@ nirs4all-io-core = { path = "crates/nirs4all-io-core", version = "0.5.0" }
 nirs4all-io = { path = "crates/nirs4all-io", version = "0.5.0" }
 # Cross-repository owners use minor-level ranges (docs/VERSIONING.md); the
 # exact qualified versions live in Cargo.lock.
-nirs4all-formats = { version = "0.4", default-features = false }
+nirs4all-formats = { version = "0.4.1", default-features = false }
 dag-ml-data = "0.3"
 dag-ml-data-provider = "0.3"
 # Third-party. serde_json enables `preserve_order` so that *input* object order

@@ -45,7 +45,7 @@ floor is allowed when a fix or feature from that patch is required; moving to a
 new minor is an explicit, tested consumer decision. Exact, reproducible versions live only in
 lockfiles (`Cargo.lock`, `bindings/*/Cargo.lock`, `bindings/r/Cargo.lock.rust`,
 uv/pip locks, `package-lock.json`) and in the release order. This repository
-consumes `nirs4all-formats = "0.4"` and the Rust `dag-ml-data` and
+consumes `nirs4all-formats = "0.4.1"` and the Rust `dag-ml-data` and
 `dag-ml-data-provider` 0.3 series. The Python `dagml` extra selects
 `dag-ml-data>=0.3,<0.4`, and the oracle Formats extra selects
 `nirs4all-formats>=0.4,<0.5`. Its own crates and bindings (`nirs4all-io-core`,
