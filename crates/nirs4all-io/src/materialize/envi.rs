@@ -8,37 +8,17 @@ use std::path::{Component, Path, PathBuf};
 use cap_std::{ambient_authority, fs::Dir};
 use nirs4all_formats::{sidecar_requirements, EnviScene, SpectralRecord};
 use nirs4all_io_core::materialize::envi::ENVI_CUBE_FORMAT;
-use nirs4all_io_core::materialize::envi_region::{pack_envi_voxels, EnviRegionRecipe};
-use nirs4all_io_core::multimodal_import::file_manifest::BoundEnvi;
+use nirs4all_io_core::materialize::envi_region::{
+    envi_profile, pack_envi_voxels, EnviRegionRecipe,
+};
+use nirs4all_io_core::multimodal_import::file_manifest::BoundHyperspectral;
 use nirs4all_io_core::SpecError;
-use serde::Serialize;
-use serde_json::Value;
 
 use super::limits::{limit_error, LoadLimits, ReadBudget};
 
+pub use super::hyperspectral::HyperspectralCubeRegion as EnviCubeRegion;
 pub use nirs4all_formats::{AxisKind, AxisOrder, CubeWindow, Provenance, SpectralAxis};
 pub use nirs4all_io_core::materialize::envi_region::EnviCubeDType;
-
-/// A contiguous, row-major ENVI window with band as the fastest axis.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EnviCubeRegion {
-    /// Height, width, and band count.
-    pub shape: [usize; 3],
-    /// Zero-based row/column offset in the source image.
-    pub origin: [usize; 2],
-    pub dtype: EnviCubeDType,
-    /// Little-endian values, with zeroes at unobserved positions.
-    pub values: Vec<u8>,
-    /// One byte per voxel, 1 for observed and 0 for missing.
-    pub validity: Vec<u8>,
-    pub rows: SpectralAxis,
-    pub columns: SpectralAxis,
-    pub bands: SpectralAxis,
-    /// Formats metadata, including source shape and available spatial reference.
-    pub metadata: BTreeMap<String, Value>,
-    pub provenance: Provenance,
-}
 
 /// Exact region for one sample from an ENVI source declaration.
 #[derive(Clone, Debug)]
@@ -151,7 +131,7 @@ impl<'a, S: Read + Seek, F: FnMut(&str) -> Result<S, SpecError>> EnviBindings<'a
         &mut self,
         recipe: &EnviRegionRecipe,
         max_bytes: usize,
-    ) -> Result<BoundEnvi<EnviCubeRegion>, SpecError> {
+    ) -> Result<BoundHyperspectral<EnviCubeRegion>, SpecError> {
         let mut regions = Vec::with_capacity(recipe.regions.len());
         let mut file_sha256 = BTreeMap::new();
         let mut decoded_bytes = 0usize;
@@ -221,7 +201,7 @@ impl<'a, S: Read + Seek, F: FnMut(&str) -> Result<S, SpecError>> EnviBindings<'a
             }
             regions.push(region);
         }
-        Ok(BoundEnvi {
+        Ok(BoundHyperspectral {
             regions,
             decoded_bytes,
             file_sha256,
@@ -321,13 +301,15 @@ fn read_scene(
         .map_err(|e| SpecError::new(e.to_string()))?;
     record
         .metadata
-        .insert("io_envi_calibration".into(), calibration);
-    Ok((region_from_record(record, origin)?, bytes))
+        .insert("io_envi_calibration".into(), calibration.clone());
+    let profile = envi_profile(Some(calibration), record.metadata.get("envi"));
+    Ok((region_from_record(record, origin, profile)?, bytes))
 }
 
 fn region_from_record(
     record: SpectralRecord,
     origin: [usize; 2],
+    profile: super::hyperspectral::HyperspectralProfile,
 ) -> Result<EnviCubeRegion, SpecError> {
     if record.provenance.format != ENVI_CUBE_FORMAT || record.signals.len() != 1 {
         return Err(SpecError::new(
@@ -371,6 +353,7 @@ fn region_from_record(
         columns,
         bands: signal.axis,
         metadata: record.metadata,
+        profile,
         provenance: record.provenance,
     })
 }

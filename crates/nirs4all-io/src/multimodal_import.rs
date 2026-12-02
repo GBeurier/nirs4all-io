@@ -3,13 +3,16 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
 use nirs4all_io_core::materialize::envi::{envi_cube_names, envi_table_refusal, ENVI_CUBE_FORMAT};
+use nirs4all_io_core::materialize::hyperspectral::validate_voxel_layout;
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::file_manifest::{
-    assemble_file_manifest, file_decode_requests, FileDataset, FileManifest,
+    assemble_file_manifest, file_decode_requests, BoundHyperspectral, FileDataset, FileManifest,
+    HyperspectralDeclaration,
 };
 
-use crate::materialize::envi::{companion_bytes, EnviBindings, EnviCubeRegion};
+use crate::materialize::envi::{companion_bytes, EnviBindings};
 use crate::materialize::limits::ReadBudget;
+use crate::materialize::HyperspectralCubeRegion;
 use crate::materialize::LoadLimits;
 use nirs4all_io_core::multimodal_import::{
     assemble_multimodal_files, multimodal_decode_requests, DecodedAsset, ImportManifest,
@@ -40,9 +43,15 @@ pub fn load_file_manifest(
     files: &BTreeMap<String, Vec<u8>>,
     limits: TabularReadLimits,
     max_decoded_bytes: usize,
-) -> Result<FileDataset<EnviCubeRegion>, SpecError> {
+) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
     let mut scenes = EnviBindings::new(files, companion_bytes(files), u64::MAX, limits.max_cells);
-    load_manifest_with_bindings(manifest, files, limits, max_decoded_bytes, &mut scenes)
+    load_file_manifest_with_hyperspectral_decoder(
+        manifest,
+        files,
+        limits,
+        max_decoded_bytes,
+        |decl, remaining| decode_hyperspectral(decl, remaining, &mut scenes),
+    )
 }
 
 /// Materialize a portable file declaration using seekable ENVI companions.
@@ -50,12 +59,12 @@ pub fn load_file_manifest(
 /// The host opens immutable companions by their exact logical names. IO and
 /// Formats admit and hash each scene once and load only requested windows.
 /// Host limits cover input extents and each ROI's decoded allocation.
-pub fn load_file_manifest_with_envi_ranges<S: Read + Seek>(
+pub fn load_file_manifest_with_ranges<S: Read + Seek>(
     manifest: &FileManifest,
     files: &BTreeMap<String, Vec<u8>>,
     limits: LoadLimits,
     mut open_companion: impl FnMut(&str) -> Result<S, SpecError>,
-) -> Result<FileDataset<EnviCubeRegion>, SpecError> {
+) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
     for (name, bytes) in files {
         budget
@@ -78,22 +87,32 @@ pub fn load_file_manifest_with_envi_ranges<S: Read + Seek>(
         limits.max_decoded_file_bytes,
         limits.max_cells,
     );
-    load_manifest_with_bindings(
+    load_file_manifest_with_hyperspectral_decoder(
         manifest,
         files,
         limits.tabular(),
         usize::try_from(limits.max_decoded_total_bytes).unwrap_or(usize::MAX),
-        &mut scenes,
+        |decl, remaining| decode_hyperspectral(decl, remaining, &mut scenes),
     )
 }
 
-fn load_manifest_with_bindings<S: Read + Seek>(
+/// Bind a file manifest with a caller-provided hyperspectral decoder.
+///
+/// The decoder receives the declared format ID, its admitted file roles and
+/// regions in cohort order, and the remaining host byte budget. It returns
+/// one region per binding with owner provenance and matching file digests.
+/// Ordinary CSV, PNG and VCF sources use the same materialization as the
+/// default decoder. The caller owns raw inputs and vendor decoder dispatch.
+pub fn load_file_manifest_with_hyperspectral_decoder(
     manifest: &FileManifest,
     files: &BTreeMap<String, Vec<u8>>,
     limits: TabularReadLimits,
     max_decoded_bytes: usize,
-    scenes: &mut EnviBindings<'_, S, impl FnMut(&str) -> Result<S, SpecError>>,
-) -> Result<FileDataset<EnviCubeRegion>, SpecError> {
+    mut decode: impl FnMut(
+        &HyperspectralDeclaration,
+        usize,
+    ) -> Result<BoundHyperspectral<HyperspectralCubeRegion>, SpecError>,
+) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
     let cubes = cube_names(files);
     if let Some(name) = manifest.csv_bindings().find(|name| cubes.contains(*name)) {
         return Err(SpecError::new(envi_table_refusal(name)));
@@ -106,8 +125,95 @@ fn load_manifest_with_bindings<S: Read + Seek>(
         &decoded,
         limits,
         max_decoded_bytes,
-        |recipe, remaining| scenes.bind(recipe, remaining),
+        |decl, remaining| {
+            let bound = decode(decl, remaining)?;
+            validate_hyperspectral_binding(decl, &bound)?;
+            Ok(bound)
+        },
     )
+}
+
+fn validate_hyperspectral_binding(
+    declaration: &HyperspectralDeclaration,
+    bound: &BoundHyperspectral<HyperspectralCubeRegion>,
+) -> Result<(), SpecError> {
+    for (binding, region) in declaration.regions.iter().zip(&bound.regions) {
+        let failure = |detail: &str| {
+            SpecError::new(format!(
+                "hyperspectral source '{}' sample '{}': {detail}",
+                declaration.id, binding.sample_id
+            ))
+        };
+        if let Some(window) = &binding.window {
+            window
+                .validate_footprint(region.shape, region.origin)
+                .map_err(|error| failure(&error.message))?;
+        }
+        validate_voxel_layout(
+            region.shape,
+            region.dtype,
+            region.values.len(),
+            region.validity.len(),
+        )
+        .map_err(|error| failure(&error.message))?;
+        for (axis, extent) in [&region.rows, &region.columns, &region.bands]
+            .into_iter()
+            .zip(region.shape)
+        {
+            if axis.values.len() != extent {
+                return Err(failure("axis length does not match the returned region"));
+            }
+        }
+        if region
+            .profile
+            .data_ignore_value
+            .is_some_and(|value| !value.is_finite())
+            || region
+                .profile
+                .calibration
+                .as_ref()
+                .is_some_and(|value| !value.is_object())
+        {
+            return Err(failure("invalid resolved calibration or data ignore value"));
+        }
+        if region.provenance.format != declaration.format
+            || region.provenance.sources.len() != binding.files.len()
+        {
+            return Err(failure(
+                "returned provenance does not match the declared format and file roles",
+            ));
+        }
+        for (role, path) in &binding.files {
+            let digest = bound.file_sha256.get(path);
+            if !region.provenance.sources.iter().any(|file| {
+                file.role == *role && file.path == *path && digest == Some(&file.sha256)
+            }) {
+                return Err(failure(&format!(
+                    "returned provenance does not match file role '{role}'"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_hyperspectral<S: Read + Seek>(
+    declaration: &HyperspectralDeclaration,
+    remaining: usize,
+    scenes: &mut EnviBindings<'_, S, impl FnMut(&str) -> Result<S, SpecError>>,
+) -> Result<BoundHyperspectral<HyperspectralCubeRegion>, SpecError> {
+    match declaration.format.as_str() {
+        ENVI_CUBE_FORMAT => {
+            let recipe = declaration.to_envi_recipe()?;
+            let bound = scenes.bind(&recipe, remaining)?;
+            recipe.verify_distinct_payloads(&bound.file_sha256)?;
+            Ok(bound)
+        }
+        format => Err(SpecError::new(format!(
+            "hyperspectral source '{}' uses unsupported native format '{format}'; supply a decoder for that format",
+            declaration.id
+        ))),
+    }
 }
 
 fn cube_names(files: &BTreeMap<String, Vec<u8>>) -> std::collections::HashSet<&str> {

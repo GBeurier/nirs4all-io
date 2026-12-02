@@ -13,6 +13,7 @@ pub mod assemble;
 pub mod envi;
 pub mod folds;
 pub mod frame;
+pub mod hyperspectral;
 pub mod join;
 pub mod limits;
 pub mod loaders;
@@ -28,6 +29,7 @@ pub use envi::{
 };
 pub use folds::{parse_fold_file, Fold};
 pub use frame::{Cell, Column, Frame, Matrix};
+pub use hyperspectral::{HyperspectralCubeDType, HyperspectralCubeRegion, HyperspectralProfile};
 pub use join::{concat_features, concat_samples, join_tables, merge_by_key, JoinAudit};
 pub use limits::LoadLimits;
 pub use loaders::{effective_params, read_table, LoadedTable};

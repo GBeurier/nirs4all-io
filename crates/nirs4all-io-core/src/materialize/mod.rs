@@ -13,6 +13,7 @@ pub mod envi;
 pub mod envi_region;
 pub mod folds;
 pub mod frame;
+pub mod hyperspectral;
 pub mod join;
 pub mod loaders;
 pub mod numeric;
@@ -40,3 +41,10 @@ pub use package::{
     PayloadManifest, PayloadManifestEntry, PayloadStorageKind, RowPositionFallback, SequenceBlock,
     SpectralRecordSet, TargetTable, UriRef, WeightsVector, DATASET_PACKAGE_VERSION,
 };
+
+pub(crate) fn portable_input(name: &str) -> bool {
+    !name.contains(['\\', ':', '\0'])
+        && name
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && part.trim() == part)
+}

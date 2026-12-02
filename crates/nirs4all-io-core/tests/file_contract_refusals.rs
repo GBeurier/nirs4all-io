@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::file_manifest::{
-    assemble_file_manifest, FileDataset, FileManifest,
+    assemble_file_manifest, FileDataset, FileManifest, FileSourceDeclaration,
+    HyperspectralDeclaration,
 };
 use nirs4all_io_core::SpecError;
 use serde_json::Value;
@@ -36,7 +37,7 @@ fn assemble(cohort: &str, table: &str, weather: &str) -> Result<FileDataset<Valu
         &BTreeMap::new(),
         TabularReadLimits::new(65536, 65536, 65536, 65536, 8192),
         65536,
-        |_, _| unreachable!("this file manifest has no ENVI source"),
+        |_, _| unreachable!("this file manifest has no hyperspectral source"),
     )
 }
 
@@ -118,12 +119,43 @@ fn an_envi_binding_cannot_pair_different_source_directories() {
     let manifest = r#"{
         "schema":"nirs4all.multimodal-import.v2","name":"mixed",
         "metadata":{"file":"cohort.csv","sampleId":"id"},
-        "sources":[{"kind":"envi","recipe":{
-            "schema":"nirs4all.envi-regions.v1","sourceId":"envi",
-            "regions":[{"sampleId":"001","header":"a/raw.hdr","payload":"b/raw.dat",
-                        "window":{"rowStart":1,"rowEnd":2,"colStart":1,"colEnd":2}}]
-        }}]
+        "sources":[{"kind":"hyperspectral","id":"camera","format":"envi-standard-cube",
+            "regions":[{"sampleId":"001","files":{"header":"a/raw.hdr","binary":"b/raw.dat"},
+                        "window":{"rowStart":1,"rowEnd":2,"colStart":1,"colEnd":2}}]}]
     }"#;
-    let error = FileManifest::from_json(manifest).unwrap_err();
+    let manifest = FileManifest::from_json(manifest).unwrap();
+    let FileSourceDeclaration::Hyperspectral {
+        id,
+        format,
+        regions,
+        ..
+    } = &manifest.sources[0]
+    else {
+        panic!("expected a hyperspectral declaration");
+    };
+    let binding = HyperspectralDeclaration {
+        id: id.clone(),
+        format: format.clone(),
+        regions: regions.clone(),
+    };
+    let error = binding.to_envi_recipe().unwrap_err();
     assert!(error.message.contains("same folder"), "{error}");
+}
+
+#[test]
+fn hyperspectral_manifest_rejects_unknown_fields_at_each_declared_level() {
+    let manifest = r#"{
+        "schema":"nirs4all.multimodal-import.v2","name":"mixed",
+        "metadata":{"file":"cohort.csv","sampleId":"id"},
+        "sources":[{"kind":"hyperspectral","id":"camera","format":"reference",
+            "regions":[{"sampleId":"001","files":{"container":"raw.cube"}}]}]
+    }"#;
+    let accepted = FileManifest::from_json(manifest).unwrap();
+    assert!(accepted.canonical_json().unwrap().contains("reference"));
+    for (field, replacement) in [
+        ("\"kind\":", "\"unknown\":0,\"kind\":"),
+        ("\"sampleId\":\"001\"", "\"unknown\":0,\"sampleId\":\"001\""),
+    ] {
+        assert!(FileManifest::from_json(&manifest.replace(field, replacement)).is_err());
+    }
 }

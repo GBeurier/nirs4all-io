@@ -13,8 +13,13 @@ use super::{
     table, DecodedAsset, ImportedSource, SourceDeclaration, Table, TimeReference,
 };
 use crate::canonical_json;
-use crate::materialize::envi_region::{portable_input, EnviRegionRecipe};
+use crate::materialize::envi::ENVI_CUBE_FORMAT;
+use crate::materialize::envi_region::{
+    EnviRegionDeclaration, EnviRegionRecipe, ENVI_REGION_RECIPE_SCHEMA,
+};
+use crate::materialize::hyperspectral::HyperspectralRegionWindow;
 use crate::materialize::loaders::TabularReadLimits;
+use crate::materialize::portable_input;
 use crate::public_dataset::normalize_ragged;
 use crate::SpecError;
 
@@ -61,7 +66,7 @@ pub struct TargetDeclaration {
 }
 
 /// A fixed signal/image/marker source, an independently typed CSV, an irregular
-/// long-format CSV, or a stack of native ENVI regions.
+/// long-format CSV, or a hyperspectral source.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
@@ -94,11 +99,86 @@ pub enum FileSourceDeclaration {
         #[serde(default)]
         allow_missing: bool,
     },
-    Envi {
-        recipe: EnviRegionRecipe,
+    Hyperspectral {
+        id: String,
+        format: String,
+        regions: Vec<HyperspectralRegionDeclaration>,
         #[serde(default)]
         allow_missing: bool,
     },
+}
+
+/// One hyperspectral sample bound to the named file roles of its format.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HyperspectralRegionDeclaration {
+    pub sample_id: String,
+    pub files: BTreeMap<String, String>,
+    /// A half-open pixel window. A format can admit a whole scene when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<HyperspectralRegionWindow>,
+}
+
+/// Canonically ordered bindings supplied to a hyperspectral decoder.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HyperspectralDeclaration {
+    pub id: String,
+    pub format: String,
+    pub regions: Vec<HyperspectralRegionDeclaration>,
+}
+
+impl HyperspectralDeclaration {
+    /// Convert an ENVI source to the established explicit companion/window declaration.
+    /// ENVI requires exactly the `header` and `binary` file roles and an explicit ROI.
+    pub fn to_envi_recipe(&self) -> Result<EnviRegionRecipe, SpecError> {
+        if self.format != ENVI_CUBE_FORMAT {
+            return Err(err(format!(
+                "hyperspectral source '{}' uses '{}', expected {ENVI_CUBE_FORMAT}",
+                self.id, self.format
+            )));
+        }
+        let regions = self
+            .regions
+            .iter()
+            .map(|region| {
+                let explain = |message: &str| {
+                    err(format!(
+                        "ENVI source '{}' sample '{}': {message}",
+                        self.id, region.sample_id
+                    ))
+                };
+                if region.files.len() != 2 {
+                    return Err(explain("expected exactly the header and binary file roles"));
+                }
+                let header = region
+                    .files
+                    .get("header")
+                    .ok_or_else(|| explain("missing 'header' file role"))?;
+                let payload = region
+                    .files
+                    .get("binary")
+                    .ok_or_else(|| explain("missing 'binary' file role"))?;
+                let window = region
+                    .window
+                    .ok_or_else(|| explain("ENVI requires an explicit pixel window"))?;
+                Ok(EnviRegionDeclaration {
+                    sample_id: region.sample_id.clone(),
+                    header: header.clone(),
+                    payload: payload.clone(),
+                    window,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let recipe = EnviRegionRecipe {
+            schema: ENVI_REGION_RECIPE_SCHEMA.into(),
+            source_id: self.id.clone(),
+            regions,
+            cohort: None,
+        };
+        recipe.validate_bindings()?;
+        Ok(recipe)
+    }
 }
 
 /// An ordered typed column. Missing cells use the empty CSV field only.
@@ -227,14 +307,14 @@ pub enum FilePayload<C> {
         channels: Vec<ChannelDeclaration>,
         time_reference: Option<TimeReference>,
     },
-    Envi {
+    Hyperspectral {
         // Bound regions follow the true entries of `FileSource::presence`.
         regions: Vec<C>,
     },
 }
 
-/// Result of binding and decoding an ENVI source through its owner.
-pub struct BoundEnvi<C> {
+/// Result of binding and decoding a hyperspectral source through its owner.
+pub struct BoundHyperspectral<C> {
     pub regions: Vec<C>,
     pub decoded_bytes: usize,
     pub file_sha256: BTreeMap<String, String>,
@@ -245,7 +325,7 @@ impl FileSourceDeclaration {
         match self {
             Self::Dense { declaration, .. } => &declaration.id,
             Self::TypedCsv { id, .. } | Self::RaggedCsv { id, .. } => id,
-            Self::Envi { recipe, .. } => &recipe.source_id,
+            Self::Hyperspectral { id, .. } => id,
         }
     }
 }
@@ -428,16 +508,44 @@ impl FileManifest {
                         validate_unit(channel.unit.as_deref())?;
                     }
                 }
-                FileSourceDeclaration::Envi { recipe, .. } => {
-                    if recipe.cohort.is_some() {
-                        return Err(err(
-                            "file manifest ENVI recipes use the shared file-backed cohort",
-                        ));
+                FileSourceDeclaration::Hyperspectral {
+                    id,
+                    format,
+                    regions,
+                    ..
+                } => {
+                    if format.trim().is_empty() || format.trim() != format {
+                        return Err(err(format!(
+                            "hyperspectral source '{id}' requires an exact format ID"
+                        )));
                     }
-                    EnviRegionRecipe::from_json(&recipe.canonical_json()?)?;
-                    for region in &recipe.regions {
-                        declare_binding(&mut names, &region.header)?;
-                        declare_binding(&mut names, &region.payload)?;
+                    let mut sample_ids = BTreeSet::new();
+                    for region in regions {
+                        let sample = &region.sample_id;
+                        if sample.trim().is_empty() || !sample_ids.insert(sample) {
+                            return Err(err(format!("hyperspectral source '{id}' repeats or omits a sample ID: '{sample}'")));
+                        }
+                        if region.files.is_empty()
+                            || region
+                                .files
+                                .keys()
+                                .any(|role| role.trim().is_empty() || role.trim() != role)
+                        {
+                            return Err(err(format!("hyperspectral source '{id}' sample '{sample}' requires named file roles")));
+                        }
+                        if region.window.is_some_and(|window| {
+                            window.row_start >= window.row_end || window.col_start >= window.col_end
+                        }) {
+                            return Err(err(format!("hyperspectral source '{id}' sample '{sample}' has an empty or reversed window")));
+                        }
+                        for name in region.files.values() {
+                            declare_binding(&mut names, name)?;
+                        }
+                    }
+                    if regions.is_empty() {
+                        return Err(err(format!(
+                            "hyperspectral source '{id}' requires at least one sample region"
+                        )));
                     }
                 }
             }
@@ -454,7 +562,7 @@ impl FileManifest {
                 FileSourceDeclaration::RaggedCsv { file, channels, .. } => {
                     (file, channels.iter().map(|c| c.name.as_str()).collect())
                 }
-                FileSourceDeclaration::Envi { .. } => continue,
+                FileSourceDeclaration::Hyperspectral { .. } => continue,
             };
             for column in measured {
                 if let Some(role) = files.get(file).and_then(|roles| roles.get(column)) {
@@ -583,14 +691,14 @@ pub fn file_decode_requests(
     {
         declare_binding(&mut names, name)?;
     }
-    let non_envi = names.values().copied().collect::<BTreeSet<_>>();
+    let non_hyperspectral = names.values().copied().collect::<BTreeSet<_>>();
     for source in &manifest.sources {
-        if let FileSourceDeclaration::Envi { recipe, .. } = source {
-            for name in recipe.regions.iter().flat_map(|r| [&r.header, &r.payload]) {
+        if let FileSourceDeclaration::Hyperspectral { regions, .. } = source {
+            for name in regions.iter().flat_map(|region| region.files.values()) {
                 declare_binding(&mut names, name)?;
-                if non_envi.contains(name.as_str()) {
+                if non_hyperspectral.contains(name.as_str()) {
                     return Err(err(format!(
-                        "ENVI input '{name}' also has a tabular or decoded-asset role"
+                        "hyperspectral input '{name}' also has a tabular or decoded-asset role"
                     )));
                 }
             }
@@ -600,7 +708,7 @@ pub fn file_decode_requests(
 }
 
 /// Assemble one file-backed declaration from exact name bindings and owner decodes.
-/// The ENVI callback returns decoded regions in the admitted recipe order and their
+/// The hyperspectral callback returns decoded regions in the admitted order and their
 /// charged byte count. The byte limit covers decoded asset and measurement buffers.
 /// The CSV limits also bound working shapes and the aggregate tabular cell count.
 pub fn assemble_file_manifest<C>(
@@ -609,7 +717,10 @@ pub fn assemble_file_manifest<C>(
     decoded: &BTreeMap<String, DecodedAsset>,
     limits: TabularReadLimits,
     max_decoded_bytes: usize,
-    mut decode_envi: impl FnMut(&EnviRegionRecipe, usize) -> Result<BoundEnvi<C>, SpecError>,
+    mut decode_hyperspectral: impl FnMut(
+        &HyperspectralDeclaration,
+        usize,
+    ) -> Result<BoundHyperspectral<C>, SpecError>,
 ) -> Result<FileDataset<C>, SpecError> {
     let canonical = manifest.canonical_json()?;
     // Register the exact logical paths used, including the PNG paths read from CSV.
@@ -634,7 +745,7 @@ pub fn assemble_file_manifest<C>(
             }
             FileSourceDeclaration::TypedCsv { file, .. }
             | FileSourceDeclaration::RaggedCsv { file, .. } => declare_binding(&mut names, file)?,
-            FileSourceDeclaration::Envi { .. } => {}
+            FileSourceDeclaration::Hyperspectral { .. } => {}
         }
     }
     let mut file_sha256 = names
@@ -730,36 +841,40 @@ pub fn assemble_file_manifest<C>(
                     },
                 )
             }
-            FileSourceDeclaration::Envi {
-                recipe,
+            FileSourceDeclaration::Hyperspectral {
+                format,
+                regions,
                 allow_missing,
+                ..
             } => {
-                let actual = recipe
-                    .regions
+                let actual = regions
                     .iter()
-                    .map(|r| r.sample_id.clone())
+                    .map(|region| region.sample_id.clone())
                     .collect::<Vec<_>>();
                 let indices = order(ids, &actual, id, *allow_missing)?;
-                let mut recipe = recipe.clone();
-                recipe.regions = indices
-                    .into_iter()
-                    .map(|row| recipe.regions[row].clone())
-                    .collect();
-                let bound = decode_envi(&recipe, budget.bytes)?;
-                if bound.regions.len() != recipe.regions.len() {
+                let declaration = HyperspectralDeclaration {
+                    id: id.into(),
+                    format: format.clone(),
+                    regions: indices
+                        .into_iter()
+                        .map(|row| regions[row].clone())
+                        .collect(),
+                };
+                let bound = decode_hyperspectral(&declaration, budget.bytes)?;
+                if bound.regions.len() != declaration.regions.len() {
                     return Err(err(format!(
-                        "source '{id}' decoder returned a different ENVI region count"
+                        "source '{id}' decoder returned a different hyperspectral region count"
                     )));
                 }
                 budget.charge(0, bound.decoded_bytes)?;
-                let expected = recipe
+                let expected = declaration
                     .regions
                     .iter()
-                    .flat_map(|r| [&r.header, &r.payload])
+                    .flat_map(|r| r.files.values())
                     .collect::<BTreeSet<_>>();
                 if !expected.into_iter().eq(bound.file_sha256.keys()) {
                     return Err(err(format!(
-                        "source '{id}' decoder returned a different ENVI file binding"
+                        "source '{id}' decoder returned a different hyperspectral file binding"
                     )));
                 }
                 for (file, hash) in bound.file_sha256 {
@@ -781,7 +896,7 @@ pub fn assemble_file_manifest<C>(
                 }
                 (
                     presence(ids, &actual),
-                    FilePayload::Envi {
+                    FilePayload::Hyperspectral {
                         regions: bound.regions,
                     },
                 )
