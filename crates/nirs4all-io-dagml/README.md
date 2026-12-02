@@ -42,6 +42,11 @@ selection of individual columns. Sample and group identifiers must meet the
 DMD identifier grammar. The dense DatasetPackage provider remains a separate
 entry point with its own supported payloads.
 
+Use `SourceProvider::from_envi_source` to project a replayed ENVI declaration.
+It binds the canonical declaration to the provider fingerprint and carries
+the embedded cohort's groups, origin labels, declared partitions and masked
+targets into identity-selected views.
+
 With the bridge's `cli` feature, `SourceProvider::from_envi_regions`
 accepts unlabeled `EnviCubeRegion` records from
 `nirs4all_io::materialize::read_envi_cube_region`. Supply one region per
