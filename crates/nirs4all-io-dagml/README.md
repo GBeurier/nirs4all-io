@@ -1,0 +1,40 @@
+# IO to DMD bridge
+
+`ImportedSourceProvider::from_dataset` projects one exact source from the
+`ImportedDataset` returned by `nirs4all_io::multimodal_import::load_multimodal_files`.
+The original import DTO remains available to callers. Select each source
+explicitly when an import contains several measurement families.
+
+| IO v1 profile | DMD representation | Values dtype and axis order |
+|---|---|---|
+| `timeseries_csv` | `series_mv` | f64, sample × time × variable |
+| RGB `png_manifest` | `rgb_image` | u8, sample × height × width × RGB channel |
+| Genetics `numeric_csv`, `vcf_gt_dosage` | `dosage_matrix` | f32, sample × variant, exact 0/1/2 dosage |
+
+Use the provider's envelope to construct the DMD materialization request,
+then select sample IDs with `DagMlDataProvider::make_view`. The two owned
+blocks returned by `tensor_blocks` have identical axes, shape, observation IDs
+and sample IDs. The values use contiguous row-major little-endian bytes. The
+validity block has one bool byte per element in the same order. A valid zero
+has validity `1`. A missing measurement has validity `0`. Releases use the
+ordinary DMD provider lifecycle.
+
+`io.dataset_schema` carries the axes, including time coordinates and units,
+variable names, RGB channel order, and variant identities. Its source stores
+the importer provenance, including VCF allele and phase-loss information.
+`io.import_projection` retains declaration provenance, original target
+name, unit, ordered class vocabulary and the original import fingerprint.
+The target block returns numeric values or exact class labels. Group IDs
+and partition labels travel in the view identity records.
+
+The provider requires one source row per imported sample. It refuses missing
+or duplicate source rows, undeclared profile or geometry combinations and
+selection of individual columns. Sample and group identifiers must meet the
+DMD identifier grammar. The dense DatasetPackage provider remains a separate
+entry point with its own supported payloads.
+
+Run the standalone witness from the repository root:
+
+```bash
+cargo test --locked -p nirs4all-io-dagml --test imported_source
+```

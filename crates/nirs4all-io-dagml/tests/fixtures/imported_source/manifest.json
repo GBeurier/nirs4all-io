@@ -1,0 +1,49 @@
+{
+  "schema": "nirs4all.multimodal-import.v1",
+  "caseId": "timeseries",
+  "name": "mixed-import",
+  "metadata": {
+    "file": "metadata.csv",
+    "sampleId": "sample_id",
+    "target": "maturity",
+    "targetUnit": "class",
+    "targetKind": "categorical",
+    "classes": ["ripe", "green"],
+    "group": "group",
+    "partition": "partition"
+  },
+  "sources": [
+    {
+      "id": "weather",
+      "label": "Weather",
+      "modality": "timeseries",
+      "profile": "timeseries_csv",
+      "file": "weather.csv",
+      "sampleId": "id",
+      "time": "day",
+      "features": ["rain", "air"],
+      "axis": {"kind": "time", "unit": "day", "values": [-1, 0]}
+    },
+    {
+      "id": "rgb",
+      "label": "RGB",
+      "modality": "image",
+      "profile": "png_manifest",
+      "file": "images.csv",
+      "shape": [1, 2, 3]
+    },
+    {
+      "id": "dosage",
+      "label": "SNP dosage",
+      "modality": "genetics",
+      "profile": "vcf_gt_dosage",
+      "file": "markers.vcf"
+    }
+  ],
+  "provenance": {
+    "weather": {
+      "timeReference": "harvest",
+      "variableUnits": {"rain": "mm", "air": "degC"}
+    }
+  }
+}

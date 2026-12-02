@@ -1,0 +1,4 @@
+sample_id,maturity,group,partition
+001,green,g1,train
+010,ripe,g2,test
+002,green,g1,train
