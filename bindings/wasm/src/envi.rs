@@ -163,7 +163,7 @@ pub(crate) struct BrowserRegion {
 impl BrowserRegion {
     fn new(
         declaration: EnviRegionDeclaration,
-        record: SpectralRecord,
+        mut record: SpectralRecord,
         calibration: Option<Value>,
     ) -> Result<Self, JsError> {
         if record.provenance.format != ENVI_CUBE_FORMAT || record.signals.len() != 1 {
@@ -203,6 +203,11 @@ impl BrowserRegion {
             signal.values,
         )
         .map_err(js_error)?;
+        if let Some(value) = &calibration {
+            record
+                .metadata
+                .insert("io_envi_calibration".into(), value.clone());
+        }
         Ok(Self {
             sample_id: declaration.sample_id,
             shape,

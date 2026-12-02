@@ -101,17 +101,22 @@ struct ProposeOptions {
 /// instead of one boundary call per value (thousands of spectra hold millions).
 /// The replacer keeps what the per-value conversion produced: an `undefined`
 /// field is `null`, and a `BigInt` (u64 fields such as `row_index`) is its
-/// exact integer (`JSON.rawJSON`, or `Number` where that is unavailable, exact
-/// below 2^53); non-finite numbers become `null` in both.
+/// exact integer (`JSON.rawJSON`, or a safe `Number` on older engines).
+/// Non-finite numbers become `null`.
 fn record_sets_from_js(record_sets: &JsValue) -> Result<Vec<WasmRecordSet>, JsError> {
     let replacer = js_sys::Function::new_with_args(
         "key, value",
         "if (value === undefined) return null; \
-         if (typeof value === 'bigint') return JSON.rawJSON ? JSON.rawJSON(value.toString()) : Number(value); \
+         if (typeof value === 'bigint') { \
+           if (JSON.rawJSON) return JSON.rawJSON(value.toString()); \
+           const number = Number(value); \
+           if (!Number.isSafeInteger(number)) throw new RangeError('This JavaScript engine cannot marshal a wide integer in a decoded Formats record'); \
+           return number; \
+         } \
          return value;",
     );
     let text = js_sys::JSON::stringify_with_replacer(record_sets, &replacer)
-        .map_err(|_| JsError::new("recordSets must be an array: not serializable"))?
+        .map_err(|error| JsError::new(&format!("recordSets: {}", envi::error_message(&error))))?
         .as_string()
         .ok_or_else(|| JsError::new("recordSets must be an array"))?;
     let sets: Vec<WasmRecordSet> = canonical_json::parse_json_value(&text)

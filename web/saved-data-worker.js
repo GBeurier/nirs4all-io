@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 const HASH_SPAN_BYTES = 1024 * 1024;
 const VOXEL_WORK_BYTES = 32;
 
