@@ -101,10 +101,11 @@ fn sparse_table_rejects_unknown_and_duplicate_ids_and_keeps_canonical_order() {
     let raw = serde_json::to_value(dataset).unwrap();
     assert_eq!(
         raw["sources"][0]["payload"]["columns"][0]["values"],
-        serde_json::json!([9, 8, null]),
+        serde_json::json!([9.0, 8.0, null]),
     );
     for table in [
         "id,measure\nA,8\nD,9\n",
+        "id,measure\nA ,8\n",
         "id,measure\nA,8\nA,9\n",
         "id,measure\n,8\n",
     ] {
