@@ -137,7 +137,7 @@ async function checkEnviRefusal() {
     ) },
   ]);
   await page.waitForFunction(() => document.querySelector("#datasetAlerts")?.textContent.includes("ENVI Standard cube is unsupported as a tabular input"));
-  assert.equal(await page.locator(".source-row").count(), 0, "cube has no inferred tabular source");
+  assert((await page.locator(".source-row").count()) === 0, "cube has no inferred tabular source");
   await page.close();
 }
 
