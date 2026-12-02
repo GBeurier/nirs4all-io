@@ -12,6 +12,7 @@ use nirs4all_io::materialize::{
 };
 use nirs4all_io_dagml::SourceProvider;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 fn region(scene: &str, row: usize) -> EnviCubeRegion {
     let header = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -32,36 +33,40 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
     let source = SourceId::new("cubes").unwrap();
     let native =
         read_envi_regions(&portable_recipe().to_string(), &bound_regions(), 64 * 1024).unwrap();
-    let replayed = read_envi_regions(&native.recipe_json, &bound_regions(), 64 * 1024).unwrap();
-    assert_eq!(native.recipe_json, replayed.recipe_json);
-    assert_eq!(native.source_id, "cubes");
+    let replayed = read_envi_regions(native.recipe_json(), &bound_regions(), 64 * 1024).unwrap();
+    assert_eq!(native.recipe_json(), replayed.recipe_json());
+    assert_eq!(native.source_id(), "cubes");
     assert_eq!(
         native
-            .regions
+            .regions()
             .iter()
             .map(|sample| sample.sample_id.as_str())
             .collect::<Vec<_>>(),
         ["001", "002"]
     );
-    for (sample, reopened) in native.regions.iter().zip(&replayed.regions) {
+    for (sample, reopened) in native.regions().iter().zip(replayed.regions()) {
         assert_eq!(sample.region.values, reopened.region.values);
         assert_eq!(sample.region.validity, reopened.region.validity);
         assert_eq!(sample.region.bands, reopened.region.bands);
     }
-    let provider = SourceProvider::from_envi_regions(
-        &source,
-        replayed
-            .regions
-            .into_iter()
-            .map(|sample| (SampleId::new(sample.sample_id).unwrap(), sample.region))
-            .collect(),
-    )
-    .unwrap();
-    assert!(provider.target_id().is_none());
+    let provider = SourceProvider::from_envi_source(replayed).unwrap();
+    assert_eq!(provider.target_id().unwrap().as_str(), "protein");
     let envelope = provider.envelope();
+    assert_eq!(
+        envelope.metadata["io.import_projection"]["provenance"]["recipe_sha256"],
+        format!("{:x}", Sha256::digest(native.recipe_json().as_bytes()))
+    );
+    assert_eq!(
+        envelope.metadata["io.dataset_schema"]["groups"][0]["column"],
+        "group_id"
+    );
+    assert_eq!(envelope.metadata["io.dataset_schema"]["folds"], json!([]));
     assert_eq!(envelope.plan.output_representation.as_str(), "cube_hwb");
     let schema = &envelope.metadata["io.dataset_schema"]["sources"][0];
     assert_eq!(schema["schema"]["io.envi_window_origin"], json!([1, 1]));
+    let band_profile = &schema["schema"]["io.envi_band_profile"];
+    assert_eq!(band_profile["bbl"], json!([1, 0]));
+    assert_eq!(band_profile["wavelength_units"], "Nanometers");
     let axes = &schema["native_representation"]["axes"];
     assert_eq!(axes[1]["coordinate"]["values"]["values"], json!([1.0]));
     assert_eq!(axes[2]["coordinate"]["values"]["values"], json!([1.0, 2.0]));
@@ -103,7 +108,7 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
         .handle
         .handle;
     let (values, validity) = provider.tensor_blocks(view).unwrap();
-    assert_eq!(values.sample_ids, [b, a]);
+    assert_eq!(values.sample_ids, [b.clone(), a.clone()]);
     assert_eq!(values.observation_ids, validity.observation_ids);
     assert_eq!(values.shape, [2, 1, 2, 2]);
     assert_eq!(validity.shape, values.shape);
@@ -117,11 +122,31 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
             .collect::<Vec<_>>()
     );
     assert_eq!(validity.data, [1, 1, 1, 1, 1, 0, 1, 1]);
+    let targets = provider.multi_target_block(view).unwrap();
+    assert_eq!(targets.sample_ids, [b, a]);
+    assert_eq!(targets.validity_masks, [vec![false, true]]);
+    assert_eq!(targets.values, [vec![json!(null), json!(1.25)]]);
     let rows = provider.view_identity(view).unwrap().records;
+    for row in &rows {
+        assert_eq!(row.group_id.as_ref().unwrap().as_str(), "plant1");
+        assert_eq!(row.metadata["input_origin_id"], "base-scan");
+        assert_eq!(row.metadata["independent_unit_id"], "plant1");
+        assert_eq!(row.metadata["partition"], "train");
+        assert_eq!(row.metadata["io.partition"], "train");
+        assert_eq!(row.metadata["fold_id"], "fold.1");
+    }
+    assert_eq!(rows[0].rep_id.as_deref(), Some("repeat2"));
+    assert_eq!(rows[1].rep_id.as_deref(), Some("repeat1"));
     assert!(rows[0].metadata["io.envi_metadata"]["envi"]["map_info_parsed"].is_object());
     let sources = rows[0].metadata["io.envi_provenance"]["sources"]
         .as_array()
         .unwrap();
+    let header = sources.iter().find(|source| source["role"] == "header");
+    assert_eq!(header.unwrap()["sha256"], band_profile["header_sha256"]);
+    assert_eq!(
+        rows[0].metadata["io.envi_metadata"]["envi"]["bbl_raw"],
+        "1, 0"
+    );
     assert!(sources
         .iter()
         .any(|source| source["path"].as_str().unwrap().ends_with("scene_b.hdr")));
@@ -165,8 +190,8 @@ fn portable_recipe() -> serde_json::Value {
         "cohort": {
             "schema":"nirs4all.dataset.v2",
             "schema_version":2,
-            "origin_ids":["001","002"],
-            "fold_ids":[null,null],
+            "origin_ids":["base-scan","base-scan"],
+            "fold_ids":["fold.1","fold.1"],
             "dataset":{
                 "schema":"nirs4all.multimodal-dataset",
                 "schema_version":1,
@@ -178,10 +203,56 @@ fn portable_recipe() -> serde_json::Value {
                     "feature_names":["temperature"], "axis_units":{}, "axis_coordinates":{},
                     "array":{"dtype":"float64","shape":[2,1],"values":[[17.0],[23.0]]}
                 }],
-                "y":null,"groups":null,"partitions":{"dtype":"<U7","shape":[2],"values":["predict","predict"]}
+                "y":{"dtype":"float64","shape":[2],"values":[1.25,99.0]},
+                "target_mask":{"dtype":"bool","shape":[2],"values":[true,false]},
+                "target_names":["protein"],
+                "groups":{"dtype":"<U6","shape":[2],"values":["plant1","plant1"]},
+                "independent_unit_ids":["plant1","plant1"],
+                "repetition_ids":["repeat1","repeat2"],
+                "partitions":{"dtype":"<U7","shape":[2],"values":["train","train"]}
             }
         }
     })
+}
+
+#[test]
+fn envi_source_partition_changes_schema_and_relation_identity() {
+    let mut recipe = portable_recipe();
+    recipe["cohort"]["fold_ids"] = json!([null, null]);
+    let read = |value: &serde_json::Value| {
+        SourceProvider::from_envi_source(
+            read_envi_regions(&value.to_string(), &bound_regions(), 64 * 1024).unwrap(),
+        )
+        .unwrap()
+    };
+    let train = read(&recipe);
+    recipe["cohort"]["dataset"]["partitions"]["values"] = json!(["test", "test"]);
+    let test = read(&recipe);
+    let (a, b) = (train.envelope(), test.envelope());
+    assert_ne!(
+        a.metadata["io.import_projection"]["provenance"]["recipe_sha256"],
+        b.metadata["io.import_projection"]["provenance"]["recipe_sha256"]
+    );
+    assert_ne!(a.schema_fingerprint, b.schema_fingerprint);
+    assert_ne!(a.relation_fingerprint, b.relation_fingerprint);
+    assert_eq!(a.data_content_fingerprint, b.data_content_fingerprint);
+    assert_eq!(a.target_content_fingerprint, b.target_content_fingerprint);
+}
+
+#[test]
+fn envi_source_refuses_conflicting_groups_and_mismatched_cubes() {
+    let mut recipe = portable_recipe();
+    recipe["cohort"]["dataset"]["groups"]["values"] = json!(["plant1", "plant2"]);
+    let source = read_envi_regions(&recipe.to_string(), &bound_regions(), 64 * 1024).unwrap();
+    let error = SourceProvider::from_envi_source(source).err().unwrap();
+    assert!(error.message.contains("crosses provider groups"));
+
+    let mut recipe = portable_recipe();
+    recipe["regions"][0]["window"]["rowStart"] = json!(0);
+    recipe["regions"][0]["window"]["rowEnd"] = json!(1);
+    let source = read_envi_regions(&recipe.to_string(), &bound_regions(), 64 * 1024).unwrap();
+    let error = SourceProvider::from_envi_source(source).err().unwrap();
+    assert!(error.message.contains("ROI origin"));
 }
 
 #[test]
@@ -228,4 +299,38 @@ fn envi_provider_refuses_misaligned_windows() {
     .err()
     .unwrap();
     assert!(duplicate.message.contains("repeats a header/payload pair"));
+}
+
+#[test]
+fn envi_provider_refuses_a_different_calibration_or_quality_header() {
+    let recipe = portable_recipe().to_string();
+    let source = SourceId::new("cubes").unwrap();
+    let header = include_str!("fixtures/cube_region/scene_b.hdr");
+    for changed_header in [
+        header.replace(
+            "reflectance scale factor = 10000",
+            "reflectance scale factor = 1000",
+        ),
+        format!("{header}data gain values = {{2, 3}}\n"),
+        format!("{header}data offset values = {{10, 20}}\n"),
+        header.replace("bbl = {1, 0}", "bbl = {1, 1}"),
+        format!("{header}fwhm = {{6, 8}}\n"),
+        format!("{header}data units = reflectance\n"),
+    ] {
+        let mut files = bound_regions();
+        files.insert("lab/scene_b.hdr".into(), changed_header.into_bytes());
+        let native = read_envi_regions(&recipe, &files, 64 * 1024).unwrap();
+        let error = SourceProvider::from_envi_regions(
+            &source,
+            native
+                .into_regions()
+                .into_iter()
+                .map(|sample| (SampleId::new(sample.sample_id).unwrap(), sample.region))
+                .collect(),
+        )
+        .err()
+        .unwrap();
+        assert!(error.message.contains("sample `002`"));
+        assert!(error.message.contains("requires byte-identical headers"));
+    }
 }

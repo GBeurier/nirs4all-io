@@ -81,6 +81,27 @@ fn region_preserves_exact_storage_wavelength_order_and_missing_voxels() {
 }
 
 #[test]
+fn region_masks_integer_ignore_value_independently_of_band_quality() {
+    let dir = tempfile::tempdir().unwrap();
+    let hdr = dir.path().join("ignored.hdr");
+    std::fs::write(&hdr, include_bytes!("fixtures/envi-integer-ignore.hdr")).unwrap();
+    std::fs::write(dir.path().join("ignored.dat"), [0, 255, 42, 7]).unwrap();
+
+    let cube = read_envi_cube_region(
+        &hdr,
+        CubeWindow::new(0, Some(1), 0, Some(2)),
+        LoadLimits::default(),
+    )
+    .unwrap();
+    assert_eq!(cube.dtype, EnviCubeDType::U8);
+    assert_eq!(cube.shape, [1, 2, 2]);
+    assert_eq!(cube.values, [0, 0, 42, 7]);
+    assert_eq!(cube.validity, [1, 0, 1, 1]);
+    assert_eq!(cube.metadata["envi"]["data_ignore_value"], 255);
+    assert_eq!(cube.metadata["envi"]["bbl"], serde_json::json!([1, 0]));
+}
+
+#[test]
 fn region_refuses_source_types_that_would_lose_integer_precision() {
     let dir = tempfile::tempdir().unwrap();
     let hdr = dir.path().join("scene.hdr");

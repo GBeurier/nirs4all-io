@@ -124,7 +124,7 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
             },
         });
     }
-    let (targets, target_ids, target_tables) = packed_targets(raw, &sample_ids)?;
+    let (targets, target_ids, target_tables) = public_dataset_targets(raw, &sample_ids)?;
     let target_id = match target_ids.as_slice() {
         [id] => Some(id),
         _ => None,
@@ -226,13 +226,16 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
     )
 }
 
-type PackedTargets = (
+pub(super) type PublicTargets = (
     BTreeMap<TargetId, RepresentationSpec>,
     Vec<TargetId>,
     BTreeMap<TargetId, CoordinatorTargetTable>,
 );
 
-fn packed_targets(raw: &Value, samples: &[SampleId]) -> Result<PackedTargets, SpecError> {
+pub(super) fn public_dataset_targets(
+    raw: &Value,
+    samples: &[SampleId],
+) -> Result<PublicTargets, SpecError> {
     let mut representations = BTreeMap::new();
     let mut target_ids = Vec::new();
     let mut tables = BTreeMap::new();

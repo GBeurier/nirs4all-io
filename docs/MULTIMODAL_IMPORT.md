@@ -176,8 +176,21 @@ document. IO normalizes that document using its declared version, requires
 exactly the same sample IDs, and returns regions in cohort order. The
 canonical recipe contains the normalized cohort. The resulting ENVI source
 and the cohort's other sources retain their respective representations.
-Hosts can align them by their sample IDs. The Rust DMD tensor provider can
-stack regions with matching geometry and a supported storage type.
+Hosts can align them by their sample IDs. Rust `SourceProvider::from_envi_source`
+projects an admitted source to DMD. It checks stack geometry and storage
+compatibility and carries the cohort's group IDs, repetition IDs, origin
+labels, declared partitions, fold labels and masked scalar targets. Groups
+must keep each repeated origin and independent unit together. Fold labels
+remain data declarations on the relations. A SHA-256 digest of the canonical
+recipe is part of the schema identity and projection provenance. The source
+provider exposes one cube tensor and its validity. Other measurements stay
+in the portable cohort document and may be projected separately.
+
+DMD stacking requires byte-identical ENVI headers bound to distinct
+payloads. Formats 0.4 leaves some radiometric declarations in the original
+header. The provider checks the header digest and records it with the agreed
+wavelength units and parsed bad-band flags. Individual ROI decoding accepts
+separate headers.
 
 `normalizeEnviRegionRecipe` admits and canonicalizes a declaration before
 file binding. Full replay also requires every declared file and a valid

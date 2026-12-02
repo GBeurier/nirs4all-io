@@ -46,12 +46,16 @@ With the bridge's `cli` feature, `SourceProvider::from_envi_regions`
 accepts unlabeled `EnviCubeRegion` records from
 `nirs4all_io::materialize::read_envi_cube_region`. Supply one region per
 sample and use the same ROI origin, shape, ordered axes and storage type
-throughout. The band coordinates and units are represented in the source
-schema. Each view identity carries its region's spatial metadata and file
-provenance. The provider explicitly refuses ENVI types without an exact DMD
-tensor dtype, incompatible geometry and a repeated header/payload pair.
-Values are raw storage values. Bad-band quality flags, when supplied, travel
-in the region metadata independently of voxel observation validity.
+throughout. Stacking also requires byte-identical ENVI headers and distinct
+header/payload pairs. Formats 0.4 leaves gain, offset, reflectance scale,
+FWHM and data-value unit declarations in the original header. Distinct
+header bytes therefore refuse stacking even when the exposed fields agree.
+The source schema carries the common header SHA-256, band coordinates,
+wavelength units and parsed bad-band list when supplied. Each view identity
+carries its region's Formats metadata and file provenance. The provider
+also refuses incompatible geometry, a malformed bad-band list and ENVI types
+without an exact DMD tensor dtype. Values remain raw storage values, with
+voxel validity independent of bad-band quality flags.
 
 `SourceProvider::from_packed_dataset_v2` accepts the public IO v2 record and
 selects one packed source. The DMD view keeps offsets, time units, channel

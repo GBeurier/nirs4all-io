@@ -70,6 +70,26 @@ const wrongPair = (...args) => {
 }
 assert.throws(() => replay(result.recipeJson, files, wrongPair), /provenance does not match/)
 
+const integerRecipe = {
+  schema: 'nirs4all.envi-regions.v1',
+  sourceId: 'integer_cube',
+  regions: [{
+    sampleId: 's1', header: 'ignored.hdr', payload: 'ignored.dat',
+    window: {rowStart: 0, rowEnd: 1, colStart: 0, colEnd: 2},
+  }],
+}
+const integerHeader = readFileSync(new URL('../../../crates/nirs4all-io/tests/fixtures/envi-integer-ignore.hdr', import.meta.url))
+const [integerRegion] = replay(JSON.stringify(integerRecipe), [
+  {name: 'ignored.hdr', bytes: integerHeader},
+  {name: 'ignored.dat', bytes: Uint8Array.of(0, 255, 42, 7)},
+]).regions
+assert.equal(integerRegion.dtype, 'u8')
+assert.deepEqual(integerRegion.shape, [1, 2, 2])
+assert.deepEqual([...integerRegion.values], [0, 0, 42, 7])
+assert.deepEqual([...integerRegion.validity], [1, 0, 1, 1])
+assert.equal(integerRegion.metadata.envi.data_ignore_value, 255)
+assert.deepEqual(integerRegion.metadata.envi.bbl, [1, 0])
+
 const packed = readFileSync(new URL('../../../tests/fixtures/public-dataset-v3-masked-ragged.json', import.meta.url), 'utf8')
 const normalizedPacked = io.normalizeMaskedRaggedDataset(packed)
 assert.equal(io.normalizeMaskedRaggedDataset(normalizedPacked), normalizedPacked)

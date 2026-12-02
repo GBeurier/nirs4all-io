@@ -7,6 +7,8 @@ interleave = bip
 data type = 4
 byte order = 0
 data ignore value = -9999
+bbl = {1, 0}
+reflectance scale factor = 10000
 wavelength = {710, 700}
 wavelength units = Nanometers
-map info = {UTM, 1, 1, 500040, 4600000, 10, 10, 31, North, WGS-84, units=Meters}
+map info = {UTM, 1, 1, 500000, 4600000, 10, 10, 31, North, WGS-84, units=Meters}

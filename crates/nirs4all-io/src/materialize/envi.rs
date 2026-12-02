@@ -50,9 +50,31 @@ pub struct EnviSampleRegion {
 /// Replayed source and its canonical declaration.
 #[derive(Clone, Debug)]
 pub struct EnviRegionSource {
-    pub source_id: String,
-    pub recipe_json: String,
-    pub regions: Vec<EnviSampleRegion>,
+    source_id: String,
+    recipe_json: String,
+    regions: Vec<EnviSampleRegion>,
+}
+
+impl EnviRegionSource {
+    /// The exact source ID declared by the admitted recipe.
+    pub fn source_id(&self) -> &str {
+        &self.source_id
+    }
+
+    /// The canonical declaration used to bind and read these regions.
+    pub fn recipe_json(&self) -> &str {
+        &self.recipe_json
+    }
+
+    /// The admitted sample bindings and read-only views of their regions.
+    pub fn regions(&self) -> &[EnviSampleRegion] {
+        &self.regions
+    }
+
+    /// Consume the source to take ownership of its decoded sample regions.
+    pub fn into_regions(self) -> Vec<EnviSampleRegion> {
+        self.regions
+    }
 }
 
 /// Bind portable logical file names and replay the declared ENVI source.

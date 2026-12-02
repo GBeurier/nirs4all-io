@@ -13,23 +13,36 @@ use nirs4all_io_core::materialize::envi::ENVI_CUBE_FORMAT;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 
+use crate::envi_source::{project_envi_cohort, EnviAuthority};
 use crate::err;
-use crate::imported_source::{content_digest, observation_id, tensor_pair, SourceProvider};
+use crate::imported_source::{
+    content_digest, declared_groups, observation_id, tensor_pair, SourceProvider,
+};
 
 impl SourceProvider {
     /// Project IO's native ENVI windows as an unlabeled `cube_hwb` source.
     ///
     /// One window supplies each exact sample ID. The windows must share dtype,
-    /// shape, ROI origin and axis coordinates. Spatial reference and file
-    /// provenance may vary per sample and travel with its relation. DMD
+    /// shape, ROI origin, axis coordinates and original header bytes.
+    /// Formats 0.4 exposes only part of the radiometric and band metadata.
+    /// Each sample retains its own file provenance and ENVI metadata. DMD
     /// supports exact u8, i32, f32 and f64 values here.
     pub fn from_envi_regions(
         source_id: &SourceId,
         regions: Vec<(SampleId, EnviCubeRegion)>,
     ) -> Result<Self, SpecError> {
+        Self::project_envi_regions(source_id, regions, None)
+    }
+
+    pub(super) fn project_envi_regions(
+        source_id: &SourceId,
+        regions: Vec<(SampleId, EnviCubeRegion)>,
+        authority: Option<EnviAuthority>,
+    ) -> Result<Self, SpecError> {
         let (_, first) = regions
             .first()
             .ok_or_else(|| err("at least one ENVI region is required"))?;
+        let band_profile = envi_band_profile(first)?;
         let (dtype, dtype_name) = match first.dtype {
             EnviCubeDType::U8 => (NdTensorDType::U8, "uint8"),
             EnviCubeDType::I32 => (NdTensorDType::I32, "int32"),
@@ -83,6 +96,11 @@ impl SourceProvider {
             {
                 return Err(err(format!(
                     "ENVI source `{source_id}` sample `{sample}` has a different profile, dtype, ROI origin, shape, or coordinates"
+                )));
+            }
+            if envi_band_profile(region)? != band_profile {
+                return Err(err(format!(
+                    "ENVI source `{source_id}` sample `{sample}` has a different header or band profile. Stacking with Formats 0.4 requires byte-identical headers because its records omit some calibration fields"
                 )));
             }
             if region.values.len() != scene_bytes || region.validity.len() != voxels {
@@ -150,13 +168,27 @@ impl SourceProvider {
             values,
             validity,
         )?;
+        let mut identity =
+            json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]});
+        let mut provenance = json!({"window_origin": origin});
+        if let Some(authority) = &authority {
+            identity["recipe_sha256"] = json!(authority.recipe_sha256);
+            provenance["recipe_sha256"] = json!(authority.recipe_sha256);
+        }
+        let cohort = authority
+            .as_ref()
+            .and_then(|authority| authority.cohort.as_ref());
+        let (targets, target_ids, target_tables) = match cohort {
+            Some(cohort) => {
+                provenance["cohort_schema"] = cohort["schema"].clone();
+                project_envi_cohort(cohort, &sample_ids, &mut relations)?
+            }
+            None => Default::default(),
+        };
         let schema = DatasetSchema {
             dataset_id: format!(
                 "envi.{}",
-                content_digest(
-                    b"nirs4all-io.envi-cohort.v1\0",
-                    json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]})
-                )?,
+                content_digest(b"nirs4all-io.envi-cohort.v1\0", identity)?,
             ),
             sample_ids,
             sources: vec![SourceDescriptor {
@@ -167,26 +199,64 @@ impl SourceProvider {
                 native_representation: representation,
                 sample_key: "sample_id".into(),
                 granularity: SourceGranularity::PerSample,
-                schema: BTreeMap::from([("io.envi_window_origin".into(), json!(origin))]),
+                schema: BTreeMap::from([
+                    ("io.envi_window_origin".into(), json!(origin)),
+                    ("io.envi_band_profile".into(), band_profile),
+                ]),
                 tags: BTreeMap::new(),
                 shape_contract: None,
             }],
-            targets: BTreeMap::new(),
+            targets,
             metadata: BTreeMap::new(),
             metadata_schema: None,
-            groups: Vec::new(),
+            groups: if cohort.is_some() {
+                vec![declared_groups("group_id")?]
+            } else {
+                Vec::new()
+            },
             folds: Vec::new(),
         };
         Self::new(
-            "nirs4all-io.envi-region.v1",
+            if authority.is_some() {
+                "nirs4all-io.envi-source.v1"
+            } else {
+                "nirs4all-io.envi-region.v1"
+            },
             schema,
             SampleRelationTable { rows: relations },
             store,
-            (Vec::new(), BTreeMap::new()),
-            json!({"window_origin": origin}),
+            (target_ids, target_tables),
+            provenance,
             None,
         )
     }
+}
+
+fn envi_band_profile(region: &EnviCubeRegion) -> Result<Value, SpecError> {
+    let header = region
+        .provenance
+        .sources
+        .iter()
+        .find(|file| file.role == "header")
+        .ok_or_else(|| err("ENVI header provenance is required for cube stacking"))?;
+    let envi = region
+        .metadata
+        .get("envi")
+        .and_then(Value::as_object)
+        .ok_or_else(|| err("Formats ENVI metadata is required for cube stacking"))?;
+    if region
+        .provenance
+        .warnings
+        .iter()
+        .any(|warning| warning == "envi_standard_invalid_bad_band_list")
+    {
+        return Err(err("ENVI bad-band list is invalid for cube stacking"));
+    }
+    Ok(json!({
+        "header_sha256": header.sha256,
+        "bbl": envi.get("bbl"),
+        "wavelength_units": envi.get("wavelength_units"),
+    }))
 }
 
 fn cube_axis(

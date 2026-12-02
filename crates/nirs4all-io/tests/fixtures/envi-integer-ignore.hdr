@@ -1,0 +1,12 @@
+ENVI
+file type = ENVI Standard
+samples = 2
+lines = 1
+bands = 2
+interleave = bip
+data type = 1
+byte order = 0
+data ignore value = 255
+bbl = {1, 0}
+wavelength = {710, 700}
+wavelength units = Nanometers
