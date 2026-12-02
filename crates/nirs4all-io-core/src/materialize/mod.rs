@@ -10,6 +10,7 @@
 
 pub mod assemble;
 pub mod envi;
+pub mod envi_region;
 pub mod folds;
 pub mod frame;
 pub mod join;

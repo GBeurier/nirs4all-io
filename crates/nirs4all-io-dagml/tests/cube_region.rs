@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 #![cfg(feature = "cli")]
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use dag_ml_data::{
     CoordinatorDataMaterializationRequest, DataView, NdTensorDType, SampleId, SourceId,
 };
 use dag_ml_data_provider::DagMlDataProvider;
-use nirs4all_io::materialize::{read_envi_cube_region, CubeWindow, EnviCubeRegion, LoadLimits};
+use nirs4all_io::materialize::{
+    read_envi_cube_region, read_envi_regions, CubeWindow, EnviCubeRegion, LoadLimits,
+};
 use nirs4all_io_dagml::SourceProvider;
 use serde_json::json;
 
@@ -28,12 +30,31 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
     let a = SampleId::new("001").unwrap();
     let b = SampleId::new("002").unwrap();
     let source = SourceId::new("cubes").unwrap();
+    let native =
+        read_envi_regions(&portable_recipe().to_string(), &bound_regions(), 64 * 1024).unwrap();
+    let replayed = read_envi_regions(&native.recipe_json, &bound_regions(), 64 * 1024).unwrap();
+    assert_eq!(native.recipe_json, replayed.recipe_json);
+    assert_eq!(native.source_id, "cubes");
+    assert_eq!(
+        native
+            .regions
+            .iter()
+            .map(|sample| sample.sample_id.as_str())
+            .collect::<Vec<_>>(),
+        ["001", "002"]
+    );
+    for (sample, reopened) in native.regions.iter().zip(&replayed.regions) {
+        assert_eq!(sample.region.values, reopened.region.values);
+        assert_eq!(sample.region.validity, reopened.region.validity);
+        assert_eq!(sample.region.bands, reopened.region.bands);
+    }
     let provider = SourceProvider::from_envi_regions(
         &source,
-        vec![
-            (a.clone(), region("scene_a", 1)),
-            (b.clone(), region("scene_b", 1)),
-        ],
+        replayed
+            .regions
+            .into_iter()
+            .map(|sample| (SampleId::new(sample.sample_id).unwrap(), sample.region))
+            .collect(),
     )
     .unwrap();
     assert!(provider.target_id().is_none());
@@ -109,6 +130,78 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
         .any(|source| source["path"].as_str().unwrap().ends_with("scene_b.dat")));
     assert!(provider.release(view));
     assert!(provider.release(materialized));
+}
+
+fn bound_regions() -> BTreeMap<String, Vec<u8>> {
+    BTreeMap::from([
+        (
+            "lab/scene_a.hdr".into(),
+            include_bytes!("fixtures/cube_region/scene_a.hdr").to_vec(),
+        ),
+        (
+            "lab/scene_a.dat".into(),
+            include_bytes!("fixtures/cube_region/scene_a.dat").to_vec(),
+        ),
+        (
+            "lab/scene_b.hdr".into(),
+            include_bytes!("fixtures/cube_region/scene_b.hdr").to_vec(),
+        ),
+        (
+            "lab/scene_b.dat".into(),
+            include_bytes!("fixtures/cube_region/scene_b.dat").to_vec(),
+        ),
+    ])
+}
+
+fn portable_recipe() -> serde_json::Value {
+    let window = json!({"rowStart":1,"rowEnd":2,"colStart":1,"colEnd":3});
+    json!({
+        "schema": "nirs4all.envi-regions.v1",
+        "sourceId": "cubes",
+        "regions": [
+            {"sampleId":"002","header":"lab/scene_b.hdr","payload":"lab/scene_b.dat","window":window},
+            {"sampleId":"001","header":"lab/scene_a.hdr","payload":"lab/scene_a.dat","window":window}
+        ],
+        "cohort": {
+            "schema":"nirs4all.dataset.v2",
+            "schema_version":2,
+            "origin_ids":["001","002"],
+            "fold_ids":[null,null],
+            "dataset":{
+                "schema":"nirs4all.multimodal-dataset",
+                "schema_version":1,
+                "name":"cubes and QA",
+                "sample_ids":["001","002"],
+                "sources":[{
+                    "name":"quality", "sample_ids":["002","001"],
+                    "representation_id":"tabular_numeric","axes":["sample","feature"],
+                    "feature_names":["temperature"], "axis_units":{}, "axis_coordinates":{},
+                    "array":{"dtype":"float64","shape":[2,1],"values":[[17.0],[23.0]]}
+                }],
+                "y":null,"groups":null,"partitions":{"dtype":"<U7","shape":[2],"values":["predict","predict"]}
+            }
+        }
+    })
+}
+
+#[test]
+fn envi_recipe_refuses_unbound_companions_escaped_paths_and_nonidentical_cohorts() {
+    let recipe = portable_recipe();
+    let mut missing = bound_regions();
+    missing.remove("lab/scene_a.dat");
+    let error = read_envi_regions(&recipe.to_string(), &missing, 64 * 1024).unwrap_err();
+    assert!(error
+        .message
+        .contains("missing declared file `lab/scene_a.dat`"));
+    let mut wrong_cohort = recipe.clone();
+    wrong_cohort["regions"][0]["sampleId"] = json!("004");
+    let error =
+        read_envi_regions(&wrong_cohort.to_string(), &bound_regions(), 64 * 1024).unwrap_err();
+    assert!(error.message.contains("identical sample IDs"));
+    let mut escape = recipe;
+    escape["regions"][0]["payload"] = json!("../scene_a.dat");
+    let error = read_envi_regions(&escape.to_string(), &bound_regions(), 64 * 1024).unwrap_err();
+    assert!(error.message.contains("portable relative file"));
 }
 
 #[test]

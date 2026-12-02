@@ -140,3 +140,49 @@ offline in the Python SDK, with their seed/formulas/groups/units recorded.
 The new `multimodal_cookbook` fixtures cover this operation's CATALOGUE separately
 from the established DatasetSpec cookbook. Source tests are not execution proof;
 run the owner and WASM gates before release.
+
+## Portable ENVI region source
+
+`nirs4all.envi-regions.v1` saves explicit sample IDs, file bindings and
+half-open windows for one ENVI source. A recipe contains no opened handles,
+absolute paths or decoded cube bytes.
+
+```json
+{
+  "schema": "nirs4all.envi-regions.v1",
+  "sourceId": "cubes",
+  "regions": [{
+    "sampleId": "001",
+    "header": "lab/scene.hdr",
+    "payload": "lab/scene.dat",
+    "window": {"rowStart": 1, "rowEnd": 2, "colStart": 1, "colEnd": 3}
+  }]
+}
+```
+
+Native Rust `materialize::read_envi_regions` takes the recipe JSON and
+caller-owned named file bytes. WASM `assembleEnviRegions` accepts the same
+JSON and named bytes, with the published Formats 0.4 `openWithSidecars`
+callback. Bind each file to its exact logical name from any folder.
+Only the selected companion in the header's directory is passed to the owner.
+The host sets the byte budget. The browser verifies the decoded footprint
+and bound file hashes. Both routes use the same Rust conversion to exact
+little-endian typed storage, with one validity flag per voxel. Numeric ROI
+values stay raw, and file provenance, spatial metadata and band units remain
+available for each sample.
+
+The optional `cohort` field takes an existing public dataset v2 or v3
+document. IO normalizes that document using its declared version, requires
+exactly the same sample IDs, and returns regions in cohort order. The
+canonical recipe contains the normalized cohort. The resulting ENVI source
+and the cohort's other sources retain their respective representations.
+Hosts can align them by their sample IDs. The Rust DMD tensor provider can
+stack regions with matching geometry and a supported storage type.
+
+`normalizeEnviRegionRecipe` admits and canonicalizes a declaration before
+file binding. Full replay also requires every declared file and a valid
+owner window. `normalizeMaskedRaggedDataset` is the WASM forwarding method
+for the separate public v3 record. It returns JSON text without narrowing integers
+through a JavaScript numeric conversion.
+Both methods return only data contracts. Host training eligibility has its
+own checks.

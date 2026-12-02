@@ -64,3 +64,41 @@ export type MultimodalDecoder = (profile: "vcf_gt_dosage" | "png8", bytes: Uint8
 /** The JSON text is passed verbatim. Values and masks use caller-owned JS typed arrays. */
 export function assembleMultimodalFiles(manifestJson: string, files: {name: string; bytes: Uint8Array}[],
   decode: MultimodalDecoder, maxDecodedBytes: number): MultimodalImportedDataset;
+
+export interface EnviRegionRecipe {
+  schema: "nirs4all.envi-regions.v1";
+  sourceId: string;
+  regions: { sampleId: string; header: string; payload: string;
+    window: { rowStart: number; rowEnd: number; colStart: number; colEnd: number } }[];
+  /** Existing public IO dataset v2 or v3 document with the same sample IDs. */
+  cohort?: {
+    dataset: Record<string, unknown>;
+    origin_ids: string[];
+    fold_ids: (string | null)[];
+  } & ({schema: "nirs4all.dataset.v2"; schema_version: 2}
+    | {schema: "nirs4all.dataset.v3"; schema_version: 3});
+}
+
+export type EnviRegionAxis = MultimodalAxis & {order: "ascending" | "descending" | "non_monotonic"};
+
+export interface ImportedEnviRegion {
+  sampleId: string;
+  shape: [number, number, number];
+  origin: [number, number];
+  dtype: "u8" | "i16" | "i32" | "f32" | "f64" | "u16" | "u32";
+  /** Little-endian raw measurements. This is a byte array for every dtype. */
+  values: Uint8Array;
+  /** One bool byte per voxel, in the same H × W × band order. */
+  validity: Uint8Array;
+  rows: EnviRegionAxis; columns: EnviRegionAxis; bands: EnviRegionAxis;
+  metadata: Record<string, unknown>;
+  provenance: Record<string, unknown>;
+}
+
+export function normalizeEnviRegionRecipe(recipeJson: string): string;
+export function normalizeMaskedRaggedDataset(recordJson: string): string;
+/** Invoke the released Formats owner openWithSidecars callback with an explicit ROI. */
+export function assembleEnviRegions(recipeJson: string, files: {name: string; bytes: Uint8Array}[],
+  openWithSidecars: (name: string, bytes: Uint8Array, sidecars: Record<string, Uint8Array>,
+    options: {single_record: true; rows: [number, number]; cols: [number, number]}) => unknown,
+  maxBytes: number): {sourceId: string; recipeJson: string; regions: ImportedEnviRegion[]};

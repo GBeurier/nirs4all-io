@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: CECILL-2.1 OR AGPL-3.0-or-later
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const ownerModule = await import(pathToFileURL(resolve(process.argv[2])))
+const io = typeof ownerModule.assembleEnviRegions === 'function' ? ownerModule : ownerModule.default
+const formats = await import('../../../web/pkg/formats/nirs4all_formats_wasm.js')
+const wasm = readFileSync(new URL('../../../web/pkg/formats/nirs4all_formats_wasm_bg.wasm', import.meta.url))
+await formats.default({ module_or_path: wasm })
+assert.equal(formats.version(), '0.4.0')
+
+const files = ['scene_a.hdr', 'scene_a.dat', 'scene_b.hdr', 'scene_b.dat'].map(name => ({
+  name: `lab/${name}`,
+  bytes: readFileSync(new URL(`../../../crates/nirs4all-io-dagml/tests/fixtures/cube_region/${name}`, import.meta.url)),
+}))
+const window = {rowStart: 1, rowEnd: 2, colStart: 1, colEnd: 3}
+const recipe = {
+  schema: 'nirs4all.envi-regions.v1',
+  sourceId: 'cubes',
+  regions: [
+    {sampleId: '002', header: 'lab/scene_b.hdr', payload: 'lab/scene_b.dat', window},
+    {sampleId: '001', header: 'lab/scene_a.hdr', payload: 'lab/scene_a.dat', window},
+  ],
+  cohort: {
+    schema: 'nirs4all.dataset.v2', schema_version: 2,
+    origin_ids: ['001', '002'], fold_ids: [null, null],
+    dataset: {
+      schema: 'nirs4all.multimodal-dataset', schema_version: 1, name: 'cubes and QA',
+      sample_ids: ['001', '002'],
+      sources: [{
+        name: 'quality', sample_ids: ['002', '001'], representation_id: 'tabular_numeric',
+        axes: ['sample', 'feature'], feature_names: ['temperature'], axis_units: {}, axis_coordinates: {},
+        array: {dtype: 'float64', shape: [2, 1], values: [[17], [23]]},
+      }],
+      y: null, groups: null, partitions: {dtype: '<U7', shape: [2], values: ['predict', 'predict']},
+    },
+  },
+}
+const budget = 64 * 1024
+const replay = (document, inputs = files, open = formats.openWithSidecars) =>
+  io.assembleEnviRegions(document, inputs, open, budget)
+const result = replay(JSON.stringify(recipe))
+assert.equal(result.sourceId, 'cubes')
+assert.equal(result.recipeJson, io.normalizeEnviRegionRecipe(result.recipeJson))
+assert.deepEqual(JSON.parse(result.recipeJson).cohort.dataset.sources[0].array.values, [[23], [17]])
+assert.deepEqual(result.regions.map(region => region.sampleId), ['001', '002'])
+const first = result.regions[0]
+assert.equal(first.dtype, 'f32')
+assert.deepEqual(first.shape, [1, 2, 2])
+assert.deepEqual(first.origin, [1, 1])
+assert.deepEqual(first.bands.values, [710, 700])
+assert.equal(first.bands.unit, 'nm')
+assert.equal(first.bands.order, 'descending')
+assert.deepEqual([...first.validity], [1, 0, 1, 1])
+const view = new DataView(first.values.buffer, first.values.byteOffset, first.values.byteLength)
+assert.equal(view.getUint32(0, true), 0)
+assert.equal(view.getUint32(4, true), 0)
+assert.equal(view.getUint32(8, true), 0x80000000)
+assert.equal(view.getFloat32(12, true), 2.5)
+assert.deepEqual(replay(result.recipeJson, [...files].reverse()), result)
+assert.throws(() => replay(result.recipeJson, files.slice(1)), /missing declared file/)
+const noGeometry = (name, bytes, sidecars) => formats.openWithSidecars(name, bytes, sidecars, {single_record: true})
+assert.throws(() => replay(result.recipeJson, files, noGeometry), /different from the declared ENVI window/)
+const wrongPair = (...args) => {
+  const records = formats.openWithSidecars(...args)
+  records[0].provenance.sources[1].sha256 = 'f'.repeat(64)
+  return records
+}
+assert.throws(() => replay(result.recipeJson, files, wrongPair), /provenance does not match/)
+
+const packed = readFileSync(new URL('../../../tests/fixtures/public-dataset-v3-masked-ragged.json', import.meta.url), 'utf8')
+const normalizedPacked = io.normalizeMaskedRaggedDataset(packed)
+assert.equal(io.normalizeMaskedRaggedDataset(normalizedPacked), normalizedPacked)
+const series = JSON.parse(normalizedPacked).dataset.sources[0]
+assert.deepEqual(series.offsets.values, [0, 1, 1, 3])
+assert.deepEqual(series.value_validity.values, [[true, false], [true, false], [false, true]])
+const packedComposition = replay(JSON.stringify({
+  ...recipe,
+  cohort: JSON.parse(packed),
+  regions: [
+    {...recipe.regions[1], sampleId: 'c'},
+    {...recipe.regions[0], sampleId: 'a'},
+    {...recipe.regions[1], sampleId: 'b'},
+  ],
+}))
+assert.deepEqual(packedComposition.regions.map(region => region.sampleId), ['a', 'b', 'c'])
+assert.deepEqual(JSON.parse(packedComposition.recipeJson).cohort, JSON.parse(normalizedPacked))
+console.log('Portable ENVI source and masked ragged cohort passed with Formats 0.4.0')

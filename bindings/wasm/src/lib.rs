@@ -26,6 +26,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use wasm_bindgen::prelude::*;
 
+mod envi;
+
 #[wasm_bindgen(typescript_custom_section)]
 const MULTIMODAL_TYPES: &str = include_str!("../types/multimodal.d.ts");
 
