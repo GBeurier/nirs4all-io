@@ -972,7 +972,7 @@ fn ignored_refused_numeric_labels_are_lexical_without_approximate_aliases() {
 }
 
 #[test]
-fn in_domain_u64_spellings_share_folds_and_canonical_sample_identity() {
+fn u64_spellings_share_numeric_folds_and_preserve_the_declared_identity_type() {
     use nirs4all_io_core::materialize::{
         assemble_in_memory, DatasetPackage, InMemorySource, SourcePayload,
     };
@@ -1037,7 +1037,12 @@ fn in_domain_u64_spellings_share_folds_and_canonical_sample_identity() {
             block.y.as_ref().unwrap().data,
             vec![101.0, 102.0, 103.0, 104.0]
         );
-        let canonical: Vec<String> = (0..4).map(|i| (u64::MAX - i).to_string()).collect();
+        let mut canonical: Vec<String> = (0..4).map(|i| (u64::MAX - i).to_string()).collect();
+        // A declared CSV identity preserves unsigned zero padding. An XLSX
+        // integer cell carries a numeric type irrespective of its XML spelling.
+        if !xlsx {
+            canonical[1] = ids[1].to_owned();
+        }
         assert_eq!(
             block
                 .metadata

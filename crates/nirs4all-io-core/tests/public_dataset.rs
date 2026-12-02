@@ -58,7 +58,7 @@ fn v3_ragged_refuses_malformed_masks_and_legacy_projection() {
     assert!(normalize_dataset(&record)
         .unwrap_err()
         .contains("Unsupported public dataset schema"));
-    assert!(canonical_content_bytes(&record).is_err());
+    assert!(dataset_content_bytes(&record).is_err());
     assert!(matrix_dataset_package(&record, "weather").is_err());
     let mut v2 = record.clone();
     v2["schema"] = json!("nirs4all.dataset.v2");

@@ -46,7 +46,7 @@ assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
     assert.throws(() => wasm.inferFiles(files, {}), /ENVI Standard cube/);
     assert.throws(() => wasm.proposeDataset(files, [], {}), /ENVI Standard cube/);
   }
-  const descriptions = wasm.describeTables([data, header, control], {});
+  const descriptions = wasm.describeTables([data, header, control], { params: { [control.name]: {delimiter: ","} } });
   assert.deepStrictEqual(descriptions.map((item) => item.readable), [false, false, true]);
   assert.match(descriptions[0].refusal, /use nirs4all-formats/);
   assert.deepStrictEqual(Array.from(wasm.assembleDataset([data], [], spec).blocks.train.x[0].data), [1, 2]);
