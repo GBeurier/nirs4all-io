@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dataset documents · nirs4all-io</title>
+  <link rel="icon" href="./brand/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./saved-data.css" />
+</head>
+<body>
+  <nav class="nav" aria-label="Dataset tools">
+    <div class="container nav-inner">
+      <a class="brand" href="./"><img src="./brand/icon.svg" alt="" width="32" height="32" /> nirs4all-io</a>
+      <a class="nav-cta" href="./dataset-builder.html">Named-table builder</a>
+    </div>
+  </nav>
+  <main class="container saved-data">
+    <header>
+      <h1>Dataset documents</h1>
+      <p>Open or edit an IO document, bind the files it names, and validate it locally before downloading.</p>
+    </header>
+    <div class="saved-data-layout">
+      <section class="panel" aria-labelledby="edit-title">
+        <div class="panel-head"><h2 id="edit-title">Declaration</h2></div>
+        <div class="saved-data-body">
+          <div class="saved-data-actions">
+            <label for="open-document">Open JSON <input type="file" id="open-document" accept=".json,application/json" /></label>
+            <div class="saved-data-field">
+              <label for="example">Example</label>
+              <select id="example">
+                <option value="packed">Ragged series and mixed cells</option>
+                <option value="mixed">Spectra and numeric table files</option>
+                <option value="envi">ENVI cube regions</option>
+              </select>
+            </div>
+            <button type="button" class="secondary" id="load-example">Load example</button>
+          </div>
+          <label for="document-text">Dataset JSON</label>
+          <textarea id="document-text" spellcheck="false" autocomplete="off" rows="18" aria-describedby="document-help"></textarea>
+          <p id="document-help">Public Dataset records embed their values. Multimodal manifests and ENVI region declarations reference files by relative path. Keep those files for replay.</p>
+        </div>
+      </section>
+      <div class="saved-data-right">
+        <section class="panel" aria-labelledby="inputs-title">
+          <div class="panel-head"><h2 id="inputs-title">Referenced files</h2></div>
+          <div class="saved-data-body">
+            <div class="saved-data-actions">
+              <label for="add-inputs">Add files <input type="file" id="add-inputs" multiple /></label>
+              <label for="add-folder">Add input folder <input type="file" id="add-folder" webkitdirectory multiple /></label>
+            </div>
+            <p id="input-help">Choose the folder containing the declared paths. For a mapping table with companions, include those files too.</p>
+            <ul id="file-bindings" aria-label="Declared files"></ul>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="validation-title">
+          <div class="panel-head"><h2 id="validation-title">Validation</h2></div>
+          <div class="saved-data-body">
+            <div class="saved-data-actions">
+              <button type="button" class="primary" id="validate-document" disabled>Validate document</button>
+              <button type="button" class="secondary" id="save-document" disabled>Download validated JSON</button>
+            </div>
+            <p id="validation-status" role="status">Open JSON or choose an example.</p>
+            <p id="validation-error" role="alert" hidden></p>
+            <div id="validation-result" hidden>
+              <dl id="owner-summary"></dl>
+              <details id="owner-details">
+                <summary>Inspect aligned values, identities and masks</summary>
+                <pre id="owner-result" tabindex="0"></pre>
+              </details>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script type="module" src="./saved-data.js"></script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+import { normalizeDataset } from "./vendor/io-public-dataset.mjs";
+
+const INPUT_BUDGET = 64 * 1024 * 1024;
+const IMPORT = "nirs4all.multimodal-import.v1";
+const ENVI = "nirs4all.envi-regions.v1";
+const examples = {
+  packed: { document: "samples/saved-data/packed.json", files: [] },
+  mixed: {
+    document: "samples/saved-data/mixed/manifest.json",
+    root: "samples/saved-data/mixed/",
+    files: ["metadata.csv", "spectra/readings.csv", "field/readings.csv"],
+  },
+  envi: {
+    document: "samples/saved-data/envi/regions.json",
+    root: "samples/saved-data/envi/",
+    files: ["example.hdr", "example.dat"],
+  },
+};
+
+const byId = id => document.getElementById(id);
+const editor = byId("document-text");
+const openInput = byId("open-document");
+const example = byId("example");
+const bindings = byId("file-bindings");
+const validate = byId("validate-document");
+const download = byId("save-document");
+const alert = byId("validation-error");
+const status = byId("validation-status");
+const details = byId("owner-details");
+const resultPanel = byId("validation-result");
+const resultText = byId("owner-result");
+const summary = byId("owner-summary");
+const files = new Map();
+let revision = 0;
+let declaration = null;
+let original = null;
+let accepted = null;
+let owner = null;
+
+async function loadImportOwner() {
+  owner ??= Promise.all([
+    import("./pkg/io/nirs4all_io_wasm.js"),
+    import("./pkg/formats/nirs4all_formats_wasm.js"),
+  ]).then(async ([io, formats]) => {
+    await Promise.all([io.default(), formats.default()]);
+    return { io, formats };
+  });
+  return owner;
+}
+
+function documentProfile(text) {
+  const parsed = JSON.parse(text);
+  if (parsed?.schema === "nirs4all.dataset.v1" || parsed?.schema === "nirs4all.dataset.v2") {
+    return { kind: "packed", references: [] };
+  }
+  if (parsed?.schema === "nirs4all.dataset.v3") {
+    return { kind: "masked", references: [] };
+  }
+  if (parsed?.schema === ENVI) {
+    const names = Array.isArray(parsed.regions) ? parsed.regions.flatMap(region => [region?.header, region?.payload]) : [];
+    if (names.some(name => typeof name !== "string" || !name)) {
+      throw new Error("Each ENVI region must name its header and payload.");
+    }
+    return { kind: "envi", references: [...new Set(names)] };
+  }
+  if (parsed?.schema === IMPORT) {
+    // Read names for the picker. IO admits the manifest and materializes all sources.
+    const names = [parsed.metadata?.file, ...(Array.isArray(parsed.sources) ? parsed.sources.map(source => source?.file) : [])];
+    if (names.some(name => typeof name !== "string" || !name)) {
+      throw new Error("The import manifest must name its metadata and source files.");
+    }
+    return { kind: "import", references: [...new Set(names)] };
+  }
+  throw new Error("Choose a public Dataset record, an IO multimodal import manifest or an ENVI region declaration. DatasetSpec v1 opens in the named-table builder.");
+}
+
+function invalidate() {
+  revision += 1;
+  accepted = null;
+  download.disabled = true;
+  resultPanel.hidden = true;
+  resultText.textContent = "";
+  details.open = false;
+  alert.hidden = true;
+}
+
+function showError(error) {
+  alert.textContent = error.message || String(error);
+  alert.hidden = false;
+}
+
+function refreshBindings() {
+  bindings.replaceChildren();
+  for (const name of declaration?.references ?? []) {
+    const line = document.createElement("li");
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "file";
+    input.setAttribute("aria-label", `Bind ${name}`);
+    input.addEventListener("change", () => {
+      const selected = input.files[0];
+      if (selected) files.set(name, selected);
+      else files.delete(name);
+      invalidate();
+      refreshBindings();
+    });
+    const selected = document.createElement("span");
+    selected.className = "bound-status";
+    selected.textContent = files.has(name) ? `Selected: ${files.get(name).name}` : "File needed";
+    label.append(name, input);
+    line.append(label, selected);
+    bindings.append(line);
+  }
+  const missing = declaration?.references.filter(name => !files.has(name)) ?? [];
+  validate.disabled = !declaration || missing.length > 0;
+  if (!declaration) status.textContent = "Open or enter a supported JSON document.";
+  else if (missing.length) status.textContent = `Bind the remaining ${missing.length} referenced file(s).`;
+  else if (["packed", "masked"].includes(declaration.kind)) status.textContent = "This record embeds its values. Validate it to check alignment.";
+  else status.textContent = "Referenced files are bound. Validate them with the declaration.";
+}
+
+function prepare() {
+  invalidate();
+  declaration = null;
+  const text = original?.text ?? editor.value;
+  if (text.trim()) {
+    try { declaration = { ...documentProfile(text), text }; }
+    catch (error) { showError(error); }
+  }
+  refreshBindings();
+}
+
+function assignSelection(input) {
+  const selected = new Map();
+  invalidate();
+  try {
+    for (const file of input.files) {
+      const path = file.webkitRelativePath ? file.webkitRelativePath.slice(file.webkitRelativePath.indexOf("/") + 1) : file.name;
+      if (selected.has(path)) throw new Error("Two selected files share a name. Add their folder to keep distinct relative paths.");
+      selected.set(path, file);
+    }
+    for (const [path, file] of selected) files.set(path, file);
+  } catch (error) { showError(error); }
+  input.value = "";
+  refreshBindings();
+}
+
+async function setDocument(readBytes, readFiles = async () => []) {
+  invalidate();
+  const current = revision;
+  validate.disabled = true;
+  status.textContent = "Opening document…";
+  try {
+    const [bytes, inputFiles] = await Promise.all([readBytes(), readFiles()]);
+    if (current !== revision) return;
+    original = { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), bytes };
+    editor.value = original.text;
+    files.clear();
+    for (const [path, file] of inputFiles) files.set(path, file);
+    prepare();
+  } catch (error) {
+    if (current !== revision) return;
+    refreshBindings();
+    showError(error);
+  }
+}
+
+async function fetchExample(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`The example file "${path}" could not be opened.`);
+  return response.arrayBuffer();
+}
+
+function showResult(value, version) {
+  summary.replaceChildren();
+  const dataset = value.dataset ?? value;
+  const sources = dataset.sources ?? [];
+  const counts = new Map();
+  const partitions = Array.isArray(dataset.partitions) ? dataset.partitions : dataset.partitions?.values ?? [];
+  for (const partition of partitions) {
+    counts.set(partition, (counts.get(partition) ?? 0) + 1);
+  }
+  const rows = [
+    ["Owner", version],
+    ["Dataset", dataset.name ?? value.sourceId],
+    ["Samples", dataset.sample_ids?.length ?? dataset.sampleIds?.length ?? value.regions?.length],
+    ["Partitions", [...counts].map(([name, count]) => `${name}: ${count}`).join(", ")],
+    ["Sources", sources.map(source => {
+      const shape = source.array?.shape ?? source.shape ?? [];
+      const representation = source.source_kind ?? source.representation_id ?? source.representation;
+      return `${source.name ?? source.label} · ${representation} · ${shape.join(" × ")}${source.time_unit ? ` · ${source.time_unit}` : ""}`;
+    }).join(", ")],
+    ["IO fingerprint", value.fingerprint],
+    ["Regions", value.regions?.map(region => `${region.sampleId} · ${region.dtype} · ${region.shape.join(" × ")}`).join(", ")],
+  ];
+  for (const [label, content] of rows) {
+    if (content == null || content === "") continue;
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = content;
+    summary.append(term, description);
+  }
+  resultPanel.hidden = false;
+}
+
+editor.addEventListener("input", () => { original = null; prepare(); });
+openInput.addEventListener("change", () => {
+  const selected = openInput.files[0];
+  if (selected) void setDocument(() => selected.arrayBuffer());
+  openInput.value = "";
+});
+for (const id of ["add-inputs", "add-folder"]) {
+  const input = byId(id);
+  input.addEventListener("change", () => assignSelection(input));
+}
+byId("load-example").addEventListener("click", () => {
+  const selected = examples[example.value];
+  void setDocument(() => fetchExample(selected.document), () => Promise.all(selected.files.map(async path => [
+    path, new File([await fetchExample(selected.root + path)], path.split("/").at(-1)),
+  ])));
+});
+validate.addEventListener("click", async () => {
+  const snapshot = declaration;
+  const bytes = original?.bytes ?? new TextEncoder().encode(snapshot.text);
+  const bound = [...files];
+  invalidate();
+  const current = revision;
+  validate.disabled = true;
+  status.textContent = "Validating…";
+  try {
+    let value;
+    let version;
+    let ownerText;
+    if (snapshot.kind === "packed") {
+      value = normalizeDataset(JSON.parse(snapshot.text));
+      version = "IO public Dataset binding";
+    } else {
+      const { io, formats } = await loadImportOwner();
+      const inputFiles = snapshot.kind === "masked" ? [] : await Promise.all(bound.map(async ([name, file]) => ({
+        name, bytes: new Uint8Array(await file.arrayBuffer()),
+      })));
+      if (current !== revision) return;
+      version = `IO ${io.version()} · Formats ${formats.version()}`;
+      if (snapshot.kind === "masked") {
+        if (typeof io.normalizeMaskedRaggedDataset !== "function") {
+          throw new Error("This IO browser build does not provide the Dataset v3 packed-measurement validator.");
+        }
+        ownerText = io.normalizeMaskedRaggedDataset(snapshot.text);
+        value = JSON.parse(ownerText);
+        version = `IO ${io.version()}`;
+      } else if (snapshot.kind === "envi") {
+        if (typeof io.assembleEnviRegions !== "function") {
+          throw new Error("This IO browser build does not provide ENVI region materialization.");
+        }
+        value = io.assembleEnviRegions(snapshot.text, inputFiles, formats.openWithSidecars, INPUT_BUDGET);
+      } else {
+        value = io.assembleMultimodalFiles(snapshot.text, inputFiles, formats.decodeMultimodalBytes, INPUT_BUDGET);
+      }
+    }
+    if (current !== revision) return;
+    showResult(value, version);
+    accepted = { bytes, value, ownerText };
+    status.textContent = "Validated. The download contains the exact accepted JSON.";
+    download.disabled = false;
+  } catch (error) {
+    if (current !== revision) return;
+    status.textContent = "Validation failed.";
+    showError(error);
+  } finally {
+    if (current === revision) validate.disabled = false;
+  }
+});
+details.addEventListener("toggle", () => {
+  if (!details.open || !accepted) return;
+  resultText.textContent = accepted.ownerText ?? JSON.stringify(accepted.value, (_key, value) => {
+    if (ArrayBuffer.isView(value)) return Array.from(value);
+    return typeof value === "bigint" ? value.toString() : value;
+  }, 2);
+});
+download.addEventListener("click", () => {
+  if (!accepted) return;
+  const url = URL.createObjectURL(new Blob([accepted.bytes], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "dataset.nirs4all.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+});

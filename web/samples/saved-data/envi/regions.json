@@ -1,0 +1,18 @@
+{
+  "schema": "nirs4all.envi-regions.v1",
+  "sourceId": "field-cube",
+  "regions": [
+    {
+      "sampleId": "east",
+      "header": "example.hdr",
+      "payload": "example.dat",
+      "window": { "rowStart": 0, "rowEnd": 2, "colStart": 1, "colEnd": 3 }
+    },
+    {
+      "sampleId": "west",
+      "header": "example.hdr",
+      "payload": "example.dat",
+      "window": { "rowStart": 0, "rowEnd": 2, "colStart": 0, "colEnd": 1 }
+    }
+  ]
+}

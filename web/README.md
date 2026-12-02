@@ -140,3 +140,25 @@ results, and the exported file is the owner-validated canonical `DatasetSpec`.
 - **Parsing and deployment.** The page passes explicit per-file parsing options to
   `proposeDataset`. Serve this page over HTTP. Google Fonts and GoatCounter are optional
   network requests.
+
+## Dataset documents (`saved-data.html`)
+
+Open or edit a public Dataset v1/v2 record with embedded values, a file-backed
+multimodal import manifest, or an ENVI region declaration. The page validates
+public v1/v2 through IO's public JavaScript binding. File-backed manifests use
+IO WASM and the Formats decoder. ENVI regions and Dataset v3 require the
+corresponding WASM owner exports. The region example binds a header and payload,
+selects two half-open windows and displays the returned dtype, extent and masks.
+The page provides data validation and inspection.
+
+The download preserves the validated JSON. Embedded records contain their
+values. File-backed declarations retain relative paths and require the original
+inputs at replay. The browser does not verify that rebound bytes are original.
+Changing JSON or a binding clears validation and disables download until the
+owner validates again. The owner result is separate from the saved declaration.
+
+Run `node web/tests/saved-data-smoke.mjs` from the IO root with the vendored
+browser assets. Set `PLAYWRIGHT_MODULE` to an installed Playwright module if
+needed. Use `IO_WEB_ROOT` to test an isolated browser staging directory and
+`IO_SAVED_DATA_EXTENSIONS=1` when it contains both ENVI and masked ragged WASM
+exports.

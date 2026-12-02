@@ -86,4 +86,5 @@ rm -rf "$HERE/pkg/formats" "$HERE/pkg/io"
   --out-dir "$HERE/pkg/io" \
   --locked
 
+cp "$IO_ROOT/bindings/wasm/public-dataset.mjs" "$HERE/vendor/io-public-dataset.mjs"
 echo "WASM bundles written to $HERE/pkg"

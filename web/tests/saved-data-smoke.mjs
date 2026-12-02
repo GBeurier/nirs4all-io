@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const root = resolve(process.env.IO_WEB_ROOT || source);
+const samples = join(source, "samples/saved-data");
+const ownerBinding = new URL("../../bindings/wasm/public-dataset.mjs", import.meta.url);
+assert.deepEqual(await readFile(join(root, "vendor/io-public-dataset.mjs")), await readFile(ownerBinding));
+
+const playwright = process.env.PLAYWRIGHT_MODULE || "playwright";
+const { chromium } = await import(playwright.startsWith("/") ? pathToFileURL(playwright) : playwright);
+const tmp = await mkdtemp(join(tmpdir(), "io-saved-data-"));
+const mime = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+  ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".svg": "image/svg+xml" };
+const server = createServer(async (request, response) => {
+  try {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const target = resolve(root, "." + decodeURIComponent(url.pathname));
+    if (!target.startsWith(root + sep)) throw new Error("Outside the web root");
+    const bytes = await readFile(target);
+    response.writeHead(200, { "content-type": mime[extname(target)] || "application/octet-stream" });
+    response.end(bytes);
+  } catch {
+    response.writeHead(404);
+    response.end();
+  }
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const url = "http://127.0.0.1:" + server.address().port + "/saved-data.html";
+const errors = [];
+let browser;
+
+async function newPage() {
+  const page = await browser.newPage();
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", route => {
+    assert.equal(new URL(route.request().url()).origin, new URL(url).origin);
+    assert.ok(["GET", "HEAD"].includes(route.request().method()));
+    return route.continue();
+  });
+  await page.goto(url);
+  return page;
+}
+
+const save = page => page.getByRole("button", { name: "Download validated JSON" });
+const validate = page => page.getByRole("button", { name: "Validate document" });
+const editor = page => page.getByLabel("Dataset JSON", { exact: true });
+
+async function result(page) {
+  await validate(page).click();
+  await page.getByRole("status").filter({ hasText: "Validated." }).waitFor();
+  await page.getByText("Inspect aligned values, identities and masks", { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector("#owner-result").textContent.length > 0);
+  return JSON.parse(await page.locator("#owner-result").innerText());
+}
+
+async function download(page) {
+  const [file] = await Promise.all([page.waitForEvent("download"), save(page).click()]);
+  return readFile(await file.path());
+}
+
+async function loadExample(page, name) {
+  await page.getByLabel("Example", { exact: true }).selectOption(name);
+  await page.getByRole("button", { name: "Load example", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector("#validate-document").disabled);
+}
+
+try {
+  browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || "/usr/bin/google-chrome", headless: true });
+
+  const packed = await newPage();
+  await loadExample(packed, "packed");
+  const edited = (await editor(packed).inputValue()).replace("Ragged readings and mixed field notes", "Reviewed ragged readings");
+  await editor(packed).fill(edited);
+  const first = await result(packed);
+  assert.equal(first.dataset.name, "Reviewed ragged readings");
+  assert.deepEqual(first.dataset.sample_ids, ["a", "b", "c", "d"]);
+  const [, series, observations] = first.dataset.sources;
+  assert.deepEqual(series.offsets.values, [0, 1, 1, 3, 3]);
+  assert.deepEqual(series.presence_mask.values, [false, false, true, false]);
+  assert.deepEqual(series.time_coordinates.values, [10, 0, 1]);
+  assert.equal(series.time_unit, "s");
+  assert.deepEqual(series.array.values, [[1, 2], [3, 4], [5, 6]]);
+  assert.deepEqual(observations.array.values, [["ash", 19, false], ["oak", 20.5, true], ["ash", null, false], ["oak", 21.5, true]]);
+  assert.deepEqual(first.dataset.target_mask.values, [[true, false], [true, true], [true, true], [false, true]]);
+  assert.deepEqual(await download(packed), Buffer.from(edited));
+  await editor(packed).fill(edited.replace('"int64"', '"int8"'));
+  assert.equal(await save(packed).isDisabled(), true);
+  await validate(packed).click();
+  await packed.getByRole("alert").filter({ hasText: "Ragged offsets must be an int64 sample boundary vector" }).waitFor();
+  await packed.close();
+
+  const packedReplay = await newPage();
+  const original = Buffer.from("\uFEFF" + edited.replaceAll("\n", "\r\n"));
+  await packedReplay.getByLabel("Open JSON").setInputFiles({ name: "packed.json", mimeType: "application/json", buffer: original });
+  assert.deepEqual(await result(packedReplay), first);
+  assert.deepEqual(await download(packedReplay), original);
+  await packedReplay.close();
+
+  const mixed = await newPage();
+  await loadExample(mixed, "mixed");
+  const checked = await result(mixed);
+  assert.deepEqual(checked.sampleIds, ["002", "001"]);
+  assert.deepEqual(checked.partitions, ["test", "train"]);
+  assert.deepEqual(checked.sources.map(source => source.modality), ["spectroscopy", "tabular"]);
+  assert.deepEqual(checked.sources[0].axis, { kind: "wavelength", unit: "nm", values: [1100, 1000] });
+  assert.deepEqual(checked.sources[0].data, [1, 3, 4, 2]);
+  assert.deepEqual(checked.sources[1].data, [35, 25]);
+  const manifest = await download(mixed);
+  assert.deepEqual(manifest, await readFile(join(samples, "mixed/manifest.json")));
+  await mixed.close();
+
+  const mixedReplay = await newPage();
+  await mixedReplay.getByLabel("Open JSON").setInputFiles({ name: "renamed.json", mimeType: "application/json", buffer: manifest });
+  await mixedReplay.getByLabel("Bind spectra/readings.csv", { exact: true }).waitFor();
+  await mixedReplay.getByLabel("Bind field/readings.csv", { exact: true }).waitFor();
+  assert.equal(await validate(mixedReplay).isDisabled(), true);
+  await cp(join(samples, "mixed"), join(tmp, "relocated"), { recursive: true });
+  await mixedReplay.getByLabel("Add input folder", { exact: true }).setInputFiles(join(tmp, "relocated"));
+  assert.deepEqual(await result(mixedReplay), checked);
+  await mixedReplay.getByLabel("Bind field/readings.csv", { exact: true }).setInputFiles({
+    name: "readings.csv", mimeType: "text/csv", buffer: Buffer.from("id,altitude\n001,25\n002,95\n"),
+  });
+  assert.equal(await save(mixedReplay).isDisabled(), true);
+  const replacement = await result(mixedReplay);
+  assert.deepEqual(replacement.sources[1].data, [95, 25]);
+  assert.notEqual(replacement.fingerprint, checked.fingerprint);
+  await mixedReplay.close();
+
+  const envi = await newPage();
+  const support = await envi.evaluate(async () => {
+    const io = await import("/pkg/io/nirs4all_io_wasm.js");
+    return {
+      envi: typeof io.assembleEnviRegions === "function",
+      masked: typeof io.normalizeMaskedRaggedDataset === "function",
+    };
+  });
+  if (process.env.IO_SAVED_DATA_EXTENSIONS === "1") assert.deepEqual(support, { envi: true, masked: true });
+  await loadExample(envi, "envi");
+  if (support.envi) {
+    const first = await result(envi);
+    assert.deepEqual(first.regions.map(region => region.sampleId), ["east", "west"]);
+    assert.deepEqual(first.regions[0].shape, [2, 2, 2]);
+    assert.deepEqual(first.regions[0].origin, [0, 1]);
+    const declaration = await download(envi);
+    await envi.close();
+    const replay = await newPage();
+    await replay.getByLabel("Open JSON").setInputFiles({ name: "regions.json", mimeType: "application/json", buffer: declaration });
+    await replay.getByLabel("Bind example.dat", { exact: true }).waitFor();
+    await replay.getByLabel("Bind example.hdr", { exact: true }).setInputFiles(join(samples, "envi/example.hdr"));
+    assert.equal(await validate(replay).isDisabled(), true);
+    await replay.getByLabel("Bind example.dat", { exact: true }).setInputFiles(join(samples, "envi/example.dat"));
+    assert.deepEqual(await result(replay), first);
+    assert.deepEqual(await download(replay), declaration);
+    await replay.close();
+  } else {
+    await validate(envi).click();
+    await envi.getByRole("alert").filter({ hasText: "does not provide ENVI region materialization" }).waitFor();
+    assert.equal(await save(envi).isDisabled(), true);
+    await envi.close();
+  }
+
+  const v3 = await newPage();
+  await v3.getByLabel("Open JSON").setInputFiles(fileURLToPath(new URL("../../tests/fixtures/public-dataset-v3-masked-ragged.json", import.meta.url)));
+  if (support.masked) {
+    const checked = await result(v3);
+    assert.equal(checked.schema, "nirs4all.dataset.v3");
+    assert.ok(checked.dataset.sources.some(source => source.value_validity));
+  } else {
+    await validate(v3).click();
+    await v3.getByRole("alert").filter({ hasText: "does not provide the Dataset v3 packed-measurement validator" }).waitFor();
+    assert.equal(await save(v3).isDisabled(), true);
+  }
+  assert.deepEqual(errors, []);
+  console.log("Saved dataset document smoke passed.");
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+  await rm(tmp, { recursive: true, force: true });
+}

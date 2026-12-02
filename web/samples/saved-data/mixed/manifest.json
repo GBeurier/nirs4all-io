@@ -1,0 +1,33 @@
+{
+  "schema": "nirs4all.multimodal-import.v1",
+  "caseId": "field-study",
+  "name": "Field spectra and altitude",
+  "metadata": {
+    "file": "metadata.csv",
+    "sampleId": "id",
+    "target": "response",
+    "targetUnit": "mg/g",
+    "partition": "partition"
+  },
+  "sources": [
+    {
+      "id": "nir",
+      "label": "NIR",
+      "modality": "spectroscopy",
+      "profile": "numeric_csv",
+      "file": "spectra/readings.csv",
+      "sampleId": "id",
+      "features": ["1100", "1000"],
+      "axis": { "kind": "wavelength", "unit": "nm", "values": [1100, 1000] }
+    },
+    {
+      "id": "field",
+      "label": "Field altitude",
+      "modality": "tabular",
+      "profile": "numeric_csv",
+      "file": "field/readings.csv",
+      "sampleId": "id",
+      "features": ["altitude"]
+    }
+  ]
+}
