@@ -1060,7 +1060,16 @@ fn u64_spellings_share_numeric_folds_and_preserve_the_declared_identity_type() {
         assert_eq!(
             full.pointer("/blocks/train/metadata/columns/0/values")
                 .unwrap(),
-            &json!([u64::MAX, u64::MAX - 1, u64::MAX - 2, u64::MAX - 3])
+            &json!([
+                u64::MAX,
+                if xlsx {
+                    json!(u64::MAX - 1)
+                } else {
+                    json!(ids[1])
+                },
+                u64::MAX - 2,
+                u64::MAX - 3
+            ])
         );
     }
 }

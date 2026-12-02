@@ -158,7 +158,7 @@ async function sampleFlow() {
   await panel.locator("[data-declaration]").setInputFiles({
     name: "saved.nirs4all.json", mimeType: "application/json", buffer: Buffer.from(exported),
   });
-  const button = panel.getByRole("button");
+  const button = panel.getByRole("button", { name: "Assemble saved specification" });
   const paths = info.files.map(file => path.join(root, "samples", file.name));
   await panel.locator("[data-inputs]").setInputFiles(paths.slice(1));
   assert(await button.isDisabled(), "a missing binding allowed assembly");
