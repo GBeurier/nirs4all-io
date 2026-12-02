@@ -50,13 +50,9 @@ impl SourceProvider {
             .iter()
             .map(|(sample, region)| (sample, region))
             .collect::<Vec<_>>();
-        let band_profile = standalone_envi_profile(source_id, &observed)?;
-        let CubeParts {
-            mut descriptor,
-            store,
-            mut identity,
-            origin,
-        } = build_cube(source_id, &observed, &observations, None)?;
+        let (band_profile, mut identity) = standalone_envi_profile(source_id, &observed)?;
+        let (mut descriptor, store) = build_cube(source_id, &observed, &observations, None)?;
+        let origin = observed[0].1.origin;
         descriptor.schema = BTreeMap::from([
             ("io.envi_window_origin".into(), json!(origin)),
             ("io.envi_band_profile".into(), band_profile),
@@ -145,15 +141,7 @@ pub(super) fn file_cube_parts(
         .map(|(sample, _)| sample)
         .zip(regions)
         .collect::<Vec<_>>();
-    let cube = build_cube(source_id, &bound, observations, Some(presence))?;
-    Ok((cube.descriptor, cube.store))
-}
-
-struct CubeParts {
-    descriptor: SourceDescriptor,
-    store: NdTensorStore,
-    identity: Value,
-    origin: [usize; 2],
+    build_cube(source_id, &bound, observations, Some(presence))
 }
 
 fn build_cube(
@@ -161,7 +149,7 @@ fn build_cube(
     regions: &[(&SampleId, &HyperspectralCubeRegion)],
     observations: &[ObservationId],
     presence: Option<&[bool]>,
-) -> Result<CubeParts, SpecError> {
+) -> Result<(SourceDescriptor, NdTensorStore), SpecError> {
     let (_, first) = regions
         .first()
         .ok_or_else(|| err("at least one hyperspectral region is required"))?;
@@ -201,7 +189,6 @@ fn build_cube(
         .checked_mul(dtype.element_size())
         .ok_or_else(|| err("hyperspectral region byte count overflow"))?;
     let mut unique = BTreeSet::new();
-    let mut scenes = BTreeMap::new();
     for (sample, region) in regions {
         if !unique.insert(sample) {
             return Err(err(format!(
@@ -225,14 +212,6 @@ fn build_cube(
         if region.values.len() != scene_bytes || region.validity.len() != voxels {
             return Err(err(format!("hyperspectral source `{source_id}` sample `{sample}` has unaligned voxel values or validity")));
         }
-        let mut hashes = region
-            .provenance
-            .sources
-            .iter()
-            .map(|file| file.sha256.clone())
-            .collect::<Vec<_>>();
-        hashes.sort();
-        scenes.insert(sample.to_string(), hashes);
     }
     let mut values = Vec::new();
     let mut validity = Vec::new();
@@ -269,8 +248,8 @@ fn build_cube(
         validity,
         presence.map(<[bool]>::to_vec),
     )?;
-    Ok(CubeParts {
-        descriptor: SourceDescriptor {
+    Ok((
+        SourceDescriptor {
             id: source_id.clone(),
             name: source_id.to_string(),
             type_id: repr.type_id.clone(),
@@ -286,16 +265,14 @@ fn build_cube(
             shape_contract: None,
         },
         store,
-        identity: json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]}),
-        origin,
-    })
+    ))
 }
 
 // Preserve the explicitly ENVI recipe's descriptor and format-specific checks.
 fn standalone_envi_profile(
     source_id: &SourceId,
     regions: &[(&SampleId, &EnviCubeRegion)],
-) -> Result<Value, SpecError> {
+) -> Result<(Value, Value), SpecError> {
     let (_, first) = regions
         .first()
         .ok_or_else(|| err("at least one ENVI region is required"))?;
@@ -303,6 +280,7 @@ fn standalone_envi_profile(
     let metadata = &first.metadata["envi"];
     let ignore = metadata.get("data_ignore_value");
     let mut payloads = BTreeSet::new();
+    let mut scenes = BTreeMap::new();
     for (sample, region) in regions {
         let current = envi_calibration(region)?;
         if let Some(field) = calibration
@@ -335,13 +313,23 @@ fn standalone_envi_profile(
                 "ENVI source `{source_id}` sample `{sample}` repeats a binary payload"
             )));
         }
+        let mut hashes = region
+            .provenance
+            .sources
+            .iter()
+            .map(|file| file.sha256.clone())
+            .collect::<Vec<_>>();
+        hashes.sort();
+        scenes.insert(sample.to_string(), hashes);
     }
-    Ok(json!({
+    let band_profile = json!({
         "bbl": metadata.get("bbl"),
         "wavelength_units": metadata.get("wavelength_units"),
         "data_ignore_value": ignore,
         "calibration": calibration,
-    }))
+    });
+    let identity = json!({"scenes": scenes, "origin": first.origin, "shape": first.shape});
+    Ok((band_profile, identity))
 }
 
 fn envi_calibration(region: &EnviCubeRegion) -> Result<&serde_json::Map<String, Value>, SpecError> {
