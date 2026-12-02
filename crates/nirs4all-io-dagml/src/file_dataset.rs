@@ -66,6 +66,7 @@ impl SourceProvider {
                     ));
                 }
                 let (repr, dtype) = dense_representation(dense, source_id, samples.len())?;
+                check_tensor_budget(dataset, source_id, &dense.shape, dtype.element_size(), true)?;
                 let store = tensor_store(
                     dense,
                     source_id,
@@ -205,6 +206,16 @@ impl SourceProvider {
                         "ENVI region count disagrees with the cohort presence mask",
                     ));
                 }
+                let region = regions
+                    .first()
+                    .ok_or_else(|| err("at least one ENVI region is required"))?;
+                check_tensor_budget(
+                    dataset,
+                    source_id,
+                    &region.shape,
+                    region.dtype.element_size(),
+                    false,
+                )?;
                 let (descriptor, store) = crate::cube_region::file_cube_parts(
                     source_id,
                     regions,
@@ -388,8 +399,8 @@ impl FileProjection<'_> {
         } else {
             Vec::new()
         };
-        let target_metadata = self.dataset.cohort.targets.iter().map(|target| {
-            json!({"name": target.name, "unit": target.unit, "classes": target.classes})
+        let target_metadata = self.dataset.cohort.targets.iter().zip(&ids).map(|(target, id)| {
+            json!({"target_id": id, "name": target.name, "unit": target.unit, "classes": target.classes})
         }).collect::<Vec<_>>();
         SourceProvider::new(
             "nirs4all-io.file-source.v2",
@@ -406,11 +417,39 @@ impl FileProjection<'_> {
             relations,
             store,
             (ids, tables),
-            json!({"dataset_name": self.dataset.name, "file_sha256": self.dataset.file_sha256,
-                   "declaration": self.dataset.provenance, "target": target_metadata}),
+            json!({"dataset_name": self.dataset.name, "manifest_sha256": self.dataset.manifest_sha256,
+                   "file_sha256": self.dataset.file_sha256, "manifest_provenance": self.dataset.provenance,
+                   "targets": target_metadata}),
             payload,
         )
     }
+}
+
+fn check_tensor_budget(
+    dataset: &FileDataset<EnviCubeRegion>,
+    source_id: &SourceId,
+    row_shape: &[usize],
+    element_size: usize,
+    encode_before_alignment: bool,
+) -> Result<(), SpecError> {
+    let rows = dataset.cohort.sample_ids.len();
+    let overflow = || {
+        err(format!(
+            "projection for source '{source_id}' tensor size overflow"
+        ))
+    };
+    let cells = row_shape
+        .iter()
+        .try_fold(rows, |cells, &axis| cells.checked_mul(axis))
+        .ok_or_else(overflow)?;
+    // Both tensors carry presence; dense encoding may temporarily hold an
+    // additional pair of unaligned value and validity buffers.
+    let pairs = if encode_before_alignment { 2 } else { 1 };
+    let bytes = cells
+        .checked_mul(pairs * (element_size + 1))
+        .and_then(|bytes| bytes.checked_add(rows.checked_mul(2)?))
+        .ok_or_else(overflow)?;
+    dataset.check_projection_budget(source_id.as_str(), cells, bytes)
 }
 
 fn items_match_mask(values: &[Value], validity: &[bool], size: usize) -> Result<(), SpecError> {

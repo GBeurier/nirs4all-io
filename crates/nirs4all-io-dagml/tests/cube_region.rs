@@ -306,7 +306,7 @@ fn envi_provider_refuses_misaligned_windows() {
     )
     .err()
     .unwrap();
-    assert!(duplicate.message.contains("repeats a header/payload pair"));
+    assert!(duplicate.message.contains("repeats a binary payload"));
 }
 
 #[test]
@@ -321,6 +321,10 @@ fn envi_provider_refuses_a_different_calibration_or_quality_header() {
                 "reflectance scale factor = 10000",
                 "reflectance scale factor = 1000",
             ),
+        ),
+        (
+            "data ignore value",
+            header.replace("data ignore value = -9999", "data ignore value = -10000"),
         ),
         (
             "data gain values",
@@ -360,6 +364,7 @@ fn envi_stacks_equivalent_calibration_across_distinct_headers() {
         "lab/scene_b.hdr".into(),
         format!("{header}description = {{Independent acquisition}}\n")
             .replace("Nanometers", "nm")
+            .replace("data ignore value = -9999", "data ignore value = -9.999e3")
             .into_bytes(),
     );
     let native = read_envi_regions(&portable_recipe().to_string(), &files, 64 * 1024).unwrap();
@@ -368,6 +373,22 @@ fn envi_stacks_equivalent_calibration_across_distinct_headers() {
         ["io.envi_band_profile"];
     assert_eq!(band["calibration"]["reflectance_scale_factor"], 10000.0);
     assert_eq!(band["calibration"]["wavelength_units"], "nm");
+}
+
+#[test]
+fn envi_rejects_repeated_binary_under_different_headers() {
+    let mut files = bound_regions();
+    let first_payload = files["lab/scene_a.dat"].clone();
+    files.insert("lab/scene_b.dat".into(), first_payload);
+    files
+        .get_mut("lab/scene_b.hdr")
+        .unwrap()
+        .extend(b"description = {Another header}\n");
+    let source = read_envi_regions(&portable_recipe().to_string(), &files, 64 * 1024).unwrap();
+    let error = SourceProvider::from_envi_source(source).err().unwrap();
+    assert!(error
+        .message
+        .contains("sample `002` repeats a binary payload"));
 }
 
 #[test]

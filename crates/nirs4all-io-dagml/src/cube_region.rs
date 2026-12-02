@@ -193,7 +193,8 @@ fn build_cube(
         .ok_or_else(|| err("ENVI region byte count overflow"))?;
     let mut unique = BTreeSet::new();
     let mut scenes = BTreeMap::new();
-    let mut seen_files = BTreeSet::new();
+    let mut seen_payloads = BTreeSet::new();
+    let ignore = first.metadata["envi"].get("data_ignore_value");
     for (sample, region) in regions {
         if !unique.insert(sample) {
             return Err(err(format!(
@@ -215,6 +216,11 @@ fn build_cube(
                 "ENVI source `{source_id}` sample `{sample}` has conflicting {field}"
             )));
         }
+        if region.metadata["envi"].get("data_ignore_value") != ignore {
+            return Err(err(format!(
+                "ENVI source `{source_id}` sample `{sample}` has conflicting data ignore value"
+            )));
+        }
         if region.provenance.format != ENVI_CUBE_FORMAT
             || region.dtype != first.dtype
             || region.origin != first.origin
@@ -228,6 +234,17 @@ fn build_cube(
         if region.values.len() != scene_bytes || region.validity.len() != voxels {
             return Err(err(format!("ENVI source `{source_id}` sample `{sample}` has unaligned voxel values or validity")));
         }
+        let payload = region
+            .provenance
+            .sources
+            .iter()
+            .find(|file| file.role == "binary")
+            .ok_or_else(|| err("ENVI binary provenance is required for cube stacking"))?;
+        if !seen_payloads.insert(payload.sha256.as_str()) {
+            return Err(err(format!(
+                "ENVI source `{source_id}` sample `{sample}` repeats a binary payload"
+            )));
+        }
         let mut hashes = region
             .provenance
             .sources
@@ -235,11 +252,6 @@ fn build_cube(
             .map(|file| file.sha256.clone())
             .collect::<Vec<_>>();
         hashes.sort();
-        if !seen_files.insert(hashes.clone()) {
-            return Err(err(format!(
-                "ENVI source `{source_id}` sample `{sample}` repeats a header/payload pair"
-            )));
-        }
         scenes.insert(sample.to_string(), hashes);
     }
     let mut values = Vec::new();
@@ -272,6 +284,7 @@ fn build_cube(
     let band_profile = json!({
         "bbl": metadata.get("bbl"),
         "wavelength_units": metadata.get("wavelength_units"),
+        "data_ignore_value": ignore,
         "calibration": calibration,
     });
     let store = tensor_pair(
@@ -311,15 +324,10 @@ fn envi_calibration(region: &EnviCubeRegion) -> Result<&serde_json::Map<String, 
         .sources
         .iter()
         .any(|file| file.role == "header")
-        && region
-            .provenance
-            .sources
-            .iter()
-            .any(|file| file.role == "binary")
         && region.metadata.get("envi").is_some_and(Value::is_object);
     if !is_admitted {
         return Err(err(
-            "ENVI header and binary provenance are required for cube stacking",
+            "ENVI header provenance and metadata are required for cube stacking",
         ));
     }
     region

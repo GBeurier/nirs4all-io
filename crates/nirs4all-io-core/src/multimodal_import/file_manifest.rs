@@ -2,6 +2,7 @@
 //! Portable file-backed dataset declarations, independent of host file access.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::size_of;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -170,10 +171,32 @@ pub struct FileDataset<C> {
     pub schema: &'static str,
     pub name: String,
     pub fingerprint: String,
+    pub manifest_sha256: String,
     pub cohort: FileCohort,
     pub sources: Vec<FileSource<C>>,
     pub file_sha256: BTreeMap<String, String>,
     pub provenance: BTreeMap<String, Value>,
+    #[serde(skip)]
+    projection_budget: Budget,
+}
+
+impl<C> FileDataset<C> {
+    /// Admit a projection's additional allocation using the materializing host's
+    /// remaining limits. The limits are local policy and are not serialized.
+    pub fn check_projection_budget(
+        &self,
+        source_id: &str,
+        cells: usize,
+        bytes: usize,
+    ) -> Result<(), SpecError> {
+        if cells as u64 > self.projection_budget.cells || bytes > self.projection_budget.bytes {
+            return Err(err(format!(
+                "projection for source '{source_id}' exceeds the host budget: requires {cells} cells and {bytes} bytes, with {} cells and {} bytes available",
+                self.projection_budget.cells, self.projection_budget.bytes
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// File source with explicit row presence in canonical cohort order.
@@ -618,8 +641,10 @@ pub fn assemble_file_manifest<C>(
         .into_values()
         .map(|name| Ok((name.to_owned(), source_digest(files, name)?)))
         .collect::<Result<BTreeMap<_, _>, SpecError>>()?;
-    let metadata = table(&manifest.metadata.file, files, limits)?;
-    let cohort = materialize_cohort(&manifest.metadata, &metadata, &mut budget)?;
+    let cohort = {
+        let metadata = table(&manifest.metadata.file, files, limits)?;
+        materialize_cohort(&manifest.metadata, &metadata, &mut budget)?
+    };
     let ids = &cohort.sample_ids;
     let mut sources = Vec::new();
     for declaration in &manifest.sources {
@@ -658,17 +683,17 @@ pub fn assemble_file_manifest<C>(
                 let actual = table.strings(sample_id)?;
                 let indices = order(ids, &actual, id, *allow_missing)?;
                 let present = presence(ids, &actual);
+                budget.charge_cells(
+                    ids.len()
+                        .checked_mul(columns.len())
+                        .ok_or_else(budget_error)?,
+                    JSON_CELL_BYTES + size_of::<bool>(),
+                )?;
                 let mut ordered_rows = indices.into_iter();
                 let rows = present
                     .iter()
                     .map(|&present| if present { ordered_rows.next() } else { None })
                     .collect::<Vec<_>>();
-                budget.charge_cells(
-                    ids.len()
-                        .checked_mul(columns.len())
-                        .ok_or_else(budget_error)?,
-                    9,
-                )?;
                 let columns = columns
                     .iter()
                     .map(|column| materialize_column(column, &table, &rows, &mut budget))
@@ -689,16 +714,9 @@ pub fn assemble_file_manifest<C>(
                 ..
             } => {
                 let table = table(file, files, limits)?;
-                let source = materialize_ragged(
-                    id,
-                    &table,
-                    sample_id,
-                    time,
-                    time_unit,
-                    channels,
-                    &mut budget,
-                )?;
-                let mut source = source;
+                budget.charge_ragged(table.rows.len(), channels.len(), ids.len())?;
+                let mut source =
+                    materialize_ragged(id, &table, sample_id, time, time_unit, channels)?;
                 normalize_ragged(&mut source, ids, !allow_missing, true)
                     .map_err(|error| err(format!("source '{id}' in '{file}': {error}")))?;
                 let present = serde_json::from_value(source["presence_mask"]["values"].clone())
@@ -783,10 +801,12 @@ pub fn assemble_file_manifest<C>(
         schema: FILE_MANIFEST_SCHEMA,
         name: manifest.name.clone(),
         fingerprint: format!("{:x}", digest.finalize()),
+        manifest_sha256: format!("{:x}", Sha256::digest(canonical.as_bytes())),
         cohort,
         sources,
         file_sha256,
         provenance: manifest.provenance.clone(),
+        projection_budget: budget,
     })
 }
 
@@ -795,6 +815,9 @@ fn presence(ids: &[String], actual: &[String]) -> Vec<bool> {
     ids.iter().map(|id| actual.contains(id)).collect()
 }
 
+const JSON_CELL_BYTES: usize = size_of::<Value>();
+
+#[derive(Debug)]
 struct Budget {
     cells: u64,
     bytes: usize,
@@ -816,6 +839,31 @@ impl Budget {
 
     fn charge_cells(&mut self, cells: usize, width: usize) -> Result<(), SpecError> {
         self.charge(cells, cells.checked_mul(width).ok_or_else(budget_error)?)
+    }
+
+    fn charge_ragged(
+        &mut self,
+        points: usize,
+        channels: usize,
+        samples: usize,
+    ) -> Result<(), SpecError> {
+        // Normalization gathers both values and masks in cohort order while
+        // retaining the original arrays. Each point also has a nested row and
+        // a time coordinate, and each sample has offsets and presence flags.
+        let cells = points.checked_mul(channels).ok_or_else(budget_error)?;
+        self.charge_cells(cells, 4 * JSON_CELL_BYTES)?;
+        let point_bytes = points
+            .checked_mul(7 * JSON_CELL_BYTES + size_of::<(f64, &Table)>())
+            .ok_or_else(budget_error)?;
+        let sample_bytes = samples
+            .checked_mul(6 * JSON_CELL_BYTES)
+            .ok_or_else(budget_error)?;
+        self.charge(
+            0,
+            point_bytes
+                .checked_add(sample_bytes)
+                .ok_or_else(budget_error)?,
+        )
     }
 }
 
@@ -904,7 +952,7 @@ fn materialize_cohort(
             .len()
             .checked_mul(decl.targets.len())
             .ok_or_else(budget_error)?,
-        9,
+        JSON_CELL_BYTES + size_of::<bool>(),
     )?;
     let mut targets = Vec::new();
     for target in &decl.targets {
@@ -1017,7 +1065,6 @@ fn materialize_ragged(
     time: &str,
     time_unit: &str,
     channels: &[ChannelDeclaration],
-    budget: &mut Budget,
 ) -> Result<Value, SpecError> {
     let id_col = table.column(sample_id)?;
     let time_col = table.column(time)?;
@@ -1025,15 +1072,6 @@ fn materialize_ragged(
         .iter()
         .map(|channel| table.column(&channel.name))
         .collect::<Result<Vec<_>, _>>()?;
-    budget.charge_cells(
-        table
-            .rows
-            .len()
-            .checked_mul(columns.len())
-            .ok_or_else(budget_error)?,
-        9,
-    )?;
-    budget.charge(0, table.rows.len().checked_mul(8).ok_or_else(budget_error)?)?;
     let mut by_sample = BTreeMap::<&str, Vec<(f64, &Vec<String>)>>::new();
     for row in &table.rows {
         let time = numeric(&row[time_col])?.ok_or_else(|| {

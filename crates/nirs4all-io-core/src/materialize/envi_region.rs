@@ -264,6 +264,18 @@ pub enum EnviCubeDType {
     U32,
 }
 
+impl EnviCubeDType {
+    /// Width of one element in the exact little-endian voxel buffer.
+    pub const fn element_size(self) -> usize {
+        match self {
+            Self::U8 => 1,
+            Self::I16 | Self::U16 => 2,
+            Self::I32 | Self::U32 | Self::F32 => 4,
+            Self::F64 => 8,
+        }
+    }
+}
+
 /// Canonical little-endian bytes and one bool byte per voxel.
 pub struct EnviVoxelStorage {
     pub dtype: EnviCubeDType,

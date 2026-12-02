@@ -16,6 +16,7 @@ use nirs4all_io_core::multimodal_import::file_manifest::{FileManifest, FilePaylo
 use nirs4all_io_core::SpecError;
 use nirs4all_io_dagml::SourceProvider;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 const DECLARATION: &str = include_str!("fixtures/file-manifest-v2/manifest.json");
 const LIMITS: TabularReadLimits = TabularReadLimits::new(2048, 1024, 100, 100, 16384);
@@ -97,8 +98,13 @@ fn mixed_originals_rebind_and_project_by_exact_identity() {
     assert_eq!(first.file_sha256.len(), 14);
     let relocated = tempfile::tempdir().unwrap();
     let rebound = bind_again(relocated.path(), &files);
-    let reopened = FileManifest::from_json(&declared.canonical_json().unwrap()).unwrap();
+    let canonical = declared.canonical_json().unwrap();
+    let reopened = FileManifest::from_json(&canonical).unwrap();
     let dataset = load_file_manifest(&reopened, &rebound, LIMITS, 65_536).unwrap();
+    assert_eq!(
+        dataset.manifest_sha256,
+        format!("{:x}", Sha256::digest(canonical.as_bytes()))
+    );
     let expected = serde_json::to_value(first).unwrap();
     assert_eq!(expected, serde_json::to_value(&dataset).unwrap());
 
@@ -128,6 +134,10 @@ fn mixed_originals_rebind_and_project_by_exact_identity() {
         let id = SourceId::new(id).unwrap();
         let provider = SourceProvider::from_file_dataset(&dataset, &id).unwrap();
         let envelope = provider.envelope();
+        let provenance = &envelope.metadata["io.import_projection"]["provenance"];
+        assert_eq!(provenance["manifest_sha256"], dataset.manifest_sha256);
+        assert_eq!(provenance["targets"][1]["target_id"], "grade");
+        assert_eq!(provenance["targets"][1]["classes"], json!(["high", "low"]));
         let materialized = provider
             .materialize(&CoordinatorDataMaterializationRequest {
                 run_id: "file-owners".into(),
@@ -242,6 +252,89 @@ fn mixed_originals_rebind_and_project_by_exact_identity() {
         assert!(provider.release(materialized));
         assert!(provider.view_identity(view).is_err());
     }
+}
+
+#[test]
+fn sparse_dense_and_cube_projections_refuse_padding_beyond_the_host_budget() {
+    let mut recipe: Value = serde_json::from_str(DECLARATION).unwrap();
+    recipe["metadata"] = json!({"file": "cohort/metadata.csv", "sampleId": "id"});
+    let mut dense = recipe["sources"][3].clone();
+    dense["allowMissing"] = json!(true);
+    let mut cube = recipe["sources"][2].clone();
+    cube["recipe"]["regions"].as_array_mut().unwrap().remove(0);
+    recipe["sources"] = json!([dense, cube]);
+    let recipe = FileManifest::from_json(&recipe.to_string()).unwrap();
+    let mut files = original_files();
+    let cohort = ["id".into(), "001".into()]
+        .into_iter()
+        .chain((0..256).map(|row| format!("missing{row:03}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    files.insert("cohort/metadata.csv".into(), cohort.into_bytes());
+    files.insert(
+        "measures/spectra.csv".into(),
+        b"id,710,700\n001,1,2\n".to_vec(),
+    );
+    let rows = TabularReadLimits {
+        max_rows: 512,
+        ..LIMITS
+    };
+    let materialized = load_file_manifest(&recipe, &files, rows, 500).unwrap();
+    for source in ["spectra", "cube"] {
+        let error =
+            SourceProvider::from_file_dataset(&materialized, &SourceId::new(source).unwrap())
+                .err()
+                .unwrap();
+        assert!(error.message.contains(&format!(
+            "projection for source '{source}' exceeds the host budget"
+        )));
+    }
+}
+
+#[test]
+fn io_charges_aligned_typed_cells_targets_and_ragged_boundaries_before_materializing() {
+    let mut recipe: Value = serde_json::from_str(DECLARATION).unwrap();
+    recipe["metadata"] = json!({"file": "cohort/metadata.csv", "sampleId": "id"});
+    let mut typed = recipe["sources"][0].clone();
+    typed["columns"].as_array_mut().unwrap().truncate(1);
+    let ragged = recipe["sources"][1].clone();
+    let mut dense = recipe["sources"][3].clone();
+    dense["allowMissing"] = json!(true);
+    let mut files = original_files();
+    let cohort = ["id,protein".into(), "001,1.25".into()]
+        .into_iter()
+        .chain((0..32).map(|row| format!("missing{row:03},0")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    files.insert("cohort/metadata.csv".into(), cohort.into_bytes());
+    files.insert(
+        "measures/typed.csv".into(),
+        b"id,count,site,spring,note,pH\n001,5,wetland,true,,6.8\n".to_vec(),
+    );
+    files.insert(
+        "measures/irregular.csv".into(),
+        b"id,minute,light,rain\n001,1,2,3\n".to_vec(),
+    );
+    files.insert(
+        "measures/spectra.csv".into(),
+        b"id,710,700\n001,1,2\n".to_vec(),
+    );
+    let limit = 33 * (std::mem::size_of::<Value>() + 1) - 1;
+    for source in [typed, ragged] {
+        recipe["sources"] = json!([source]);
+        let declaration = FileManifest::from_json(&recipe.to_string()).unwrap();
+        let error = load_file_manifest(&declaration, &files, LIMITS, limit).unwrap_err();
+        assert!(error
+            .message
+            .contains("exceeds the host decoded byte or cell budget"));
+    }
+    recipe["metadata"]["targets"] = json!([{"column": "protein"}]);
+    recipe["sources"] = json!([dense]);
+    let declaration = FileManifest::from_json(&recipe.to_string()).unwrap();
+    let error = load_file_manifest(&declaration, &files, LIMITS, limit).unwrap_err();
+    assert!(error
+        .message
+        .contains("exceeds the host decoded byte or cell budget"));
 }
 
 #[test]

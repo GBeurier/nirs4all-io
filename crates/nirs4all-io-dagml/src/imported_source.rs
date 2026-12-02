@@ -184,7 +184,8 @@ impl SourceProvider {
         if !target_ids.is_empty() {
             envelope.target_content_fingerprint = Some(content_digest(
                 b"nirs4all-io.target-source.v1\0",
-                json!({"targets": target_ids, "tables": target_tables, "schema": schema.targets, "target_metadata": provenance.get("target")}),
+                json!({"targets": target_ids, "tables": target_tables, "schema": schema.targets,
+                       "target_metadata": provenance.get("targets").or_else(|| provenance.get("target"))}),
             )?);
         }
         let matrix_target = schema.targets.len() == 1
