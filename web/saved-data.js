@@ -187,7 +187,8 @@ function showResult(value, version) {
     ["Partitions", [...counts].map(([name, count]) => `${name}: ${count}`).join(", ")],
     ["Sources", sources.map(source => {
       const shape = source.array?.shape ?? source.shape ?? [];
-      const representation = source.source_kind ?? source.representation_id ?? source.representation;
+      const representation = source.source_kind === "ragged_series"
+        ? "variable-length time series" : source.representation_id ?? source.representation;
       return `${source.name ?? source.label} · ${representation} · ${shape.join(" × ")}${source.time_unit ? ` · ${source.time_unit}` : ""}`;
     }).join(", ")],
     ["IO fingerprint", value.fingerprint],

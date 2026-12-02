@@ -82,6 +82,7 @@ export function mountSavedSpec(panel, getOwner, showResult) {
   }
 
   function bindSelection(input) {
+    if (!documentText) return;
     const candidates = new Map();
     for (const file of input.files) {
       const name = file.webkitRelativePath ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name;
