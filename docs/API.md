@@ -156,6 +156,28 @@ def to_io_spec(self) -> dict | tuple[dict, pathlib.Path]: ...
 load/join/package materialization. Parsing still belongs to `nirs4all-formats`
 through IO's vendor loader; datasets only supplies catalog paths and roles.
 
+### Rust ENVI cube regions
+
+`nirs4all_io::materialize::read_envi_cube_region` opens an ENVI Standard header
+and its Formats-resolved binary companion. Pass a `CubeWindow` with half-open
+row and column ranges in source pixel coordinates. The returned shape and
+byte order are `[height, width, bands]` and little-endian. The band dimension
+varies fastest. The region carries the source origin, the owner's three
+ordered coordinate arrays and units, spatial metadata and provenance.
+
+An observed voxel has validity byte 1. Formats reports ignored and nonfinite
+values as missing. IO stores zero and validity byte 0 for each such voxel.
+ENVI band quality metadata remains available alongside the validity array.
+The supported exact types are uint8, int16, int32, float32, float64, uint16
+and uint32. Formats 0.4 normalizes values through float64, so IO refuses
+ENVI's int64 and uint64 types for this exact-storage operation. A malformed
+data-ignore value also refuses.
+
+The companion must resolve within the header directory. Formats reads its
+entire byte payload even for a crop. IO checks host file and total-byte limits
+and uses payload size as a conservative upper bound for the cell and decoded
+storage budgets before calling the cube decoder.
+
 ### Rust `DatasetPackage` provider (DATA-002)
 
 `crates/nirs4all-io-dagml` exposes a production-shaped, Rust-only bridge from

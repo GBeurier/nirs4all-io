@@ -10,6 +10,7 @@
 //! (`nirs4all-io-dagml`, capi, cli, python binding) compiles unchanged.
 
 pub mod assemble;
+pub mod envi;
 pub mod folds;
 pub mod frame;
 pub mod join;
@@ -21,6 +22,7 @@ pub use assemble::{
     package_with_limits_and_storage, AssembledDataset, FoldProvenance, IdentityProvenance,
     PartitionBlock, ASSEMBLED_DATASET_VERSION,
 };
+pub use envi::{read_envi_cube_region, CubeWindow, EnviCubeDType, EnviCubeRegion};
 pub use folds::{parse_fold_file, Fold};
 pub use frame::{Cell, Column, Frame, Matrix};
 pub use join::{concat_features, concat_samples, join_tables, merge_by_key, JoinAudit};

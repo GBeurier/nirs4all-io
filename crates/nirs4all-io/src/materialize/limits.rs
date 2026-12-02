@@ -131,10 +131,19 @@ impl ReadBudget {
         path: &Path,
         additional: u64,
     ) -> Result<Vec<u8>, SpecError> {
+        self.read_bounded_file(path, additional, || std::fs::File::open(path))
+    }
+
+    pub(super) fn read_bounded_file(
+        &mut self,
+        path: &Path,
+        additional: u64,
+        open: impl FnOnce() -> std::io::Result<std::fs::File>,
+    ) -> Result<Vec<u8>, SpecError> {
         if self.files >= self.limits.max_files {
             return Err(limit_error("max_files", self.limits.max_files));
         }
-        let file = std::fs::File::open(path)
+        let file = open()
             .map_err(|e| SpecError::new(format!("file not found: {} ({e})", path.display())))?;
         let metadata = file
             .metadata()
