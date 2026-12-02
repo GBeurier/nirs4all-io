@@ -528,7 +528,7 @@ async function naFlow() {
   assert(replaced.rows === 2 && replaced.cell === 7.5 && replaced.valid === true, `the chosen fill value did not reach the owner assembly: ${JSON.stringify(replaced)}`);
   await page.close();
 
-  // An Ignored non-metadata column is NOT exempt from abort.
+  // Missing values in an ignored column do not affect the selected targets.
   const second = await newPage();
   await second.setInputFiles("#file-input", files([
     ["X_train.csv", "1000;1010\n1;2\n4;5\n"],
@@ -539,8 +539,11 @@ async function naFlow() {
   await second.waitForSelector('select[aria-label="note role"]');
   await second.selectOption('select[aria-label="note role"]', "ignored");
   await idle(second);
-  const ignored = await stateOf(second, () => window.NIRS4ALL_IO_BUILDER_STATE.previewKeptMissing);
-  assert(ignored && ignored.includes("na_policy is 'abort'"), "an ignored column with a missing cell did not abort under the default policy");
+  const selected = await stateOf(second, () => {
+    const s = window.NIRS4ALL_IO_BUILDER_STATE;
+    return { retry: s.previewKeptMissing, error: s.assembleError, y: Array.from(s.assembled.blocks.train.y.data) };
+  });
+  assert(!selected.retry && !selected.error && selected.y.join(",") === "1,2", "ignored input cells altered the target assembly");
   await second.close();
 }
 

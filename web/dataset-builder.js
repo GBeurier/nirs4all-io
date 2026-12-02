@@ -1205,7 +1205,7 @@ function renderDeclarations() {
   parts.push(h("div", { class: "row-controls" },
     field("Dataset name", h("input", { type: "text", value: state.name, placeholder: "owner default", disabled: busy, onchange: (event) => { state.name = event.target.value; rebuild(); } })),
     ...naControl("Missing values (dataset default)", state.naDefault, (next) => { state.naDefault = next; rebuild(); }, busy)));
-  parts.push(msg("", "Missing values are handled by the owner per role: with abort, target columns and every column that is not metadata are checked, including columns you mark Ignored; metadata columns are exempt. The owner refuses cross-sample statistical fills (mean, median) and admits forward/backward fill within a sample; this page offers only the policies listed above."));
+  parts.push(msg("", "The abort policy checks selected measurements and targets. Ignored columns do not participate in missing-value policies. Forward and backward fills operate within a sample."));
 
   if (declared.partition.length === 1) {
     const { file, column } = declared.partition[0];
