@@ -552,30 +552,24 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f57a340d701cc08eadbc0c5b1745dd46d76b91aba1a68a718be4adc4abc77adc"
+version = "0.3.0"
 dependencies = [
  "dag-ml-data-core",
 ]
 
 [[package]]
 name = "dag-ml-data-core"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b422140ba492c707ba776403ccb613a4f371f6a64bc1af3adfc2af7d883b2fc"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
- "sha2 0.11.0",
+ "sha2 0.11.1",
  "thiserror",
 ]
 
 [[package]]
 name = "dag-ml-data-provider"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48268bd5b790a5512b71aca85617729d3bad83fea3a0368e257291e3ace2f781"
+version = "0.3.0"
 dependencies = [
  "dag-ml-data-core",
  "serde",
@@ -995,7 +989,7 @@ dependencies = [
  "quick-xml",
  "serde",
  "serde_json",
- "sha2 0.11.0",
+ "sha2 0.11.1",
  "zip",
 ]
 
@@ -1007,13 +1001,13 @@ checksum = "6e159c4717eccfecee6bea2c472e125a32b407097ea1ff981299d10cde835ac4"
 dependencies = [
  "serde",
  "serde_json",
- "sha2 0.11.0",
+ "sha2 0.11.1",
  "thiserror",
 ]
 
 [[package]]
 name = "nirs4all-io"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1038,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-capi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cbindgen",
  "nirs4all-io",
@@ -1047,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1057,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "csv",
  "indexmap",
@@ -1072,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-dagml"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1485,9 +1479,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
