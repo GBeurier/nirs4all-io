@@ -129,4 +129,41 @@ fn a_whole_scene_format_can_be_bound_by_a_host_decoder_without_io_changes() {
     )
     .unwrap_err();
     assert!(error.message.contains("zero masked storage"));
+
+    let error = load_file_manifest_with_hyperspectral_decoder(
+        &manifest,
+        &files,
+        limits,
+        1024,
+        |decl, remaining| {
+            let mut bound = decode(decl, remaining)?;
+            bound.regions[0].bands.values[0] = f64::NAN;
+            Ok(bound)
+        },
+    )
+    .unwrap_err();
+    assert!(error.message.contains("sample '002'"));
+}
+
+#[test]
+fn native_extension_uses_the_owner_decoder_for_the_reserved_envi_id() {
+    let manifest = FileManifest::from_json(
+        r#"{
+          "schema":"nirs4all.multimodal-import.v2","name":"reserved format",
+          "metadata":{"file":"cohort.csv","sampleId":"id"},
+          "sources":[{"kind":"hyperspectral","id":"cube","format":"envi-standard-cube",
+            "regions":[{"sampleId":"001","files":{"header":"scene.hdr","binary":"scene.dat"}}]}]
+        }"#,
+    )
+    .unwrap();
+    let files = BTreeMap::from([("cohort.csv".into(), b"id\n001\n".to_vec())]);
+    let limits = TabularReadLimits::new(2048, 1024, 100, 100, 1024);
+    let error =
+        load_file_manifest_with_hyperspectral_decoder(&manifest, &files, limits, 1024, |_, _| {
+            panic!("the extension must not override the built-in ENVI decoder");
+        })
+        .unwrap_err();
+    assert!(error
+        .message
+        .contains("ENVI requires an explicit pixel window"));
 }

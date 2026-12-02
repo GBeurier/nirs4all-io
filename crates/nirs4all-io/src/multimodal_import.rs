@@ -101,8 +101,8 @@ pub fn load_file_manifest_with_ranges<S: Read + Seek>(
 /// The decoder receives the declared format ID, its admitted file roles and
 /// regions in cohort order, and the remaining host byte budget. It returns
 /// one region per binding with owner provenance and matching file digests.
-/// Ordinary CSV, PNG and VCF sources use the same materialization as the
-/// default decoder. The caller owns raw inputs and vendor decoder dispatch.
+/// CSV, PNG, VCF and the built-in ENVI format use their default decoders.
+/// The caller owns raw inputs and dispatch for additional hyperspectral formats.
 pub fn load_file_manifest_with_hyperspectral_decoder(
     manifest: &FileManifest,
     files: &BTreeMap<String, Vec<u8>>,
@@ -113,12 +113,16 @@ pub fn load_file_manifest_with_hyperspectral_decoder(
         usize,
     ) -> Result<BoundHyperspectral<HyperspectralCubeRegion>, SpecError>,
 ) -> Result<FileDataset<HyperspectralCubeRegion>, SpecError> {
+    let mut scenes = EnviBindings::new(files, companion_bytes(files), u64::MAX, limits.max_cells);
     load_manifest_with_decoder(
         manifest,
         files,
         limits,
         max_decoded_bytes,
         |decl, remaining| {
+            if decl.format == ENVI_CUBE_FORMAT {
+                return decode_hyperspectral(decl, remaining, &mut scenes);
+            }
             let bound = decode(decl, remaining)?;
             for (binding, region) in decl.regions.iter().zip(&bound.regions) {
                 validate_voxel_masks(region.dtype, &region.values, &region.validity).map_err(
@@ -200,6 +204,8 @@ fn validate_hyperspectral_binding(
             if axis.values.len() != extent {
                 return Err(failure("axis length does not match the returned region"));
             }
+            axis.validate()
+                .map_err(|error| failure(&error.to_string()))?;
         }
         if region
             .profile
