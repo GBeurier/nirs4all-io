@@ -141,6 +141,91 @@ The new `multimodal_cookbook` fixtures cover this operation's CATALOGUE separate
 from the established DatasetSpec cookbook. Source tests are not execution proof;
 run the owner and WASM gates before release.
 
+## File-backed multimodal import v2
+
+`nirs4all.multimodal-import.v2` binds several measurement families and one
+cohort to the original files. Use `FileManifest::from_json` to admit the
+declaration, `canonical_json` to save it, and Rust
+`nirs4all_io::multimodal_import::load_file_manifest` to bind and materialize it.
+The host supplies original bytes at their logical names and chooses tabular
+and decoded byte limits. `load_file_manifest_with_envi_ranges` takes the
+other inputs and ENVI headers as bytes, plus a callback that opens each
+immutable ENVI companion as a `Read + Seek` source by its exact logical name.
+It applies `LoadLimits` before reading source data or allocating a region,
+and reuses Formats admission for subsequent regions of the same scene. A
+host can bind the original files in a different directory on reopen. A hash
+covers the canonical declaration and the exact bound file digests. Replacing
+an original triggers validation and produces a different fingerprint.
+
+```json
+{
+  "schema": "nirs4all.multimodal-import.v2",
+  "name": "Field measurements",
+  "metadata": {
+    "file": "cohort.csv", "sampleId": "id", "group": "plot", "partition": "set",
+    "targets": [
+      {"column": "protein", "unit": "%", "allowMissing": true},
+      {"column": "grade", "classes": ["high", "low"], "allowMissing": true}
+    ]
+  },
+  "sources": [
+    {"kind": "typed_csv", "id": "soil", "file": "soil.csv", "sampleId": "id",
+      "allowMissing": true, "columns": [
+        {"name": "count", "dtype": "int64", "unit": "count"},
+        {"name": "type", "dtype": "categorical", "categories": ["clay", "loam"]}
+      ]},
+    {"kind": "ragged_csv", "id": "weather", "file": "weather.csv", "sampleId": "id",
+      "time": "minute", "timeUnit": "min", "allowMissing": true,
+      "timeReference": {"kind": "relative_event", "event": "capture"},
+      "channels": [{"name": "rain", "unit": "mm"}]}
+  ]
+}
+```
+
+All IDs and labels use exact UTF-8 strings. The cohort CSV establishes sample
+order. A declaration can omit `targets`, or specify any number of distinct
+target columns. Each target has its own unit and optional ordered class
+vocabulary and validity mask. `allowMissing` permits missing cells in that
+column; the declared column itself must exist. Numeric targets and series
+cells accept the numeric CSV missing tokens described above. An empty field
+marks a missing categorical target or typed table cell. Text such as `NA`
+in a typed text column remains literal.
+
+Optional cohort roles are `group`, `partition`, acquisition `origin`,
+`independentUnit`, `repetition` and `fold`. Declared partitions are `train`,
+`test` or `predict`. Fold labels apply only to training samples, and groups,
+origins and independent units cannot cross declared partitions or folds.
+Repeated independent units require distinct repetition labels. Acquisition
+origin is available in Rust DMD view metadata as `input_origin_id`; DMD's
+lineage field is reserved for observation lineage. A DMD projection requires
+every repeated origin or independent unit to belong to one provider group.
+
+| Source declaration | Materialized representation |
+| --- | --- |
+| `{"kind":"dense","declaration":{…}}` | The v1 dense source options above. Spectra, dosage, PNG, numeric tables and fixed weather retain their shapes and masks. Every present fixed weather row has all declared time steps. |
+| `typed_csv` | Ordered independently typed columns with optional units and per-cell validity. Types are `boolean` (`true`/`false`), `int64`, `float64`, `text` and `categorical`. Declare categorical vocabulary in storage order. |
+| `ragged_csv` | Variable-length packed f64 values, exact per-point time coordinates, per-sample boundaries and presence, and channel validity. Rows are ordered by time within each sample, and duplicate times refuse. Channel units and time references remain attached. |
+| `{"kind":"envi","recipe":{…}}` | Exact typed and masked ENVI window per present sample. The region recipe uses the shared file-backed cohort. |
+
+Source-level `allowMissing` permits an absent sample row and defaults to
+false. Unknown IDs, missing original files and ambiguous relative names
+refuse. Each declared source needs at least one observation to establish its
+measurement profile. The PNG index refers to logical input names relative to
+the manifest root. The result carries row presence for every source. Dense assets and
+ENVI regions store only present rows, typed tables use aligned nulls, and
+packed series use empty segments with presence cleared. These policies keep
+absent observations distinct from present observations with missing cells.
+
+Rust `SourceProvider::from_file_dataset` projects a selected source with the
+same cohort and all declared targets. Reordered views keep IDs, units, labels,
+and masks. Dense and cube tensor projections include explicit row presence.
+Mixed tables carry per-column masks and the relation metadata flag
+`io.source_present`. Packed blocks carry offsets, time, sequence presence and
+cell masks. The operation retains masked targets and has no training policy.
+The bridge's `tests/fixtures/file-manifest-v2/manifest.json` fixture declares
+typed, packed, ENVI, NIRS, PNG, VCF and fixed-weather sources in one saved
+file. The v1 import above keeps its complete-target and source rules.
+
 ## Portable ENVI region source
 
 `nirs4all.envi-regions.v1` saves explicit sample IDs, file bindings and
@@ -186,11 +271,12 @@ recipe is part of the schema identity and projection provenance. The source
 provider exposes one cube tensor and its validity. Other measurements stay
 in the portable cohort document and may be projected separately.
 
-DMD stacking requires byte-identical ENVI headers bound to distinct
-payloads. Formats 0.4 leaves some radiometric declarations in the original
-header. The provider checks the header digest and records it with the agreed
-wavelength units and parsed bad-band flags. Individual ROI decoding accepts
-separate headers.
+DMD stacking compares the owner-decoded calibration and band-quality fields,
+dtype, axes, shape and window origin. Harmless header differences can coexist.
+Conflicting calibration or quality declarations identify the differing field.
+The projection preserves uint8, int16, uint16, int32, uint32, float32 and
+float64 as canonical little-endian arrays and preserves each scene's own
+header and companion provenance.
 
 `normalizeEnviRegionRecipe` admits and canonicalizes a declaration before
 file binding. Full replay also requires every declared file and a valid

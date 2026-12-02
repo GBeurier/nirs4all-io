@@ -119,7 +119,7 @@ impl SourceProvider {
             },
             folds: Vec::new(),
         };
-        let store = tensor_store(source, source_id, &representation, dtype, tensor_rows)?;
+        let store = tensor_store(source, source_id, &representation, dtype, tensor_rows, None)?;
         Self::new(
             "nirs4all-io.imported-source.v1",
             schema,
@@ -360,7 +360,7 @@ pub(super) fn content_digest(domain: &[u8], mut value: Value) -> Result<String, 
     Ok(format!("{:x}", digest.finalize()))
 }
 
-fn source_representation(
+pub(super) fn source_representation(
     source: &ImportedSource,
     id: &SourceId,
     sample_count: usize,
@@ -598,19 +598,29 @@ pub(super) fn observation_id(
     ObservationId::new(format!("obs.{:x}", digest.finalize())).map_err(err)
 }
 
-fn tensor_store(
+pub(super) fn tensor_store(
     source: &ImportedSource,
     source_id: &SourceId,
     repr: &RepresentationSpec,
     dtype: NdTensorDType,
     rows: Vec<ObservationId>,
+    presence: Option<Vec<bool>>,
 ) -> Result<NdTensorStore, SpecError> {
-    let shape: Vec<_> = std::iter::once(rows.len())
-        .chain(source.shape.iter().copied())
-        .collect();
-    let cells = shape
+    let shape = repr
+        .axes
         .iter()
-        .try_fold(1_usize, |cells, &size| cells.checked_mul(size));
+        .map(|axis| axis.size)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| source_error(source_id, "needs a fixed extent per axis"))?;
+    let width = shape[1..]
+        .iter()
+        .try_fold(1_usize, |cells, &size| cells.checked_mul(size))
+        .filter(|&n| n > 0)
+        .ok_or_else(|| source_error(source_id, "tensor extent overflow"))?;
+    let samples_present = presence
+        .as_ref()
+        .map_or(rows.len(), |mask| mask.iter().filter(|&&have| have).count());
+    let cells = width.checked_mul(samples_present);
     if cells != Some(source.data.len()) || source.validity.len() != source.data.len() {
         return Err(source_error(
             source_id,
@@ -641,7 +651,35 @@ fn tensor_store(
             ))
         }
     };
-    tensor_pair(repr, dtype, shape, rows, bytes, source.validity.clone())
+    let expand = |values: Vec<u8>, width: usize| -> Result<Vec<u8>, SpecError> {
+        let Some(presence) = &presence else {
+            return Ok(values);
+        };
+        if !presence.contains(&false) {
+            return Ok(values);
+        }
+        let len = width
+            .checked_mul(presence.len())
+            .ok_or_else(|| source_error(source_id, "aligned tensor size overflow"))?;
+        let mut aligned = Vec::new();
+        aligned.try_reserve_exact(len).map_err(err)?;
+        let mut observed = values.chunks_exact(width);
+        for &present in presence {
+            if present {
+                aligned
+                    .extend_from_slice(observed.next().expect("observed tensor lengths checked"));
+            } else {
+                aligned.resize(aligned.len() + width, 0);
+            }
+        }
+        Ok(aligned)
+    };
+    let element_width = width
+        .checked_mul(dtype.element_size())
+        .ok_or_else(|| source_error(source_id, "tensor row size overflow"))?;
+    let bytes = expand(bytes, element_width)?;
+    let validity = expand(source.validity.clone(), width)?;
+    tensor_pair(repr, dtype, shape, rows, bytes, validity, presence)
 }
 
 pub(super) fn tensor_pair(
@@ -651,6 +689,7 @@ pub(super) fn tensor_pair(
     rows: Vec<ObservationId>,
     values: Vec<u8>,
     validity: Vec<u8>,
+    presence: Option<Vec<bool>>,
 ) -> Result<NdTensorStore, SpecError> {
     NdTensorStore::from_inputs(vec![
         NdTensorInput {
@@ -662,7 +701,7 @@ pub(super) fn tensor_pair(
             observation_ids: rows.clone(),
             sample_ids: None,
             data: values,
-            row_presence: None,
+            row_presence: presence.clone(),
         },
         NdTensorInput {
             tensor_id: VALIDITY.into(),
@@ -673,7 +712,7 @@ pub(super) fn tensor_pair(
             observation_ids: rows,
             sample_ids: None,
             data: validity,
-            row_presence: None,
+            row_presence: presence,
         },
     ])
     .map_err(err)

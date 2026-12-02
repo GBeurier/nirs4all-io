@@ -59,11 +59,21 @@ fn region_preserves_exact_storage_wavelength_order_and_missing_voxels() {
     assert_eq!(cube.metadata["envi"]["data_type"], 4);
     assert_eq!(cube.metadata["envi"]["bbl"], serde_json::json!([1, 0]));
     assert!(cube.metadata["envi"]["map_info_parsed"].is_object());
+    let calibration = &cube.metadata["io_envi_calibration"];
+    assert_eq!(
+        calibration["data_gain_values"],
+        serde_json::json!([2.0, 3.0])
+    );
+    assert_eq!(
+        calibration["data_offset_values"],
+        serde_json::json!([100.0, 200.0])
+    );
+    assert_eq!(calibration["reflectance_scale_factor"], 10_000.0);
     assert_eq!(cube.provenance.format, "envi-standard-cube");
     assert_eq!(cube.provenance.sources.len(), 2);
 
     let limits = LoadLimits {
-        max_cells: 4,
+        max_cells: 3,
         ..LoadLimits::default()
     };
     assert!(read_envi_cube_region(&hdr, window, limits)

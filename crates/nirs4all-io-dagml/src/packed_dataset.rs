@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use dag_ml_data::{
     series_mv, target_categorical, target_numeric, CoordinateDType, CoordinateSpec,
     CoordinateValues, CoordinatorTargetTable, CoordinatorTargetValue, DatasetSchema, GroupId,
-    NdTensorStore, PackedSeries, PackedSeriesData, RepetitionId, RepresentationSpec, SampleId,
-    SampleRelation, SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId, TargetId,
-    REPRESENTATION_SERIES_MV,
+    NdTensorStore, ObservationId, PackedSeries, PackedSeriesData, RepetitionId, RepresentationSpec,
+    SampleId, SampleRelation, SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId,
+    TargetId, REPRESENTATION_SERIES_MV,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, normalize_masked_ragged_dataset};
 use nirs4all_io_core::spec::SpecError;
@@ -48,12 +48,6 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
         .find(|source| source["name"] == source_id.as_str())
         .filter(|source| source["source_kind"] == "ragged_series")
         .ok_or_else(|| err(format!("source `{source_id}` is not a packed series")))?;
-    let time = &source["time_coordinates"];
-    if source["array"]["dtype"] != "float64" || (!time.is_null() && time["dtype"] != "float64") {
-        return Err(err(format!(
-            "packed source `{source_id}` requires float64 values and optional float64 time"
-        )));
-    }
     let sample_ids = source["sample_ids"]
         .as_array()
         .unwrap()
@@ -64,66 +58,7 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
         .iter()
         .map(|sample| observation_id(source_id, sample.as_str()))
         .collect::<Result<Vec<_>, _>>()?;
-    let channel_names: Option<Vec<String>> =
-        serde_json::from_value(source["channel_names"].clone()).map_err(err)?;
-    let channel_count = source["array"]["shape"][1].as_u64().unwrap() as usize;
-    let time_unit = source["time_unit"].as_str().map(str::to_owned);
-    let validity = source.get("value_validity").map(|mask| {
-        mask["values"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|point| {
-                point
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|valid| valid.as_bool().unwrap())
-            })
-            .collect()
-    });
-    let series = PackedSeries::new(
-        source_id.clone(),
-        observation_ids.clone(),
-        PackedSeriesData {
-            offsets: serde_json::from_value(source["offsets"]["values"].clone()).map_err(err)?,
-            channel_count,
-            channel_names: channel_names.clone(),
-            channel_units: None,
-            presence: serde_json::from_value(source["presence_mask"]["values"].clone())
-                .map_err(err)?,
-            validity,
-            values: source["array"]["values"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|point| {
-                    point
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|value| value.as_f64().unwrap())
-                })
-                .collect(),
-            time: serde_json::from_value(time["values"].clone()).map_err(err)?,
-            time_unit: time_unit.clone(),
-        },
-    )
-    .map_err(err)?;
-
-    let mut repr = series_mv(REPRESENTATION_SERIES_MV);
-    repr.axes[0].size = Some(sample_ids.len());
-    repr.axes[1].unit = time_unit;
-    repr.axes[2].size = Some(channel_count);
-    if let Some(channel_names) = channel_names {
-        repr.axes[2].coordinate = Some(CoordinateSpec {
-            dtype: CoordinateDType::Categorical,
-            ordered: true,
-            values: CoordinateValues::Explicit {
-                values: channel_names.into_iter().map(Value::String).collect(),
-            },
-        });
-    }
+    let (series, repr) = packed_source_parts(source_id, source, observation_ids.clone(), None)?;
     let (targets, target_ids, target_tables) = public_dataset_targets(raw, &sample_ids)?;
     let target_id = match target_ids.as_slice() {
         [id] => Some(id),
@@ -224,6 +159,89 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
         json!({"dataset_name": raw["name"], "target_names": raw["target_names"], "source_alignment": raw["source_alignment"]}),
         Some((RowPayload::Series(series), fingerprint)),
     )
+}
+
+pub(super) fn packed_source_parts(
+    source_id: &SourceId,
+    source: &Value,
+    observation_ids: Vec<ObservationId>,
+    channel_units: Option<Vec<Option<String>>>,
+) -> Result<(PackedSeries, RepresentationSpec), SpecError> {
+    let sample_count = observation_ids.len();
+    let time = &source["time_coordinates"];
+    if source["array"]["dtype"] != "float64" || (!time.is_null() && time["dtype"] != "float64") {
+        return Err(err(format!(
+            "packed source `{source_id}` requires float64 values and optional float64 time"
+        )));
+    }
+    let channel_names: Option<Vec<String>> =
+        serde_json::from_value(source["channel_names"].clone()).map_err(err)?;
+    let channel_count = source["array"]["shape"][1]
+        .as_u64()
+        .and_then(|width| usize::try_from(width).ok())
+        .filter(|&width| width > 0)
+        .ok_or_else(|| err("packed source needs a positive channel count"))?;
+    let time_unit = source["time_unit"].as_str().map(str::to_owned);
+    let validity = source
+        .get("value_validity")
+        .map(|mask| packed_matrix(&mask["values"], channel_count, Value::as_bool))
+        .transpose()?;
+    let series = PackedSeries::new(
+        source_id.clone(),
+        observation_ids,
+        PackedSeriesData {
+            offsets: serde_json::from_value(source["offsets"]["values"].clone()).map_err(err)?,
+            channel_count,
+            channel_names: channel_names.clone(),
+            channel_units,
+            presence: serde_json::from_value(source["presence_mask"]["values"].clone())
+                .map_err(err)?,
+            validity,
+            values: packed_matrix(&source["array"]["values"], channel_count, Value::as_f64)?,
+            time: serde_json::from_value(time["values"].clone()).map_err(err)?,
+            time_unit: time_unit.clone(),
+        },
+    )
+    .map_err(err)?;
+
+    let mut repr = series_mv(REPRESENTATION_SERIES_MV);
+    repr.axes[0].size = Some(sample_count);
+    repr.axes[1].unit = time_unit;
+    repr.axes[2].size = Some(channel_count);
+    if let Some(channel_names) = channel_names {
+        repr.axes[2].coordinate = Some(CoordinateSpec {
+            dtype: CoordinateDType::Categorical,
+            ordered: true,
+            values: CoordinateValues::Explicit {
+                values: channel_names.into_iter().map(Value::String).collect(),
+            },
+        });
+    }
+    Ok((series, repr))
+}
+
+fn packed_matrix<T>(
+    value: &Value,
+    width: usize,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> Result<Vec<T>, SpecError> {
+    let points = value
+        .as_array()
+        .ok_or_else(|| err("packed source requires an array of points"))?;
+    let mut cells = Vec::new();
+    for point in points {
+        let values = point
+            .as_array()
+            .filter(|values| values.len() == width)
+            .ok_or_else(|| err("packed source point width differs from its channel count"))?;
+        for entry in values {
+            cells.push(
+                parse(entry)
+                    .ok_or_else(|| err("packed source point has an invalid value or mask"))?,
+            );
+        }
+    }
+    Ok(cells)
 }
 
 pub(super) type PublicTargets = (

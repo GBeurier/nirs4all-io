@@ -138,7 +138,7 @@ impl SourceProvider {
     }
 }
 
-fn mixed_column(
+pub(super) fn mixed_column(
     field: &MixedTableField,
     kind: &MetadataValueKind,
     values: &[&Value],

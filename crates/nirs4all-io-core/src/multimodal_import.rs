@@ -1,4 +1,5 @@
 //! Declared multimodal file materialization: exact IDs, no modelling or imputation.
+pub mod file_manifest;
 mod roles;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +43,7 @@ pub struct MetadataDeclaration {
     pub classes: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SourceDeclaration {
     pub id: String,
@@ -240,7 +241,12 @@ fn numeric(value: &str) -> Result<Option<f64>, SpecError> {
     Ok(Some(number))
 }
 
-fn order(canonical: &[String], actual: &[String], source: &str) -> Result<Vec<usize>, SpecError> {
+fn order(
+    canonical: &[String],
+    actual: &[String],
+    source: &str,
+    allow_missing: bool,
+) -> Result<Vec<usize>, SpecError> {
     distinct(actual, "source sample IDs")?;
     let lookup = actual
         .iter()
@@ -255,7 +261,7 @@ fn order(canonical: &[String], actual: &[String], source: &str) -> Result<Vec<us
     let matched = indices.len();
     let missing = canonical.len() - matched;
     let extra = actual.len() - matched;
-    if missing != 0 || extra != 0 {
+    if (!allow_missing && missing != 0) || extra != 0 {
         return Err(err(format!("source '{source}' identity mismatch: {matched} matched, {missing} missing, {extra} unassigned; positional repair is forbidden")));
     }
     Ok(indices)
@@ -271,6 +277,8 @@ fn timeseries_source(
     files: &BTreeMap<String, Vec<u8>>,
     limits: TabularReadLimits,
     result: &mut ImportedSource,
+    max_cells: u64,
+    allow_missing: bool,
 ) -> Result<(), SpecError> {
     let values = table(&source.file, files, limits)?;
     let identity = source
@@ -311,7 +319,7 @@ fn timeseries_source(
         .len()
         .checked_mul(steps.len())
         .and_then(|n| n.checked_mul(variables.len()));
-    if cells.is_none_or(|n| n as u64 > limits.max_cells) {
+    if cells.is_none_or(|n| n as u64 > max_cells) {
         return Err(err(format!(
             "source '{}' declared series exceeds the host cell budget",
             source.id
@@ -348,13 +356,31 @@ fn timeseries_source(
             )));
         }
     }
+    if allow_missing {
+        let present = rows
+            .iter()
+            .map(|steps| steps.iter().any(Option::is_some))
+            .collect::<Vec<_>>();
+        result.sample_ids = sample_ids
+            .iter()
+            .zip(&present)
+            .filter(|(_, have)| **have)
+            .map(|(id, _)| id.clone())
+            .collect();
+        rows = rows
+            .into_iter()
+            .zip(present)
+            .filter(|(_, have)| *have)
+            .map(|(row, _)| row)
+            .collect();
+    }
     let incomplete = rows
         .iter()
         .filter(|steps| steps.iter().any(Option::is_none))
         .count();
     if incomplete != 0 || !extra.is_empty() {
         return Err(err(format!("source '{}' identity/time mismatch: {} complete, {incomplete} incomplete, {} unassigned; positional repair is forbidden",
-            source.id, sample_ids.len() - incomplete, extra.len())));
+            source.id, rows.len() - incomplete, extra.len())));
     }
     for sample in rows {
         for row in sample.into_iter().flatten() {
@@ -380,8 +406,16 @@ pub fn multimodal_decode_requests(
     limits: TabularReadLimits,
 ) -> Result<Vec<(String, String)>, SpecError> {
     roles::validate_fields(manifest)?;
+    decode_requests(manifest.sources.iter(), files, limits)
+}
+
+fn decode_requests<'a>(
+    sources: impl IntoIterator<Item = &'a SourceDeclaration>,
+    files: &BTreeMap<String, Vec<u8>>,
+    limits: TabularReadLimits,
+) -> Result<Vec<(String, String)>, SpecError> {
     let mut requests = BTreeMap::new();
-    for source in &manifest.sources {
+    for source in sources {
         match source.profile.as_str() {
             "numeric_csv" | "timeseries_csv" => {}
             "vcf_gt_dosage" => {
@@ -536,245 +570,21 @@ pub fn assemble_multimodal_files(
     let mut alignment = Vec::new();
     let mut total_cells = target_values.len() as u64;
     for source in &manifest.sources {
-        if !["spectroscopy", "genetics", "image", "timeseries", "tabular"]
-            .contains(&source.modality.as_str())
-        {
-            return Err(err("unsupported declared modality"));
-        }
-        let mut result = ImportedSource {
-            id: source.id.clone(),
-            label: source.label.clone(),
-            modality: source.modality.clone(),
-            representation: String::new(),
-            sample_ids: sample_ids.clone(),
-            data: Vec::new(),
-            shape: Vec::new(),
-            feature_names: Vec::new(),
-            axis: source.axis.clone(),
-            variable_units: source.variable_units.clone(),
-            time_reference: source.time_reference.clone(),
-            validity: Vec::new(),
-            provenance: Value::Null,
-        };
-        match source.profile.as_str() {
-            "numeric_csv" => {
-                if source.modality == "image" {
-                    return Err(err("images require the declared PNG manifest profile"));
-                }
-                if source.modality == "timeseries" {
-                    return Err(err(
-                        "time series require the declared timeseries_csv profile",
-                    ));
-                }
-                let values = table(&source.file, files, limits)?;
-                let identity = source
-                    .sample_id
-                    .as_ref()
-                    .ok_or_else(|| err("numeric CSV requires a declared sampleId column"))?;
-                let indices = order(&sample_ids, &values.strings(identity)?, &source.id)?;
-                let features = source
-                    .features
-                    .as_ref()
-                    .ok_or_else(|| err("numeric CSV requires explicit ordered features"))?;
-                distinct(features, "feature headers")?;
-                let columns = features
-                    .iter()
-                    .map(|name| values.column(name))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for row in indices {
-                    for &column in &columns {
-                        let value = numeric(&values.rows[row][column])?;
-                        if source.modality == "genetics"
-                            && value.is_some_and(|n| ![0.0, 1.0, 2.0].contains(&n))
-                        {
-                            return Err(err(
-                                "declared dosage CSV accepts 0/1/2 or explicit missing calls only",
-                            ));
-                        }
-                        result.data.push(value.unwrap_or(0.0));
-                        result.validity.push(u8::from(value.is_some()));
-                    }
-                }
-                result.shape = vec![columns.len()];
-                result.feature_names = features.clone();
-                result.representation = if source.modality == "spectroscopy" {
-                    "signal_1d"
-                } else {
-                    "tabular_numeric"
-                }
-                .into();
-                result.provenance = json!({"profile":"numeric_csv","sourceSha256":format!("{:x}",Sha256::digest(&files[&source.file])),"missingPolicy":"preserve validity; no imputation"});
-            }
-            "vcf_gt_dosage" => {
-                if source.modality != "genetics" {
-                    return Err(err("VCF dosage requires genetics modality"));
-                }
-                let asset = decoded
-                    .get(&source.file)
-                    .ok_or_else(|| err("Formats VCF decode is missing"))?;
-                if let DecodedAsset::Genotype {
-                    schema,
-                    source_sha256,
-                    sample_ids: ids,
-                    variant_ids,
-                    original_variant_ids,
-                    variant_metadata,
-                    data,
-                    validity,
-                    phased_calls,
-                    missing_calls,
-                    warnings,
-                } = asset
-                {
-                    if schema != "nirs4all.formats.multimodal.v1"
-                        || source_sha256 != &source_digest(files, &source.file)?
-                        || ids.len().checked_mul(variant_ids.len()) != Some(data.len())
-                        || validity.len() != data.len()
-                        || data.iter().any(|value| ![0.0, 1.0, 2.0].contains(value))
-                        || validity.iter().any(|&valid| valid > 1)
-                    {
-                        return Err(err("decoded VCF contract/hash/shape mismatch"));
-                    }
-                    distinct(variant_ids, "decoded VCF variant IDs")?;
-                    let indices = order(&sample_ids, ids, &source.id)?;
-                    for row in indices {
-                        let start = row * variant_ids.len();
-                        result
-                            .data
-                            .extend_from_slice(&data[start..start + variant_ids.len()]);
-                        result
-                            .validity
-                            .extend_from_slice(&validity[start..start + variant_ids.len()]);
-                    }
-                    result.shape = vec![variant_ids.len()];
-                    result.feature_names = variant_ids.clone();
-                    result.representation = "tabular_numeric".into();
-                    result.provenance = json!({"profile":"vcf_gt_dosage","sourceSha256":source_sha256,"originalVariantIds":original_variant_ids,"variantMetadata":variant_metadata,"originalHeaderSampleIds":ids,"phasedCalls":phased_calls,"missingCalls":missing_calls,"warnings":warnings});
-                } else {
-                    return Err(err("VCF declaration received an image decode"));
-                }
-            }
-            "png_manifest" => {
-                if source.modality != "image" {
-                    return Err(err("PNG manifest requires image modality"));
-                }
-                if source.shape.is_none() {
-                    return Err(err("PNG source requires a declared fixed HWC shape"));
-                }
-                let declared_cells = source
-                    .shape
-                    .iter()
-                    .flatten()
-                    .try_fold(sample_ids.len() as u64, |n, &axis| {
-                        n.checked_mul(axis as u64)
-                    });
-                if declared_cells
-                    .and_then(|n| n.checked_add(total_cells))
-                    .is_none_or(|n| n > limits.max_cells)
-                {
-                    return Err(err(format!(
-                        "source '{}' declared image storage exceeds the host cell budget",
-                        source.id
-                    )));
-                }
-                let mapping = table(&source.file, files, limits)?;
-                let indices = order(&sample_ids, &mapping.strings("sample_id")?, &source.id)?;
-                let column = mapping.column("file")?;
-                let mut hashes = Vec::new();
-                for row in indices {
-                    let file = &mapping.rows[row][column];
-                    let asset = decoded
-                        .get(file)
-                        .ok_or_else(|| err(format!("Formats PNG decode missing for '{file}'")))?;
-                    if let DecodedAsset::Image {
-                        schema,
-                        source_sha256,
-                        shape,
-                        pixels,
-                        layout,
-                        intensity_range,
-                        warnings: _,
-                    } = asset
-                    {
-                        if schema != "nirs4all.formats.multimodal.v1"
-                            || layout != "HWC"
-                            || *intensity_range != [0, 255]
-                            || shape.len() != 3
-                            || ![1, 3].contains(&shape[2])
-                            || shape.contains(&0)
-                            || shape
-                                .iter()
-                                .try_fold(1_usize, |n, size| n.checked_mul(*size))
-                                != Some(pixels.len())
-                            || source_sha256 != &source_digest(files, file)?
-                        {
-                            return Err(err("decoded PNG contract/hash/shape mismatch"));
-                        }
-                        if result.shape.is_empty() {
-                            result.shape = shape.clone();
-                        }
-                        if &result.shape != shape
-                            || source
-                                .shape
-                                .as_ref()
-                                .is_some_and(|expected| expected != shape)
-                        {
-                            return Err(err("image dimensions differ; this profile never resizes"));
-                        }
-                        result
-                            .data
-                            .extend(pixels.iter().map(|&value| f64::from(value)));
-                        result.validity.extend(std::iter::repeat_n(1, pixels.len()));
-                        hashes.push((file.clone(), source_sha256.clone()));
-                    } else {
-                        return Err(err("PNG declaration received a genotype decode"));
-                    }
-                }
-                result.representation = if result.shape[2] == 1 {
-                    "gray_image"
-                } else {
-                    "rgb_image"
-                }
-                .into();
-                result.feature_names = (0..result.shape.iter().product())
-                    .map(|index| format!("pixel:{index}"))
-                    .collect();
-                result.provenance = json!({"profile":"png_manifest","files":hashes,"layout":"HWC","intensityRange":[0,255],"resize":"none","colourManagement":"none"});
-            }
-            "timeseries_csv" => {
-                if source.modality != "timeseries" {
-                    return Err(err("timeseries_csv requires timeseries modality"));
-                }
-                timeseries_source(source, &sample_ids, files, limits, &mut result)?;
-            }
-            _ => return Err(err("unsupported multimodal source profile")),
-        }
+        let result = assemble_dense_source(
+            source,
+            &sample_ids,
+            files,
+            decoded,
+            limits,
+            limits.max_cells.saturating_sub(total_cells),
+            false,
+        )?;
         total_cells = total_cells
             .checked_add(result.data.len() as u64)
-            .ok_or_else(|| err("assembled multimodal cell count overflow"))?;
-        if total_cells > limits.max_cells {
-            return Err(err(
-                "assembled multimodal numeric storage exceeds the host cell budget",
-            ));
-        }
-        let ordered = ["spectroscopy", "timeseries"].contains(&source.modality.as_str());
-        if let Some(axis) = &source.axis {
-            if !ordered
-                || (source.modality == "timeseries" && axis.kind != "time")
-                || axis.values.len() != result.shape[0]
-                || axis.values.iter().any(|value| !value.is_finite())
-                || axis.unit.trim().is_empty()
-                || axis.kind.trim().is_empty()
-                || !(axis.values.windows(2).all(|pair| pair[0] < pair[1])
-                    || axis.values.windows(2).all(|pair| pair[0] > pair[1]))
-            {
-                return Err(err("spectral or time axis must match the source and be finite, monotonic and independently labelled"));
-            }
-        } else if ordered {
-            return Err(err(
-                "spectroscopy and time-series sources require their own explicit axis and units",
-            ));
-        }
+            .filter(|&n| n <= limits.max_cells)
+            .ok_or_else(|| {
+                err("assembled multimodal numeric storage exceeds the host cell budget")
+            })?;
         alignment
             .push(json!({"sourceId":source.id,"matched":sample_ids.len(),"missing":0,"refused":0}));
         sources.push(result);
@@ -802,4 +612,274 @@ pub fn assemble_multimodal_files(
         Sha256::digest(serde_json::to_vec(&result).map_err(|error| err(error.to_string()))?)
     );
     Ok(result)
+}
+
+fn assemble_dense_source(
+    source: &SourceDeclaration,
+    sample_ids: &[String],
+    files: &BTreeMap<String, Vec<u8>>,
+    decoded: &BTreeMap<String, DecodedAsset>,
+    limits: TabularReadLimits,
+    max_cells: u64,
+    allow_missing: bool,
+) -> Result<ImportedSource, SpecError> {
+    if !["spectroscopy", "genetics", "image", "timeseries", "tabular"]
+        .contains(&source.modality.as_str())
+    {
+        return Err(err("unsupported declared modality"));
+    }
+    let mut result = ImportedSource {
+        id: source.id.clone(),
+        label: source.label.clone(),
+        modality: source.modality.clone(),
+        representation: String::new(),
+        sample_ids: sample_ids.to_vec(),
+        data: Vec::new(),
+        shape: Vec::new(),
+        feature_names: Vec::new(),
+        axis: source.axis.clone(),
+        variable_units: source.variable_units.clone(),
+        time_reference: source.time_reference.clone(),
+        validity: Vec::new(),
+        provenance: Value::Null,
+    };
+    match source.profile.as_str() {
+        "numeric_csv" => {
+            if source.modality == "image" {
+                return Err(err("images require the declared PNG manifest profile"));
+            }
+            if source.modality == "timeseries" {
+                return Err(err(
+                    "time series require the declared timeseries_csv profile",
+                ));
+            }
+            let values = table(&source.file, files, limits)?;
+            let identity = source
+                .sample_id
+                .as_ref()
+                .ok_or_else(|| err("numeric CSV requires a declared sampleId column"))?;
+            let actual = values.strings(identity)?;
+            let indices = order(sample_ids, &actual, &source.id, allow_missing)?;
+            result.sample_ids = indices.iter().map(|&row| actual[row].clone()).collect();
+            let features = source
+                .features
+                .as_ref()
+                .ok_or_else(|| err("numeric CSV requires explicit ordered features"))?;
+            distinct(features, "feature headers")?;
+            let columns = features
+                .iter()
+                .map(|name| values.column(name))
+                .collect::<Result<Vec<_>, _>>()?;
+            check_source_cells(source, indices.len(), columns.len(), max_cells)?;
+            for row in indices {
+                for &column in &columns {
+                    let value = numeric(&values.rows[row][column])?;
+                    if source.modality == "genetics"
+                        && value.is_some_and(|n| ![0.0, 1.0, 2.0].contains(&n))
+                    {
+                        return Err(err(
+                            "declared dosage CSV accepts 0/1/2 or explicit missing calls only",
+                        ));
+                    }
+                    result.data.push(value.unwrap_or(0.0));
+                    result.validity.push(u8::from(value.is_some()));
+                }
+            }
+            result.shape = vec![columns.len()];
+            result.feature_names = features.clone();
+            result.representation = if source.modality == "spectroscopy" {
+                "signal_1d"
+            } else {
+                "tabular_numeric"
+            }
+            .into();
+            result.provenance = json!({"profile":"numeric_csv","sourceSha256":format!("{:x}",Sha256::digest(&files[&source.file])),"missingPolicy":"preserve validity; no imputation"});
+        }
+        "vcf_gt_dosage" => {
+            if source.modality != "genetics" {
+                return Err(err("VCF dosage requires genetics modality"));
+            }
+            let asset = decoded
+                .get(&source.file)
+                .ok_or_else(|| err("Formats VCF decode is missing"))?;
+            if let DecodedAsset::Genotype {
+                schema,
+                source_sha256,
+                sample_ids: ids,
+                variant_ids,
+                original_variant_ids,
+                variant_metadata,
+                data,
+                validity,
+                phased_calls,
+                missing_calls,
+                warnings,
+            } = asset
+            {
+                if schema != "nirs4all.formats.multimodal.v1"
+                    || source_sha256 != &source_digest(files, &source.file)?
+                    || ids.len().checked_mul(variant_ids.len()) != Some(data.len())
+                    || validity.len() != data.len()
+                    || data.iter().any(|value| ![0.0, 1.0, 2.0].contains(value))
+                    || validity.iter().any(|&valid| valid > 1)
+                {
+                    return Err(err("decoded VCF contract/hash/shape mismatch"));
+                }
+                distinct(variant_ids, "decoded VCF variant IDs")?;
+                let indices = order(sample_ids, ids, &source.id, allow_missing)?;
+                result.sample_ids = indices.iter().map(|&row| ids[row].clone()).collect();
+                check_source_cells(source, indices.len(), variant_ids.len(), max_cells)?;
+                for row in indices {
+                    let start = row * variant_ids.len();
+                    result
+                        .data
+                        .extend_from_slice(&data[start..start + variant_ids.len()]);
+                    result
+                        .validity
+                        .extend_from_slice(&validity[start..start + variant_ids.len()]);
+                }
+                result.shape = vec![variant_ids.len()];
+                result.feature_names = variant_ids.clone();
+                result.representation = "tabular_numeric".into();
+                result.provenance = json!({"profile":"vcf_gt_dosage","sourceSha256":source_sha256,"originalVariantIds":original_variant_ids,"variantMetadata":variant_metadata,"originalHeaderSampleIds":ids,"phasedCalls":phased_calls,"missingCalls":missing_calls,"warnings":warnings});
+            } else {
+                return Err(err("VCF declaration received an image decode"));
+            }
+        }
+        "png_manifest" => {
+            if source.modality != "image" {
+                return Err(err("PNG manifest requires image modality"));
+            }
+            if source.shape.is_none() {
+                return Err(err("PNG source requires a declared fixed HWC shape"));
+            }
+            let declared_cells = source
+                .shape
+                .iter()
+                .flatten()
+                .try_fold(sample_ids.len() as u64, |n, &axis| {
+                    n.checked_mul(axis as u64)
+                });
+            if declared_cells.is_none_or(|n| n > max_cells) {
+                return Err(err(format!(
+                    "source '{}' declared image storage exceeds the host cell budget",
+                    source.id
+                )));
+            }
+            let mapping = table(&source.file, files, limits)?;
+            let actual = mapping.strings("sample_id")?;
+            let indices = order(sample_ids, &actual, &source.id, allow_missing)?;
+            result.sample_ids = indices.iter().map(|&row| actual[row].clone()).collect();
+            let column = mapping.column("file")?;
+            let mut hashes = Vec::new();
+            for row in indices {
+                let file = &mapping.rows[row][column];
+                let asset = decoded
+                    .get(file)
+                    .ok_or_else(|| err(format!("Formats PNG decode missing for '{file}'")))?;
+                if let DecodedAsset::Image {
+                    schema,
+                    source_sha256,
+                    shape,
+                    pixels,
+                    layout,
+                    intensity_range,
+                    warnings: _,
+                } = asset
+                {
+                    if schema != "nirs4all.formats.multimodal.v1"
+                        || layout != "HWC"
+                        || *intensity_range != [0, 255]
+                        || shape.len() != 3
+                        || ![1, 3].contains(&shape[2])
+                        || shape.contains(&0)
+                        || shape
+                            .iter()
+                            .try_fold(1_usize, |n, size| n.checked_mul(*size))
+                            != Some(pixels.len())
+                        || source_sha256 != &source_digest(files, file)?
+                    {
+                        return Err(err("decoded PNG contract/hash/shape mismatch"));
+                    }
+                    if result.shape.is_empty() {
+                        result.shape = shape.clone();
+                    }
+                    if &result.shape != shape
+                        || source
+                            .shape
+                            .as_ref()
+                            .is_some_and(|expected| expected != shape)
+                    {
+                        return Err(err("image dimensions differ; this profile never resizes"));
+                    }
+                    result
+                        .data
+                        .extend(pixels.iter().map(|&value| f64::from(value)));
+                    result.validity.extend(std::iter::repeat_n(1, pixels.len()));
+                    hashes.push((file.clone(), source_sha256.clone()));
+                } else {
+                    return Err(err("PNG declaration received a genotype decode"));
+                }
+            }
+            result.representation = if result.shape[2] == 1 {
+                "gray_image"
+            } else {
+                "rgb_image"
+            }
+            .into();
+            result.feature_names = (0..result.shape.iter().product())
+                .map(|index| format!("pixel:{index}"))
+                .collect();
+            result.provenance = json!({"profile":"png_manifest","files":hashes,"layout":"HWC","intensityRange":[0,255],"resize":"none","colourManagement":"none"});
+        }
+        "timeseries_csv" => {
+            if source.modality != "timeseries" {
+                return Err(err("timeseries_csv requires timeseries modality"));
+            }
+            timeseries_source(
+                source,
+                sample_ids,
+                files,
+                limits,
+                &mut result,
+                max_cells,
+                allow_missing,
+            )?;
+        }
+        _ => return Err(err("unsupported multimodal source profile")),
+    }
+    let ordered = ["spectroscopy", "timeseries"].contains(&source.modality.as_str());
+    if let Some(axis) = &source.axis {
+        if !ordered
+            || (source.modality == "timeseries" && axis.kind != "time")
+            || axis.values.len() != result.shape[0]
+            || axis.values.iter().any(|value| !value.is_finite())
+            || axis.unit.trim().is_empty()
+            || axis.kind.trim().is_empty()
+            || !(axis.values.windows(2).all(|pair| pair[0] < pair[1])
+                || axis.values.windows(2).all(|pair| pair[0] > pair[1]))
+        {
+            return Err(err("spectral or time axis must match the source and be finite, monotonic and independently labelled"));
+        }
+    } else if ordered {
+        return Err(err(
+            "spectroscopy and time-series sources require their own explicit axis and units",
+        ));
+    }
+    Ok(result)
+}
+
+fn check_source_cells(
+    source: &SourceDeclaration,
+    rows: usize,
+    columns: usize,
+    limit: u64,
+) -> Result<(), SpecError> {
+    if rows.checked_mul(columns).is_none_or(|n| n as u64 > limit) {
+        return Err(err(format!(
+            "source '{}' numeric storage exceeds the host cell budget",
+            source.id
+        )));
+    }
+    Ok(())
 }

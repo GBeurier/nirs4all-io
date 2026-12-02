@@ -1,0 +1,36 @@
+{
+  "schema": "nirs4all.multimodal-import.v2",
+  "name": "Field measurements",
+  "metadata": {
+    "file": "cohort/metadata.csv", "sampleId": "id", "group": "group", "partition": "set",
+    "origin": "origin", "independentUnit": "unit", "repetition": "repeat", "fold": "fold",
+    "targets": [
+      {"column": "protein", "unit": "%", "allowMissing": true},
+      {"column": "grade", "classes": ["high", "low"], "allowMissing": true}
+    ]
+  },
+  "sources": [
+    {"kind": "typed_csv", "id": "table", "file": "measures/typed.csv", "sampleId": "id", "allowMissing": true,
+      "columns": [
+        {"name": "count", "dtype": "int64", "unit": "count"},
+        {"name": "site", "dtype": "categorical", "categories": ["wetland", "prairie"]},
+        {"name": "spring", "dtype": "boolean"},
+        {"name": "note", "dtype": "text"},
+        {"name": "pH", "dtype": "float64"}
+      ]
+    },
+    {"kind": "ragged_csv", "id": "packed", "file": "measures/irregular.csv", "sampleId": "id", "time": "minute", "timeUnit": "min",
+      "timeReference": {"kind": "relative_event", "event": "capture"}, "allowMissing": true,
+      "channels": [{"name": "light", "unit": "lx"}, {"name": "rain", "unit": "mm"}]
+    },
+    {"kind": "envi", "allowMissing": true, "recipe": {"schema": "nirs4all.envi-regions.v1", "sourceId": "cube", "regions": [
+      {"sampleId": "002", "header": "lab/scene_b.hdr", "payload": "lab/scene_b.dat", "window": {"rowStart": 1, "rowEnd": 2, "colStart": 1, "colEnd": 3}},
+      {"sampleId": "001", "header": "lab/scene_a.hdr", "payload": "lab/scene_a.dat", "window": {"rowStart": 1, "rowEnd": 2, "colStart": 1, "colEnd": 3}}
+    ]}},
+    {"kind": "dense", "declaration": {"id": "spectra", "label": "NIRS", "modality": "spectroscopy", "profile": "numeric_csv", "file": "measures/spectra.csv", "sampleId": "id", "features": ["710", "700"], "axis": {"kind": "wavelength", "unit": "nm", "values": [710, 700]}}},
+    {"kind": "dense", "declaration": {"id": "rgb", "label": "RGB", "modality": "image", "profile": "png_manifest", "file": "images.csv", "shape": [1, 2, 3]}},
+    {"kind": "dense", "declaration": {"id": "markers", "label": "SNPs", "modality": "genetics", "profile": "vcf_gt_dosage", "file": "markers.vcf"}},
+    {"kind": "dense", "declaration": {"id": "weather", "label": "Weather", "modality": "timeseries", "profile": "timeseries_csv", "file": "weather.csv", "sampleId": "id", "time": "day", "features": ["rain", "air"], "axis": {"kind": "time", "unit": "day", "values": [-1, 0]}, "variableUnits": {"rain": "mm", "air": "degC"}}}
+  ],
+  "provenance": {"description": "Synthetic mixed-profile contract fixture"}
+}

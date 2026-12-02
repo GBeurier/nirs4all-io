@@ -1,0 +1,4 @@
+id,group,set,origin,unit,repeat,fold,protein,grade
+001,g1,train,scan-base,a,first,fold.1,1.25,low
+010,g2,test,second,b,first,,,high
+002,g1,train,scan-base,a,second,fold.1,5.25,

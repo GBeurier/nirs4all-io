@@ -144,7 +144,13 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
         .as_array()
         .unwrap();
     let header = sources.iter().find(|source| source["role"] == "header");
-    assert_eq!(header.unwrap()["sha256"], band_profile["header_sha256"]);
+    assert_eq!(
+        header.unwrap()["sha256"],
+        format!(
+            "{:x}",
+            Sha256::digest(include_bytes!("fixtures/cube_region/scene_b.hdr"))
+        )
+    );
     assert_eq!(
         rows[0].metadata["io.envi_metadata"]["envi"]["bbl_raw"],
         "1, 0"
@@ -308,16 +314,25 @@ fn envi_provider_refuses_a_different_calibration_or_quality_header() {
     let recipe = portable_recipe().to_string();
     let source = SourceId::new("cubes").unwrap();
     let header = include_str!("fixtures/cube_region/scene_b.hdr");
-    for changed_header in [
-        header.replace(
-            "reflectance scale factor = 10000",
-            "reflectance scale factor = 1000",
+    for (field, changed_header) in [
+        (
+            "reflectance scale factor",
+            header.replace(
+                "reflectance scale factor = 10000",
+                "reflectance scale factor = 1000",
+            ),
         ),
-        format!("{header}data gain values = {{2, 3}}\n"),
-        format!("{header}data offset values = {{10, 20}}\n"),
-        header.replace("bbl = {1, 0}", "bbl = {1, 1}"),
-        format!("{header}fwhm = {{6, 8}}\n"),
-        format!("{header}data units = reflectance\n"),
+        (
+            "data gain values",
+            format!("{header}data gain values = {{2, 3}}\n"),
+        ),
+        (
+            "data offset values",
+            format!("{header}data offset values = {{10, 20}}\n"),
+        ),
+        ("bbl", header.replace("bbl = {1, 0}", "bbl = {1, 1}")),
+        ("fwhm", format!("{header}fwhm = {{6, 8}}\n")),
+        ("data units", format!("{header}data units = reflectance\n")),
     ] {
         let mut files = bound_regions();
         files.insert("lab/scene_b.hdr".into(), changed_header.into_bytes());
@@ -333,6 +348,124 @@ fn envi_provider_refuses_a_different_calibration_or_quality_header() {
         .err()
         .unwrap();
         assert!(error.message.contains("sample `002`"));
-        assert!(error.message.contains("requires byte-identical headers"));
+        assert!(error.message.contains(field), "{}", error.message);
+    }
+}
+
+#[test]
+fn envi_stacks_equivalent_calibration_across_distinct_headers() {
+    let mut files = bound_regions();
+    let header = include_str!("fixtures/cube_region/scene_b.hdr");
+    files.insert(
+        "lab/scene_b.hdr".into(),
+        format!("{header}description = {{Independent acquisition}}\n")
+            .replace("Nanometers", "nm")
+            .into_bytes(),
+    );
+    let native = read_envi_regions(&portable_recipe().to_string(), &files, 64 * 1024).unwrap();
+    let provider = SourceProvider::from_envi_source(native).unwrap();
+    let band = &provider.envelope().metadata["io.dataset_schema"]["sources"][0]["schema"]
+        ["io.envi_band_profile"];
+    assert_eq!(band["calibration"]["reflectance_scale_factor"], 10000.0);
+    assert_eq!(band["calibration"]["wavelength_units"], "nm");
+}
+
+#[test]
+fn envi_projects_big_endian_camera_integers_without_widening() {
+    use dag_ml_data::NdTensorDType::{I16, U16, U32};
+    for (code, dtype, sentinel, maximum_be, ordinary_be) in [
+        (
+            2,
+            I16,
+            "-1",
+            i16::MAX.to_be_bytes().to_vec(),
+            42_i16.to_be_bytes().to_vec(),
+        ),
+        (
+            12,
+            U16,
+            "0",
+            u16::MAX.to_be_bytes().to_vec(),
+            42_u16.to_be_bytes().to_vec(),
+        ),
+        (
+            13,
+            U32,
+            "0",
+            u32::MAX.to_be_bytes().to_vec(),
+            42_u32.to_be_bytes().to_vec(),
+        ),
+    ] {
+        let header = format!("ENVI\nfile type = ENVI Standard\nsamples = 2\nlines = 1\nbands = 1\ninterleave = bsq\ndata type = {code}\nbyte order = 1\ndata ignore value = {sentinel}\nwavelength = {{710}}\nwavelength units = nm\n");
+        let mask_byte = if code == 2 { 255 } else { 0 };
+        let masked = vec![mask_byte; dtype.element_size()];
+        let files = BTreeMap::from([
+            ("a.hdr".into(), header.as_bytes().to_vec()),
+            ("b.hdr".into(), header.as_bytes().to_vec()),
+            ("a.dat".into(), [maximum_be.clone(), masked].concat()),
+            (
+                "b.dat".into(),
+                [ordinary_be.clone(), maximum_be.clone()].concat(),
+            ),
+        ]);
+        let recipe = json!({"schema":"nirs4all.envi-regions.v1","sourceId":"camera","regions":[
+            {"sampleId":"001","header":"a.hdr","payload":"a.dat","window":{"rowStart":0,"rowEnd":1,"colStart":0,"colEnd":2}},
+            {"sampleId":"002","header":"b.hdr","payload":"b.dat","window":{"rowStart":0,"rowEnd":1,"colStart":0,"colEnd":2}}
+        ]});
+        let native = read_envi_regions(&recipe.to_string(), &files, 64 * 1024).unwrap();
+        let provider = SourceProvider::from_envi_source(native).unwrap();
+        let envelope = provider.envelope();
+        let data = provider
+            .materialize(&CoordinatorDataMaterializationRequest {
+                run_id: "camera".into(),
+                node_id: "witness".into(),
+                input_name: "features".into(),
+                phase: "predict".into(),
+                variant_id: None,
+                fold_id: None,
+                request_id: format!("camera-{code}"),
+                schema_fingerprint: envelope.schema_fingerprint.clone(),
+                plan_fingerprint: envelope.plan_fingerprint.clone(),
+                relation_fingerprint: envelope.relation_fingerprint.clone(),
+                output_representation: envelope.plan.output_representation.clone(),
+                source_ids: vec![SourceId::new("camera").unwrap()],
+                require_relations: true,
+                predict_cohort: None,
+            })
+            .unwrap()
+            .handle
+            .handle;
+        let view = provider
+            .make_view(
+                data,
+                &DataView {
+                    sample_ids: Some(vec![
+                        SampleId::new("002").unwrap(),
+                        SampleId::new("001").unwrap(),
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .handle
+            .handle;
+        let (values, validity) = provider.tensor_blocks(view).unwrap();
+        assert_eq!(values.dtype, dtype);
+        assert_eq!(values.shape, [2, 1, 2, 1]);
+        assert_eq!(validity.data, [1, 1, 1, 0]);
+        let maximum_le: Vec<_> = maximum_be.into_iter().rev().collect();
+        let ordinary_le: Vec<_> = ordinary_be.into_iter().rev().collect();
+        assert_eq!(
+            values.data,
+            [
+                ordinary_le,
+                maximum_le.clone(),
+                maximum_le,
+                vec![0; dtype.element_size()]
+            ]
+            .concat()
+        );
+        assert!(provider.release(view));
+        assert!(provider.release(data));
     }
 }

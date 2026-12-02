@@ -220,7 +220,7 @@ impl EnviRegionRecipe {
     }
 }
 
-fn portable_input(name: &str) -> bool {
+pub(crate) fn portable_input(name: &str) -> bool {
     !name.contains(['\\', ':', '\0'])
         && name
             .split('/')

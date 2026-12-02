@@ -261,7 +261,7 @@ fn placeholder(shape: &[usize], dtype: &str) -> Value {
     )
 }
 
-fn normalize_ragged(
+pub(crate) fn normalize_ragged(
     source: &mut Value,
     ids: &[String],
     strict: bool,
@@ -294,7 +294,14 @@ fn normalize_ragged(
         return fail("Invalid ragged representation or axes");
     }
     let source_ids = strings(&source["sample_ids"], true)?;
-    if source_ids.iter().any(|id| !ids.contains(id)) || (strict && source_ids.len() != ids.len()) {
+    let positions = source_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id, index))
+        .collect::<BTreeMap<_, _>>();
+    let cohort = ids.iter().collect::<BTreeSet<_>>();
+    if positions.keys().any(|id| !cohort.contains(id)) || (strict && source_ids.len() != ids.len())
+    {
         return fail("Ragged source identity alignment mismatch");
     }
     let validity = if masked_ragged {
@@ -411,7 +418,7 @@ fn normalize_ragged(
     let mut aligned_validity = Vec::new();
     let mut present = Vec::new();
     for id in ids {
-        if let Some(index) = source_ids.iter().position(|source_id| source_id == id) {
+        if let Some(&index) = positions.get(id) {
             packed.extend_from_slice(&rows[offsets[index]..offsets[index + 1]]);
             if let Some(times) = &times {
                 aligned_times.extend_from_slice(&times[offsets[index]..offsets[index + 1]]);

@@ -102,6 +102,21 @@ package = nio.to_dataset_package(spec)
 JSON-serializable DatasetSpec without assembling a dataset. It returns one
 mapping. `nio.validate(spec)` checks the declaration and raises on failure.
 
+### Reading refusals
+
+| Surface | Failure contract |
+| --- | --- |
+| Rust | `SpecError` carries a human-readable message. |
+| Python | Invalid owner configurations and materialization failures surface as `ValueError`. |
+| WASM | Assembly and validation throw an `Error` with the owner message. `decodeAssembledFull` throws `TypeError` for invalid or unsupported transport. |
+| C ABI | `N4IO_ERR_SPEC` covers specification and materialization errors. Invalid arguments and ABI/version admission have distinct status codes. Read the context error buffer for the message. |
+
+Use the status or exception class for programmatic handling and present the
+message to the user. For example, a reserved target/feature overlap identifies
+the column and source, and a missing ENVI companion identifies the bound files
+or sample. The [DMD bridge](DATASET_EXCHANGE.md#typed-views-for-analysis) exposes the
+provider's typed errors for invalid views, stale handles and fingerprint mismatch.
+
 ### `load` signature
 
 ```python
@@ -163,19 +178,20 @@ window is refused by Formats.
 
 An observed voxel has validity byte 1. Formats reports ignored and nonfinite
 values as missing. IO stores zero and validity byte 0 for each such voxel.
-Formats 0.4 provides raw stored samples. Gains, offsets and reflectance scale
-declarations remain in the original header and are outside this decoding
-profile. The parsed ENVI bad-band list (`bbl`) describes band quality
-independently of voxel validity.
+Samples retain their stored values. The `io_envi_calibration` metadata contains
+the declared gain, offset, reflectance scale, band widths, units and band
+quality available from Formats. The bad-band list (`bbl`) describes band
+quality independently of voxel validity.
 The supported exact types are uint8, int16, int32, float32, float64, uint16
-and uint32. Formats 0.4 normalizes values through float64, so IO refuses
+and uint32. Formats normalizes values through float64, so IO refuses
 ENVI's int64 and uint64 types for this exact-storage operation. A malformed
-data-ignore value also refuses.
+data-ignore value or calibration field also refuses.
 
-The companion must resolve within the header directory. Formats reads its
-entire byte payload even for a crop. IO checks host file and total-byte limits
-and uses payload size as a conservative upper bound for the cell and decoded
-storage budgets before calling the cube decoder.
+The companion must resolve within the header directory. Formats streams the
+companion once to establish its provenance digest, then uses range reads for
+the requested region. IO checks host file and total-byte limits at admission
+and checks the exact region footprint against cell and decoded storage limits
+before decoding. Replaying several regions of one bound scene reuses admission.
 
 ### Rust `DatasetPackage` provider (DATA-002)
 

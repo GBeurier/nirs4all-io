@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: CECILL-2.1 OR AGPL-3.0-or-later
+#![cfg(feature = "cli")]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use dag_ml_data::{
+    CoordinatorDataMaterializationRequest, DataView, MixedColumnValues, NdTensorDType, SampleId,
+    SourceId,
+};
+use dag_ml_data_provider::DagMlDataProvider;
+use nirs4all_io::materialize::LoadLimits;
+use nirs4all_io::multimodal_import::{load_file_manifest, load_file_manifest_with_envi_ranges};
+use nirs4all_io_core::materialize::loaders::TabularReadLimits;
+use nirs4all_io_core::multimodal_import::file_manifest::{FileManifest, FilePayload};
+use nirs4all_io_core::SpecError;
+use nirs4all_io_dagml::SourceProvider;
+use serde_json::{json, Value};
+
+const DECLARATION: &str = include_str!("fixtures/file-manifest-v2/manifest.json");
+const LIMITS: TabularReadLimits = TabularReadLimits::new(2048, 1024, 100, 100, 16384);
+
+fn original_files() -> BTreeMap<String, Vec<u8>> {
+    let files: [(&str, &[u8]); 14] = [
+        (
+            "cohort/metadata.csv",
+            include_bytes!("fixtures/file-manifest-v2/metadata.csv"),
+        ),
+        (
+            "measures/typed.csv",
+            include_bytes!("fixtures/file-manifest-v2/typed.csv"),
+        ),
+        (
+            "measures/irregular.csv",
+            include_bytes!("fixtures/file-manifest-v2/irregular.csv"),
+        ),
+        (
+            "measures/spectra.csv",
+            include_bytes!("fixtures/file-manifest-v2/spectra.csv"),
+        ),
+        (
+            "lab/scene_a.hdr",
+            include_bytes!("fixtures/cube_region/scene_a.hdr"),
+        ),
+        (
+            "lab/scene_a.dat",
+            include_bytes!("fixtures/cube_region/scene_a.dat"),
+        ),
+        (
+            "lab/scene_b.hdr",
+            include_bytes!("fixtures/cube_region/scene_b.hdr"),
+        ),
+        (
+            "lab/scene_b.dat",
+            include_bytes!("fixtures/cube_region/scene_b.dat"),
+        ),
+        ("a.png", include_bytes!("fixtures/imported_source/a.png")),
+        ("b.png", include_bytes!("fixtures/imported_source/b.png")),
+        ("c.png", include_bytes!("fixtures/imported_source/c.png")),
+        (
+            "images.csv",
+            include_bytes!("fixtures/imported_source/images.csv"),
+        ),
+        (
+            "markers.vcf",
+            include_bytes!("fixtures/imported_source/markers.vcf"),
+        ),
+        (
+            "weather.csv",
+            include_bytes!("fixtures/imported_source/weather.csv"),
+        ),
+    ];
+    files
+        .into_iter()
+        .map(|(name, bytes)| (name.to_owned(), bytes.to_vec()))
+        .collect()
+}
+
+fn bind_again(root: &Path, originals: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    for (name, bytes) in originals {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    originals
+        .keys()
+        .map(|name| (name.clone(), std::fs::read(root.join(name)).unwrap()))
+        .collect()
+}
+
+#[test]
+fn mixed_originals_rebind_and_project_by_exact_identity() {
+    let declared = FileManifest::from_json(DECLARATION).unwrap();
+    let files = original_files();
+    let first = load_file_manifest(&declared, &files, LIMITS, 65_536).unwrap();
+    assert_eq!(first.cohort.sample_ids, ["001", "010", "002"]);
+    assert_eq!(first.file_sha256.len(), 14);
+    let relocated = tempfile::tempdir().unwrap();
+    let rebound = bind_again(relocated.path(), &files);
+    let reopened = FileManifest::from_json(&declared.canonical_json().unwrap()).unwrap();
+    let dataset = load_file_manifest(&reopened, &rebound, LIMITS, 65_536).unwrap();
+    let expected = serde_json::to_value(first).unwrap();
+    assert_eq!(expected, serde_json::to_value(&dataset).unwrap());
+
+    let inputs_without_payloads = rebound
+        .into_iter()
+        .filter(|(name, _)| !name.ends_with(".dat"))
+        .collect();
+    let opened = |name: &str| {
+        std::fs::File::open(relocated.path().join(name))
+            .map_err(|error| SpecError::new(format!("test binding '{name}': {error}")))
+    };
+    let ranged = load_file_manifest_with_envi_ranges(
+        &reopened,
+        &inputs_without_payloads,
+        LoadLimits::default(),
+        opened,
+    )
+    .unwrap();
+    assert_eq!(expected, serde_json::to_value(ranged).unwrap());
+
+    let selection = ["002", "010", "001"]
+        .map(|sample| SampleId::new(sample).unwrap())
+        .to_vec();
+    for id in [
+        "table", "packed", "cube", "spectra", "rgb", "markers", "weather",
+    ] {
+        let id = SourceId::new(id).unwrap();
+        let provider = SourceProvider::from_file_dataset(&dataset, &id).unwrap();
+        let envelope = provider.envelope();
+        let materialized = provider
+            .materialize(&CoordinatorDataMaterializationRequest {
+                run_id: "file-owners".into(),
+                node_id: "qualification".into(),
+                input_name: "features".into(),
+                phase: "fit".into(),
+                variant_id: None,
+                fold_id: None,
+                request_id: format!("mixed-{id}"),
+                schema_fingerprint: envelope.schema_fingerprint.clone(),
+                plan_fingerprint: envelope.plan_fingerprint.clone(),
+                relation_fingerprint: envelope.relation_fingerprint.clone(),
+                output_representation: envelope.plan.output_representation.clone(),
+                source_ids: vec![id.clone()],
+                require_relations: true,
+                predict_cohort: None,
+            })
+            .unwrap()
+            .handle
+            .handle;
+        let view = provider
+            .make_view(
+                materialized,
+                &DataView {
+                    sample_ids: Some(selection.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .handle
+            .handle;
+        let rows = provider.view_identity(view).unwrap().records;
+        assert_eq!(rows[0].metadata["input_origin_id"], "scan-base");
+        assert_eq!(rows[0].metadata["fold_id"], "fold.1");
+        assert_eq!(rows[0].rep_id.as_deref(), Some("second"));
+        assert!(rows[0].origin_sample_id.is_none());
+        assert_eq!(rows[1].metadata["partition"], "test");
+        assert_eq!(rows[1].group_id.as_ref().unwrap().as_str(), "g2");
+        let targets = provider.multi_target_block(view).unwrap();
+        assert_eq!(targets.sample_ids, selection);
+        assert_eq!(
+            targets.values,
+            [
+                vec![json!(5.25), Value::Null, json!(1.25)],
+                vec![Value::Null, json!("high"), json!("low")]
+            ]
+        );
+        assert_eq!(
+            targets.validity_masks,
+            [vec![true, false, true], vec![false, true, true]]
+        );
+        match id.as_str() {
+            "table" => {
+                let block = provider.mixed_table_block(view).unwrap();
+                assert_eq!(block.sample_ids, selection);
+                assert_eq!(
+                    block.columns[0].data,
+                    MixedColumnValues::Integer {
+                        values: vec![9_007_199_254_740_993, 0, i64::MIN]
+                    }
+                );
+                assert_eq!(
+                    block.columns[0].validity.as_deref(),
+                    Some([true, false, true].as_slice())
+                );
+                assert_eq!(
+                    block.columns[1].data,
+                    MixedColumnValues::Categorical {
+                        vocabulary: vec!["wetland".into(), "prairie".into()],
+                        codes: vec![1, 0, 0]
+                    }
+                );
+                assert_eq!(
+                    block.columns[3].data,
+                    MixedColumnValues::Text {
+                        values: vec!["NA".into(), "".into(), "".into()]
+                    }
+                );
+                assert_eq!(rows[1].metadata["io.source_present"], false);
+            }
+            "packed" => {
+                let block = provider.packed_series_block(view).unwrap();
+                assert_eq!(block.data.offsets, [0, 1, 1, 4]);
+                assert_eq!(block.data.presence, [true, false, true]);
+                assert_eq!(block.data.time.unwrap(), [3.25, 0.25, 4.5, 11.0]);
+                assert_eq!(block.data.time_unit.as_deref(), Some("min"));
+                assert_eq!(
+                    block.data.channel_units.unwrap(),
+                    [Some("lx".into()), Some("mm".into())]
+                );
+                assert_eq!(block.data.values, [80., 2., 40., 0., 50., 0., 60., 8.]);
+                assert_eq!(
+                    block.data.validity.unwrap(),
+                    [true, true, true, false, true, true, true, true]
+                );
+            }
+            "cube" => {
+                let (values, validity) = provider.tensor_blocks(view).unwrap();
+                assert_eq!(values.dtype, NdTensorDType::F32);
+                assert_eq!(values.shape, [3, 1, 2, 2]);
+                assert_eq!(values.row_presence, Some(vec![true, false, true]));
+                assert_eq!(validity.data, [1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 1, 1]);
+                assert_eq!(&values.data[40..44], &(-0.0_f32).to_le_bytes());
+            }
+            _ => {
+                let (values, validity) = provider.tensor_blocks(view).unwrap();
+                assert_eq!(values.sample_ids, selection);
+                assert_eq!(validity.sample_ids, selection);
+            }
+        }
+        assert!(provider.release(view));
+        assert!(provider.release(materialized));
+        assert!(provider.view_identity(view).is_err());
+    }
+}
+
+#[test]
+fn target_free_and_replaced_inputs_have_distinct_admitted_identity() {
+    let mut recipe: Value = serde_json::from_str(DECLARATION).unwrap();
+    recipe["metadata"]
+        .as_object_mut()
+        .unwrap()
+        .remove("targets");
+    let recipe = FileManifest::from_json(&recipe.to_string()).unwrap();
+    let mut files = original_files();
+    let dataset = load_file_manifest(&recipe, &files, LIMITS, 65_536).unwrap();
+    assert!(dataset.cohort.targets.is_empty());
+    assert!(
+        SourceProvider::from_file_dataset(&dataset, &SourceId::new("table").unwrap())
+            .unwrap()
+            .target_id()
+            .is_none()
+    );
+    files.get_mut("measures/spectra.csv").unwrap().extend(b"\n");
+    let replacement = load_file_manifest(&recipe, &files, LIMITS, 65_536).unwrap();
+    assert_ne!(replacement.fingerprint, dataset.fingerprint);
+    let FilePayload::Dense { source } = &replacement.sources[3].payload else {
+        panic!("expected spectral source");
+    };
+    assert_eq!(source.data, [1.0, 2.0, 9.0, 10.0, 3.0, 0.0]);
+    files.remove("lab/scene_a.dat");
+    let error = load_file_manifest(&recipe, &files, LIMITS, 65_536).unwrap_err();
+    assert!(error.message.contains("lab/scene_a.dat"));
+}
+
+#[test]
+fn range_binding_reuses_scene_admission_and_checks_roi_limits() {
+    let mut declaration: Value = serde_json::from_str(DECLARATION).unwrap();
+    let mut repeated = declaration["sources"][2].clone();
+    repeated["recipe"]["sourceId"] = json!("cube_again");
+    declaration["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(repeated);
+    let declaration = FileManifest::from_json(&declaration.to_string()).unwrap();
+    let files = original_files();
+    let inputs = files
+        .iter()
+        .filter(|(name, _)| !name.ends_with(".dat"))
+        .map(|(name, bytes)| (name.clone(), bytes.clone()))
+        .collect();
+    let mut opened = Vec::new();
+    let dataset =
+        load_file_manifest_with_envi_ranges(&declaration, &inputs, LoadLimits::default(), |name| {
+            opened.push(name.to_owned());
+            Ok(std::io::Cursor::new(files[name].as_slice()))
+        })
+        .unwrap();
+    assert_eq!(opened, ["lab/scene_a.dat", "lab/scene_b.dat"]);
+    assert_eq!(dataset.sources[7].presence, [true, false, true]);
+    let limits = LoadLimits {
+        max_decoded_file_bytes: 99,
+        ..LoadLimits::default()
+    };
+    let error = load_file_manifest_with_envi_ranges(&declaration, &inputs, limits, |name| {
+        Ok(std::io::Cursor::new(files[name].as_slice()))
+    })
+    .unwrap_err();
+    assert!(error.message.contains("ENVI ROI decoded bytes"));
+}

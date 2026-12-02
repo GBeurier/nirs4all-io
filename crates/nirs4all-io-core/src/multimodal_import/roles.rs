@@ -5,32 +5,36 @@ use std::collections::BTreeMap;
 /// Reject options the selected profile cannot apply, including before a host decode.
 pub(super) fn validate_fields(manifest: &ImportManifest) -> Result<(), SpecError> {
     for source in &manifest.sources {
-        let series = source.profile == "timeseries_csv";
-        let csv = series || source.profile == "numeric_csv";
-        let has_axis = series || (csv && source.modality == "spectroscopy");
-        for (field, present, allowed) in [
-            ("sampleId", source.sample_id.is_some(), csv),
-            ("features", source.features.is_some(), csv),
-            ("time", source.time.is_some(), series),
-            ("variableUnits", source.variable_units.is_some(), series),
-            ("timeReference", source.time_reference.is_some(), series),
-            (
-                "shape",
-                source.shape.is_some(),
-                source.profile == "png_manifest",
-            ),
-            ("axis", source.axis.is_some(), has_axis),
-        ] {
-            if present && !allowed {
-                return Err(err(format!(
-                    "source '{}' in '{}' cannot declare '{field}' for profile '{}' and modality '{}'",
-                    source.id, source.file, source.profile, source.modality
-                )));
-            }
-        }
-        validate_series_metadata(source)?;
+        validate_source_fields(source)?;
     }
     Ok(())
+}
+
+pub(super) fn validate_source_fields(source: &SourceDeclaration) -> Result<(), SpecError> {
+    let series = source.profile == "timeseries_csv";
+    let csv = series || source.profile == "numeric_csv";
+    let has_axis = series || (csv && source.modality == "spectroscopy");
+    for (field, present, allowed) in [
+        ("sampleId", source.sample_id.is_some(), csv),
+        ("features", source.features.is_some(), csv),
+        ("time", source.time.is_some(), series),
+        ("variableUnits", source.variable_units.is_some(), series),
+        ("timeReference", source.time_reference.is_some(), series),
+        (
+            "shape",
+            source.shape.is_some(),
+            source.profile == "png_manifest",
+        ),
+        ("axis", source.axis.is_some(), has_axis),
+    ] {
+        if present && !allowed {
+            return Err(err(format!(
+                "source '{}' in '{}' cannot declare '{field}' for profile '{}' and modality '{}'",
+                source.id, source.file, source.profile, source.modality
+            )));
+        }
+    }
+    validate_series_metadata(source)
 }
 
 fn validate_series_metadata(source: &SourceDeclaration) -> Result<(), SpecError> {

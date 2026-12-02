@@ -140,6 +140,46 @@ impl ReadBudget {
         additional: u64,
         open: impl FnOnce() -> std::io::Result<std::fs::File>,
     ) -> Result<Vec<u8>, SpecError> {
+        let (file, allowance, _) = self.open_bounded_file(path, additional, open)?;
+        let bytes = read_bounded(file, allowance, "file/total bytes")?;
+        self.total += bytes.len() as u64;
+        self.files += 1;
+        Ok(bytes)
+    }
+
+    pub(super) fn open_range_file(
+        &mut self,
+        path: &Path,
+        open: impl FnOnce() -> std::io::Result<std::fs::File>,
+    ) -> Result<std::fs::File, SpecError> {
+        let (file, _, len) = self.open_bounded_file(path, u64::MAX, open)?;
+        self.files += 1;
+        self.total += len;
+        Ok(file)
+    }
+
+    pub(crate) fn charge_supplied_file(&mut self, len: u64) -> Result<(), SpecError> {
+        if self.files >= self.limits.max_files {
+            return Err(limit_error("max_files", self.limits.max_files));
+        }
+        let allowance = self
+            .limits
+            .max_file_bytes
+            .min(self.limits.max_total_bytes.saturating_sub(self.total));
+        if len > allowance {
+            return Err(limit_error("file/total bytes", allowance));
+        }
+        self.files += 1;
+        self.total += len;
+        Ok(())
+    }
+
+    fn open_bounded_file(
+        &self,
+        path: &Path,
+        additional: u64,
+        open: impl FnOnce() -> std::io::Result<std::fs::File>,
+    ) -> Result<(std::fs::File, u64, u64), SpecError> {
         if self.files >= self.limits.max_files {
             return Err(limit_error("max_files", self.limits.max_files));
         }
@@ -162,13 +202,7 @@ impl ReadBudget {
         if metadata.len() > allowance {
             return Err(limit_error("file/total bytes", allowance));
         }
-        let bytes = read_bounded(file, allowance, "file/total bytes")?;
-        self.total = self
-            .total
-            .checked_add(bytes.len() as u64)
-            .ok_or_else(|| limit_error("total bytes overflow", self.limits.max_total_bytes))?;
-        self.files += 1;
-        Ok(bytes)
+        Ok((file, allowance, metadata.len()))
     }
 
     pub fn decoded_allowance(&self) -> u64 {

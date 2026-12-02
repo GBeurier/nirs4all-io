@@ -51,6 +51,8 @@ use sha2::{Digest, Sha256};
 mod cube_region;
 #[cfg(feature = "cli")]
 mod envi_source;
+#[cfg(feature = "cli")]
+mod file_dataset;
 mod imported_source;
 mod mixed_table;
 mod packed_dataset;
