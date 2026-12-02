@@ -1,0 +1,32 @@
+{
+  "schema": "nirs4all.dataset.v3",
+  "schema_version": 3,
+  "origin_ids": ["oa", "ob", "oc"],
+  "fold_ids": [null, null, null],
+  "dataset": {
+    "schema": "nirs4all.multimodal-dataset",
+    "schema_version": 1,
+    "name": "masked-ragged",
+    "sample_ids": ["a", "b", "c"],
+    "source_alignment": "left",
+    "sources": [
+      {
+        "name": "weather",
+        "source_kind": "ragged_series",
+        "sample_ids": ["c", "a"],
+        "representation_id": "series_mv",
+        "axes": ["sample", "time", "variable"],
+        "array": {"dtype": "float64", "shape": [3, 2], "values": [[3.5, null], [null, 6.25], [0.0, 12.5]]},
+        "value_validity": {"dtype": "bool", "shape": [3, 2], "values": [[true, false], [false, true], [true, false]]},
+        "offsets": {"dtype": "int64", "shape": [3], "values": [0, 2, 3]},
+        "time_coordinates": {"dtype": "float64", "shape": [3], "values": [0.25, 1.5, 12.0]},
+        "channel_names": ["temperature", "humidity"],
+        "time_unit": "h",
+        "presence_mask": {"dtype": "bool", "shape": [2], "values": [true, true]}
+      }
+    ],
+    "y": null,
+    "groups": null,
+    "partitions": {"dtype": "<U7", "shape": [3], "values": ["predict", "predict", "predict"]}
+  }
+}

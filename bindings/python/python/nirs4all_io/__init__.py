@@ -26,7 +26,7 @@ import numpy as np
 
 from ._adapter import to_spectrodataset
 from ._assembled import require_assembled_dataset
-from ._native import __version__, assembled_full, load_summary
+from ._native import __version__, assembled_full, load_summary, normalize_masked_ragged_dataset_json
 from ._native import detect_task_type as _native_detect_task_type
 from ._native import infer as _native_infer
 from ._native import to_spec as _native_to_spec
@@ -50,6 +50,7 @@ __all__ = [
     "infer",
     "Dataset",
     "dataset",
+    "normalize_masked_ragged_dataset_json",
     "to_matrix_regression",
     "projected_matrix_dataset",
     "to_masked_matrix_regression",

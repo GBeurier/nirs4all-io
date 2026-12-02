@@ -1,10 +1,103 @@
 use nirs4all_io_core::public_dataset::{
-    canonical_content_bytes, dataset_content_bytes, dense_dataset_package,
-    multimodal_runtime_input, normalize_dataset, public_source_schema, u07_sources,
+    canonical_content_bytes, dataset_content_bytes, dense_dataset_package, matrix_dataset_package,
+    multimodal_runtime_input, normalize_dataset, normalize_masked_ragged_dataset,
+    public_source_schema, u07_sources,
 };
 use serde_json::{json, Value};
 fn input() -> Value {
     json!({"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":["a","b","c","d"],"fold_ids":["0","0","1","1"],"dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,"name":"public","sample_ids":["a","b","c","d"],"source_alignment":"strict","sources":[{"name":"spectra","sample_ids":["d","c","b","a"],"representation_id":"signal_1d","axes":["sample","wavelength"],"feature_names":null,"axis_units":{"wavelength":"nm"},"axis_coordinates":{"wavelength":[900,1000]},"array":{"dtype":"float64","shape":[4,2],"values":[[7.0,8.0],[5.0,6.0],[3.0,4.0],[1.0,2.0]]}}],"y":{"dtype":"float64","shape":[4],"values":[1.0,2.0,3.0,4.0]},"groups":null,"partitions":{"dtype":"<U5","shape":[4],"values":["train","train","train","train"]}}})
+}
+
+fn masked_ragged_input() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v3-masked-ragged.json"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn v3_ragged_aligns_packed_validity_and_keeps_source_presence_separate() {
+    let mut record = masked_ragged_input();
+    let left = normalize_masked_ragged_dataset(&record).unwrap();
+    let source = &left["dataset"]["sources"][0];
+    assert_eq!(source["sample_ids"], json!(["a", "b", "c"]));
+    assert_eq!(
+        source["presence_mask"]["values"],
+        json!([true, false, true])
+    );
+    assert_eq!(source["offsets"]["values"], json!([0, 1, 1, 3]));
+    assert_eq!(
+        source["time_coordinates"]["values"],
+        json!([12.0, 0.25, 1.5])
+    );
+    assert_eq!(
+        source["array"]["values"],
+        json!([[0.0, 0.0], [3.5, 0.0], [0.0, 6.25]])
+    );
+    assert_eq!(
+        source["value_validity"]["values"],
+        json!([[true, false], [true, false], [false, true]])
+    );
+    assert_eq!(normalize_masked_ragged_dataset(&left).unwrap(), left);
+
+    record["dataset"]["source_alignment"] = json!("strict");
+    assert!(normalize_masked_ragged_dataset(&record)
+        .unwrap_err()
+        .contains("alignment mismatch"));
+    let source = &mut record["dataset"]["sources"][0];
+    source["sample_ids"] = json!(["c", "a", "b"]);
+    source["presence_mask"] = json!({"dtype":"bool","shape":[3],"values":[true,true,false]});
+    source["offsets"] = json!({"dtype":"int64","shape":[4],"values":[0,2,3,3]});
+    let strict = normalize_masked_ragged_dataset(&record).unwrap();
+    assert_eq!(strict["dataset"]["sources"], left["dataset"]["sources"]);
+}
+
+#[test]
+fn v3_ragged_refuses_malformed_masks_and_legacy_projection() {
+    let record = masked_ragged_input();
+    assert!(normalize_dataset(&record)
+        .unwrap_err()
+        .contains("Unsupported public dataset schema"));
+    assert!(canonical_content_bytes(&record).is_err());
+    assert!(matrix_dataset_package(&record, "weather").is_err());
+    let mut v2 = record.clone();
+    v2["schema"] = json!("nirs4all.dataset.v2");
+    v2["schema_version"] = json!(2);
+    assert!(normalize_dataset(&v2)
+        .unwrap_err()
+        .contains("Invalid dataset fields"));
+    assert!(normalize_masked_ragged_dataset(&v2)
+        .unwrap_err()
+        .contains("Unsupported public dataset schema"));
+
+    let mut absent_mask = record.clone();
+    absent_mask["dataset"]["sources"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("value_validity");
+    assert!(normalize_masked_ragged_dataset(&absent_mask)
+        .unwrap_err()
+        .contains("require value_validity"));
+    for (field, invalid) in [
+        ("shape", json!([3])),
+        ("dtype", json!("uint8")),
+        ("values", json!([[true, 0], [false, true], [true, false]])),
+    ] {
+        let mut malformed = record.clone();
+        malformed["dataset"]["sources"][0]["value_validity"][field] = invalid;
+        assert!(
+            normalize_masked_ragged_dataset(&malformed).is_err(),
+            "{field}"
+        );
+    }
+    let mut observed_null = record.clone();
+    observed_null["dataset"]["sources"][0]["value_validity"]["values"][0][1] = json!(true);
+    assert!(normalize_masked_ragged_dataset(&observed_null).is_err());
+    let mut invalid_placeholder = record;
+    invalid_placeholder["dataset"]["sources"][0]["array"]["values"][0][1] = json!("NA");
+    assert!(normalize_masked_ragged_dataset(&invalid_placeholder)
+        .unwrap_err()
+        .contains("finite numeric placeholder"));
 }
 
 #[test]

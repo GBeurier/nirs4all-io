@@ -3,6 +3,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -873,3 +874,20 @@ def test_declared_float_gate_does_not_reinterpret_typed_host_or_pickle(monkeypat
     restored = pickle.loads(pickle.dumps(source))
     assert source.values.dtype == restored.values.dtype == np.dtype("float32")
     assert source.values.tobytes().hex() == restored.values.tobytes().hex() == "0000804b00000080"
+def test_native_masked_ragged_json_preserves_measurement_validity():
+    fixture = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "public-dataset-v3-masked-ragged.json"
+    text = fixture.read_text(encoding="utf-8")
+    normalized = nio.normalize_masked_ragged_dataset_json(text)
+    record = json.loads(normalized)
+    source = record["dataset"]["sources"][0]
+    assert source["array"]["values"] == [[0.0, 0.0], [3.5, 0.0], [0.0, 6.25]]
+    assert source["value_validity"]["values"] == [[True, False], [True, False], [False, True]]
+    assert source["offsets"]["values"] == [0, 1, 1, 3]
+    assert source["presence_mask"]["values"] == [True, False, True]
+    assert source["time_coordinates"]["values"] == [12.0, 0.25, 1.5]
+    assert nio.normalize_masked_ragged_dataset_json(normalized) == normalized
+    with pytest.raises(ValueError, match="normalize_masked_ragged_dataset_json"):
+        nio.Dataset(record)
+    record["dataset"]["sources"][0].pop("value_validity")
+    with pytest.raises(ValueError, match="require value_validity"):
+        nio.normalize_masked_ragged_dataset_json(json.dumps(record))

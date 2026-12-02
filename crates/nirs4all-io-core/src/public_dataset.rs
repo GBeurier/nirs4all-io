@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const OWNER_ID: &str = "nirs4all-io";
 pub const PUBLIC_RECORD_CONTENT_TYPES: &[(&str, u32)] =
     &[("nirs4all.dataset.v1", 1), ("nirs4all.dataset.v2", 2)];
+/// Explicit opt-in record for packed per-measurement validity.
+pub const MASKED_RAGGED_DATASET_TYPE: (&str, u32) = ("nirs4all.dataset.v3", 3);
 /// Raw byte identity and normalized whole-content identity are distinct profiles;
 /// these constants do not certify any language binding's executed capabilities.
 pub const CONTENT_IDENTITY_PROFILES: &[&str] = &["sha256.raw.v1", "nirs4all.io.dataset-content.v1"];
@@ -259,7 +261,12 @@ fn placeholder(shape: &[usize], dtype: &str) -> Value {
     )
 }
 
-fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> DatasetResult<()> {
+fn normalize_ragged(
+    source: &mut Value,
+    ids: &[String],
+    strict: bool,
+    masked_ragged: bool,
+) -> DatasetResult<()> {
     closed(
         source,
         &[
@@ -275,7 +282,11 @@ fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> Dataset
             "time_unit",
             "presence_mask",
         ],
-        &[],
+        if masked_ragged {
+            &["value_validity"]
+        } else {
+            &[]
+        },
     )?;
     if source["representation_id"] != "series_mv"
         || source["axes"] != json!(["sample", "time", "variable"])
@@ -286,6 +297,17 @@ fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> Dataset
     if source_ids.iter().any(|id| !ids.contains(id)) || (strict && source_ids.len() != ids.len()) {
         return fail("Ragged source identity alignment mismatch");
     }
+    let validity = if masked_ragged {
+        let validity = source
+            .as_object_mut()
+            .expect("closed source is an object")
+            .remove("value_validity")
+            .ok_or("Masked ragged sources require value_validity")?;
+        canonicalize_missing_ragged_values(&mut source["array"], &validity)?;
+        Some(validity)
+    } else {
+        None
+    };
     let shape = array(&source["array"])?;
     if shape.len() != 2
         || shape[1] == 0
@@ -386,12 +408,19 @@ fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> Dataset
     let mut packed = Vec::new();
     let mut aligned_offsets = vec![0usize];
     let mut aligned_times = Vec::new();
+    let mut aligned_validity = Vec::new();
     let mut present = Vec::new();
     for id in ids {
         if let Some(index) = source_ids.iter().position(|source_id| source_id == id) {
             packed.extend_from_slice(&rows[offsets[index]..offsets[index + 1]]);
             if let Some(times) = &times {
                 aligned_times.extend_from_slice(&times[offsets[index]..offsets[index + 1]]);
+            }
+            if let Some(validity) = &validity {
+                let points = validity["values"]
+                    .as_array()
+                    .expect("validated packed validity");
+                aligned_validity.extend_from_slice(&points[offsets[index]..offsets[index + 1]]);
             }
             present.push(mask[index].clone());
         } else {
@@ -401,6 +430,11 @@ fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> Dataset
     }
     source["array"]["shape"][0] = json!(packed.len());
     source["array"]["values"] = json!(packed);
+    if let Some(mut validity) = validity {
+        validity["shape"][0] = json!(packed.len());
+        validity["values"] = json!(aligned_validity);
+        source["value_validity"] = validity;
+    }
     source["offsets"]["shape"] = json!([ids.len() + 1]);
     source["offsets"]["values"] = json!(aligned_offsets);
     if times.is_some() {
@@ -409,6 +443,51 @@ fn normalize_ragged(source: &mut Value, ids: &[String], strict: bool) -> Dataset
     }
     source["sample_ids"] = json!(ids);
     source["presence_mask"] = json!({"dtype":"bool", "shape":[ids.len()], "values":present});
+    Ok(())
+}
+
+fn canonicalize_missing_ragged_values(packed: &mut Value, validity: &Value) -> DatasetResult<()> {
+    closed(packed, &["dtype", "shape", "values"], &[])?;
+    let shape = dimensions(&packed["shape"])?;
+    if shape.len() != 2 || shape[1] == 0 || validity["dtype"] != "bool" || array(validity)? != shape
+    {
+        return fail("Ragged value_validity must be a bool array matching packed value shape");
+    }
+    let dtype = packed["dtype"]
+        .as_str()
+        .ok_or("Ragged packed dtype required")?;
+    if !(dtype.starts_with("float") || dtype.starts_with("int") || dtype.starts_with("uint")) {
+        return fail("Masked ragged packed values require a numeric dtype");
+    }
+    let zero = if dtype.starts_with("float") {
+        json!(0.0)
+    } else {
+        json!(0)
+    };
+    let rows = packed["values"]
+        .as_array_mut()
+        .ok_or("Rectangular packed values required")?;
+    if rows.len() != shape[0] {
+        return fail("Packed values differ from declared shape");
+    }
+    for (row, mask) in rows.iter_mut().zip(validity["values"].as_array().unwrap()) {
+        let cells = row
+            .as_array_mut()
+            .ok_or("Rectangular packed values required")?;
+        if cells.len() != shape[1] {
+            return fail("Packed values differ from declared shape");
+        }
+        for (cell, observed) in cells.iter_mut().zip(mask.as_array().unwrap()) {
+            if observed == false {
+                if !cell.is_null() && !cell.as_f64().is_some_and(f64::is_finite) {
+                    return fail(
+                        "Missing ragged values require null or a finite numeric placeholder",
+                    );
+                }
+                *cell = zero.clone();
+            }
+        }
+    }
     Ok(())
 }
 
@@ -464,9 +543,23 @@ fn normalize_masked_targets(
 pub fn normalize_dataset(value: &Value) -> DatasetResult<Value> {
     normalize_dataset_with_storage(value, &Default::default())
 }
+
+/// Validate and align the version 3 packed series record and its measurement masks.
+pub fn normalize_masked_ragged_dataset(value: &Value) -> DatasetResult<Value> {
+    normalize_dataset_record(value, &Default::default(), true)
+}
+
 fn normalize_dataset_with_storage(
     value: &Value,
     options: &crate::materialize::NumericStorageOptions,
+) -> DatasetResult<Value> {
+    normalize_dataset_record(value, options, false)
+}
+
+fn normalize_dataset_record(
+    value: &Value,
+    options: &crate::materialize::NumericStorageOptions,
+    masked_ragged: bool,
 ) -> DatasetResult<Value> {
     closed(
         value,
@@ -479,14 +572,19 @@ fn normalize_dataset_with_storage(
         ],
         &[],
     )?;
-    let content_type = PUBLIC_RECORD_CONTENT_TYPES
+    let supported = if masked_ragged {
+        std::slice::from_ref(&MASKED_RAGGED_DATASET_TYPE)
+    } else {
+        PUBLIC_RECORD_CONTENT_TYPES
+    };
+    let content_type = supported
         .iter()
         .find(|(schema, version)| {
             value["schema"].as_str() == Some(*schema)
                 && value["schema_version"].as_u64() == Some(u64::from(*version))
         })
         .ok_or("Unsupported public dataset schema")?;
-    let v2 = content_type.1 == 2;
+    let supports_ragged = content_type.1 >= 2;
     let mut out = value.clone();
     let raw = &mut out["dataset"];
     closed(
@@ -531,9 +629,10 @@ fn normalize_dataset_with_storage(
         return fail("Named sources required");
     }
     let mut names = BTreeSet::new();
+    let mut ragged_found = false;
     for source in sources {
         if source["source_kind"] == "ragged_series" {
-            if !v2 {
+            if !supports_ragged {
                 return fail("Ragged sources require public dataset v2");
             }
             let name = source["name"]
@@ -543,7 +642,8 @@ fn normalize_dataset_with_storage(
             if !names.insert(name.to_owned()) {
                 return fail("Duplicate source names");
             }
-            normalize_ragged(source, &ids, strict)?;
+            normalize_ragged(source, &ids, strict, masked_ragged)?;
+            ragged_found = true;
             continue;
         }
         closed(
@@ -707,6 +807,9 @@ fn normalize_dataset_with_storage(
         source["sample_ids"] = json!(ids);
         source["presence_mask"] = json!({"dtype":"bool","shape":[ids.len()],"values":present});
     }
+    if masked_ragged && !ragged_found {
+        return fail("Masked ragged dataset requires at least one ragged source");
+    }
     if array(&raw["partitions"])? != vec![ids.len()] {
         return fail("Partition shape mismatch");
     }
@@ -724,7 +827,7 @@ fn normalize_dataset_with_storage(
         round_storage(&mut raw["groups"])?;
     }
     if !raw["y"].is_null() {
-        if v2 && raw.get("target_mask").is_some_and(|mask| !mask.is_null()) {
+        if supports_ragged && raw.get("target_mask").is_some_and(|mask| !mask.is_null()) {
             let shape = dimensions(&raw["y"]["shape"])?;
             if array(&raw["target_mask"])? != shape || raw["target_mask"]["dtype"] != "bool" {
                 return fail("Target mask mismatch");

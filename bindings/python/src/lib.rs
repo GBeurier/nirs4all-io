@@ -257,6 +257,18 @@ fn projected_matrix_dataset(
     )
 }
 
+/// Normalize a version 3 masked packed series envelope as canonical JSON.
+#[pyfunction]
+fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
+    let value = nirs4all_io_facade::core::canonical_json::parse_json_value(text)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let normalized =
+        nirs4all_io_facade::core::public_dataset::normalize_masked_ragged_dataset(&value)
+            .map_err(PyValueError::new_err)?;
+    nirs4all_io_facade::canonical_json(&normalized)
+        .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -264,6 +276,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(load_summary, m)?)?;

@@ -64,6 +64,8 @@ class Dataset:
     def __init__(self, definition: Any, *, origin_ids: Sequence[str] | None = None,
                  fold_ids: Sequence[str | None] | None = None) -> None:
         definition = load_dataset_document(definition)
+        if isinstance(definition, Mapping) and definition.get("schema") == "nirs4all.dataset.v3":
+            raise ValueError("Masked ragged datasets require the native IO normalizer")
         if isinstance(definition, Mapping) and definition.get("schema") == "nirs4all.dataset.v1":
             if origin_ids is not None or fold_ids is not None:
                 raise ValueError("Dataset options cannot override an envelope")

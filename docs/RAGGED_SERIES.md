@@ -218,3 +218,29 @@ must select its matching observation mask and target index before native fitting
 and scoring. Class IDs retain their integer values and must be exactly
 representable in float32 storage. Unobserved placeholders become zero before this
 check. The complete classification projection still requires one int64 vector.
+
+## Masked packed measurements
+
+`nirs4all.dataset.v3` (schema version 3) is an opt-in normalization route for
+ragged sources with per-measurement missingness. The envelope retains the
+inner multimodal record and packed fields from v2. Each ragged source adds
+`value_validity`, a boolean array with the same two-dimensional shape as
+`array`. Every true cell must contain an admitted finite value. A false cell
+accepts null or a finite numeric placeholder and normalizes to zero in the
+declared dtype.
+
+The normalizer aligns sample IDs, offsets, times, values and validity together.
+Under left alignment an absent source row adds no points and repeats the prior
+offset. `presence_mask` still tracks whole source rows. It is independent of
+the measurement mask.
+
+Use Rust `nirs4all_io::core::public_dataset::normalize_masked_ragged_dataset`
+or the native Python wheel's `normalize_masked_ragged_dataset_json(text)`.
+The Python function accepts a JSON string and returns canonical JSON. The
+general v1/v2 normalizers, legacy content-identity and matrix projection
+operations, and the Python and JavaScript `Dataset` classes refuse v3. A
+masked-aware consumer can use the normalized values and validity together.
+
+The shared [masked ragged fixture](../tests/fixtures/public-dataset-v3-masked-ragged.json)
+contains unequal series lengths, masked cells, an observed zero and a missing
+source row.
