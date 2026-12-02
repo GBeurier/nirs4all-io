@@ -849,7 +849,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-wasm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",

@@ -1,8 +1,11 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const assembleEnviRegionRanges: (a: number, b: number, c: any, d: number) => [number, number, number];
+export const assembleEnviRegions: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
+export const normalizeEnviRegionRecipe: (a: number, b: number) => [number, number, number, number];
+export const normalizeMaskedRaggedDataset: (a: number, b: number) => [number, number, number, number];
 export const assembleDataset: (a: any, b: any, c: number, d: number) => [number, number, number];
-export const assembleMultimodalFiles: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
 export const describeTables: (a: any, b: any) => [number, number, number];
 export const inferDataset: (a: any, b: any, c: any) => [number, number, number];
 export const inferFiles: (a: any, b: any) => [number, number, number];
@@ -12,9 +15,9 @@ export const proposeDataset: (a: any, b: any, c: any) => [number, number, number
 export const to_spec: (a: number, b: number) => [number, number, number, number];
 export const validate: (a: number, b: number) => [number, number];
 export const version: () => [number, number];
-export const assembleEnviRegions: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
-export const normalizeEnviRegionRecipe: (a: number, b: number) => [number, number, number, number];
-export const normalizeMaskedRaggedDataset: (a: number, b: number) => [number, number, number, number];
+export const assembleFileManifest: (a: number, b: number, c: any, d: any, e: any, f: number) => [number, number, number];
+export const assembleMultimodalFiles: (a: number, b: number, c: any, d: any, e: number) => [number, number, number];
+export const normalizeFileManifest: (a: number, b: number) => [number, number, number, number];
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_exn_store: (a: number) => void;

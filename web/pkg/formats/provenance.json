@@ -1,160 +1,157 @@
 {
   "schema": "nirs4all.owner-browser-release.v1",
   "owner": "GBeurier/nirs4all-formats",
-  "version": "0.4.0",
-  "source_tag": "v0.4.0",
-  "source_commit": "4c8cbea8a74291d863d7cf1230327c0e1459da6b",
-  "source_tree": "dc9ce257d790d7bffc702be8cb0de3bb449fc3db",
-  "operation": "Browser vendor decoding and export",
+  "version": "0.4.1",
+  "source_tag": "v0.4.1",
+  "source_commit": "a2a6038d8842aee0c537945497f3a757a848fadc",
+  "source_tree": "abbee0782c79d6b45993ccbd9ef2e6fdc1675409",
+  "operation": "Formats browser decoding, including reusable ENVI range windows",
   "build": {
     "tool": "wasm-pack 0.15.0",
     "target": "web",
     "profile": "release",
     "features": "Default binding features (fmt-hdf5, fmt-matlab, fmt-parquet)",
-    "command": "wasm-pack build bindings/wasm --target web --release --out-dir ../pkg --locked",
+    "command": "wasm-pack build bindings/wasm --target web --release -- --locked",
     "host": "Linux x86_64",
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
-    "emcc": "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 3.1.74 (1092ec30a3fb1d46b1782ff1b4db5094d3d06ae5)",
-    "wasm_opt": "wasm-opt version 120 (version_120_b-93-g52bc45fc3)",
-    "source_date_epoch": 1796210116,
-    "cargo_lock_sha256": "7e5592731cff8f1a3aea743a6a590a1a84510030e39e102de4a0c27474e70033",
+    "source_date_epoch": 1796227468,
+    "cargo_lock_sha256": "37dd580c34e3204139d55ccf413269ee5921606ff389cc4cde4421612d4070f4",
     "path_remapping": true
   },
-  "qualification": "Chrome 143.0.7499.40 loaded the web module over HTTP. WinISI CAL write/read preserved the protein name, observed 12.5 and missing second value. IO browser bundle 0.2.14 (nirs4all-io source commit fb8bd1676f14ead2c102d9f5fbbc5083086820e5) assembled these records with the second protein value as NaN. An ENVI window produced a [2,3,2] cube with missing voxels retained as NaN.",
-  "provenance": "Built from the released source tag using the Formats portion of the IO browser build script with source path remapping. The excluded WASM binding lockfile was resolved offline and packaged alongside the static assets.",
+  "qualification": "Exact staged module passed the IO saved-data Chrome smoke, including immutable range replay, a companion larger than its working-memory budget, typed values, missing voxels and file-backed cohort replay.",
+  "provenance": "Local release build from the clean owner commit with the attached WASM Cargo lock.",
   "files": {
     "nirs4all_formats_wasm.d.ts": {
       "asset": "nirs4all-formats-browser-web-nirs4all_formats_wasm.d.ts",
-      "size": 7036,
-      "sha256": "c29e8a5d5f871817bd926ed07c944bfd46d5c7c7cba86ba198f329000372e61a",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-nirs4all_formats_wasm.d.ts"
+      "size": 9606,
+      "sha256": "f3ad48a8533d4886cd0a3ce36578649ebc09170d86d045a9903b5d098369e416",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-nirs4all_formats_wasm.d.ts"
     },
     "nirs4all_formats_wasm.js": {
       "asset": "nirs4all-formats-browser-web-nirs4all_formats_wasm.js",
-      "size": 30444,
-      "sha256": "6a13ab2049b660eb43576478bf311d9ab3b2e0c282391d16a88e8105b768c682",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-nirs4all_formats_wasm.js"
+      "size": 38843,
+      "sha256": "f2f9f33c7c30c9c56a53f6669e4584b75700fa288f5fdb84d543affd25aa37d2",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-nirs4all_formats_wasm.js"
     },
     "nirs4all_formats_wasm_bg.wasm": {
       "asset": "nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm",
-      "size": 7678401,
-      "sha256": "089e801f9aff8b792766616fec57053cc2568d71cc563e47e49e33f55e170142",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm"
+      "size": 7712748,
+      "sha256": "205cdc9f902ceab38166e8fd6fd14b7a7cc0576e839a5d37dfd3e9ac6dadb2b7",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm"
     },
     "nirs4all_formats_wasm_bg.wasm.d.ts": {
       "asset": "nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm.d.ts",
-      "size": 2347,
-      "sha256": "fcab2e77dbeaf66e0be405b2d0ee34263741febea5a6f8637744d481f7e2037a",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm.d.ts"
+      "size": 3291,
+      "sha256": "4f8cdb9c33c275e778d8f475437d769e554e8c66856f8cd4ff90099f5e348722",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-nirs4all_formats_wasm_bg.wasm.d.ts"
     },
     "package.json": {
       "asset": "nirs4all-formats-browser-web-package.json",
       "size": 608,
-      "sha256": "14409e6b3227066c077e7b3437b4973090a6f8f304e607028691d21e3b03eab9",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-package.json"
+      "sha256": "a4bd74b04687987f830d2a25af009408c3007df55a0194d870ee7f5ef5704dc0",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-package.json"
     },
     "snippets/rds2rust-ca688fb9f32fd1d4/wasm/decompress.js": {
       "asset": "nirs4all-formats-browser-web-snippets__rds2rust-ca688fb9f32fd1d4__wasm__decompress.js",
       "size": 16502,
       "sha256": "5258768404663b4b48572796afbe51e2a8669a89d3d5e21cf18c41830bf1d46b",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-snippets__rds2rust-ca688fb9f32fd1d4__wasm__decompress.js"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-snippets__rds2rust-ca688fb9f32fd1d4__wasm__decompress.js"
     },
     "LICENSE": {
       "asset": "nirs4all-formats-browser-web-LICENSE",
       "size": 34020,
       "sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSE"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSE"
     },
     "LICENSING.md": {
       "asset": "nirs4all-formats-browser-web-LICENSING.md",
       "size": 1436,
       "sha256": "a002efcef5dd83e5612fbd38990b0265da5fef66a67bfc7c849bdf06860076fd",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSING.md"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSING.md"
     },
     "THIRD_PARTY_NOTICES.md": {
       "asset": "nirs4all-formats-browser-web-THIRD_PARTY_NOTICES.md",
       "size": 2630,
       "sha256": "39e06e5ca05c5bc5bab725d15f2eb28bfde7c33d79906c9f38534b7bb731a34a",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-THIRD_PARTY_NOTICES.md"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-THIRD_PARTY_NOTICES.md"
     },
     "LICENSES/AGPL-3.0-or-later.txt": {
       "asset": "nirs4all-formats-browser-web-LICENSES__AGPL-3.0-or-later.txt",
       "size": 34020,
       "sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSES__AGPL-3.0-or-later.txt"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSES__AGPL-3.0-or-later.txt"
     },
     "LICENSES/Apache-2.0.txt": {
       "asset": "nirs4all-formats-browser-web-LICENSES__Apache-2.0.txt",
       "size": 10280,
       "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSES__Apache-2.0.txt"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSES__Apache-2.0.txt"
     },
     "LICENSES/BSD-3-Clause.txt": {
       "asset": "nirs4all-formats-browser-web-LICENSES__BSD-3-Clause.txt",
       "size": 1460,
       "sha256": "5a93d5831e1297ab10fe643e1a631e83be392896da14ee2951285a79012df69d",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSES__BSD-3-Clause.txt"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSES__BSD-3-Clause.txt"
     },
     "LICENSES/CeCILL-2.1.txt": {
       "asset": "nirs4all-formats-browser-web-LICENSES__CeCILL-2.1.txt",
       "size": 21778,
       "sha256": "4ea234937bc7b0aa5247e436690d1eb9324875bc7590ecde50befd38e35190a5",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSES__CeCILL-2.1.txt"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSES__CeCILL-2.1.txt"
     },
     "LICENSES/MIT.txt": {
       "asset": "nirs4all-formats-browser-web-LICENSES__MIT.txt",
       "size": 1078,
       "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-LICENSES__MIT.txt"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-LICENSES__MIT.txt"
     },
     "vendor/hdf5-reader/LICENSE-APACHE": {
       "asset": "nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-APACHE",
       "size": 8464,
       "sha256": "7e1c4927d7c8765c73e234c2da19c423dfafc9c662e6d028277f9e77476445bb",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-APACHE"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-APACHE"
     },
     "vendor/hdf5-reader/LICENSE-MIT": {
       "asset": "nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-MIT",
       "size": 1067,
       "sha256": "24a4eeee33afc227bd3e796f772741250b2c93eae1cdba65e775ef8005dfb4b1",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-MIT"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__hdf5-reader__LICENSE-MIT"
     },
     "vendor/hdf5-reader/PROVENANCE.json": {
       "asset": "nirs4all-formats-browser-web-vendor__hdf5-reader__PROVENANCE.json",
       "size": 5845,
       "sha256": "f568cb1ca6c529b6723e56a614a955343b52dea1bd38e3616673d3a867c0a779",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__hdf5-reader__PROVENANCE.json"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__hdf5-reader__PROVENANCE.json"
     },
     "vendor/netcdf-reader/LICENSE-APACHE": {
       "asset": "nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-APACHE",
       "size": 8464,
       "sha256": "7e1c4927d7c8765c73e234c2da19c423dfafc9c662e6d028277f9e77476445bb",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-APACHE"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-APACHE"
     },
     "vendor/netcdf-reader/LICENSE-MIT": {
       "asset": "nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-MIT",
       "size": 1067,
       "sha256": "24a4eeee33afc227bd3e796f772741250b2c93eae1cdba65e775ef8005dfb4b1",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-MIT"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__netcdf-reader__LICENSE-MIT"
     },
     "vendor/netcdf-reader/PROVENANCE.json": {
       "asset": "nirs4all-formats-browser-web-vendor__netcdf-reader__PROVENANCE.json",
       "size": 3357,
       "sha256": "d35cc18475750fd1edffb52ea5daec0f85eabd640e64c8978e8af05105bc5c54",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-vendor__netcdf-reader__PROVENANCE.json"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-vendor__netcdf-reader__PROVENANCE.json"
     },
     "third-party/rds2rust-0.3.1/LICENSE": {
       "asset": "nirs4all-formats-browser-web-third-party__rds2rust-0.3.1__LICENSE",
       "size": 1070,
       "sha256": "cf724bc9bedc6f7e7f41946a16cd7eeff65af699f3d66879eccef161e23df363",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-third-party__rds2rust-0.3.1__LICENSE"
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-third-party__rds2rust-0.3.1__LICENSE"
     },
     "build/Cargo.lock": {
       "asset": "nirs4all-formats-browser-web-build__Cargo.lock",
       "size": 42270,
-      "sha256": "7e5592731cff8f1a3aea743a6a590a1a84510030e39e102de4a0c27474e70033",
-      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.0/nirs4all-formats-browser-web-build__Cargo.lock"
+      "sha256": "37dd580c34e3204139d55ccf413269ee5921606ff389cc4cde4421612d4070f4",
+      "url": "https://github.com/GBeurier/nirs4all-formats/releases/download/v0.4.1/nirs4all-formats-browser-web-build__Cargo.lock"
     }
   }
 }

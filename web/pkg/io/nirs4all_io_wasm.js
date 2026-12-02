@@ -33,6 +33,23 @@ export function assembleDataset(files, record_sets, spec) {
 }
 
 /**
+ * Replay an ENVI declaration with the host's immutable range-backed decoder.
+ * @param {string} recipe_json
+ * @param {Function} read_window
+ * @param {number} max_bytes
+ * @returns {any}
+ */
+export function assembleEnviRegionRanges(recipe_json, read_window, max_bytes) {
+    const ptr0 = passStringToWasm0(recipe_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.assembleEnviRegionRanges(ptr0, len0, read_window, max_bytes);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * Replay explicitly bound ENVI regions via the released Formats openWithSidecars API.
  * @param {string} recipe_json
  * @param {any} files
@@ -44,6 +61,25 @@ export function assembleEnviRegions(recipe_json, files, open_with_sidecars, max_
     const ptr0 = passStringToWasm0(recipe_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.assembleEnviRegions(ptr0, len0, files, open_with_sidecars, max_bytes);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Materialize file-backed v2 using owner byte and hyperspectral decoders.
+ * @param {string} text
+ * @param {any} files
+ * @param {Function} decode
+ * @param {Function} decode_hyperspectral
+ * @param {number} max_bytes
+ * @returns {any}
+ */
+export function assembleFileManifest(text, files, decode, decode_hyperspectral, max_bytes) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.assembleFileManifest(ptr0, len0, files, decode, decode_hyperspectral, max_bytes);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -182,6 +218,32 @@ export function normalizeEnviRegionRecipe(recipe_json) {
         const ptr0 = passStringToWasm0(recipe_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.normalizeEnviRegionRecipe(ptr0, len0);
+        var ptr2 = ret[0];
+        var len2 = ret[1];
+        if (ret[3]) {
+            ptr2 = 0; len2 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * Validate a file-backed v2 declaration and return canonical JSON for replay.
+ * @param {string} text
+ * @returns {string}
+ */
+export function normalizeFileManifest(text) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.normalizeFileManifest(ptr0, len0);
         var ptr2 = ret[0];
         var len2 = ret[1];
         if (ret[3]) {
@@ -490,6 +552,10 @@ function __wbg_get_imports() {
             const ret = new Uint8Array(arg0);
             return ret;
         },
+        __wbg_new_ce1ab61c1c2b300d: function() {
+            const ret = new Object();
+            return ret;
+        },
         __wbg_new_d90091b82fdf5b91: function() {
             const ret = new Array();
             return ret;
@@ -537,8 +603,15 @@ function __wbg_get_imports() {
             const ret = arg0.push(arg1);
             return ret;
         },
+        __wbg_set_6be42768c690e380: function(arg0, arg1, arg2) {
+            arg0[arg1] = arg2;
+        },
         __wbg_set_6e30c9374c26414c: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = Reflect.set(arg0, arg1, arg2);
+            return ret;
+        }, arguments); },
+        __wbg_set_c9e307c0b6988450: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = Reflect.set(arg0, arg1 >>> 0, arg2);
             return ret;
         }, arguments); },
         __wbg_stringify_1fe8099e9bf72c91: function() { return handleError(function (arg0, arg1) {

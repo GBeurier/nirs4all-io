@@ -1,8 +1,15 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const __wbg_envirangescene_free: (a: number, b: number) => void;
 export const _start: () => void;
 export const decodeMultimodalBytes: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const envirangescene_calibration: (a: number) => [number, number, number];
+export const envirangescene_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
+export const envirangescene_readWindow: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+export const envirangescene_shape: (a: number) => [number, number];
+export const envirangescene_windowShape: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const envirangescene_withVerifiedSha256: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: number, j: number) => [number, number, number];
 export const exportTargets: () => [number, number, number];
 export const features: () => [number, number, number];
 export const multimodalReaderCatalog: () => [number, number, number];
@@ -10,6 +17,7 @@ export const openBytes: (a: number, b: number, c: number, d: number, e: number) 
 export const openWithSidecars: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
 export const planConversion: (a: any, b: number, c: number, d: any) => [number, number, number];
 export const probeBytes: (a: number, b: number, c: number, d: number) => [number, number, number];
+export const readEnviCalibration: (a: number, b: number) => [number, number, number];
 export const readerCatalog: () => [number, number, number];
 export const recommended_chunk_size_mb: () => number;
 export const sidecarRequirements: (a: number, b: number, c: number, d: number) => [number, number, number];

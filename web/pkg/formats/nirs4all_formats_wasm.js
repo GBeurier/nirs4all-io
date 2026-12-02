@@ -1,5 +1,151 @@
 /* @ts-self-types="./nirs4all_formats_wasm.d.ts" */
 
+/**
+ * A reusable ENVI Standard scene over a synchronous JavaScript byte range source.
+ */
+export class EnviRangeScene {
+    static __wrap(ptr) {
+        const obj = Object.create(EnviRangeScene.prototype);
+        obj.__wbg_ptr = ptr;
+        EnviRangeSceneFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        EnviRangeSceneFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_envirangescene_free(ptr, 0);
+    }
+    /**
+     * Typed declarations in source band order.
+     * @returns {any}
+     */
+    calibration() {
+        const ret = wasm.envirangescene_calibration(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Bind an immutable source and hash it in bounded chunks once.
+     *
+     * `readAt(offset, length)` must return precisely the requested bytes as
+     * a Uint8Array. Use a Blob and FileReaderSync from a browser worker.
+     * @param {string} header_name
+     * @param {Uint8Array | number[]} header_bytes
+     * @param {string} binary_name
+     * @param {number} binary_size
+     * @param {Function} read_at
+     */
+    constructor(header_name, header_bytes, binary_name, binary_size, read_at) {
+        const val4 = +binary_size;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(header_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(header_bytes, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(binary_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.envirangescene_new(ptr0, len0, ptr1, len1, ptr2, len2, val4, read_at);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        EnviRangeSceneFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Read one half-open window as a dense SpectralRecord with Float64Array voxels.
+     * @param {number} row_start
+     * @param {number | null | undefined} row_end
+     * @param {number} col_start
+     * @param {number | null} [col_end]
+     * @returns {any}
+     */
+    readWindow(row_start, row_end, col_start, col_end) {
+        const ret = wasm.envirangescene_readWindow(this.__wbg_ptr, row_start, !isLikeNone(row_end), isLikeNone(row_end) ? 0 : row_end, col_start, !isLikeNone(col_end), isLikeNone(col_end) ? 0 : col_end);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Original extent as [rows, columns, bands].
+     * @returns {Uint32Array}
+     */
+    shape() {
+        const ret = wasm.envirangescene_shape(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Selected extent as [rows, columns, bands], without reading voxels.
+     * @param {number} row_start
+     * @param {number | null | undefined} row_end
+     * @param {number} col_start
+     * @param {number | null} [col_end]
+     * @returns {Uint32Array}
+     */
+    windowShape(row_start, row_end, col_start, col_end) {
+        const ret = wasm.envirangescene_windowShape(this.__wbg_ptr, row_start, !isLikeNone(row_end), isLikeNone(row_end) ? 0 : row_end, col_start, !isLikeNone(col_end), isLikeNone(col_end) ? 0 : col_end);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Bind an immutable source using its full SHA-256 already verified by the caller.
+     * @param {string} header_name
+     * @param {Uint8Array | number[]} header_bytes
+     * @param {string} binary_name
+     * @param {number} binary_size
+     * @param {Function} read_at
+     * @param {Uint8Array | number[]} sha256
+     * @returns {EnviRangeScene}
+     */
+    static withVerifiedSha256(header_name, header_bytes, binary_name, binary_size, read_at, sha256) {
+        const val5 = +binary_size;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        try {
+            ptr0 = passStringToWasm0(header_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(header_bytes, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(binary_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(sha256, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.envirangescene_withVerifiedSha256(ptr0, len0, ptr1, len1, ptr2, len2, val5, read_at, ptr3, len3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return EnviRangeScene.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) EnviRangeScene.prototype[Symbol.dispose] = EnviRangeScene.prototype.free;
+
 export function _start() {
     wasm._start();
 }
@@ -179,6 +325,21 @@ export function probeBytes(filename, bytes) {
         throw e;
     }
     const ret = wasm.probeBytes(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Read declared ENVI Standard calibration without a binary source.
+ * @param {Uint8Array | number[]} header_bytes
+ * @returns {any}
+ */
+export function readEnviCalibration(header_bytes) {
+    const ptr0 = passArray8ToWasm0(header_bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.readEnviCalibration(ptr0, len0);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -368,6 +529,10 @@ function __wbg_get_imports() {
             const ret = arg0.call(arg1);
             return ret;
         }, arguments); },
+        __wbg_call_fc92fee6137d452d: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.call(arg1, arg2, arg3);
+            return ret;
+        }, arguments); },
         __wbg_done_57e08d0be6e30c02: function(arg0) {
             const ret = arg0.done;
             return ret;
@@ -407,6 +572,16 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof ArrayBuffer;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Error_74e3cca0c4a69161: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Error;
             } catch (_) {
                 result = false;
             }
@@ -463,6 +638,10 @@ function __wbg_get_imports() {
             const ret = arg0.length;
             return ret;
         },
+        __wbg_message_43d8c8f1d543a349: function(arg0) {
+            const ret = arg0.message;
+            return ret;
+        },
         __wbg_navigator_c17f443a6fe5d38d: function(arg0) {
             const ret = arg0.navigator;
             return ret;
@@ -485,6 +664,10 @@ function __wbg_get_imports() {
         },
         __wbg_new_cd4348290afae586: function() {
             const ret = new Object();
+            return ret;
+        },
+        __wbg_new_from_slice_aaf85a9746711968: function(arg0, arg1) {
+            const ret = new Float64Array(getArrayF64FromWasm0(arg0, arg1));
             return ret;
         },
         __wbg_next_178c1651c11432b3: function(arg0) {
@@ -572,6 +755,10 @@ function __wbg_get_imports() {
     };
 }
 
+const EnviRangeSceneFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_envirangescene_free(ptr, 1));
+
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
@@ -636,6 +823,16 @@ function debugString(val) {
     }
 }
 
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
+}
+
+function getArrayU32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getUint32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -649,9 +846,25 @@ function getDataViewMemory0() {
     return cachedDataViewMemory0;
 }
 
+let cachedFloat64ArrayMemory0 = null;
+function getFloat64ArrayMemory0() {
+    if (cachedFloat64ArrayMemory0 === null || cachedFloat64ArrayMemory0.byteLength === 0) {
+        cachedFloat64ArrayMemory0 = new Float64Array(wasm.memory.buffer);
+    }
+    return cachedFloat64ArrayMemory0;
+}
+
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
+}
+
+let cachedUint32ArrayMemory0 = null;
+function getUint32ArrayMemory0() {
+    if (cachedUint32ArrayMemory0 === null || cachedUint32ArrayMemory0.byteLength === 0) {
+        cachedUint32ArrayMemory0 = new Uint32Array(wasm.memory.buffer);
+    }
+    return cachedUint32ArrayMemory0;
 }
 
 let cachedUint8ArrayMemory0 = null;
@@ -760,6 +973,8 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedFloat64ArrayMemory0 = null;
+    cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;

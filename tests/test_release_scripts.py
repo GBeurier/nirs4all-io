@@ -189,8 +189,9 @@ def test_formats_vendored_web_snapshot_retains_its_exact_version() -> None:
     web_package = json.loads((formats / "package.json").read_text(encoding="utf-8"))
     receipt = json.loads((formats / "provenance.json").read_text(encoding="utf-8"))
     assert web_package["name"] == "nirs4all-formats-wasm"
-    assert web_package["version"] == receipt["version"] == "0.4.0"
-    assert receipt["source_commit"] == "4c8cbea8a74291d863d7cf1230327c0e1459da6b"
+    assert web_package["version"] == receipt["version"] == "0.4.1"
+    assert receipt["source_tag"] == "v0.4.1"
+    assert receipt["source_commit"] == "a2a6038d8842aee0c537945497f3a757a848fadc"
     for relative, payload in receipt["files"].items():
         file = formats / relative
         assert file.stat().st_size == payload["size"]

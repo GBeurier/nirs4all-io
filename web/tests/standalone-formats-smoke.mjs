@@ -7,6 +7,7 @@ const root = path.resolve(here, "..");
 const workspace = path.resolve(root, "..", "..");
 const formatsRoot = process.env.N4IO_FORMATS_ROOT || path.join(workspace, "nirs4all-formats");
 const formatsSamples = path.join(formatsRoot, "samples");
+const formatsVersion = JSON.parse(fs.readFileSync(path.join(root, "pkg/formats/package.json"), "utf8")).version;
 const standalone = pathToFileURL(path.join(root, "dist", "nirs4all-io-standalone.html")).href;
 const chromeExecutable = process.env.CHROME_BIN || "/usr/bin/google-chrome";
 
@@ -128,7 +129,10 @@ async function checkEnviRefusal() {
   const page = await browser.newPage();
   hook(page);
   await page.goto(standalone, { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => document.querySelector("#runtime")?.textContent.includes("formats 0.4.0"));
+  await page.waitForFunction(
+    (version) => document.querySelector("#runtime")?.textContent.includes(`formats ${version}`),
+    formatsVersion,
+  );
   await page.setInputFiles("#fileInput", [
     { name: "scene.dat", mimeType: "application/octet-stream", buffer: Buffer.from("1,2\n") },
     { name: "scene.hdr", mimeType: "text/plain", buffer: Buffer.from(
