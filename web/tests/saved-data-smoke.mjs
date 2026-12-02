@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -146,7 +147,21 @@ try {
     assert.deepEqual(first.regions.map(region => region.sampleId), ["east", "west"]);
     assert.deepEqual(first.regions[0].shape, [2, 2, 2]);
     assert.deepEqual(first.regions[0].origin, [0, 1]);
+    const east = first.regions[0];
+    assert.equal(east.dtype, "u16");
+    const expected = Buffer.alloc(16);
+    [101, 201, 102, 202, 111, 0, 112, 212].forEach((value, index) => expected.writeUInt16LE(value, index * 2));
+    assert.deepEqual(east.values, [...expected]);
+    assert.deepEqual(east.validity, [1, 1, 1, 1, 1, 0, 1, 1]);
+    assert.deepEqual(east.rows.values, [0, 1]);
+    assert.deepEqual(east.columns.values, [1, 2]);
+    assert.deepEqual(east.bands.values, [450, 550]);
+    assert.equal(east.bands.unit, "nm");
+    const fileNames = ["example.hdr", "example.dat"];
+    const fileHashes = await Promise.all(fileNames.map(async name => createHash("sha256").update(await readFile(join(samples, "envi", name))).digest("hex")));
+    assert.deepEqual(east.provenance.sources.map(source => source.sha256), fileHashes);
     const declaration = await download(envi);
+    assert.deepEqual(declaration, await readFile(join(samples, "envi/regions.json")));
     await envi.close();
     const replay = await newPage();
     await replay.getByLabel("Open JSON").setInputFiles({ name: "regions.json", mimeType: "application/json", buffer: declaration });
@@ -165,11 +180,25 @@ try {
   }
 
   const v3 = await newPage();
-  await v3.getByLabel("Open JSON").setInputFiles(fileURLToPath(new URL("../../tests/fixtures/public-dataset-v3-masked-ragged.json", import.meta.url)));
+  const v3Path = fileURLToPath(new URL("../../tests/fixtures/public-dataset-v3-masked-ragged.json", import.meta.url));
+  await v3.getByLabel("Open JSON").setInputFiles(v3Path);
   if (support.masked) {
     const checked = await result(v3);
     assert.equal(checked.schema, "nirs4all.dataset.v3");
-    assert.ok(checked.dataset.sources.some(source => source.value_validity));
+    const [weather] = checked.dataset.sources;
+    assert.deepEqual(weather.sample_ids, ["a", "b", "c"]);
+    assert.deepEqual(weather.offsets.values, [0, 1, 1, 3]);
+    assert.deepEqual(weather.time_coordinates.values, [12, 0.25, 1.5]);
+    assert.deepEqual(weather.presence_mask.values, [true, false, true]);
+    assert.deepEqual(weather.value_validity.values, [[true, false], [true, false], [false, true]]);
+    assert.deepEqual(weather.array.values, [[0, 0], [3.5, 0], [0, 6.25]]);
+    const v3Declaration = await download(v3);
+    assert.deepEqual(v3Declaration, await readFile(v3Path));
+    await v3.close();
+    const v3Replay = await newPage();
+    await v3Replay.getByLabel("Open JSON").setInputFiles({ name: "v3.json", mimeType: "application/json", buffer: v3Declaration });
+    assert.deepEqual(await result(v3Replay), checked);
+    await v3Replay.close();
   } else {
     await validate(v3).click();
     await v3.getByRole("alert").filter({ hasText: "does not provide the Dataset v3 packed-measurement validator" }).waitFor();
