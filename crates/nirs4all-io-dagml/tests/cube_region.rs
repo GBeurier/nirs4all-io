@@ -60,7 +60,9 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
         envelope.metadata["io.dataset_schema"]["groups"][0]["column"],
         "group_id"
     );
-    assert_eq!(envelope.metadata["io.dataset_schema"]["folds"], json!([]));
+    let schema: dag_ml_data::DatasetSchema =
+        serde_json::from_value(envelope.metadata["io.dataset_schema"].clone()).unwrap();
+    assert!(schema.folds.is_empty());
     assert_eq!(envelope.plan.output_representation.as_str(), "cube_hwb");
     let schema = &envelope.metadata["io.dataset_schema"]["sources"][0];
     assert_eq!(schema["schema"]["io.envi_window_origin"], json!([1, 1]));
