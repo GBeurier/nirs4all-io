@@ -1,4 +1,6 @@
 //! Declared multimodal file materialization: exact IDs, no modelling or imputation.
+mod roles;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -255,10 +257,11 @@ fn timeseries_source(
         .as_ref()
         .ok_or_else(|| err("timeseries_csv requires explicit ordered variables in features"))?;
     distinct(variables, "time-series variables")?;
-    if variables.contains(identity) || variables.contains(time) || identity == time {
-        return Err(err(
-            "sample ID and time columns cannot be time-series variables",
-        ));
+    if identity == time {
+        return Err(err(format!(
+            "source '{}' in '{}' uses column '{time}' as both sampleId and time",
+            source.id, source.file
+        )));
     }
     let steps = &source
         .axis
@@ -330,6 +333,7 @@ pub fn multimodal_decode_requests(
     files: &BTreeMap<String, Vec<u8>>,
     limits: TabularReadLimits,
 ) -> Result<Vec<(String, String)>, SpecError> {
+    roles::validate_fields(manifest)?;
     let mut requests = BTreeMap::new();
     for source in &manifest.sources {
         match source.profile.as_str() {
@@ -388,6 +392,8 @@ pub fn assemble_multimodal_files(
             "unsupported multimodal import schema/case or empty dataset name",
         ));
     }
+    roles::validate_fields(manifest)?;
+    roles::validate_features(manifest)?;
     let metadata = table(&manifest.metadata.file, files, limits)?;
     let sample_ids = metadata.strings(&manifest.metadata.sample_id)?;
     distinct(&sample_ids, "metadata sample IDs")?;
@@ -489,14 +495,6 @@ pub fn assemble_multimodal_files(
         {
             return Err(err("unsupported declared modality"));
         }
-        // `time` belongs to long-format series only, and a series' shape comes from its axis and variables.
-        if (source.profile == "timeseries_csv") != source.time.is_some()
-            || (source.profile == "timeseries_csv" && source.shape.is_some())
-        {
-            return Err(err(
-                "only timeseries_csv declares a time column, and it declares no shape",
-            ));
-        }
         let mut result = ImportedSource {
             id: source.id.clone(),
             label: source.label.clone(),
@@ -531,9 +529,6 @@ pub fn assemble_multimodal_files(
                     .as_ref()
                     .ok_or_else(|| err("numeric CSV requires explicit ordered features"))?;
                 distinct(features, "feature headers")?;
-                if features.contains(identity) {
-                    return Err(err("sample ID cannot be a numeric feature"));
-                }
                 let columns = features
                     .iter()
                     .map(|name| values.column(name))

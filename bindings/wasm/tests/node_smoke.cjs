@@ -19,6 +19,26 @@ assert.throws(() => wasm.validate(JSON.stringify({ partitions: { by: "random" } 
 
 assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
 
+// Replay a serialized declaration for a shared metadata/measurement file.
+{
+  const files = [{ name: "combined.csv", bytes: new TextEncoder().encode("id,y,m\n001,1,2\n002,2,0\n") }];
+  const manifest = {
+    schema: "nirs4all.multimodal-import.v1", name: "combined", caseId: "genetics",
+    metadata: { file: "combined.csv", sampleId: "id", target: "y", targetUnit: "a.u." },
+    sources: [{ id: "markers", label: "Markers", file: "combined.csv", profile: "numeric_csv",
+      modality: "genetics", sampleId: "id", features: ["m"] }],
+  };
+  const replay = () => wasm.assembleMultimodalFiles(JSON.stringify(manifest), files, () => {
+    throw new Error("CSV replay unexpectedly requested a decoder");
+  }, 4096);
+  assert.deepStrictEqual(Array.from(replay().sources[0].data), [2, 0]);
+  manifest.sources[0].features = ["y"];
+  assert.throws(replay, /source 'markers' in 'combined.csv'.*column 'y'.*target/);
+  manifest.sources[0].features = ["m"];
+  manifest.sources[0].shape = [1];
+  assert.throws(replay, /source 'markers' in 'combined.csv'.*'shape'.*'numeric_csv'/);
+}
+
 // describeTables: original bytes/columns remain inspectable when NA aborts
 // assembly and, even with NA kept, incompatible identities refuse the join.
 {

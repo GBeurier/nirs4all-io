@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Declared multimodal imports reject predictors that reuse a target, identity,
+  group, partition or time column from the same named input. Imports also
+  reject source options that the selected profile cannot apply.
+
 ## 0.4.0
 
 - Adopt Formats 0.3 for vendor imports. Zero WinISI and ISIscan constituents now decode as missing, and JSON numeric reads use correct rounding.

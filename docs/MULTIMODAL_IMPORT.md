@@ -34,6 +34,29 @@ Duplicate IDs, missing/extra source IDs, absent declared columns or rectangular
 shape defects refuse. Optional metadata `group` and `partition` declarations must
 be complete; partitions are `train` or `test`, and a group cannot cross them.
 
+## Column ownership and profile options
+
+A CSV can supply both metadata and measurements. On each named input file,
+`features` may select measurement columns only. IO reserves the metadata target,
+sample ID, group and partition, along with every source's sample ID and time
+column in that file. For example, with `id,y,nir_1000` in one CSV, select
+`nir_1000` as a feature when `y` is the target. A measurement named `y` in a
+different named input is independent. A PNG mapping reserves its fixed
+`sample_id` and `file` columns.
+
+| Source profile | Applicable source options |
+| --- | --- |
+| `numeric_csv`, spectroscopy | `sampleId`, `features`, `axis` |
+| `numeric_csv`, genetics | `sampleId`, `features` |
+| `timeseries_csv` | `sampleId`, `features`, `time`, `axis` |
+| `png_manifest` | `shape` |
+| `vcf_gt_dosage` | The decoder supplies sample and marker identities. |
+
+IO rejects a value supplied for an inapplicable option. Errors identify the
+source, named input and option or reserved column.
+
+## Measurements and targets
+
 The numeric profile requires explicit ordered `features` and its `sampleId`
 column; spectral sources also require an independent finite monotonic axis,
 unit and kind. Time-series sources (case and modality `timeseries`, for example the daily

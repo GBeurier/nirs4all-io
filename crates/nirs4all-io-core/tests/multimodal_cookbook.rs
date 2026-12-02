@@ -269,3 +269,105 @@ fn time_series_sources_are_multivariate_series_over_a_declared_time_axis() {
         refuse(&files, weather.clone());
     }
 }
+
+#[test]
+fn shared_csv_roles_apply_to_features_by_file_and_column() {
+    let files = BTreeMap::from([
+        (
+            "combined.csv".into(),
+            b"meta_id,source_id,y,g,p,x\n001,001,1,1,train,0\n002,002,2,2,test,2\n".to_vec(),
+        ),
+        ("other.csv".into(), b"source_id,y\n002,0\n001,2\n".to_vec()),
+    ]);
+    let declaration = json!({
+        "schema":"nirs4all.multimodal-import.v1", "caseId":"genetics", "name":"combined",
+        "metadata":{"file":"combined.csv","sampleId":"meta_id","target":"y","targetUnit":"a.u.","group":"g","partition":"p"},
+        "sources":[{"id":"markers","label":"Markers","modality":"genetics","profile":"numeric_csv",
+                    "file":"combined.csv","sampleId":"source_id","features":["x"]}]
+    });
+    let assemble = |document| {
+        let manifest = serde_json::from_value(document).unwrap();
+        assemble_multimodal_files(
+            &manifest,
+            &files,
+            &BTreeMap::new(),
+            TabularReadLimits::new(4096, 4096, 100, 100, 1000),
+        )
+    };
+    let valid = assemble(declaration.clone()).unwrap();
+    assert_eq!(valid.sources[0].data, [0.0, 2.0]);
+    assert_eq!(valid.sample_ids, ["001", "002"]);
+    let mut other = declaration.clone();
+    other["sources"][0]["file"] = json!("other.csv");
+    other["sources"][0]["features"] = json!(["y"]);
+    assert_eq!(assemble(other).unwrap().sources[0].data, [2.0, 0.0]);
+
+    for (column, role) in [
+        ("meta_id", "sampleId"),
+        ("source_id", "sampleId"),
+        ("y", "target"),
+        ("g", "group"),
+        ("p", "partition"),
+    ] {
+        let mut document = declaration.clone();
+        document["sources"][0]["features"] = json!([column]);
+        let message = assemble(document).unwrap_err().message;
+        assert_eq!(message, format!("source 'markers' in 'combined.csv' cannot use column '{column}' as a feature because it is declared as {role}"));
+    }
+
+    // A coordinate or key declared by a later source already owns that column.
+    for (field, role) in [("time", "time"), ("sampleId", "sampleId")] {
+        let mut document = declaration.clone();
+        let mut series = json!({"id":"weather","label":"Weather","modality":"timeseries","profile":"timeseries_csv",
+                                "file":"combined.csv","sampleId":"source_id","time":"day","features":["rain"],
+                                "axis":{"values":[0],"kind":"time","unit":"day"}});
+        series[field] = json!("x");
+        document["sources"].as_array_mut().unwrap().push(series);
+        let message = assemble(document).unwrap_err().message;
+        assert_eq!(message, format!("source 'markers' in 'combined.csv' cannot use column 'x' as a feature because it is declared as {role}"));
+    }
+}
+
+#[test]
+fn import_profiles_refuse_inapplicable_source_options() {
+    use nirs4all_io_core::multimodal_import::multimodal_decode_requests;
+    let limits = TabularReadLimits::new(4096, 4096, 100, 100, 1000);
+    for (profile, modality, fields) in [
+        ("numeric_csv", "genetics", &["axis", "shape", "time"][..]),
+        ("numeric_csv", "spectroscopy", &["shape", "time"][..]),
+        ("timeseries_csv", "timeseries", &["shape"][..]),
+        (
+            "png_manifest",
+            "image",
+            &["sampleId", "features", "axis", "time"][..],
+        ),
+        (
+            "vcf_gt_dosage",
+            "genetics",
+            &["sampleId", "features", "axis", "shape", "time"][..],
+        ),
+    ] {
+        let options = json!({"sampleId":"id","features":["x"],"axis":{"kind":"time","unit":"day","values":[0]},"shape":[1],"time":"t"});
+        for &field in fields {
+            let mut source = json!({"id":"src","label":"Source","modality":modality,"profile":profile,"file":"input"});
+            source[field] = options[field].clone();
+            let document = json!({"schema":"nirs4all.multimodal-import.v1","caseId":"genetics","name":"fixture",
+                "metadata":{"file":"meta.csv","sampleId":"id","target":"y","targetUnit":"a.u."},"sources":[source]});
+            let manifest = serde_json::from_value(document).unwrap();
+            let files = BTreeMap::new();
+            let expected = format!("source 'src' in 'input' cannot declare '{field}' for profile '{profile}' and modality '{modality}'");
+            assert_eq!(
+                multimodal_decode_requests(&manifest, &files, limits)
+                    .unwrap_err()
+                    .message,
+                expected
+            );
+            assert_eq!(
+                assemble_multimodal_files(&manifest, &files, &BTreeMap::new(), limits)
+                    .unwrap_err()
+                    .message,
+                expected
+            );
+        }
+    }
+}
