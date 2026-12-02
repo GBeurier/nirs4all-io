@@ -1,8 +1,6 @@
-# Developer documentation
+# Development
 
-Start with the repository's `CLAUDE.md` for architectural boundaries and local
-commands. Production execution lives in Rust; `src/nirs4all_io/` is the Python
-parity oracle. Language bindings adapt those contracts.
+Production assembly lives in Rust. The Python implementation in `src/nirs4all_io` is the parity oracle. Bindings adapt the owner contracts. The repository includes a contributor guide and a pull request template.
 
 ## Current references
 
@@ -18,20 +16,6 @@ Maintainers can find binding publication procedures in the repository at
 `docs/dev/release_process.md`, and the binding capability matrix at `COMPAT.md`.
 The current CI workflows and tests are the executable checks; historical green
 gate notes do not certify a later release.
-
-## Private development records
-
-Local plans, AI specifications, reviews and audits belong in `docs/_private/`,
-which is ignored by Git and excluded from Sphinx. Its local `README.md` indexes
-records by subject and lifecycle. Use `current/` for active work,
-`archive/<topic>/` for completed efforts and `audits/<date>/` for dated reviews.
-Do not force-add that directory or mix it with the public API reference.
-
-The completed Python/Rust port records (formerly `docs/STATUS.md`,
-`docs/PHASE2_GATE.md`, `docs/RUST_REWRITE_ROADMAP.md` and
-`docs/dev/PORT_BLUEPRINT.md`) are retained locally under
-`docs/_private/archive/phase2/`. Prior Git history still contains previously
-tracked versions; this organization does not rewrite that history.
 
 ## Verification
 
