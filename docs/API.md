@@ -164,10 +164,15 @@ row and column ranges in source pixel coordinates. The returned shape and
 byte order are `[height, width, bands]` and little-endian. The band dimension
 varies fastest. The region carries the source origin, the owner's three
 ordered coordinate arrays and units, spatial metadata and provenance.
+An omitted end uses the corresponding source dimension. An out-of-bounds
+window is refused by Formats.
 
 An observed voxel has validity byte 1. Formats reports ignored and nonfinite
 values as missing. IO stores zero and validity byte 0 for each such voxel.
-ENVI band quality metadata remains available alongside the validity array.
+Formats 0.4 provides raw stored samples. Gains, offsets and reflectance scale
+declarations remain in the original header and are outside this decoding
+profile. The parsed ENVI bad-band list (`bbl`) describes band quality
+independently of voxel validity.
 The supported exact types are uint8, int16, int32, float32, float64, uint16
 and uint32. Formats 0.4 normalizes values through float64, so IO refuses
 ENVI's int64 and uint64 types for this exact-storage operation. A malformed

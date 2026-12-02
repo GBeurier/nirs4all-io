@@ -11,6 +11,10 @@ interleave = bip
 data type = 4
 byte order = 0
 data ignore value = -9999
+bbl = {1, 0}
+data gain values = {2, 3}
+data offset values = {100, 200}
+reflectance scale factor = 10000
 wavelength = {710, 700}
 wavelength units = Nanometers
 map info = {UTM, 1, 1, 500000, 4600000, 10, 10, 31, North, WGS-84, units=Meters}
@@ -53,6 +57,7 @@ fn region_preserves_exact_storage_wavelength_order_and_missing_voxels() {
     assert_eq!(cube.bands.values, [710.0, 700.0]);
     assert_eq!(cube.bands.unit, "nm");
     assert_eq!(cube.metadata["envi"]["data_type"], 4);
+    assert_eq!(cube.metadata["envi"]["bbl"], serde_json::json!([1, 0]));
     assert!(cube.metadata["envi"]["map_info_parsed"].is_object());
     assert_eq!(cube.provenance.format, "envi-standard-cube");
     assert_eq!(cube.provenance.sources.len(), 2);
