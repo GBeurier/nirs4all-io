@@ -61,3 +61,41 @@ fn assembled_cases_match_goldens() {
         assert_eq!(produced, golden, "assembled drift for {case}");
     }
 }
+
+#[test]
+fn formats_vendor_nirs_control() {
+    let bytes = include_bytes!("../../../tests/fixtures/formats_vendor_nirs.dx");
+    let records = nirs4all_formats::open_bytes("spectrum.dx", bytes).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].provenance.format, "jcamp-dx");
+    let record = serde_json::to_value(&records[0]).unwrap();
+    let signal = record["signals"]
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap();
+    assert_eq!(signal["axis"]["unit"], "nm");
+    assert_eq!(
+        signal["axis"]["values"],
+        serde_json::json!([1000.0, 1010.0, 1020.0])
+    );
+    assert_eq!(signal["values"], serde_json::json!([0.125, 0.25, 0.75]));
+    let spec = nirs4all_io::core::spec::DatasetSpec::from_value(&serde_json::json!({
+        "name": "vendor",
+        "sources": [{"id": "nirs", "role": "features", "input": "spectrum.dx"}]
+    }))
+    .unwrap();
+    let source = nirs4all_io::core::materialize::InMemorySource {
+        name: "spectrum.dx".into(),
+        payload: nirs4all_io::core::materialize::SourcePayload::Records(vec![record]),
+    };
+    let assembled = nirs4all_io::core::materialize::assemble_in_memory(
+        &spec,
+        &[source],
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(assembled.blocks["train"].x[0].data, [0.125, 0.25, 0.75]);
+}

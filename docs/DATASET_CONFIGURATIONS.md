@@ -659,6 +659,12 @@ Accepted alias families (verbatim from nirs4all's normalizer) — partition × r
 | MATLAB | `.mat` (v5 + v7.3, + variable) | 🟡 | needs `scipy`/`h5py` |
 | Vendor spectra | OPUS/JCAMP/SPC/ASD/SED/SIG/… | 🟡 | `nirs4all-formats` (lazy; never reparsed here) |
 
+The tabular DatasetSpec reader refuses ENVI Standard cube headers and their
+same-stem `.dat` or `.img` companions, including payloads that look like
+delimited text. Use Formats to read the cube with its geometry and validity
+intact. An ordinary `.dat` table still uses the delimited reader when there is
+no ENVI Standard companion.
+
 ---
 
 ## 14. Supported vs out-of-scope on-disk layouts

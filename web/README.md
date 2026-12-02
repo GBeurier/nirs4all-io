@@ -3,6 +3,9 @@
 Browser-only dataset builder using:
 
 - `nirs4all-formats` WASM for spectroscopy/proprietary file decoding and format-owned sidecar declarations. The default bundle is built with HDF5/NetCDF, MATLAB/RData, and Parquet reader families enabled.
+  The committed module is the Formats 0.4.0 browser release. Its accompanying
+  receipt records the source commit, lockfile and file hashes.
+  [Release provenance](pkg/formats/provenance.json)
 - `nirs4all-io` WASM for in-memory browser dataset inference (`inferDataset`), iterative proposals (`proposeDataset`), materialization (`assembleDataset`), and `DatasetSpec` validation.
 
 ## Two modes (nav toggle)
@@ -124,9 +127,10 @@ results, and the exported file is the owner-validated canonical `DatasetSpec`.
   from `abort`.
 - **Refusals.** Every selected file is kept whatever its name (extensionless tables included); the owner's
   `describeTables` decides readability. A file the owner cannot read is listed with the owner's refusal, is
-  never passed to `proposeDataset`/`assembleDataset`, and blocks export until removed. The owner reads any
-  bytes as delimited text and refuses only on reader errors, so vendor binary formats are not reliably
-  rejected here: use the main builder for them.
+  never passed to `proposeDataset`/`assembleDataset`, and blocks export until removed.
+  IO consults Formats for ENVI Standard headers and companions before attempting
+  delimited decoding. Use the main builder for supported vendor spectra and
+  Formats for ENVI cube reads.
 - **Build.** `node build-dataset-builder.mjs --tgz <accepted nirs4all-ui .1 package> --node-modules <dir>`
   verifies the package digest and writes `vendor/ui-columns/`. Smoke: `node tests/dataset-builder-smoke.mjs`.
 - **Saved specifications.** Open a downloaded DatasetSpec v1 with the original named

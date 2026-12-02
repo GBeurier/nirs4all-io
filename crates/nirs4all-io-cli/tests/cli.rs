@@ -53,6 +53,48 @@ fn load_emits_assembled_summary() {
 }
 
 #[test]
+fn load_refuses_envi_cube_before_tabular_fallback() {
+    let dir = std::env::temp_dir().join(format!("n4io-envi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = dir.join("scene.hdr");
+    let data = dir.join("scene.dat");
+    let config = dir.join("spec.json");
+    let write_spec = |input| {
+        std::fs::write(
+            &config,
+            serde_json::json!({"name": "test", "sources": [{
+                "id": "x", "role": "features", "input": input,
+                "params": {"has_header": false, "delimiter": ","}
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    std::fs::write(&header, "ENVI\nfile type = ENVI Standard\nsamples = 2\nlines = 1\nbands = 2\ninterleave = bip\ndata type = 1\nbyte order = 0\n").unwrap();
+    std::fs::write(&data, b"1,2\n").unwrap();
+    std::fs::write(dir.join("scene.img"), b"1,2\n3,4\n").unwrap();
+    for input in ["scene.hdr", "scene.dat", "scene.img"] {
+        write_spec(input);
+        let (ok, output, error) = run(&["load", config.to_str().unwrap()]);
+        assert!(!ok && output.is_empty(), "{input}: {output}");
+        assert!(
+            error.contains("ENVI Standard cube") && error.contains(input),
+            "{error}"
+        );
+    }
+
+    write_spec("scene.dat");
+    std::fs::write(&header, b"columns\n1\n2\n").unwrap();
+    let (ok, paired, error) = run(&["load", config.to_str().unwrap()]);
+    assert!(ok, "{error}");
+    std::fs::remove_file(&header).unwrap();
+    let (ok, unpaired, error) = run(&["load", config.to_str().unwrap()]);
+    assert!(ok, "{error}");
+    assert_eq!(paired, unpaired);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn load_limits_are_configurable_without_changing_output() {
     let path = corpus("train_test");
     let (ok, expected, error) = run(&["load", &path]);

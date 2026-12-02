@@ -14,12 +14,11 @@ resolve, infer, configure, assemble datasets, build `DatasetPackage` payload
 summaries, and materialize `SpectroDataset` objects when `nirs4all` is installed.
 
 ```{note}
-By design `nirs4all-io` **never decodes vendor bytes itself**: reading **vendor
-spectroscopy files** (OPUS, JCAMP, ASD, …) is delegated to the
-[`nirs4all-formats`](https://nirs4all-formats.readthedocs.io/en/latest/) reader
-library. That vendor-read path is available through the optional `formats` extra
-or an explicit `nirs4all-formats` install. Without it, the wheel still covers
-the native tabular/spec assembly path.
+The wheel links the Rust Formats 0.4 registry for typed XLSX cells, ENVI
+admission and native multimodal decoders. Use the separate
+[`nirs4all-formats`](https://nirs4all-formats.readthedocs.io/en/latest/) Python
+package to open vendor spectroscopy records directly. The development oracle's
+`formats` extra installs that package for optional vendor reads and ENVI checks.
 ```
 
 ## Materializing a `SpectroDataset`

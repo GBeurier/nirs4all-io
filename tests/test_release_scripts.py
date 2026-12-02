@@ -20,7 +20,7 @@ from scripts.normalize_wheel import binding_pep440_version, normalize_wheel
 from scripts.release_paths import CANONICAL_SOURCE, normalize_source_strings, refuse_source_path_leaks
 from scripts.rust_reproducibility import reproducible_rust_env
 from scripts.scan_artifact_paths import scan_paths
-from scripts.stage_browser_release import RECEIPT_NAME, build_receipt, stage
+from scripts.stage_browser_release import RECEIPT_NAME, build_receipt, sha256, stage
 from scripts.verify_release_tag import verify
 from scripts.write_deterministic_zip import write_zip
 from scripts.write_release_receipt import reproducibility_covers, required_artifact_status, source_matches
@@ -159,7 +159,7 @@ node() {
 
 def test_formats_python_oracle_uses_a_minor_level_range() -> None:
     # Cross-repository owners are declared at minor granularity (docs/VERSIONING.md).
-    expected = "nirs4all-formats>=0.3,<0.4"
+    expected = "nirs4all-formats>=0.4,<0.5"
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["optional-dependencies"]["formats"] == [expected]
     assert expected in project["optional-dependencies"]["dev"]
@@ -168,9 +168,16 @@ def test_formats_python_oracle_uses_a_minor_level_range() -> None:
 def test_formats_vendored_web_snapshot_retains_its_exact_version() -> None:
     # The committed Web reader is built from a published Formats release tag;
     # a rebuild from an unreleased checkout must not relabel its bytes.
-    web_package = json.loads((ROOT / "web/pkg/formats/package.json").read_text(encoding="utf-8"))
+    formats = ROOT / "web/pkg/formats"
+    web_package = json.loads((formats / "package.json").read_text(encoding="utf-8"))
+    receipt = json.loads((formats / "provenance.json").read_text(encoding="utf-8"))
     assert web_package["name"] == "nirs4all-formats-wasm"
-    assert web_package["version"] == "0.3.1"
+    assert web_package["version"] == receipt["version"] == "0.4.0"
+    assert receipt["source_commit"] == "4c8cbea8a74291d863d7cf1230327c0e1459da6b"
+    for relative, payload in receipt["files"].items():
+        file = formats / relative
+        assert file.stat().st_size == payload["size"]
+        assert sha256(file) == payload["sha256"]
 
 
 def test_json_path_normalization_handles_escaped_windows_form() -> None:

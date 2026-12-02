@@ -21,7 +21,7 @@ const legalMirrors = [
   "crates/nirs4all-io-capi",
   "crates/nirs4all-io-cli",
 ];
-const wasmLicenseClosureChecksum = "d183d82d31aeb995ba9e444b834fb533309dfc74d21f7e6d869851e52702377b";
+const wasmLicenseClosureChecksum = "183c402a0173751b05138ec46653e7d2090b119deb8dd89d588d1a37c18e0005";
 const lockedLicenseSources = [
   {
     packageName: "ryu",
@@ -36,6 +36,13 @@ const lockedLicenseSources = [
     crateChecksum: "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
     licenseFile: "Unicode-3.0.txt",
     licenseChecksum: "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
+  },
+  {
+    packageName: "zlib-rs",
+    version: "0.6.8",
+    crateChecksum: "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112",
+    licenseFile: "Zlib.txt",
+    licenseChecksum: "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba",
   },
 ];
 
@@ -104,6 +111,7 @@ function sourceIdentity(requireClean) {
 function normalizedSpdx(expression) {
   if (expression === "Unlicense/MIT") return "Unlicense OR MIT";
   if (expression === "MIT/Apache-2.0") return "MIT OR Apache-2.0";
+  if (expression === "Apache-2.0 / MIT") return "Apache-2.0 OR MIT";
   return expression;
 }
 
@@ -216,9 +224,9 @@ function validateWasmSbom(sbom) {
   if (subject?.name !== "nirs4all-io-wasm" || subject.purl !== subject["bom-ref"]) {
     throw new Error("invalid WASM SBOM subject identity");
   }
-  if (sbom.components.length !== 56 || sbom.dependencies.length !== 56) {
+  if (sbom.components.length !== metadata.packages.length || sbom.dependencies.length !== metadata.packages.length) {
     throw new Error(
-      `WASM SBOM must contain exactly 56 components/dependencies, got ${sbom.components.length}/${sbom.dependencies.length}`,
+      `WASM SBOM must contain ${metadata.packages.length} components/dependencies, got ${sbom.components.length}/${sbom.dependencies.length}`,
     );
   }
   const refs = new Set(sbom.components.map((component) => component["bom-ref"]));

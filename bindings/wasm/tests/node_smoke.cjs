@@ -19,6 +19,27 @@ assert.throws(() => wasm.validate(JSON.stringify({ partitions: { by: "random" } 
 
 assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
 
+// Named ENVI cube bytes cannot enter the delimited reader, even if the
+// payload happens to be valid CSV. File paths scope companion association.
+{
+  const file = (name, text) => ({ name, bytes: new TextEncoder().encode(text) });
+  const data = file("cube/scene.dat", "1,2\n");
+  const header = file("cube/scene.hdr", "ENVI\nfile type = ENVI Standard\nsamples = 2\nlines = 1\nbands = 2\ninterleave = bip\ndata type = 1\nbyte order = 0\n");
+  const control = file("table/scene.dat", "x,y\n1,2\n3,4\n");
+  const spec = JSON.stringify({ name: "test", sources: [{
+    id: "x", role: "features", input: data.name, params: { has_header: false, delimiter: "," },
+  }] });
+  for (const files of [[data, header], [header, data]]) {
+    assert.throws(() => wasm.assembleDataset(files, [], spec), /ENVI Standard cube .* unsupported as a tabular input/);
+    assert.throws(() => wasm.inferFiles(files, {}), /ENVI Standard cube/);
+    assert.throws(() => wasm.proposeDataset(files, [], {}), /ENVI Standard cube/);
+  }
+  const descriptions = wasm.describeTables([data, header, control], {});
+  assert.deepStrictEqual(descriptions.map((item) => item.readable), [false, false, true]);
+  assert.match(descriptions[0].refusal, /use nirs4all-formats/);
+  assert.deepStrictEqual(Array.from(wasm.assembleDataset([data], [], spec).blocks.train.x[0].data), [1, 2]);
+}
+
 // Replay a serialized declaration for a shared metadata/measurement file.
 {
   const files = [{ name: "combined.csv", bytes: new TextEncoder().encode("id,y,m\n001,1,2\n002,2,0\n") }];

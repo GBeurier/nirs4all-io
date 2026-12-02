@@ -63,7 +63,6 @@ const cases = [
   ["msa", ["msa_iso22029/example1.msa"], "emsa-mas-msa"],
   ["witec_wip", ["raman_witec/Sa4.wip"], "witec-wip"],
   ["envi_sli", ["envi_sli/synthetic_lib.sli", "envi_sli/synthetic_lib.hdr"], "envi-sli"],
-  ["envi_standard_cube", ["envi_sli/cubescope-mini-cube.img", "envi_sli/cubescope-mini-cube.hdr"], "envi-standard-cube"],
   ["erdas_lan", ["hyperspectral_cubes/92AV3C.lan", "hyperspectral_cubes/92AV3C.spc"], "erdas-lan-aviris"],
   ["fgi_xml", ["fgi/synthetic_fgi.xml", "fgi/synthetic_fgi.h5"], "fgi-hdf5-xml"],
 ].map(([label, files, expectedText]) => ({ label, files, expectedText }));
@@ -118,10 +117,28 @@ try {
   for (const testCase of cases) {
     await runCase(testCase);
   }
+  await checkEnviRefusal();
   if (errors.length) throw new Error(`browser errors:\n${errors.join("\n")}`);
   console.log(`OK: standalone real-format smoke opened ${cases.length} dataset fixture(s)`);
 } finally {
   await browser.close();
+}
+
+async function checkEnviRefusal() {
+  const page = await browser.newPage();
+  hook(page);
+  await page.goto(standalone, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.querySelector("#runtime")?.textContent.includes("formats 0.4.0"));
+  await page.setInputFiles("#fileInput", [
+    { name: "scene.dat", mimeType: "application/octet-stream", buffer: Buffer.from("1,2\n") },
+    { name: "scene.hdr", mimeType: "text/plain", buffer: Buffer.from(
+      "ENVI\nfile type = ENVI Standard\nsamples = 2\nlines = 1\nbands = 2\n" +
+      "interleave = bip\ndata type = 1\nbyte order = 0\n"
+    ) },
+  ]);
+  await page.waitForFunction(() => document.querySelector("#datasetAlerts")?.textContent.includes("ENVI Standard cube is unsupported as a tabular input"));
+  assert.equal(await page.locator(".source-row").count(), 0, "cube has no inferred tabular source");
+  await page.close();
 }
 
 async function runCase(testCase) {

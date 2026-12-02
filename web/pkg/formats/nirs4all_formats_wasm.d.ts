@@ -33,7 +33,7 @@ export function multimodalReaderCatalog(): any;
  * Single-file HDF5 / NetCDF payloads decode directly through this entry
  * point now that `fmt-hdf5` is on.
  */
-export function openBytes(filename: string, bytes: Uint8Array | number[]): any;
+export function openBytes(filename: string, bytes: Uint8Array | number[], options?: object | null): any;
 
 /**
  * Decode a file by name + bytes plus a map of sidecar names → byte
@@ -42,7 +42,7 @@ export function openBytes(filename: string, bytes: Uint8Array | number[]): any;
  * AVIRIS/ERDAS LAN and the HDF5-backed sidecar formats (FGI XML+HDF5,
  * NetCDF MFRSR with its QC YAML) now that `fmt-hdf5` is on.
  */
-export function openWithSidecars(filename: string, bytes: Uint8Array | number[], sidecars: any): any;
+export function openWithSidecars(filename: string, bytes: Uint8Array | number[], sidecars: any, options?: object | null): any;
 
 /**
  * Plan the conversions that make `records` writable for `target`.
@@ -106,8 +106,8 @@ export interface InitOutput {
     readonly exportTargets: () => [number, number, number];
     readonly features: () => [number, number, number];
     readonly multimodalReaderCatalog: () => [number, number, number];
-    readonly openBytes: (a: number, b: number, c: number, d: number) => [number, number, number];
-    readonly openWithSidecars: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+    readonly openBytes: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly openWithSidecars: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
     readonly planConversion: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly probeBytes: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly readerCatalog: () => [number, number, number];

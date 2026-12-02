@@ -48,7 +48,8 @@ interpreter:
 
 ```bash
 pip install -e ".[dev]"      # ruff, mypy, pytest + pyarrow/openpyxl/scipy + nirs4all & nirs4all-formats (dev oracles)
-# CI cannot install the non-PyPI oracles; it uses: pip install -e ".[parquet,excel,dagml]" ... && pytest -m "not parity"
+# CI installs the released Formats wheel and skips SDK parity:
+# pip install -e ".[parquet,excel,dagml,formats]" ... && pytest -m "not parity"
 
 ruff check .                 # lint: E,F,I,W,UP,B; line-length 220; E501 ignored
 mypy .                       # type check (py311, ignore_missing_imports); excludes ^bindings/

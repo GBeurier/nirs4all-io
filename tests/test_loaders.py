@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import nirs4all_io as nio
 from nirs4all_io.materialize import (
     NAError,
     apply_na_policy,
@@ -18,14 +20,67 @@ from nirs4all_io.materialize import (
     infer_dtypes,
     read_table,
 )
+from nirs4all_io.materialize.loaders import LoaderError
 from nirs4all_io.spec import LoadingParams
 from nirs4all_io.spec.dataset_spec import NaConfig
 from nirs4all_io.spec.enums import FillMethod, HeaderUnit, NaPolicy
 
-
 # --------------------------------------------------------------------------- #
 # Per-format reading                                                          #
 # --------------------------------------------------------------------------- #
+ENVI_HEADER = (
+    "ENVI\nfile type = ENVI Standard\nsamples = 2\nlines = 1\nbands = 2\n"
+    "interleave = bip\ndata type = 1\nbyte order = 0\n"
+)
+
+
+@pytest.mark.formats
+@pytest.mark.parametrize(("suffix", "payload"), [(".dat", b"1,2\n"), (".img", b"1,2\n"), (".hdr", b"1,2\n"), (".dat", b"3,4\n5,6\n")])
+def test_load_refuses_envi_cube_before_tabular_fallback(tmp_path, suffix, payload):
+    pytest.importorskip("nirs4all_formats")
+    (tmp_path / "scene.hdr").write_text(ENVI_HEADER, encoding="ascii")
+    (tmp_path / "scene.dat").write_bytes(payload)
+    (tmp_path / "scene.img").write_bytes(payload)
+    spec = {"name": "cube", "sources": [{"id": "x", "role": "features", "input": "scene" + suffix, "params": {"has_header": False, "delimiter": ","}}]}
+    with pytest.raises(LoaderError, match="ENVI Standard cube .* unsupported as a tabular input"):
+        nio.load(spec, target="package", base_dir=tmp_path)
+
+
+def test_paired_envi_input_requires_formats_to_disambiguate(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "nirs4all_formats", None)
+    (tmp_path / "scene.hdr").write_text(ENVI_HEADER, encoding="ascii")
+    source = tmp_path / "scene.dat"
+    source.write_bytes(b"1,2\n")
+    with pytest.raises(LoaderError, match="probing ambiguous input .* requires 'nirs4all-formats'"):
+        read_table(source)
+
+
+@pytest.mark.formats
+def test_non_envi_header_keeps_dat_tabular_fallback(tmp_path):
+    pytest.importorskip("nirs4all_formats")
+    (tmp_path / "table.hdr").write_text("columns\n1\n2\n", encoding="ascii")
+    source = tmp_path / "table.dat"
+    source.write_bytes(b"x,y\n1,2\n3,4\n")
+    table = read_table(source, LoadingParams(has_header=True, delimiter=","))
+    assert table.df.to_numpy().tolist() == [[1, 2], [3, 4]]
+
+
+def test_unpaired_dat_keeps_tabular_fallback_without_formats(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "nirs4all_formats", None)
+    source = tmp_path / "table.dat"
+    source.write_bytes(b"x,y\n1,2\n3,4\n")
+    table = read_table(source, LoadingParams(has_header=True, delimiter=","))
+    assert table.df.to_numpy().tolist() == [[1, 2], [3, 4]]
+
+
+@pytest.mark.formats
+def test_formats_vendor_nirs_control():
+    pytest.importorskip("nirs4all_formats")
+    table = read_table(Path(__file__).parent / "fixtures" / "formats_vendor_nirs.dx")
+    assert table.header_unit == "nm"
+    assert table.df.to_numpy().tolist() == [[0.125, 0.25, 0.75]]
+
+
 def _formats_sample(relative: str) -> Path:
     workspace_root = next(
         (

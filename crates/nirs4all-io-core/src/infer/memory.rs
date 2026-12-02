@@ -58,7 +58,7 @@ pub struct TableColumnDescription {
 }
 
 /// Independent inspection of one input, without joins or role-specific NA policy.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TableDescription {
     pub header_ambiguous: bool,
     pub name: String,
@@ -91,19 +91,9 @@ pub fn describe_tables(files: &[NamedBytes], options: &DescribeOptions) -> Vec<T
         .iter()
         .map(|file| {
             let mut result = TableDescription {
-                header_ambiguous: false,
                 name: file.name.clone(),
-                readable: false,
-                refusal: None,
-                delimiter_unresolved: None,
                 params: options.params.get(&file.name).cloned().unwrap_or(json!({})),
-                n_rows: None,
-                n_cols: None,
-                columns: vec![],
-                identity: Value::Null,
-                distinct: BTreeMap::new(),
-                warnings: vec![],
-                ignored_input_na_report: None,
+                ..TableDescription::default()
             };
             let Some(selected) = result.params.as_object_mut() else {
                 result.refusal = Some("table inspection params must be a mapping".into());

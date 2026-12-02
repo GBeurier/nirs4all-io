@@ -1,6 +1,7 @@
 //! Native facade for the same declared multimodal import used by WASM.
 use std::collections::BTreeMap;
 
+use nirs4all_io_core::materialize::envi::{envi_cube_names, envi_table_refusal, ENVI_CUBE_FORMAT};
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::{
     assemble_multimodal_files, multimodal_decode_requests, DecodedAsset, ImportManifest,
@@ -15,6 +16,26 @@ pub fn load_multimodal_files(
     limits: TabularReadLimits,
     max_decoded_bytes: usize,
 ) -> Result<ImportedDataset, SpecError> {
+    let cubes = envi_cube_names(
+        files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+        |header, bytes| {
+            nirs4all_formats::probe_bytes(header, bytes)
+                .iter()
+                .any(|probe| probe.format == ENVI_CUBE_FORMAT)
+                .then(|| {
+                    nirs4all_formats::sidecar_requirements(header, bytes)
+                        .into_iter()
+                        .filter(|req| req.format == ENVI_CUBE_FORMAT && req.role == "binary")
+                        .flat_map(|req| std::iter::once(req.path).chain(req.alternatives))
+                        .collect()
+                })
+        },
+    );
+    if let Some(name) = files.keys().find(|name| cubes.contains(name.as_str())) {
+        return Err(SpecError::new(envi_table_refusal(name)));
+    }
     let requests = multimodal_decode_requests(manifest, files, limits)?;
     let mut decoded = BTreeMap::<String, DecodedAsset>::new();
     let mut decoded_total = 0_usize;

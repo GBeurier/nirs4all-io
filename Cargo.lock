@@ -984,9 +984,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nirs4all-formats"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e4aab09959c24ccd8af1ea3b7b29537f0cbf97ca51de705a8ba47495afe4b35"
+checksum = "f5626c990761abe10a071d06238ae52938effbe8110de7bfa26a35f81640c7bf"
 dependencies = [
  "calamine",
  "cfb",
@@ -1001,9 +1001,9 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-core"
-version = "0.3.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d38b99e4a4c98b846b2536da92fe6041a6a1f5ad1ec85cb96a94e9a13cb9b92"
+checksum = "6e159c4717eccfecee6bea2c472e125a32b407097ea1ff981299d10cde835ac4"
 dependencies = [
  "serde",
  "serde_json",

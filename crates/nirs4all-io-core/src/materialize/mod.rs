@@ -9,6 +9,7 @@
 //! [`assemble_in_memory`] so a single assembly core backs both paths (D-R4 / D-R7).
 
 pub mod assemble;
+pub mod envi;
 pub mod folds;
 pub mod frame;
 pub mod join;

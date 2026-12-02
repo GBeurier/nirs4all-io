@@ -20,9 +20,11 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use nirs4all_formats::{
-    decode_xlsx_cells, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
+    decode_xlsx_cells, probe_bytes, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION,
+    XLSX_CELLS_VERSION,
 };
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
+use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
 use nirs4all_io_core::materialize::loaders::{
     apply_na_policy, read_sheet, read_table_bytes_with_limits, Sheet, SheetCell,
 };
@@ -36,6 +38,47 @@ use super::frame::{Cell, Column, Frame};
 use super::limits::{limit_error, LoadLimits, ReadBudget};
 
 pub use nirs4all_io_core::materialize::loaders::{effective_params, LoadedTable};
+
+fn check_envi_header(path: &Path, header: &Path, bytes: &[u8]) -> Result<(), SpecError> {
+    if probe_bytes(header, bytes)
+        .iter()
+        .any(|candidate| candidate.format == ENVI_CUBE_FORMAT)
+    {
+        return Err(SpecError::new(envi_table_refusal(&path.to_string_lossy())));
+    }
+    Ok(())
+}
+
+/// Read a tabular candidate, consulting the Formats registry for ENVI headers
+/// before a binary payload can fall through to the delimited reader.
+pub(crate) fn read_tabular_source_bytes(
+    path: &Path,
+    budget: &mut ReadBudget,
+) -> Result<Vec<u8>, SpecError> {
+    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case("dat") || ext.eq_ignore_ascii_case("img") {
+        let header = path.with_extension("hdr");
+        match std::fs::metadata(&header) {
+            Ok(metadata) if metadata.is_file() => {
+                let bytes = budget.read_raw(&header)?;
+                check_envi_header(path, &header, &bytes)?;
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(SpecError::new(format!(
+                    "cannot inspect potential ENVI header '{}': {error}",
+                    header.display()
+                )));
+            }
+        }
+    }
+    let bytes = budget.read(path)?;
+    if ext.eq_ignore_ascii_case("hdr") {
+        check_envi_header(path, path, &bytes)?;
+    }
+    Ok(bytes)
+}
 
 fn is_parquet_path(path: &Path) -> bool {
     matches!(
@@ -640,7 +683,7 @@ pub fn read_table_with_limits(
             &params.na,
         );
     }
-    let bytes = budget.read(path)?;
+    let bytes = read_tabular_source_bytes(path, &mut budget)?;
     read_table_bytes_with_limits(&bytes, params, limits.tabular())
         .map_err(|e| SpecError::new(format!("{} in {}", e.message, path.display())))
 }

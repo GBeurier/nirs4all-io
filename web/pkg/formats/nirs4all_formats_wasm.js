@@ -80,9 +80,10 @@ export function multimodalReaderCatalog() {
  * point now that `fmt-hdf5` is on.
  * @param {string} filename
  * @param {Uint8Array | number[]} bytes
+ * @param {object | null} [options]
  * @returns {any}
  */
-export function openBytes(filename, bytes) {
+export function openBytes(filename, bytes, options) {
     let ptr0, len0, ptr1, len1;
     try {
         ptr0 = passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -94,7 +95,7 @@ export function openBytes(filename, bytes) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.openBytes(ptr0, len0, ptr1, len1);
+    const ret = wasm.openBytes(ptr0, len0, ptr1, len1, isLikeNone(options) ? 0 : addToExternrefTable0(options));
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -110,9 +111,10 @@ export function openBytes(filename, bytes) {
  * @param {string} filename
  * @param {Uint8Array | number[]} bytes
  * @param {any} sidecars
+ * @param {object | null} [options]
  * @returns {any}
  */
-export function openWithSidecars(filename, bytes, sidecars) {
+export function openWithSidecars(filename, bytes, sidecars, options) {
     let ptr0, len0, ptr1, len1;
     try {
         ptr0 = passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -124,7 +126,7 @@ export function openWithSidecars(filename, bytes, sidecars) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.openWithSidecars(ptr0, len0, ptr1, len1, sidecars);
+    const ret = wasm.openWithSidecars(ptr0, len0, ptr1, len1, sidecars, isLikeNone(options) ? 0 : addToExternrefTable0(options));
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -477,6 +479,10 @@ function __wbg_get_imports() {
             const ret = new Map();
             return ret;
         },
+        __wbg_new_787b9fb330d55d78: function(arg0, arg1) {
+            const ret = new Error(getStringFromWasm0(arg0, arg1));
+            return ret;
+        },
         __wbg_new_cd4348290afae586: function() {
             const ret = new Object();
             return ret;
@@ -492,6 +498,10 @@ function __wbg_get_imports() {
         __wbg_prototypesetcall_13162965d1fe7aa3: function(arg0, arg1, arg2) {
             Uint8Array.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
         },
+        __wbg_set_2793479888329cb6: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = Reflect.set(arg0, arg1, arg2);
+            return ret;
+        }, arguments); },
         __wbg_set_8282f7e0d2d01336: function(arg0, arg1, arg2) {
             const ret = arg0.set(arg1, arg2);
             return ret;

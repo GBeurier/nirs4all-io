@@ -27,7 +27,8 @@ use serde_json::Value;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    is_spreadsheet_path, read_parquet_frame_with_budget, read_workbook_with_budget,
+    is_spreadsheet_path, read_parquet_frame_with_budget, read_tabular_source_bytes,
+    read_workbook_with_budget,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -255,7 +256,9 @@ fn source_payload(
             budget,
         )?));
     }
-    Ok(SourcePayload::Bytes(budget.read(path)?))
+    Ok(SourcePayload::Bytes(read_tabular_source_bytes(
+        path, budget,
+    )?))
 }
 
 /// Read `partitions.index_file` lists referenced by `spec` into `index_lists`.

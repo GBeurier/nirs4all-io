@@ -742,6 +742,29 @@ def _read_vendor(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     return df, unit
 
 
+def _refuse_envi_cube_as_table(path: Path, ext: str) -> None:
+    if ext not in {".hdr", ".img", ".dat"}:
+        return
+    header = path if ext == ".hdr" else path.with_suffix(".hdr")
+    if not header.is_file():
+        return
+    try:
+        from nirs4all_formats import probe_path
+    except ImportError as exc:
+        raise LoaderError(
+            f"probing ambiguous input {path.name!r} with header {header.name!r} "
+            "requires 'nirs4all-formats' (pip install nirs4all-io-oracle[formats])"
+        ) from exc
+    try:
+        candidates = probe_path(path)
+    except Exception as exc:
+        raise LoaderError(f"nirs4all-formats could not probe {path.name!r}: {exc}") from exc
+    if any(probe.get("format") == "envi-standard-cube" for probe in candidates):
+        raise LoaderError(
+            f"ENVI Standard cube {path.name!r} is unsupported as a tabular input; use nirs4all-formats to read the cube"
+        )
+
+
 def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedTable:
     """Read a tabular/vendor file into a :class:`LoadedTable` (dtypes + NA policy applied)."""
     path = Path(path)
@@ -749,6 +772,7 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
     if not path.exists():
         raise LoaderError(f"file not found: {path}")
     ext = _ext(path)
+    _refuse_envi_cube_as_table(path, ext)
     raw: pd.DataFrame | None = None
     if ext in _CSV_EXTS or ext in _CSV_COMPOUND or (ext in {".gz", ".zip"} and ".csv" in path.name.lower()):
         df, unit, raw = _read_csv(path, params)

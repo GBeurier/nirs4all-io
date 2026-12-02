@@ -6,8 +6,8 @@ export const decodeMultimodalBytes: (a: number, b: number, c: number, d: number,
 export const exportTargets: () => [number, number, number];
 export const features: () => [number, number, number];
 export const multimodalReaderCatalog: () => [number, number, number];
-export const openBytes: (a: number, b: number, c: number, d: number) => [number, number, number];
-export const openWithSidecars: (a: number, b: number, c: number, d: number, e: any) => [number, number, number];
+export const openBytes: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const openWithSidecars: (a: number, b: number, c: number, d: number, e: any, f: number) => [number, number, number];
 export const planConversion: (a: any, b: number, c: number, d: any) => [number, number, number];
 export const probeBytes: (a: number, b: number, c: number, d: number) => [number, number, number];
 export const readerCatalog: () => [number, number, number];

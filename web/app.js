@@ -72,6 +72,7 @@ const extOf = (name) => {
   const m = /\.([^.\\/]+)$/.exec(String(name || ""));
   return m ? m[1].toLowerCase() : "";
 };
+const ENVI_CUBE_FORMAT = "envi-standard-cube";
 
 const runtimeReady = boot();
 
@@ -500,6 +501,7 @@ async function runRecompute() {
     await step("Reading file signatures");
     annotateProbes();
     annotateSidecars();
+    annotateEnviCubes();
     await decodeFiles(step);
     if (stale()) return;
     if (state.mode === "builder" && window.NIRS4ALL_BUILDER) {
@@ -563,6 +565,27 @@ function annotateSidecars() {
   }
 }
 
+function annotateEnviCubes() {
+  const cubePaths = new Set();
+  for (const file of state.files) {
+    if (!file.probes.some((probe) => probe.format === ENVI_CUBE_FORMAT)) continue;
+    const header = file.name.replace(/\\/g, "/");
+    const stem = header.slice(0, header.lastIndexOf("."));
+    for (const suffix of [".hdr", ".dat", ".img"]) cubePaths.add(stem + suffix);
+    for (const requirement of file.sidecars) {
+      if (requirement.format !== ENVI_CUBE_FORMAT || requirement.role !== "binary") continue;
+      for (const name of [requirement.path, ...(requirement.alternatives || [])]) {
+        cubePaths.add(dirName(header) + name.replace(/\\/g, "/"));
+      }
+    }
+  }
+  for (const file of state.files) {
+    const name = file.name.replace(/\\/g, "/");
+    file.enviCube = cubePaths.has(name) ||
+      cubePaths.has(name.replace(/\.(hdr|dat|img)$/i, (_, ext) => "." + ext.toLowerCase()));
+  }
+}
+
 async function decodeFiles(step) {
   state.decoded = [];
   if (!formats) return;
@@ -570,7 +593,7 @@ async function decodeFiles(step) {
   await step("Detecting target and metadata tables with nirs4all-io", 3);
   const auxiliaryTables = inferAuxiliaryTables();
   for (const [index, file] of state.files.entries()) {
-    if (usedAsSidecar.has(file.name) || auxiliaryTables.has(file.name)) continue;
+    if (file.enviCube || usedAsSidecar.has(file.name) || auxiliaryTables.has(file.name)) continue;
     await step(`Decoding ${baseName(file.name)} (${index + 1}/${state.files.length})`);
     const missing = missingRequired(file);
     if (missing.length) {
@@ -599,7 +622,9 @@ function inferAuxiliaryTables() {
   state.tablePlan = null;
   if (!io?.inferDataset || !state.files.length) return tables;
   try {
-    const plan = io.inferDataset(state.files.map((f) => ({ name: f.name, bytes: f.bytes })), [], {});
+    const files = state.files.filter((file) => !file.enviCube);
+    if (!files.length) return tables;
+    const plan = io.inferDataset(files.map((f) => ({ name: f.name, bytes: f.bytes })), [], {});
     state.tablePlan = plan;
     for (const source of plan?.resolved_spec?.sources || []) {
       if (!["targets", "metadata", "weights"].includes(source.role)) continue;
@@ -626,7 +651,7 @@ async function inferDataset() {
       structure: {
         value: allNonSpectral ? "non_spectral" : "format_refused",
         score: 1,
-        evidence: ["nirs4all-formats refused every file before dataset inference"],
+        evidence: ["Every file was excluded before dataset inference"],
         alternatives: [],
         ambiguous: false,
       },
@@ -895,6 +920,12 @@ function formatDecodeFailures() {
 }
 
 function formatDecodeFailure(file) {
+  if (file.enviCube) return {
+    kind: "decode_failure",
+    file: file.name,
+    format: ENVI_CUBE_FORMAT,
+    reason: "ENVI Standard cube is unsupported as a tabular input. Use nirs4all-formats to read the cube.",
+  };
   if (isNonSpectralRefusal(file)) return null;
   const decoded = state.decoded.find((d) => d.file === file.name);
   if (!decoded?.error) return null;
@@ -2717,6 +2748,9 @@ function datasetStatus() {
   const refusals = nonSpectralRefusals();
   const failures = formatDecodeFailures();
   const exclusions = inferenceExclusions();
+  if (state.files.every((file) => file.enviCube)) {
+    return "ENVI Standard cube files require the Formats cube reader.";
+  }
   if (exclusions.length === state.files.length) {
     if (refusals.length === state.files.length) {
       return `${state.files.length} file${state.files.length > 1 ? "s" : ""} loaded, but no wavelength-indexed spectra were detected.`;

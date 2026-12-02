@@ -11,17 +11,19 @@
 use nirs4all_io_core::canonical_json;
 use nirs4all_io_core::infer::memory::{
     describe_tables as describe_named_tables, infer_browser_dataset, infer_decoded_records,
-    infer_named_bytes, DecodedRecordSet, DescribeOptions, NamedBytes,
+    infer_named_bytes, DecodedRecordSet, DescribeOptions, NamedBytes, TableDescription,
 };
 use nirs4all_io_core::infer::propose::{propose_browser_dataset, ConfirmedLock};
 use nirs4all_io_core::infer::InferOptions;
+use nirs4all_io_core::materialize::envi::{envi_cube_names, envi_table_refusal, ENVI_CUBE_FORMAT};
 use nirs4all_io_core::materialize::{
     assemble_in_memory, AssembledDataset, InMemorySource, SourcePayload,
 };
 use nirs4all_io_core::spec::{normalize_to_spec_dict, validate_spec, DatasetSpec};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use wasm_bindgen::prelude::*;
 
 /// Explicit multimodal file profile. IO parses declarations/CSV and aligns IDs;
@@ -64,6 +66,10 @@ pub fn assemble_multimodal_files(
     }
     let budget = u64::from(max_decoded_bytes);
     let limits = TabularReadLimits::new(budget, budget, budget, budget, budget / 8);
+    refuse_envi_files(
+        raw.iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    )?;
     let requests = multimodal_decode_requests(&manifest, &raw, limits)
         .map_err(|error| JsError::new(&error.message))?;
     let mut decoded = BTreeMap::new();
@@ -150,6 +156,35 @@ struct WasmFile {
     bytes: Vec<u8>,
 }
 
+fn probe_envi_header(header: &Path, bytes: &[u8]) -> Option<Vec<String>> {
+    nirs4all_formats::probe_bytes(header, bytes)
+        .iter()
+        .any(|probe| probe.format == ENVI_CUBE_FORMAT)
+        .then(|| {
+            nirs4all_formats::sidecar_requirements(header, bytes)
+                .into_iter()
+                .filter(|req| req.format == ENVI_CUBE_FORMAT && req.role == "binary")
+                .flat_map(|req| std::iter::once(req.path).chain(req.alternatives))
+                .collect()
+        })
+}
+
+fn refuse_envi_files<'a>(
+    mut files: impl Iterator<Item = (&'a str, &'a [u8])> + Clone,
+) -> Result<(), JsError> {
+    let cubes = envi_cube_names(files.clone(), probe_envi_header);
+    if let Some((name, _)) = files.find(|(name, _)| cubes.contains(name)) {
+        return Err(JsError::new(&envi_table_refusal(name)));
+    }
+    Ok(())
+}
+
+fn named_file_bytes(files: &[WasmFile]) -> impl Iterator<Item = (&str, &[u8])> + Clone {
+    files
+        .iter()
+        .map(|file| (file.name.as_str(), file.bytes.as_slice()))
+}
+
 #[derive(Deserialize)]
 struct WasmRecordSet {
     source: String,
@@ -194,9 +229,20 @@ fn record_sets_from_js(record_sets: &JsValue) -> Result<Vec<WasmRecordSet>, JsEr
         .map_err(|_| JsError::new("recordSets must be an array: not serializable"))?
         .as_string()
         .ok_or_else(|| JsError::new("recordSets must be an array"))?;
-    canonical_json::parse_json_value(&text)
+    let sets: Vec<WasmRecordSet> = canonical_json::parse_json_value(&text)
         .and_then(serde_json::from_value)
-        .map_err(|e| JsError::new(&format!("recordSets must be an array: {e}")))
+        .map_err(|e| JsError::new(&format!("recordSets must be an array: {e}")))?;
+    for set in &sets {
+        if set.format.as_deref() == Some(ENVI_CUBE_FORMAT)
+            || set
+                .records
+                .iter()
+                .any(|record| record["provenance"]["format"].as_str() == Some(ENVI_CUBE_FORMAT))
+        {
+            return Err(JsError::new(&envi_table_refusal(&set.source)));
+        }
+    }
+    Ok(sets)
 }
 
 /// A JSON value as a plain JS object: one `JSON.parse` of its text instead of
@@ -237,6 +283,7 @@ pub fn infer_files(files: JsValue, options: JsValue) -> Result<JsValue, JsError>
     let files: Vec<WasmFile> = serde_wasm_bindgen::from_value(files)
         .map_err(|e| JsError::new(&format!("files must be an array of {{name, bytes}}: {e}")))?;
     let options = parse_options(options)?;
+    refuse_envi_files(named_file_bytes(&files))?;
     let named = files
         .into_iter()
         .map(|f| NamedBytes {
@@ -260,6 +307,10 @@ pub fn describe_tables(files: JsValue, options: JsValue) -> Result<JsValue, JsEr
         serde_wasm_bindgen::from_value(options)
             .map_err(|e| JsError::new(&format!("invalid describe options: {e}")))?
     };
+    let refusals: HashSet<String> = envi_cube_names(named_file_bytes(&files), probe_envi_header)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let named = files
         .into_iter()
         .map(|file| NamedBytes {
@@ -267,7 +318,20 @@ pub fn describe_tables(files: JsValue, options: JsValue) -> Result<JsValue, JsEr
             bytes: file.bytes,
         })
         .collect::<Vec<_>>();
-    let descriptions = describe_named_tables(&named, &options);
+    let descriptions: Vec<_> = named
+        .iter()
+        .flat_map(|file| {
+            if refusals.contains(&file.name) {
+                return vec![TableDescription {
+                    name: file.name.clone(),
+                    refusal: Some(envi_table_refusal(&file.name)),
+                    params: serde_json::json!({"na": {"policy": "ignore"}}),
+                    ..TableDescription::default()
+                }];
+            }
+            describe_named_tables(std::slice::from_ref(file), &options)
+        })
+        .collect();
     let value = serde_json::to_value(descriptions).map_err(|e| JsError::new(&e.to_string()))?;
     to_js(&value)
 }
@@ -286,6 +350,7 @@ pub fn infer_dataset(
         .map_err(|e| JsError::new(&format!("files must be an array of {{name, bytes}}: {e}")))?;
     let record_sets = record_sets_from_js(&record_sets)?;
     let options = parse_options(options)?;
+    refuse_envi_files(named_file_bytes(&files))?;
     let named = files
         .into_iter()
         .map(|f| NamedBytes {
@@ -322,6 +387,7 @@ pub fn propose_dataset(
     let files: Vec<WasmFile> = serde_wasm_bindgen::from_value(files)
         .map_err(|e| JsError::new(&format!("files must be an array of {{name, bytes}}: {e}")))?;
     let record_sets = record_sets_from_js(&record_sets)?;
+    refuse_envi_files(named_file_bytes(&files))?;
     let opts: ProposeOptions = if options.is_null() || options.is_undefined() {
         ProposeOptions::default()
     } else {
@@ -493,6 +559,7 @@ fn assemble_from_js(
     let files: Vec<WasmFile> = serde_wasm_bindgen::from_value(files)
         .map_err(|e| JsError::new(&format!("files must be an array of {{name, bytes}}: {e}")))?;
     let record_sets = record_sets_from_js(&record_sets)?;
+    refuse_envi_files(named_file_bytes(&files))?;
     let value: Value = canonical_json::parse_json_value(spec)
         .map_err(|e| JsError::new(&format!("spec JSON: {e}")))?;
     let spec = DatasetSpec::from_value(&value).map_err(|e| JsError::new(&e.message))?;
