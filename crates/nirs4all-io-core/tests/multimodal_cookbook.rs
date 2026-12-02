@@ -4,11 +4,16 @@ use nirs4all_io_core::multimodal_import::{assemble_multimodal_files, ImportManif
 use serde_json::json;
 use std::collections::BTreeMap;
 
-const CATALOGUE: &[&str] = &["numeric_csv", "vcf_gt_dosage", "png_manifest"];
+const CATALOGUE: &[&str] = &[
+    "numeric_csv",
+    "vcf_gt_dosage",
+    "png_manifest",
+    "timeseries_csv",
+];
 
 #[test]
 fn numeric_ids_are_exact_reordered_and_missing_dosage_is_preserved() {
-    assert_eq!(CATALOGUE.len(), 3);
+    assert!(CATALOGUE.contains(&"numeric_csv"));
     let declaration = json!({"schema":"nirs4all.multimodal-import.v1","caseId":"genetics","name":"fixture",
         "metadata":{"file":"meta.csv","sampleId":"sample_id","target":"y","targetUnit":"a.u.","group":"g","partition":"p"},
         "sources":[{"id":"markers","label":"Markers","modality":"genetics","profile":"numeric_csv","file":"x.csv","sampleId":"sample_id","features":["m0","m1"]}]});
@@ -219,6 +224,14 @@ fn time_series_sources_are_multivariate_series_over_a_declared_time_axis() {
     let assembled =
         assemble_multimodal_files(&manifest(weather.clone()), &files, &BTreeMap::new(), limits)
             .unwrap();
+    assert!(CATALOGUE.contains(&"timeseries_csv"));
+    let mut oversized = weather.clone();
+    oversized["axis"]["values"] = json!((0..400).collect::<Vec<_>>());
+    let refused = assemble_multimodal_files(&manifest(oversized), &files, &BTreeMap::new(), limits)
+        .unwrap_err();
+    assert!(refused
+        .message
+        .contains("declared series exceeds the host cell budget"));
     let series = &assembled.sources[1];
     assert_eq!(
         (series.modality.as_str(), series.representation.as_str()),

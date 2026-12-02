@@ -221,15 +221,18 @@ fn order(canonical: &[String], actual: &[String], source: &str) -> Result<Vec<us
         .enumerate()
         .map(|(index, id)| (id, index))
         .collect::<BTreeMap<_, _>>();
-    let missing = canonical
+    let indices: Vec<_> = canonical
         .iter()
-        .filter(|id| !lookup.contains_key(id))
-        .count();
-    let extra = actual.iter().filter(|id| !canonical.contains(id)).count();
+        .filter_map(|id| lookup.get(id).copied())
+        .collect();
+    // Metadata and source IDs are each distinct. Every match accounts for one ID on both sides.
+    let matched = indices.len();
+    let missing = canonical.len() - matched;
+    let extra = actual.len() - matched;
     if missing != 0 || extra != 0 {
-        return Err(err(format!("source '{source}' identity mismatch: {} matched, {missing} missing, {extra} unassigned; positional repair is forbidden",canonical.len()-missing)));
+        return Err(err(format!("source '{source}' identity mismatch: {matched} matched, {missing} missing, {extra} unassigned; positional repair is forbidden")));
     }
-    Ok(canonical.iter().map(|id| lookup[id]).collect())
+    Ok(indices)
 }
 
 /// Assemble a long-format multivariate time series: one row per (sample, declared
@@ -278,6 +281,23 @@ fn timeseries_source(
         .enumerate()
         .map(|(index, id)| (id.as_str(), index))
         .collect::<BTreeMap<_, _>>();
+    let cells = sample_ids
+        .len()
+        .checked_mul(steps.len())
+        .and_then(|n| n.checked_mul(variables.len()));
+    if cells.is_none_or(|n| n as u64 > limits.max_cells) {
+        return Err(err(format!(
+            "source '{}' declared series exceeds the host cell budget",
+            source.id
+        )));
+    }
+    // Finite ordered times compare exactly. Normalize signed zero for the same equality as f64 ==.
+    let time_key = |step: f64| if step == 0.0 { 0 } else { step.to_bits() };
+    let step_indices: BTreeMap<_, _> = steps
+        .iter()
+        .enumerate()
+        .map(|(index, &step)| (time_key(step), index))
+        .collect();
     let mut rows = vec![vec![None; steps.len()]; sample_ids.len()];
     let mut extra = BTreeSet::new();
     for (row_index, row) in values.rows.iter().enumerate() {
@@ -286,7 +306,7 @@ fn timeseries_source(
             continue;
         };
         let step = numeric(&row[time_column])?
-            .and_then(|value| steps.iter().position(|declared| *declared == value))
+            .and_then(|value| step_indices.get(&time_key(value)).copied())
             .ok_or_else(|| {
                 err(format!(
                     "source '{}' row {} has an undeclared time step '{}'",
