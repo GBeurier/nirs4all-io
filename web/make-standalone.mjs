@@ -16,6 +16,16 @@ const css = readText("styles.css");
 const appJs = readText("app.js");
 const builderJs = readText("builder.js");
 
+// The served page resolves these imports to files. The standalone page maps
+// the same names to embedded modules so file:// can load the entire graph.
+const embeddedModules = Object.fromEntries(
+  readdirSync(join(here, "main-page"), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+    .map(({ name }) => name)
+    .sort()
+    .map((name) => [`#main-page/${name}`, `data:text/javascript;base64,${readBase64(`main-page/${name}`)}`]),
+);
+
 // Shared nirs4all-ui browser entry: the exact bytes staged by the release build
 // (one UI build, one copy per host). This script only embeds them.
 const uiJs = readText("vendor/ui/nirs4all-ui-browser.iife.js");
@@ -153,6 +163,12 @@ standalone = replaceOne(
   /\s*<link rel="stylesheet" href="\.\/styles\.css" \/>\n/,
   `\n  <style>\n${css}\n  </style>\n`,
   "stylesheet link"
+);
+standalone = replaceMarker(
+  standalone,
+  '<script type="importmap" id="main-page-imports">{"imports":{"#main-page/":"./main-page/"}}</script>',
+  `<script type="importmap">${JSON.stringify({ imports: embeddedModules })}</script>`,
+  "main-page module map",
 );
 standalone = replaceOne(
   standalone,

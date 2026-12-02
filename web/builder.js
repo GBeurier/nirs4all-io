@@ -1,7 +1,7 @@
 // Iterative dataset builder (mode === "builder").
 //
-// app.js stays the decode / inference / viz / spec-form engine and exposes a
-// small surface on window.NIRS4ALL_APP. This module drives the propose cycle:
+// app.js exposes the page state and owner operations on window.NIRS4ALL_APP.
+// This module drives the propose cycle:
 // add files -> io.proposeDataset(files, records, {confirmed}) -> render the open
 // decisions as confirmable cards -> on accept/override, push a lock and re-infer
 // -> materialize a preview with io.assembleDataset. The one-shot view is untouched.

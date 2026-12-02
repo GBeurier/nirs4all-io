@@ -3,8 +3,8 @@
 Browser-only dataset builder using:
 
 - `nirs4all-formats` WASM for spectroscopy/proprietary file decoding and format-owned sidecar declarations. The default bundle is built with HDF5/NetCDF, MATLAB/RData, and Parquet reader families enabled.
-  The committed module is the Formats 0.4.0 browser release. Its accompanying
-  receipt records the source commit, lockfile and file hashes.
+  The committed module comes from a Formats browser release. Its receipt
+  records the version, source commit, lockfile and file hashes.
   [Release provenance](pkg/formats/provenance.json)
 - `nirs4all-io` WASM for in-memory browser dataset inference (`inferDataset`), iterative proposals (`proposeDataset`), materialization (`assembleDataset`), and `DatasetSpec` validation.
 
@@ -68,9 +68,25 @@ standalone HTML file:
 node make-standalone.mjs
 ```
 
-The output is `dist/nirs4all-io-standalone.html`. It inlines the CSS, the
-application code, both WASM modules, and the sample files, so it can be opened
-directly with `file://` or copied elsewhere without a local HTTP server.
+The output is `dist/nirs4all-io-standalone.html`. It embeds the CSS, browser
+modules, both WASM modules and sample files. Open it directly with `file://`
+or copy it elsewhere without a local HTTP server.
+
+## Main builder modules
+
+`app.js` wires page events and coordinates file changes and rendering.
+`builder.js` drives the iterative proposal loop. Both use the same owner
+operations and page state. Focused modules live in `main-page/`.
+
+| Area | Modules |
+| --- | --- |
+| WASM startup and file binding | `runtime.js`, `file-input.js`, `file-diagnostics.js`, `ingest.js` |
+| DatasetSpec editing and preview assembly | `spec-form.js`, `spec-form-values.js`, `spec-json.js`, `assembly.js` |
+| Files, inference evidence and charts | `file-view.js`, `inference-view.js`, `dataset-view.js`, `charts.js` |
+
+Use the `#main-page/` import prefix for these modules. The served page maps
+it to the module directory. The standalone generator embeds the same module
+sources and resolves their imports without HTTP.
 
 ## Standalone smoke test
 
