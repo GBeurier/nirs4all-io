@@ -7,9 +7,8 @@ use dag_ml_data::{
     gray_image, signal_1d, tabular_mixed, target_categorical, target_numeric, AxisKind,
     CoordinateDType, CoordinateSpec, CoordinateValues, CoordinatorTargetTable,
     CoordinatorTargetValue, DatasetSchema, GroupId, MetadataValueKind, MixedColumn, MixedTable,
-    NdTensorDType, NdTensorStore, ObservationId, RepetitionId, RepresentationSpec, SampleId,
-    SampleRelation, SampleRelationTable, SignalKind, SourceDescriptor, SourceGranularity, SourceId,
-    TargetId,
+    NdTensorDType, NdTensorStore, RepetitionId, RepresentationSpec, SampleId, SampleRelation,
+    SampleRelationTable, SignalKind, SourceDescriptor, SourceGranularity, SourceId, TargetId,
 };
 use nirs4all_io::materialize::HyperspectralCubeRegion;
 use nirs4all_io_core::multimodal_import::{

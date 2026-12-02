@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # DMD 0.3.0 source used by the paired native conformance check.
-      DMD_CONFORMANCE_SHA: 378b6844d9b6ab57917cb01cece7d11b62ec3500
+      DMD_CONFORMANCE_SHA: 56a3b92136cebf559b3b829fb977622c6674133e
       # DAG 0.5.0 source used for the same envelope and tamper checks.
       DAG_CONFORMANCE_SHA: 2e6bf62d25592c0a8f6b45433347e19c5f67ef98
     steps:
