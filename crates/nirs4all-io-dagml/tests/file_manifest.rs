@@ -381,7 +381,11 @@ fn target_free_and_replaced_inputs_have_distinct_admitted_identity() {
             .target_id()
             .is_none()
     );
-    files.get_mut("measures/spectra.csv").unwrap().extend(b"\n");
+    let spectra = files.get_mut("measures/spectra.csv").unwrap();
+    *spectra = std::str::from_utf8(spectra)
+        .unwrap()
+        .replace("001,1,2", "001,1.0,2")
+        .into_bytes();
     let replacement = load_file_manifest(&recipe, &files, LIMITS, 65_536).unwrap();
     assert_ne!(replacement.fingerprint, dataset.fingerprint);
     let FilePayload::Dense { source } = &replacement.sources[3].payload else {
