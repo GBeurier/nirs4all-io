@@ -18,6 +18,7 @@ jobs:
           python-version: "3.11"
       - name: Build the abi3 wheel
         run: |
+          python scripts/sync_python_host_modules.py
           pip install maturin pytest
           maturin build -m bindings/python/Cargo.toml --interpreter python3 --out dist
       - name: "Install + test (clean runner: only the binding is importable)"
@@ -52,6 +53,7 @@ jobs:
       - name: Build candidate Python wheel
         shell: bash
         run: |
+          python scripts/sync_python_host_modules.py
           python -m pip install maturin
           python -m maturin build --locked --release -m bindings/python/Cargo.toml --interpreter python --out dist
       - name: Install and test candidate wheel

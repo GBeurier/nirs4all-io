@@ -2,3 +2,8 @@
 bindings/r/configure text eol=lf
 *.canonical text eol=lf
 src/nirs4all_io/infer/detectors.py text eol=lf
+bindings/python/python/nirs4all_io/multimodal.py linguist-generated=true
+bindings/python/python/nirs4all_io/multimodal_runtime.py linguist-generated=true
+bindings/python/python/nirs4all_io/provider.py linguist-generated=true
+bindings/python/python/nirs4all_io/provider_adapters.py linguist-generated=true
+bindings/python/python/nirs4all_io/ragged.py linguist-generated=true

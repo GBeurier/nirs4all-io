@@ -21,6 +21,7 @@ from scripts.release_paths import CANONICAL_SOURCE, normalize_source_strings, re
 from scripts.rust_reproducibility import reproducible_rust_env
 from scripts.scan_artifact_paths import scan_paths
 from scripts.stage_browser_release import RECEIPT_NAME, build_receipt, sha256, stage
+from scripts.sync_python_host_modules import MODULES, SOURCE, WHEEL, synchronize
 from scripts.verify_release_tag import verify
 from scripts.write_deterministic_zip import write_zip
 from scripts.write_release_receipt import reproducibility_covers, required_artifact_status, source_matches
@@ -28,6 +29,22 @@ from scripts.write_release_receipt import reproducibility_covers, required_artif
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
 BINDING_VERSION = binding_pep440_version(ROOT)
+
+
+def test_python_wheel_snapshots_match_shared_host_sources() -> None:
+    assert synchronize(ROOT) == []
+
+
+def test_python_wheel_snapshot_sync_preserves_source_bytes(tmp_path: Path) -> None:
+    (tmp_path / SOURCE).mkdir(parents=True)
+    (tmp_path / WHEEL).mkdir(parents=True)
+    for module in MODULES:
+        (tmp_path / SOURCE / module).write_bytes(b"# Original source\r\n")
+    assert synchronize(tmp_path) == [WHEEL / module for module in MODULES]
+    assert synchronize(tmp_path, write=True) == []
+    assert synchronize(tmp_path) == []
+    for module in MODULES:
+        assert (tmp_path / WHEEL / module).read_bytes() == b"# Original source\r\n"
 
 
 def test_publication_waits_for_source_oracle_and_binding_validation() -> None:
