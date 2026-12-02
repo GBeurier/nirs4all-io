@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Convert named row and spectral record payloads into tabular assembly inputs.
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use indexmap::IndexMap;
+use serde_json::{Map, Value};
+
+use crate::spec::dataset_spec::LoadingParams;
+use crate::spec::SpecError;
+
+use super::super::frame::{Cell, Column, Frame};
+use super::super::loaders::TabularReadLimits;
+use super::frame_with_params;
 
 /// Admit the entire rectangular row shape before allocating cells or columns.
 pub(super) fn rows_to_frame(
