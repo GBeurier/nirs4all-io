@@ -26,9 +26,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use wasm_bindgen::prelude::*;
 
+#[wasm_bindgen(typescript_custom_section)]
+const MULTIMODAL_TYPES: &str = include_str!("../types/multimodal.d.ts");
+
 /// Explicit multimodal file profile. IO parses declarations/CSV and aligns IDs;
 /// the supplied synchronous Formats owner callback decodes non-spectral bytes.
-#[wasm_bindgen(js_name = assembleMultimodalFiles)]
+#[wasm_bindgen(js_name = assembleMultimodalFiles, skip_typescript)]
 pub fn assemble_multimodal_files(
     manifest_json: &str,
     files: JsValue,
