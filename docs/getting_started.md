@@ -1,9 +1,8 @@
 # Getting started
 
-This walk-through shows the public surface of the `nirs4all-io` Python package
-(the pyo3 binding over the Rust core): the entry points `infer`, `to_spec`,
-`validate` and `load`, and the `DatasetSpec` / `DatasetPlan` contracts they
-exchange. Everything here imports the package under its canonical alias:
+This guide uses the native `nirs4all-io` Python wheel. Its entry points
+`infer`, `to_spec`, `validate` and `load` work with the public DatasetSpec
+and DatasetPlan contracts.
 
 ```python
 import nirs4all_io as nio
@@ -26,10 +25,8 @@ adding a readable `repr` and a few convenience accessors.
 
 ## Inferring a plan
 
-`infer` looks at the input and proposes a confidence-scored `DatasetPlan`. It
-never materializes anything, so it is the cheap, read-only way to find out how
-`nirs4all-io` would interpret your data. It accepts a path (`str` or `Path`) or
-a list of files:
+`infer` inspects inputs and proposes a scored `DatasetPlan` without assembling
+the dataset. It accepts a path (`str` or `Path`) or a list of files.
 
 ```python
 plan = nio.infer("data/mango/", conventions=["nirs4all-classic"])
@@ -43,14 +40,14 @@ print(plan.decisions())       # scored decisions: structure / signal_type / task
 Its signature is:
 
 ```python
-nio.infer(input, conventions=None)
+nio.infer(input, conventions=None, *, params=None, file_params=None, hints=None)
 ```
 
 ```{note}
-`DatasetPlan` scores are **scores, not calibrated probabilities** — there is no
-labelled calibration corpus yet, so use them for ranking and triage, not as
-likelihoods. Each scored decision carries an evidence trace, and close calls are
-flagged as `ambiguous`.
+`DatasetPlan` scores are ordinal signals for ranking and triage. Each scored
+decision carries an evidence trace, and close alternatives are flagged as
+`ambiguous`. Use `params` and `file_params` for known parsing settings before
+inference. Use the resolved specification to set explicit dataset choices.
 ```
 
 ## The canonical spec
@@ -90,13 +87,17 @@ inspect or validate the spec a plan settled on:
 
 ```python
 plan = nio.infer("data/mango/")
-nio.validate(plan.resolved_spec)
+spec = plan.resolved_spec
+if spec is None:
+    raise ValueError("Choose the dataset sources and roles explicitly")
+nio.validate(spec)
 ```
 
 ## Loading into a dataset
 
-`load` runs the full pipeline end-to-end. It accepts a path, a list of files, or
-a config `dict`:
+`load` materializes data. The Python wheel accepts paths, file lists,
+configuration mappings, a resolved `DatasetPlan` and supported in-memory
+arrays. JSON and YAML configurations can carry an explicit DatasetSpec.
 
 ```python
 # default target: the assembled structural summary (no nirs4all needed)
@@ -107,6 +108,9 @@ ds = nio.load("data/mango/", target="spectrodataset", conventions=["nirs4all-cla
 
 # an explicit DatasetSpec / config dict also works
 summary = nio.load({"sources": [{"id": "x", "role": "features", "input": "X.csv"}]})
+
+# keep the target-agnostic data and manifest
+package = nio.to_dataset_package(spec, limits={"max_rows": 200_000})
 ```
 
 The full signature is:
@@ -115,58 +119,47 @@ The full signature is:
 nio.load(
     input,
     *,
-    target="assembled",       # or "spectrodataset"
+    target="assembled",
     conventions=None,
     name=None,
+    base_dir=None,
     spectro_dataset_cls=None,
+    limits=None,
 )
 ```
 
-- `target="assembled"` (default) returns the structural summary — no `nirs4all`
-  install required.
+- `target="assembled"` (default) returns the structural summary and requires
+  only IO.
+- `target="dataset_package"` or its alias `"package"` returns a target-agnostic
+  `DatasetPackage`. `nio.to_dataset_package(...)` is the equivalent helper.
 - `target="spectrodataset"` builds a real `nirs4all` `SpectroDataset` through
   the lazy adapter (the only `nirs4all` touch-point). Pass
   `spectro_dataset_cls=` to inject a recording double and exercise the adapter
   without `nirs4all` installed (used in tests).
-- The Python `load` binding exposes only `"assembled"` and `"spectrodataset"`;
-  the `dag-ml-data` emit lives in the Rust toolchain, not in this `load` call.
+- `limits` supplies host-selected read and shape bounds. `base_dir` binds
+  relative names in an explicit specification to a local directory.
+- Rust users can emit the DMD envelope with `to_dag_ml_data` or the bridge's
+  `emit-dagml` binary. Choose a Python target from the preceding entries.
 
 ## A typical host flow
 
-Infer, show the recommendation, then materialize the spec the plan settled on:
+Infer, review the recommendation, validate the chosen specification and use
+the output required by the host.
 
 ```python
-plan = nio.infer(user_input)        # show plan.recommendations in the UI
-spec = plan.resolved_spec           # the editable, validatable DatasetSpec
+plan = nio.infer("data/mango/")
+spec = plan.accept(name="Reviewed mango dataset")
 nio.validate(spec)
-ds = nio.load(spec, target="spectrodataset")
+summary = nio.load(spec)
 ```
 
 ## Where to go next
 
-- [Public API & integration seam](API.md) — the stable contract for hosts.
-- [Dataset configurations](DATASET_CONFIGURATIONS.md) — the complete reference
-  of every input form, `DatasetSpec` field, selector, merge mode, join,
-  partition and fold, with an honest implementation-status legend.
-- [Versioning policy](VERSIONING.md) — how the `DatasetSpec` schema and other
-  contracts are versioned.
-
-```{important}
-This page documents the **published PyPI wheel** (the pyo3 binding) and is the
-authoritative reference for that surface. The reference pages
-[API](API.md), [Dataset configurations](DATASET_CONFIGURATIONS.md) and
-[Re-plug guide](REPLUG.md) were written against the Phase-1 Python MVP
-(`src/nirs4all_io/`), which is kept only as the byte-for-byte **parity oracle**.
-Their `DatasetSpec` / `DatasetPlan` JSON shapes are identical to the binding's,
-but their Python snippets use MVP-only spellings and behaviours that the
-published binding does **not** share, including:
-
-- `to_spec(...)` returning `(spec, base_dir)` (binding: `-> DatasetSpec`);
-- `spec.validate()` as a method and `plan.accept(...)` (binding: module-level
-  `nio.validate(spec)` and `plan.resolved_spec`);
-- the MVP's default `target="spectrodataset"` (binding default: `"assembled"`);
-- MVP-only inputs (YAML config files, in-memory arrays, `DatasetPlan` passed to
-  `load`) and the MVP's optional pip extras.
-
-For the published wheel, trust the surface documented on this page.
-```
+- [Public API](API.md) documents entry points and host-controlled read limits.
+- [Dataset configurations](DATASET_CONFIGURATIONS.md) documents inputs, fields,
+  joins, selectors and declared partitions.
+- [Saving and reopening datasets](DATASET_EXCHANGE.md) lists the supported
+  documents and replay operations.
+- [Host integration](HOST_INTEGRATION.md) describes the output choices and
+  the limits of the SpectroDataset projection.
+- [Versioning](VERSIONING.md) covers the independent schema versions.

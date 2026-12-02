@@ -1,27 +1,20 @@
 # nirs4all-io
 
-**The dataset-assembly bridge of the nirs4all ecosystem.** `nirs4all-io` turns a
-user input — a directory, a list of files, or a config `dict` — into a
-pipeline-ready dataset. It owns the dataset-level concepts (X / Y / metadata
-roles, train / test / folds, multi-source, relational joins, signal / task-type
-inference, and a declarative convention system) and produces the
-`SpectroDataset` shape that the main [`nirs4all`](https://nirs4all.readthedocs.io/en/latest/)
-library models.
+**Dataset assembly for the nirs4all ecosystem.** `nirs4all-io` resolves declared
+inputs, proposes roles, and assembles features, targets, metadata and
+partitions. A versioned DatasetSpec records source roles, relational joins and
+loading choices. Hosts can use the assembled data directly or request a
+SpectroDataset for the [nirs4all Python SDK](https://nirs4all.readthedocs.io/en/latest/).
 
-By architectural design it **never decodes vendor file bytes itself**: vendor
-spectroscopy reads are delegated to
-[`nirs4all-formats`](https://nirs4all-formats.readthedocs.io/en/latest/). It also
-has **no runtime dependency on `nirs4all`** — the only touch-point is a lazy
-import of the `SpectroDataset` class at materialization time.
+[`nirs4all-formats`](https://nirs4all-formats.readthedocs.io/en/latest/) owns
+vendor decoding. The Python wheel imports `nirs4all` only when adapting a
+result to SpectroDataset.
 
 ```{note}
-The native wheel reads **CSV-family and Parquet** files. Generic gzip/ZIP
-inputs unwrap tabular bytes; they are not a universal vendor-file adapter.
-Decoded vendor records are accepted by the explicit in-memory Rust/WASM
-surface and must come from `nirs4all-formats`. Raw NumPy/Excel inputs and the
-Python development oracle have different capabilities; see the API surface
-matrix below. Native `load()` returns a summary by default, not the oracle's
-`SpectroDataset` default.
+The native wheel supports CSV-family, Parquet and typed XLSX/XLSM tables, along
+with NumPy array inputs. Gzip and ZIP table loading handles tabular bytes.
+Import vendor data through a supported Formats reader and the named-record
+route, or use a [declared import operation](MULTIMODAL_IMPORT.md).
 ```
 
 ## The pipeline
@@ -30,25 +23,25 @@ matrix below. Native `load()` returns a summary by default, not the oracle's
 
 | Entry point | Inputs | Output |
 | --- | --- | --- |
-| Native Python wheel / Rust facade / CLI | CSV-family or Parquet paths, file lists, directories, explicit specs; gzip/ZIP tabular input | Assembled summary; Python also full arrays or lazy `SpectroDataset` |
+| Native Python wheel / Rust facade / CLI | Supported table paths, file lists, directories and explicit specifications | Assembled summary. Python also exposes full arrays, DatasetPackage and SpectroDataset. |
 | C ABI / R `load_summary` | Same filesystem facade through JSON | Assembled summary JSON |
 | Rust core / WASM assembly | Named byte buffers and explicitly decoded records | Assembled dataset; no filesystem access |
-| Python development oracle (`src/nirs4all_io`) | Python loader inputs including arrays and optional tabular backends | `SpectroDataset` by default, `target="assembled"` for the oracle object |
 
 Integer join/group keys retain exact i64 identity, including beyond 2^53.
 Exactly integral in-range floats match integers; `0.0` and `-0.0` match.
 Strings and booleans keep their distinct key types. Missing keys never join.
 This compares sample identities, not rounded spectral measurements.
 
-The generic filesystem facade does not yet provide the confined adapter's
-resource guarantees. Application imports should use the Rust role-tagged
-adapter with explicit read/shape budgets; generic compressed inputs remain a
-trusted-input surface pending the common-budget correction.
+The native filesystem facade enforces host-selected read and shape limits.
+Path authorization remains a host responsibility. The Rust role-tagged
+adapter provides directory confinement for its explicit file profile.
+See the [public API](API.md#native-resource-budgets-published-wheel-and-rust-facade).
 
-Every input flows through the same four stages:
+The assembly pipeline uses four stages. Inference is optional when a
+specification already declares the roles and inputs.
 
 ```
-any input ──► RESOLVE ──► INFER ──► CONFIGURE ──► MATERIALIZE ──► SpectroDataset
+inputs ──► RESOLVE ──► INFER ──► CONFIGURE ──► MATERIALIZE ──► assembled data
               (InputSet)  (DatasetPlan, scored)   (DatasetSpec)
 ```
 
@@ -59,8 +52,8 @@ any input ──► RESOLVE ──► INFER ──► CONFIGURE ──► MATERI
   decision. Scores are for ranking/triage, not calibrated probabilities.
 - **CONFIGURE** — settle on a versioned, machine-validatable `DatasetSpec`, the
   canonical contract.
-- **MATERIALIZE** — build the target: the assembled structural summary
-  (default), or a `nirs4all` `SpectroDataset`.
+- **MATERIALIZE** — assemble the declared data. Python can return a structural
+  summary, a DatasetPackage or a SpectroDataset.
 
 ## Quickstart
 
@@ -91,6 +84,7 @@ See [Getting started](getting_started.md) for a fuller walk-through and
 
 installation
 getting_started
+HOST_INTEGRATION
 ```
 
 ```{toctree}
@@ -110,8 +104,6 @@ VERSIONING
 :hidden:
 :caption: Project
 
-ROADMAP
-REPLUG
 development
 ```
 

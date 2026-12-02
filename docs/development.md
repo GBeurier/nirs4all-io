@@ -1,26 +1,31 @@
 # Development
 
-Production assembly lives in Rust. The Python implementation in `src/nirs4all_io` is the parity oracle. Bindings adapt the owner contracts. The repository includes a contributor guide and a pull request template.
+Production assembly lives in Rust. Language bindings expose the supported
+owner operations. The independent Python implementation in `src/nirs4all_io`
+is used for parity tests.
 
 ## Current references
 
 | Subject | Reference |
 | --- | --- |
-| Integration seam and ownership | [API](API.md), [host adoption](REPLUG.md) |
+| Public API and host responsibilities | [API](API.md), [host integration](HOST_INTEGRATION.md) |
 | Dataset vocabulary and cookbook | [Dataset configurations](DATASET_CONFIGURATIONS.md) |
 | Versioned wire contracts | [Versioning](VERSIONING.md) |
 | Cross-language qualification | [Binding qualification](IO_XLG_QUALIFICATION.md) |
-| Deferred work | [Roadmap](ROADMAP.md) |
-
-Maintainers can find binding publication procedures in the repository at
-`docs/dev/release_process.md`, and the binding capability matrix at `COMPAT.md`.
-The current CI workflows and tests are the executable checks; historical green
-gate notes do not certify a later release.
+| Binding operation matrix | [Compatibility](https://github.com/GBeurier/nirs4all-io/blob/main/COMPAT.md) |
 
 ## Verification
 
-Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
-warnings`, `cargo test --workspace`, and `cargo build --workspace
---no-default-features`. Bindings have separate checks described in their READMEs.
-Run the Python oracle with the project virtual environment; its tests must be
-distinguished from tests of the published native Python binding.
+Run the workspace gates from the repository root.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --workspace --no-default-features
+```
+
+For binding changes, also run the checks in that binding's README. Test the
+Python oracle and the native Python binding in separate virtual environments.
+For documentation changes, install `docs/requirements.txt` and run
+`sphinx-build -n -W --keep-going -b html docs docs/_build/html`.

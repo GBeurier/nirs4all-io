@@ -32,6 +32,7 @@ exclude_patterns = [
     # names that are not part of the public docs.
     "dev/*",
     "_private/**",
+    "AGENT_OPERATIONS.md",
 ]
 
 # -- MyST configuration ------------------------------------------------------ #

@@ -1,17 +1,10 @@
-# Public API & integration seam
+# Public API
 
-```{note}
-This page describes the Phase-1 Python MVP surface (the parity oracle). For the
-**published PyPI wheel** (the pyo3 binding) — including its actual `load`
-default, `to_spec` return type and `nio.validate` — see
-[Getting started](getting_started.md). The `DatasetSpec` / `DatasetPlan` JSON
-shapes below are identical across both; some Python accessor spellings differ.
-```
-
-> Story 5.1. This is the **stable seam** `nirs4all` / `nirs4all-studio` (or any
-> host) can adopt later without depending on internals. The contract is the
-> `DatasetSpec` / `DatasetPlan` JSON shape, the core entry points below, and the
-> public `DatasetPackage` helper.
+The native Python package and Rust facade expose the versioned DatasetSpec
+and DatasetPlan contracts, materialization entry points and DatasetPackage
+payloads. See [Getting started](getting_started.md) for a Python walkthrough
+and [host integration](HOST_INTEGRATION.md) for output selection and binding
+responsibilities.
 
 ## Entry points
 
@@ -23,20 +16,17 @@ the same precedence: root shorthand < `global_params` < `train_params` or
 The last explicitly supplied value wins; `has_header: false` is not a missing
 value. For example, separate headerless target files require their own
 `*_y_params: {has_header: false}` when the feature/global setting has headers.
-These role settings are retained by both native and oracle normalization,
-including when column filters are present. Existing canonical `sources`
-documents retain their explicit source/global parameter contract.
+Normalization retains these role settings when column filters are present.
+Canonical `sources` documents use their explicit source and global parameters.
 
 ### Native resource budgets (published wheel and Rust facade)
 
 The native materialization path accepts a **host-owned** `LoadLimits` policy,
 separate from `DatasetSpec`. It never reads a policy from dataset contents and
 does not change the spec, canonical JSON or package fingerprint. Existing calls
-use finite defaults; the Python parity oracle described below does **not** expose
-this option and is not covered by this resource policy.
+use finite defaults.
 
 ```python
-# Published native wheel, not the src/ Python parity oracle:
 import nirs4all_io as nio
 
 summary = nio.load("X.csv", limits={"max_rows": 200_000, "max_cells": 10_000_000})
@@ -87,60 +77,46 @@ the old `n4io_load_summary` remains ABI-compatible and uses defaults. R accepts
 `nio_load(input, limits=list(max_rows=200000))`; MATLAB/Octave accepts
 `nirs4all_io.load_summary(input, [], struct('max_rows', 200000))`.
 
-Scope: native file-backed CSV, gzip/ZIP CSV, Parquet and assembly. The Python
-oracle's NumPy/Excel/vendor readers and the filesystem-free WASM API are not
-protected by this native read policy. Already-materialized `DatasetPackage`
-objects are returned/adapted without reading or revalidating their memory use.
+The native policy covers file-backed assembly of supported tables, including
+CSV, gzip/ZIP CSV, Parquet and typed XLSX. The filesystem-free WASM API has its
+own entry points and limits. Already-materialized `DatasetPackage` objects are
+returned or adapted without revalidating their memory use.
 `infer`, `validate` and `to_spec` are not configurable materialization entry
 points. Hosts remain responsible for their own input buffers, directory
 enumeration, decoder isolation and stricter process-level resource limits.
 
+### Python inspection and validation
+
 ```python
 import nirs4all_io as nio
 
-# 1. infer(input) -> DatasetPlan : inspect anything, get a scored recommendation
 plan = nio.infer("data/mango/", conventions=["nirs4all-classic"])
 print(plan.recommendations, plan.warnings)
-plan.to_dict()                       # JSON-serializable (scores are uncalibrated; see C5)
-
-# 2. load(input | spec | plan) -> target : materialize
-ds  = nio.load(plan.accept())                          # DatasetPlan -> SpectroDataset
-ds  = nio.load("data/mango/")                          # directory + conventions
-ds  = nio.load({"sources": [...]})                     # explicit DatasetSpec (dict)
-ds  = nio.load("dataset.yaml")                          # JSON/YAML config (alias-normalized)
-ds  = nio.load((X, y))                                  # in-memory arrays
-ds  = nio.load(reference_dataset)                       # any object with to_io_spec(), e.g. NirsDataset
-asm = nio.load(spec, target="assembled")               # target-agnostic AssembledDataset
-pkg = nio.load(spec, target="dataset_package")         # target-agnostic DatasetPackage
-pkg = nio.to_dataset_package(spec)                     # equivalent helper
-
-# 3. to_spec(input) -> (DatasetSpec, base_dir) : just resolve, no materialization
-spec, base = nio.to_spec("data/mango/")
-
-# 4. DatasetSpec : the canonical IR
-spec = nio.DatasetSpec.from_yaml("dataset.yaml"); spec.validate()
-spec.to_dict(); spec.to_yaml(); spec.to_json()
+spec = plan.accept()
+nio.validate(spec)
+summary = nio.load(spec)
+package = nio.to_dataset_package(spec)
 ```
+
+`nio.to_spec(input, conventions=None, name=None)` resolves an input into a
+JSON-serializable DatasetSpec without assembling a dataset. It returns one
+mapping. `nio.validate(spec)` checks the declaration and raises on failure.
 
 ### `load` signature
 
 ```python
-nio.load(inp, *, target="spectrodataset" | "assembled" | "dataset_package" | "package" | "dag-ml-data",
-         conventions=None, base_dir=None, name=None, spectro_dataset_cls=None)
+nio.load(input, *, target="assembled", conventions=None, name=None,
+         base_dir=None, spectro_dataset_cls=None, limits=None)
 ```
 
-- `target="spectrodataset"` (default) lazily imports `nirs4all.data.SpectroDataset`.
-  Pass `spectro_dataset_cls=` to inject a double (used in tests; no nirs4all needed).
-- `target="assembled"` returns the **target-agnostic** `AssembledDataset` (per-partition
-  `PartitionBlock`: multi-source `X`, `y`, `metadata`, headers, units) — testable, and the
-  shared hand-off point for `DatasetPackage` and the Rust `to_dag_ml_data` bridge.
+- `target="assembled"` (default) returns a structural summary dictionary.
+- `target="spectrodataset"` lazily imports `nirs4all.data.SpectroDataset`.
+  Tests can supply an alternative class through `spectro_dataset_cls`.
 - `target="dataset_package"` returns the public target-agnostic `DatasetPackage`
   summary/manifest wrapper; `target="package"` is an alias.
-- `target="dag-ml-data"` is intentionally **not** a Python MVP target. The implemented
-  emit is Rust-only in `crates/nirs4all-io-dagml` (`to_dag_ml_data(&AssembledDataset)`
-  and the `emit-dagml` binary), validated by the Phase-2 conformance gate. The Python
-  call raises `NotImplementedError` with that bridge pointer instead of claiming a stub
-  target.
+- The Rust bridge exposes `to_dag_ml_data(&AssembledDataset)` and the
+  `emit-dagml` binary. Selecting `target="dag-ml-data"` in Python raises
+  `NotImplementedError`.
 
 ### Reference Dataset Adapter
 
@@ -153,8 +129,8 @@ def to_io_spec(self) -> dict | tuple[dict, pathlib.Path]: ...
 
 `nirs4all-datasets.NirsDataset` uses this seam: it publishes a normal
 `DatasetSpec` over its verified local canonical files, then IO owns the usual
-load/join/package materialization. Parsing still belongs to `nirs4all-formats`
-through IO's vendor loader; datasets only supplies catalog paths and roles.
+load, join and package materialization. The catalog supplies paths and roles.
+Vendor record decoding belongs to Formats.
 
 ### Rust named spectral records
 
@@ -237,34 +213,28 @@ record, mask, URI and processing-stack payloads rather than flattening them.
 Multi-source fusion remains an explicit `dag-ml-data` provider concern. This
 does not add a Python `load(..., target="dag-ml-data")` mode.
 
-## Invariants the seam guarantees
+## Integration contracts
 
 - **No runtime `nirs4all` dependency.** `import nirs4all_io` never imports `nirs4all`
   (enforced by `tests/test_import_boundary.py`); only `target="spectrodataset"` lazily does.
 - **`DatasetSpec` round-trips** through dict/YAML/JSON and is structurally validated.
-- **Parity**: for the supported topologies, `load(...) → SpectroDataset` equals
-  `nirs4all.DatasetConfigs(...)` (`tests/test_parity.py`, run with `pytest -m parity`).
+- The [qualification record](IO_XLG_QUALIFICATION.md) identifies exercised
+  cross-language operations and their limits.
 
 ### Rust host adapter for role-tagged Studio configs
 
 The Rust facade exposes `to_spec_role_tagged(config, name)`,
 `load_role_tagged_assembled(config, dataset_root, name)`, and
 `load_role_tagged_assembled_with_limits(config, dataset_root, name, limits)`.
-The latter accepts a validated `RoleTaggedReadLimits`; Studio uses 1 MiB per
-file, 2 MiB in aggregate, 128 KiB per decoded CSV record, 64 KiB per decoded
-field, 128 data rows, 256 columns, and 16,384 cells. The compatibility entry
-point explicitly keeps the 256 MiB / 512 MiB file defaults and imposes no new
-record, field, or shape restriction (`u64::MAX` compatibility sentinels are
-used after Latin-1-to-UTF-8 normalization). Custom file/aggregate byte limits
-may only tighten their compatibility ceilings. These
-functions consume the existing Studio `config.files` input shape and
-immediately emit the official `DatasetSpec`; this adapter is not a persistent
-or wire schema.
+The latter accepts a validated `RoleTaggedReadLimits` policy. The compatibility
+entry point allows 256 MiB per file and 512 MiB in aggregate with no separate
+record, field or shape ceiling. A custom file or aggregate limit may only
+tighten these ceilings. The adapter translates Studio's `config.files` input
+shape into a DatasetSpec for materialization.
 
 The accepted slice is deliberately closed: explicit train X/Y are required;
 test X/Y and metadata, homogeneous multi-target selection, aggregation, and
-file/inline folds are optional. `files` array order is authoritative, exactly
-as in Studio's selected Python oracle. The numeric `source` member is validated
+file/inline folds are optional. `files` array order is authoritative. The numeric `source` member is validated
 as a non-negative UI annotation but does not reorder or group files; `null`,
 legacy `0`, positive 1-based labels, gaps, and duplicate labels are accepted.
 Non-null `multi_source`, heterogeneous target tasks, ambiguous
@@ -272,10 +242,9 @@ Non-null `multi_source`, heterogeneous target tasks, ambiguous
 
 Known descriptive target members (`unit`, `classes`, `label`, `description`)
 are bounded and validated, then omitted from DatasetSpec because they do not
-alter loading. `default_target` is likewise checked against the selected set
-but not encoded: DatasetSpec v1 has no default-target field and the selected
-Studio loading oracle ignores it. Target selection filters Y columns; the
-assembled target order remains the Y file's column order.
+alter loading. The adapter checks `default_target` against the selected set.
+DatasetSpec v1 has no default-target field. Target selection filters Y columns
+and preserves their order in the Y file.
 
 Materialization opens every relative path through a capability-rooted directory
 handle, rejects absolute paths outside the canonical root, deduplicates opened
@@ -289,21 +258,10 @@ frame allocation. The
 scientific parser and assembly remain the existing fs-free IO core; no checked
 path is reopened. The boundary caps the serialized config at 1 MiB, files at
 64, targets at 64, each file at 256 MiB, and aggregate input bytes at 512 MiB.
-Compressed `.gz` and `.zip` inputs are temporarily rejected rather than using
-the general loader's unbounded decompression path.
+The confined role-tagged profile rejects compressed `.gz` and `.zip` inputs.
+Native tabular loading supports both containers under its separate read policy.
 
-## How a host would adopt it (illustrative — not wired here)
-
-```python
-# in a host (nirs4all / studio), later, with no change to nirs4all-io:
-import nirs4all_io as nio
-def load_dataset(user_input):
-    plan = nio.infer(user_input)          # show plan.recommendations in the UI
-    return nio.load(plan.accept(overrides))  # user-edited spec -> SpectroDataset
-```
-
-See `REPLUG.md` for the recommended adoption sequence.
-# Native Python input adapters
+## Native Python input adapters
 
 The production Python binding accepts NumPy `X`, `(X, y)`, `(X, y, split)` and
 `{"X": X, "y": y, "metadata": frame}`. Arrays are transported as typed frames to
@@ -332,7 +290,6 @@ shim does **not** imply YAML-file support in the Rust CLI or C ABI.
 `DatasetPlan` retains its JSON mapping surface and exposes historical decision
 attributes (`plan.structure.value`, `plan.task_type.score`), `calibration`,
 `to_dict()` and `accept(**overrides)`. `load(plan)` materializes only the resolved
-specification, not the plan's scored decision dictionaries. `infer(hints=None)`
-and empty mappings work consistently. Non-empty `hints` were dormant in the
-oracle and are now explicitly rejected before input reads in both Python
-surfaces; edit/review the resolved spec instead of assuming hints were applied.
+specification. `infer(hints=None)` and empty mappings are accepted. Non-empty
+`hints` are rejected before input reads. Review and edit the resolved spec to
+set dataset choices explicitly.

@@ -1,30 +1,13 @@
-# Dataset configurations — the complete reference
+# Dataset configurations
 
-```{note}
-This reference is written against the Phase-1 Python MVP (the parity oracle), so
-a few Python snippets use MVP-only spellings. The `DatasetSpec` vocabulary it
-documents is the canonical, byte-identical contract shared with the published
-wheel; for the published wheel's `infer` / `to_spec` / `validate` / `load` API,
-see [Getting started](getting_started.md).
-```
+DatasetSpec declares source inputs, roles, selectors, joins, partitions, folds
+and loading parameters. The cookbook shows how to express common data
+layouts. Symbols indicate a supported option (✅), a documented limitation
+(🟡), or a declaration accepted without materialization (📋).
 
-> **What can `nirs4all-io` load, and how do you declare it?** This document
-> enumerates **every** way to describe a dataset for loading: every input form,
-> every `DatasetSpec` field, every column selector, merge mode, join, partition,
-> fold and loading parameter — plus a use-case cookbook mapping *what you have on
-> disk* to *the exact declaration*.
->
-> It is grounded in what is **actually implemented** (Phase-1 MVP). Each option
-> carries a status:
->
-> | | meaning |
-> |---|---|
-> | ✅ | implemented + tested |
-> | 🟡 | implemented with a documented limitation |
-> | 📋 | accepted by the schema, **not yet materialized** (planned) |
->
-> The canonical machine contract is [`../src/nirs4all_io/spec/dataset_spec.schema.json`](../src/nirs4all_io/spec/dataset_spec.schema.json)
-> (JSON Schema). The public API is in [`API.md`](API.md).
+The [DatasetSpec schema](../src/nirs4all_io/spec/dataset_spec.schema.json) is the
+machine-readable vocabulary. For Python calls and binding-specific input
+forms, see [Getting started](getting_started.md) and the [public API](API.md).
 
 ---
 
@@ -33,10 +16,11 @@ see [Getting started](getting_started.md).
 ```python
 import nirs4all_io as nio
 
-ds  = nio.load(<input>, target="spectrodataset")   # -> nirs4all SpectroDataset (default)
-asm = nio.load(<input>, target="assembled")         # -> target-agnostic AssembledDataset
-plan = nio.infer(<input>)                            # -> scored DatasetPlan (+ resolved_spec)
-ds  = nio.load(plan.accept(overrides))               # accept/edit a plan, then load
+plan = nio.infer("data/mango/")
+spec = plan.accept(name="Reviewed mango dataset")
+nio.validate(spec)
+summary = nio.load(spec)
+package = nio.to_dataset_package(spec)
 ```
 
 Pipeline: **Resolve** (normalize input) → **Infer** (optional, scored) →
@@ -54,15 +38,14 @@ Pipeline: **Resolve** (normalize input) → **Infer** (optional, scored) →
 | Glob | ✅ | `nio.load("batches/*.csv")` | expanded deterministically |
 | Config **dict** | ✅ | `nio.load({"sources": [...]})` | a `DatasetSpec` dict (alias-normalized) |
 | Legacy dict | ✅ | `nio.load({"train_x": "X.csv", "train_y": "Y.csv"})` | legacy keys → spec (see §12) |
-| JSON / YAML file | ✅ | `nio.load("dataset.yaml")` | parsed + alias-normalized |
-| `DatasetSpec` object | ✅ | `nio.load(spec)` | `spec.validate()` first |
-| `DatasetPlan` object | ✅ | `nio.load(plan)` | uses `plan.resolved_spec` (absolute paths) |
+| JSON / YAML file | ✅ | `nio.load("dataset.yaml")` | YAML files are supported in the Python binding |
+| `DatasetSpec` object | ✅ | `nio.load(spec)` | `nio.validate(spec)` checks the declaration separately |
+| `DatasetPlan` object | ✅ | `nio.load(plan)` | uses `plan.resolved_spec` |
 | In-memory `(X, y)` | ✅ | `nio.load((X, y))` | → one `train` partition |
 | In-memory `X` only | ✅ | `nio.load(X)` | → one `predict` partition |
 | In-memory `(X, y, split)` | ✅ | `nio.load((X, y, split))` | `split` = per-row `"train"/"test"/"predict"` |
 | Dict-of-arrays | ✅ | `nio.load({"X": X, "y": y, "metadata": M})` | |
-| `nirs4all-formats` RecordSet | 🟡 | `nio.load(record_set)` | resolver accepts it; full materialization needs `nirs4all-formats` |
-| Prebuilt `SpectroDataset` | 🟡 | passthrough | resolver wraps it |
+| Decoded vendor records | 🟡 | Rust `assemble_in_memory` or WASM `assembleDataset` | pass named records from Formats through the [decoded-record API](API.md#rust-named-spectral-records) |
 
 ---
 
@@ -139,18 +122,10 @@ sample_index:
 | `row` | ✅ | sample identity = row position (default) |
 | `id` | ✅ | sample identity = a key column; requires `key` |
 
-> **Why `observation_id` / `group_id` are 🟡** — These two fields are accepted
-> in the IR (and round-trip through JSON/YAML, schema-validated, surfaced by
-> `infer()`) because they are first-class concepts in the `dag-ml-data`
-> bridge (`origin_id` ↔ `origin_sample_id` resolution and leakage groups). The
-> current `to_spectrodataset` materializer does **not** consume them: nirs4all's
-> `SpectroDataset` exposes `add_samples` / `add_targets` / `add_metadata` /
-> `set_repetition` / `set_folds` / `set_aggregate` -- but no first-class slot
-> for "observation" or "leakage group". Extending `SpectroDataset` to carry
-> them would be a host-side change; it is **out of scope for `nirs4all-io`**
-> (see [`ROADMAP.md`](ROADMAP.md)). In the meantime, store either field as a
-> regular metadata column (`role: metadata` on the source) and read it back
-> via `dataset.metadata({...})[<col>]`.
+> **Observation and group relations.** DatasetSpec retains both declarations
+> for the Rust IO–DMD bridge. The SpectroDataset adapter has no dedicated
+> fields for these relations. Select the corresponding column as regular
+> metadata to read it in that host. See the [projection contract](HOST_INTEGRATION.md#spectrodataset-projection).
 
 **`infer()` detects the sample-id automatically** ✅: it scores each column by id-like
 name (`sample_id`/`id`/`name`/`code`/`*_id`/…) + uniqueness + dtype, sets
@@ -656,20 +631,19 @@ Accepted alias families (verbatim from nirs4all's normalizer) — partition × r
 
 ## 13. Supported file formats
 
-| Format | Extensions | Status | Via |
+| Input | Extensions | Status | Entry point |
 |---|---|---|---|
-| CSV / TSV / text | `.csv .tsv .txt` (+ `.csv.gz` `.csv.zip`) | ✅ | copied loader |
-| NumPy | `.npy .npz` (+ key) | ✅ | copied loader |
-| Parquet | `.parquet .pq` (+ columns) | ✅ | copied loader |
-| Excel | `.xlsx .xls .xlsm` (+ `sheet_name`; `usecols`/`skiprows` in the Python oracle only, refused by the native reader) | ✅ | copied loader; native reader: `calamine` for `.xlsx`/`.xlsm` (typed cells read as pandas does: anchored at A1, numeric header row names the columns); legacy `.xls` is refused natively |
-| MATLAB | `.mat` (v5 + v7.3, + variable) | 🟡 | needs `scipy`/`h5py` |
-| Vendor spectra | OPUS/JCAMP/SPC/ASD/SED/SIG/… | 🟡 | `nirs4all-formats` (lazy; never reparsed here) |
+| Delimited text | `.csv`, `.tsv`, `.txt`; gzip or ZIP containers | ✅ | Native table loader |
+| Parquet | `.parquet`, `.pq` | ✅ | Native table loader |
+| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `sheet_name`. Legacy `.xls` and `usecols` or `skiprows` are refused. |
+| NumPy arrays | In-memory values | ✅ | Python binding. Decode an array file before passing its values to IO. |
+| Vendor spectroscopy records | Supported Formats extensions | 🟡 | Decode with Formats, then use the [named-record API](API.md#rust-named-spectral-records). |
 
 The tabular DatasetSpec reader refuses ENVI Standard cube headers (`.hdr` or
 `.HDR`) and their same-stem `.dat` or `.img` companions, including payloads that look like
-delimited text. Use Formats to read the cube with its geometry and validity
-intact. An ordinary `.dat` table still uses the delimited reader when there is
-no ENVI Standard companion.
+delimited text. Use the [ENVI region operation](DATASET_EXCHANGE.md) to preserve
+cube geometry and validity. An ordinary `.dat` table still uses the delimited
+reader when there is no ENVI Standard companion.
 
 ---
 
@@ -786,15 +760,11 @@ sources:
   - { id: markers, role: features, modality: markers,      input: markers.csv, key: id, join: { to: nir, on: id, how: '1:1' } }
   - { id: y,       role: targets,  input: targets.csv, key: id, join: { to: nir, on: id, how: '1:1', coverage: complete } }
 ```
-```yaml
-# L.14 — folder of vendor spectra (OPUS) + a reference table (vendor-corpus) 🟡 needs nirs4all-formats
-conventions: [vendor-corpus]
-sources:
-  - { id: spectra, role: features, input: 'spectra/*.0', merge: concat_samples }
-  - { id: ref, kind: lookup, input: reference.csv,
-      columns: [ { role: targets, select: [protein] }, { role: metadata, select: [variety] } ],
-      join: { to: spectra, on: filename_stem, how: m:1, coverage: warn } }
-```
+
+For vendor spectra and a reference table (L.14), decode the spectra with
+Formats and bind the resulting records as a named source. Join the reference
+table by a declared scalar identity. See the [decoded-record API](API.md#rust-named-spectral-records).
+
 ```yaml
 # L.15 — repeated measurements (reps) + sample-level metadata, then aggregate
 sample_index: { by: id, key: sample_id, repetition_id: scan_id }
@@ -811,12 +781,13 @@ sources:
   - { id: x, role: features, input: book.xlsx, params: { format: { sheet_name: spectra } } }
   - { id: y, role: targets,  input: book.xlsx, params: { format: { sheet_name: refs } }, join: { to: x, how: '1:1' } }
 ```
-```yaml
-# L.17 — NumPy arrays + a metadata CSV
-sources:
-  - { id: x, role: features, input: X.npy }
-  - { id: y, role: targets,  input: y.npy,   join: { to: x, how: '1:1' } }
-  - { id: m, role: metadata, input: meta.csv, join: { to: x, how: '1:1' } }
+```python
+# L.17 — NumPy arrays + a metadata CSV with the same row order
+import nirs4all_io as nio
+import numpy as np
+import pandas as pd
+
+summary = nio.load({"X": np.load("X.npy"), "y": np.load("y.npy"), "metadata": pd.read_csv("meta.csv")})
 ```
 ```yaml
 # L.18 — feature gallery: name_range + rest (strict), by_key merge, coverage drop/error, 1:m
@@ -836,8 +807,8 @@ sources: [{ id: a, role: mixed, input: wide.csv, strict_columns: true,
 
 | Area | ✅ implemented | 📋 planned / 🟡 limited |
 |---|---|---|
-| Inputs | dir, file, list, glob, dict, JSON/YAML, spec, plan, in-memory | RecordSet/SpectroDataset passthrough 🟡 |
-| Inference | structure, file roles+partitions (scored), column roles, axis, signal, task, params, **sample-id detection + per-sample y/metadata coverage audit + 1:1-vs-m:1 metadata** | scores uncalibrated (C5); abstention only on signal_type |
+| Inputs | dir, file, list, glob, dict, JSON/YAML, spec, plan, in-memory | These forms vary by binding. See the [public API](API.md). |
+| Inference | Structure, file roles and partitions, column roles, axis, signal, task, parameters, identity and metadata coverage | Scores are ordinal. Review the evidence and ambiguity. |
 | Selectors | positional, slice, names, name_range, regex, dtype, rest, **auto** (role-aware heuristic) | — |
 | Merge | concat_samples, concat_features, by_key, none | — |
 | Joins | 1:1, m:1, 1:m × complete/warn/drop/error; composite + virtual keys | — |
@@ -845,13 +816,14 @@ sources: [{ id: a, role: mixed, input: wide.csv, strict_columns: true,
 | Folds | inline, file (csv/json/yaml/txt), column | — |
 | Params | delimiter/decimal/header/encoding/header_unit, NA policy (all), categorical, format | — |
 | Aggregation | repetition, aggregate (mean/median/vote/robust_mean) | — |
-| Formats | CSV/TSV/npy/npz/parquet/excel; MATLAB + vendor (OPUS/JCAMP/SPC/ASD/SED/SIG/…) via `nirs4all-formats` (lazy import, `pip install nirs4all-io[formats]`) | — |
+| Formats | CSV-family, Parquet, NumPy array inputs and typed XLSX/XLSM | Vendor spectra use the named decoded-record API or a declared import profile. |
 | Weights | ✅ `role: weights` → `__sample_weight__` metadata column on the SpectroDataset | — |
 | Variations | ✅ pre-computed preprocessing variants (CSV/Parquet/...) attached to a feature source → named processings via `add_features()` | — |
-| Identity extensions for `dag-ml-data` | `sample_index.observation_id` / `group_id` are **parsed and carried in the IR** for the Rust `CoordinatorDataPlanEnvelope` bridge; the current `to_spectrodataset` materializer does **not** consume them (`SpectroDataset` lacks these slots -- extending it is intentionally out of scope, see [`ROADMAP.md`](ROADMAP.md)) | — |
+| Identity relations for `dag-ml-data` | `sample_index.observation_id` / `group_id` are declared for the Rust `CoordinatorDataPlanEnvelope` bridge | See [SpectroDataset projection limits](HOST_INTEGRATION.md#spectrodataset-projection). |
 
 ---
 
+(rust-dataset-bridge)=
 ## 17. Rust dataset bridge (the NIRS `dag-ml-data` type)
 
 This vocabulary defines exactly what the NIRS-specific `dag-ml-data` bridge

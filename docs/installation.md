@@ -8,8 +8,8 @@
 pip install nirs4all-io
 ```
 
-The PyPI package is a self-contained wheel built from the Rust core (pyo3
-binding). It ships `numpy` and `pandas` as runtime dependencies, so it can
+The PyPI package is a native wheel built from the Rust core. It declares
+NumPy and pandas as Python dependencies and can
 resolve, infer, configure, assemble datasets, build `DatasetPackage` payload
 summaries, and materialize `SpectroDataset` objects when `nirs4all` is installed.
 
@@ -38,15 +38,11 @@ only path that imports `nirs4all`.
 
 ## Development install
 
-The repository also carries a pure-Python Phase-1 implementation under
-`src/nirs4all_io/` that is kept as the dev / parity oracle (it is not the
-published wheel). Its distribution name is deliberately
-`nirs4all-io-oracle`, distinct from the public Rust-backed `nirs4all-io`
-distribution. Both expose the `nirs4all_io` import package and therefore must
-be developed in separate virtual environments. To work on the oracle and run
-its test suite — which uses
-`nirs4all` and `nirs4all-formats` as read-only oracles — install it editable
-with its dev extras:
+The repository includes an independent Python parity implementation in
+`src/nirs4all_io/`. Its development distribution is `nirs4all-io-oracle`.
+It shares the import name `nirs4all_io` with the native wheel. Use separate
+virtual environments when testing the two distributions. Install the oracle
+with development extras to run its test suite.
 
 ```bash
 git clone https://github.com/GBeurier/nirs4all-io
