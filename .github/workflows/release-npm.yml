@@ -155,7 +155,15 @@ jobs:
           mkdir -p "${consumer}/fixtures"
           cp bindings/wasm/tests/numeric-wire.mjs "${consumer}/numeric-wire-test.mjs"
           cp bindings/wasm/tests/fixtures/numeric-coordinates.json "${consumer}/fixtures/"
-          (cd "${consumer}" && NIRS4ALL_IO_NUMERIC_WIRE=@nirs4all/io-wasm/numeric-wire node --test numeric-wire-test.mjs)
+          cp bindings/wasm/tests/assembled-wire.mjs "${consumer}/assembled-wire-test.mjs"
+          cp bindings/wasm/tests/fixtures/assembled-full-native.json "${consumer}/fixtures/"
+          (
+            cd "${consumer}"
+            export NIRS4ALL_IO_NUMERIC_WIRE=@nirs4all/io-wasm/numeric-wire
+            export NIRS4ALL_IO_ASSEMBLED_WIRE=@nirs4all/io-wasm/assembled-wire
+            export IO_WASM_GLUE="$(node -p "require.resolve('@nirs4all/io-wasm')")"
+            node --test numeric-wire-test.mjs assembled-wire-test.mjs
+          )
           cat > "${consumer}/check.mts" <<'EOF'
           import { numericCoordinates, type NumericCoordinatesPacket } from "@nirs4all/io-wasm/numeric-wire";
           import type { AssembledAxisCoordinates } from "@nirs4all/io-wasm/types";

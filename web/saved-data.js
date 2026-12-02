@@ -2,6 +2,7 @@ import { normalizeDataset } from "./vendor/io-public-dataset.mjs";
 
 const BYTES_PER_MIB = 1024 * 1024;
 const IMPORT = "nirs4all.multimodal-import.v1";
+const FILE_IMPORT = "nirs4all.multimodal-import.v2";
 const ENVI = "nirs4all.envi-regions.v1";
 const examples = {
   packed: { document: "samples/saved-data/packed.json", files: [] },
@@ -9,6 +10,11 @@ const examples = {
     document: "samples/saved-data/mixed/manifest.json",
     root: "samples/saved-data/mixed/",
     files: ["metadata.csv", "spectra/readings.csv", "field/readings.csv"],
+  },
+  mixedFiles: {
+    document: "samples/saved-data/mixed-files/manifest.json",
+    root: "samples/saved-data/",
+    files: ["mixed-files/cohort.csv", "mixed-files/table.csv", "mixed-files/weather.csv", "envi/example.hdr", "envi/example.dat"],
   },
   envi: {
     document: "samples/saved-data/envi/regions.json",
@@ -38,6 +44,7 @@ let declaration = null;
 let original = null;
 let accepted = null;
 let owner = null;
+let pendingWorker = null;
 
 async function loadImportOwner() {
   owner ??= Promise.all([
@@ -63,7 +70,8 @@ function documentProfile(text) {
     if (names.some(name => typeof name !== "string" || !name)) {
       throw new Error("Each ENVI region must name its header and payload.");
     }
-    return { kind: "envi", references: [...new Set(names)] };
+    const references = [...new Set(names)];
+    return { kind: "envi", references, rangeNames: references };
   }
   if (parsed?.schema === IMPORT) {
     // Read names for the picker. IO admits the manifest and materializes all sources.
@@ -73,11 +81,24 @@ function documentProfile(text) {
     }
     return { kind: "import", references: [...new Set(names)] };
   }
+  if (parsed?.schema === FILE_IMPORT) {
+    const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
+    const ranges = sources.filter(source => source?.kind === "envi").flatMap(source =>
+      Array.isArray(source.recipe?.regions)
+        ? source.recipe.regions.flatMap(region => [region?.header, region?.payload]) : []);
+    const names = [parsed.metadata?.file, ...ranges, ...sources.filter(source => source?.kind !== "envi")
+      .map(source => source?.kind === "dense" ? source.declaration?.file : source?.file)];
+    if (names.some(name => typeof name !== "string" || !name)) {
+      throw new Error("The file-backed manifest must name its cohort and source files.");
+    }
+    return { kind: "fileImport", references: [...new Set(names)], rangeNames: [...new Set(ranges)] };
+  }
   throw new Error("Choose a public Dataset record, an IO multimodal import manifest or an ENVI region declaration. DatasetSpec v1 opens in the named-table builder.");
 }
 
 function invalidate() {
   revision += 1;
+  pendingWorker?.cancel();
   accepted = null;
   download.disabled = true;
   resultPanel.hidden = true;
@@ -92,7 +113,8 @@ function showError(error) {
 }
 
 function refreshValidation() {
-  const fileBacked = declaration?.kind === "import" || declaration?.kind === "envi";
+  const fileBacked = declaration?.kind === "import" || declaration?.kind === "envi"
+    || declaration?.kind === "fileImport";
   const missing = declaration?.references.filter(name => !files.has(name)) ?? [];
   const invalidBudget = fileBacked && !budget.validity.valid;
   budgetOptions.hidden = !fileBacked;
@@ -187,7 +209,8 @@ function showResult(value, version, budgetMiB) {
   const dataset = value.dataset ?? value;
   const sources = dataset.sources ?? [];
   const counts = new Map();
-  const partitions = Array.isArray(dataset.partitions) ? dataset.partitions : dataset.partitions?.values ?? [];
+  const partitionData = dataset.cohort?.partitions ?? dataset.partitions;
+  const partitions = Array.isArray(partitionData) ? partitionData : partitionData?.values ?? [];
   for (const partition of partitions) {
     counts.set(partition, (counts.get(partition) ?? 0) + 1);
   }
@@ -195,9 +218,14 @@ function showResult(value, version, budgetMiB) {
     ["Owner", version],
     ["Memory budget", budgetMiB === null ? null : `${budgetMiB} MiB`],
     ["Dataset", dataset.name ?? value.sourceId],
-    ["Samples", dataset.sample_ids?.length ?? dataset.sampleIds?.length ?? value.regions?.length],
+    ["Samples", dataset.cohort?.sampleIds.length ?? dataset.sample_ids?.length ?? dataset.sampleIds?.length ?? value.regions?.length],
     ["Partitions", [...counts].map(([name, count]) => `${name}: ${count}`).join(", ")],
     ["Sources", sources.map(source => {
+      if (source.payload) {
+        const label = { dense: source.payload.source?.representation, typed: "typed table",
+          ragged: "variable-length time series", envi: "hyperspectral regions" }[source.payload.kind];
+        return `${source.id} · ${label}`;
+      }
       const shape = source.array?.shape ?? source.shape ?? [];
       const representation = source.source_kind === "ragged_series"
         ? "variable-length time series" : source.representation_id ?? source.representation;
@@ -215,6 +243,25 @@ function showResult(value, version, budgetMiB) {
     summary.append(term, description);
   }
   resultPanel.hidden = false;
+}
+
+function validateFilesInWorker(snapshot, bound, budgetBytes) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./saved-data-worker.js", import.meta.url), { type: "module" });
+    const finish = (error, value) => {
+      if (pendingWorker !== task) return;
+      worker.terminate();
+      pendingWorker = null;
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const task = { cancel: () => finish(new Error("Validation was replaced.")) };
+    pendingWorker = task;
+    worker.onmessage = ({ data }) => finish(data.error ? new Error(data.error) : null, data);
+    worker.onerror = event => finish(new Error(event.message || "The dataset worker failed."));
+    try { worker.postMessage({ ...snapshot, bound, budgetBytes }); }
+    catch (error) { finish(error); }
+  });
 }
 
 editor.addEventListener("input", () => { original = null; prepare(); });
@@ -251,15 +298,10 @@ validate.addEventListener("click", async () => {
     if (snapshot.kind === "packed") {
       value = normalizeDataset(JSON.parse(snapshot.text));
       version = "IO public Dataset binding";
+    } else if (snapshot.kind === "fileImport" || snapshot.kind === "envi") {
+      ({ value, version } = await validateFilesInWorker(snapshot, bound, budgetBytes));
     } else {
       const { io, formats } = await loadImportOwner();
-      if (current !== revision) return;
-      if (budgetBytes !== null && bound.reduce((sum, [, file]) => sum + file.size, 0) > budgetBytes) {
-        throw new Error("Bound input files exceed the memory budget before decoding.");
-      }
-      const inputFiles = snapshot.kind === "masked" ? [] : await Promise.all(bound.map(async ([name, file]) => ({
-        name, bytes: new Uint8Array(await file.arrayBuffer()),
-      })));
       if (current !== revision) return;
       version = `IO ${io.version()} · Formats ${formats.version()}`;
       if (snapshot.kind === "masked") {
@@ -269,12 +311,14 @@ validate.addEventListener("click", async () => {
         ownerText = io.normalizeMaskedRaggedDataset(snapshot.text);
         value = JSON.parse(ownerText);
         version = `IO ${io.version()}`;
-      } else if (snapshot.kind === "envi") {
-        if (typeof io.assembleEnviRegions !== "function") {
-          throw new Error("This IO browser build does not provide ENVI region materialization.");
-        }
-        value = io.assembleEnviRegions(snapshot.text, inputFiles, formats.openWithSidecars, budgetBytes);
       } else {
+        if (bound.reduce((sum, [, file]) => sum + file.size, 0) > budgetBytes) {
+          throw new Error("Bound input files exceed the memory budget before decoding.");
+        }
+        const inputFiles = await Promise.all(bound.map(async ([name, file]) => ({
+          name, bytes: new Uint8Array(await file.arrayBuffer()),
+        })));
+        if (current !== revision) return;
         value = io.assembleMultimodalFiles(snapshot.text, inputFiles, formats.decodeMultimodalBytes, budgetBytes);
       }
     }

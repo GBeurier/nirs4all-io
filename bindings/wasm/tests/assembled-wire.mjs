@@ -5,7 +5,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { decodeAssembledFull } from '../assembled-wire.mjs';
+const { decodeAssembledFull } = await import(
+  process.env.NIRS4ALL_IO_ASSEMBLED_WIRE ?? '../assembled-wire.mjs'
+);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const native = JSON.parse(readFileSync(join(here, 'fixtures/assembled-full-native.json'), 'utf8'));
@@ -91,6 +93,32 @@ test('native float32 storage decodes the stored binary32 values exactly', () => 
   assert.equal(decoded.blocks.train.x[0].precision.origin, 'requested');
 });
 
+test('native text preserves wide metadata integer tokens and distinguishes floating and lexical values', () => {
+  const document = syntheticFull();
+  document.blocks.train.metadata.columns = [
+    { name: 'id', values: ['first', 'second'] },
+    { name: 'bounds', values: ['minimum', 'maximum'] },
+    { name: 'other', values: ['decimal', '001'] },
+  ];
+  const text = JSON.stringify(document)
+    .replace('"first"', '9007199254740992')
+    .replace('"second"', '9007199254740993')
+    .replace('"minimum"', '-9223372036854775808')
+    .replace('"maximum"', '18446744073709551615')
+    .replace('"decimal"', '9007199254740992.0');
+  const { columns } = decodeAssembledFull(text).blocks.train.metadata;
+  assert.deepEqual(columns.map(({ values }) => values), [
+    [9007199254740992n, 9007199254740993n],
+    [-9223372036854775808n, 18446744073709551615n],
+    [9007199254740992, '001'],
+  ]);
+  assert.throws(() => decodeAssembledFull(JSON.parse(text)), /original assembled_full JSON text/);
+  assert.throws(
+    () => decodeAssembledFull(text.replace('18446744073709551615', '18446744073709551616')),
+    /outside i64\/u64/,
+  );
+});
+
 test('synthetic packets: subnormal, signed zero, integer classes, labels, processings', () => {
   const decoded = decodeAssembledFull(syntheticFull());
   const block = decoded.blocks.train;
@@ -164,7 +192,7 @@ test('refuses non-object input', () => {
 // spec. Uses bindings/wasm/pkg (nodejs target) or IO_WASM_GLUE (nodejs or web target).
 const glue = process.env.IO_WASM_GLUE
   ? resolve(process.env.IO_WASM_GLUE) : join(here, '..', 'pkg', 'nirs4all_io_wasm.js');
-test('decoded native sample equals WASM assembleDataset', { skip: !existsSync(glue) && `no WASM glue at ${glue}` }, async () => {
+async function loadWasm() {
   let wasm;
   try {
     wasm = createRequire(import.meta.url)(glue);
@@ -175,7 +203,38 @@ test('decoded native sample equals WASM assembleDataset', { skip: !existsSync(gl
     // Web target: instantiate synchronously from the sibling module bytes.
     wasm.initSync({ module: readFileSync(join(dirname(glue), 'nirs4all_io_wasm_bg.wasm')) });
   }
+  return wasm;
+}
+
+const wasmOptions = { skip: !existsSync(glue) && `no WASM glue at ${glue}` };
+test('decoded native sample equals WASM assembleDataset', wasmOptions, async () => {
+  const wasm = await loadWasm();
   const files = native.files.map((file) => ({ name: file.name, bytes: new TextEncoder().encode(file.text) }));
   const assembled = wasm.assembleDataset(files, [], JSON.stringify(native.spec));
   assert.deepStrictEqual(decodeAssembledFull(native.full_default), assembled);
+});
+
+test('WASM assembleDataset preserves exact adjacent large observation IDs', wasmOptions, async () => {
+  const wasm = await loadWasm();
+  const input = {
+    name: 'data.csv',
+    bytes: new TextEncoder().encode([
+      'id;x;y', '9007199254740992;1;2', '9007199254740993;3;4',
+      '001;5;6', '-9223372036854775808;7;8', '18446744073709551615;9;10', '7;11;12',
+    ].join('\n')),
+  };
+  const spec = {
+    task_type: 'regression',
+    sample_index: { by: 'id', key: 'id', observation_id: 'id' },
+    sources: [{
+      id: 'data', input: input.name, columns: { features: 'x', targets: 'y', metadata: 'id' },
+    }],
+    params: { delimiter: ';', na: { policy: 'ignore' } },
+  };
+  const full = wasm.assembleDataset([input], [], JSON.stringify(spec));
+  const { values } = full.blocks.train.metadata.columns.find(({ name }) => name === 'id');
+  assert.deepEqual(values, [
+    9007199254740992n, 9007199254740993n, '001', -9223372036854775808n, 18446744073709551615n, 7,
+  ]);
+  assert.equal(new Set(values).size, 6);
 });

@@ -27,130 +27,10 @@ use std::path::Path;
 use wasm_bindgen::prelude::*;
 
 mod envi;
+mod multimodal;
 
 #[wasm_bindgen(typescript_custom_section)]
 const MULTIMODAL_TYPES: &str = include_str!("../types/multimodal.d.ts");
-
-/// Explicit multimodal file profile. IO parses declarations/CSV and aligns IDs;
-/// the supplied synchronous Formats owner callback decodes non-spectral bytes.
-#[wasm_bindgen(js_name = assembleMultimodalFiles, skip_typescript)]
-pub fn assemble_multimodal_files(
-    manifest_json: &str,
-    files: JsValue,
-    decode: &js_sys::Function,
-    max_decoded_bytes: u32,
-) -> Result<JsValue, JsError> {
-    use nirs4all_io_core::materialize::loaders::TabularReadLimits;
-    use nirs4all_io_core::multimodal_import::{
-        assemble_multimodal_files, multimodal_decode_requests, DecodedAsset, ImportManifest,
-    };
-    use std::collections::BTreeMap;
-
-    if max_decoded_bytes == 0 {
-        return Err(JsError::new("host decode budget must be positive"));
-    }
-    let manifest: ImportManifest = canonical_json::parse_json_value(manifest_json)
-        .and_then(serde_json::from_value)
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    let inputs: Vec<WasmFile> =
-        serde_wasm_bindgen::from_value(files).map_err(|error| JsError::new(&error.to_string()))?;
-    let mut raw = BTreeMap::new();
-    let mut total = 0_usize;
-    for file in inputs {
-        total = total
-            .checked_add(file.bytes.len())
-            .ok_or_else(|| JsError::new("input byte count overflow"))?;
-        if total > max_decoded_bytes as usize {
-            return Err(JsError::new("multimodal input exceeds host byte budget"));
-        }
-        if file.name.is_empty() || raw.insert(file.name, file.bytes).is_some() {
-            return Err(JsError::new(
-                "named input files must be nonempty and unique",
-            ));
-        }
-    }
-    let budget = u64::from(max_decoded_bytes);
-    let limits = TabularReadLimits::new(budget, budget, budget, budget, budget / 8);
-    refuse_envi_files(
-        raw.iter()
-            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
-    )?;
-    let requests = multimodal_decode_requests(&manifest, &raw, limits)
-        .map_err(|error| JsError::new(&error.message))?;
-    let mut decoded = BTreeMap::new();
-    let mut decoded_total = 0_usize;
-    for (name, profile) in requests {
-        let bytes = raw
-            .get(&name)
-            .ok_or_else(|| JsError::new(&format!("declared file '{name}' is missing")))?;
-        let array = js_sys::Uint8Array::from(bytes.as_slice());
-        let result = decode
-            .call3(
-                &JsValue::NULL,
-                &profile.into(),
-                &array,
-                &max_decoded_bytes.into(),
-            )
-            .map_err(|error| {
-                JsError::new(&format!("Formats decode failed for '{name}': {error:?}"))
-            })?;
-        let asset: DecodedAsset = serde_wasm_bindgen::from_value(result)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        decoded_total = asset
-            .decoded_bytes()
-            .and_then(|bytes| decoded_total.checked_add(bytes))
-            .ok_or_else(|| JsError::new("aggregate decoded payload size overflow"))?;
-        if decoded_total > max_decoded_bytes as usize {
-            return Err(JsError::new(
-                "aggregate decoded payloads exceed host byte budget",
-            ));
-        }
-        decoded.insert(name, asset);
-    }
-    let mut assembled = assemble_multimodal_files(&manifest, &raw, &decoded, limits)
-        .map_err(|error| JsError::new(&error.message))?;
-    // Send the scientific payload across once as typed arrays. Keep descriptors
-    // on the ordinary object path so their public shape remains stable.
-    let buffers: Vec<_> = assembled
-        .sources
-        .iter_mut()
-        .map(|source| {
-            (
-                std::mem::take(&mut source.data),
-                std::mem::take(&mut source.validity),
-            )
-        })
-        .collect();
-    let target_json = assembled.target["values"].take();
-    let target_values = target_json
-        .as_array()
-        .ok_or_else(|| JsError::new("assembled target values are absent"))?
-        .iter()
-        .map(|value| {
-            value
-                .as_f64()
-                .ok_or_else(|| JsError::new("assembled target must be numeric"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let object = to_js(
-        &serde_json::to_value(&assembled).map_err(|error| JsError::new(&error.to_string()))?,
-    )?;
-    let sources = get(&object, "sources")?;
-    for (index, (data, validity)) in buffers.into_iter().enumerate() {
-        let target = js_sys::Reflect::get_u32(&sources, index as u32).map_err(js_err)?;
-        js_sys::Reflect::set(&target, &"data".into(), &float64_array(&data)).map_err(js_err)?;
-        js_sys::Reflect::set(
-            &target,
-            &"validity".into(),
-            &js_sys::Uint8Array::from(validity.as_slice()),
-        )
-        .map_err(js_err)?;
-    }
-    let target = get(&object, "target")?;
-    js_sys::Reflect::set(&target, &"values".into(), &float64_array(&target_values))
-        .map_err(js_err)?;
-    Ok(object)
-}
 
 #[derive(Deserialize)]
 struct WasmFile {
@@ -499,6 +379,7 @@ pub fn assemble_dataset(
     let js_blocks = get(&js, "blocks")?;
     for (part, block) in &assembled.blocks {
         let js_block = get(&js_blocks, part)?;
+        restore_wide_metadata_integers(&js_block, &full["blocks"][part]["metadata"])?;
         let js_x = get(&js_block, "x")?;
         for (index, matrix) in block.x.iter().enumerate() {
             set_data(
@@ -525,6 +406,47 @@ pub fn assemble_dataset(
         }
     }
     Ok(js)
+}
+
+// JSON.parse represents all numbers as binary64. Replace only metadata integer
+// cells that need exact integer transport, using the original serde_json values.
+fn restore_wide_metadata_integers(js_block: &JsValue, metadata: &Value) -> Result<(), JsError> {
+    let Some(columns) = metadata["columns"].as_array() else {
+        return Ok(());
+    };
+    let js_columns = get(&get(js_block, "metadata")?, "columns")?;
+    for (column_index, column) in columns.iter().enumerate() {
+        let Some(values) = column["values"].as_array() else {
+            continue;
+        };
+        let js_column =
+            js_sys::Reflect::get_u32(&js_columns, column_index as u32).map_err(js_err)?;
+        restore_wide_integers(&get(&js_column, "values")?, values)?;
+    }
+    Ok(())
+}
+
+fn restore_wide_integers(js_values: &JsValue, values: &[Value]) -> Result<(), JsError> {
+    const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+    for (row, value) in values.iter().enumerate() {
+        let Value::Number(number) = value else {
+            continue;
+        };
+        let wide = number
+            .as_u64()
+            .filter(|&value| value > MAX_SAFE_INTEGER)
+            .map(JsValue::from)
+            .or_else(|| {
+                number
+                    .as_i64()
+                    .filter(|&value| value.unsigned_abs() > MAX_SAFE_INTEGER)
+                    .map(JsValue::from)
+            });
+        if let Some(wide) = wide {
+            js_sys::Reflect::set_u32(js_values, row as u32, &wide).map_err(js_err)?;
+        }
+    }
+    Ok(())
 }
 
 fn js_err(_: JsValue) -> JsError {

@@ -102,3 +102,89 @@ export function assembleEnviRegions(recipeJson: string, files: {name: string; by
   openWithSidecars: (name: string, bytes: Uint8Array, sidecars: Record<string, Uint8Array>,
     options: {single_record: true; rows: [number, number]; cols: [number, number]}) => unknown,
   maxBytes: number): {sourceId: string; recipeJson: string; regions: ImportedEnviRegion[]};
+
+export interface EnviCalibration {
+  data_gain_values: number[] | null;
+  data_offset_values: number[] | null;
+  data_reflectance_gain_values: number[] | null;
+  data_reflectance_offset_values: number[] | null;
+  reflectance_scale_factor: number | null;
+  fwhm: number[] | null;
+  wavelength: number[] | null;
+  wavelength_units: string | null;
+  data_units: string | null;
+  bad_band_list: number[] | null;
+}
+
+type EnviWindow = EnviRegionRecipe["regions"][number]["window"];
+
+/** Return the Formats owner record and declared calibration for the window.
+ * Check the selected shape against maxVoxels before decoding. The host must
+ * bind immutable header and binary bytes to their exact logical names. */
+export type EnviRangeDecoder = (header: string, payload: string, window: EnviWindow,
+  maxVoxels: number) => { record: unknown; calibration: EnviCalibration };
+
+export function assembleEnviRegionRanges(recipeJson: string, read: EnviRangeDecoder,
+  maxBytes: number): { sourceId: string; recipeJson: string;
+    fileSha256: Record<string, string>; regions: CalibratedEnviRegion[] };
+
+export type CalibratedEnviRegion = ImportedEnviRegion & { calibration: EnviCalibration };
+export interface FileColumnDeclaration {
+  name: string;
+  dtype: "boolean" | "int64" | "float64" | "text" | "categorical";
+  unit?: string | null;
+  categories?: string[] | null;
+}
+export interface FileChannelDeclaration { name: string; unit?: string | null }
+export type FileSourceDeclaration = { allowMissing?: boolean } & (
+  | { kind: "dense"; declaration: MultimodalImportSource }
+  | { kind: "typed_csv"; id: string; file: string; sampleId: string; columns: FileColumnDeclaration[] }
+  | { kind: "ragged_csv"; id: string; file: string; sampleId: string; time: string;
+      timeUnit: string; channels: FileChannelDeclaration[]; timeReference?: MultimodalTimeReference }
+  | { kind: "envi"; recipe: Omit<EnviRegionRecipe, "cohort"> }
+);
+export interface FileManifest {
+  schema: "nirs4all.multimodal-import.v2";
+  name: string;
+  metadata: {
+    file: string; sampleId: string; group?: string; partition?: string; origin?: string;
+    independentUnit?: string; repetition?: string; fold?: string;
+    targets?: { column: string; unit?: string; classes?: string[]; allowMissing?: boolean }[];
+  };
+  sources: FileSourceDeclaration[];
+  provenance?: Record<string, unknown>;
+}
+
+export type FilePayload =
+  | { kind: "dense"; source: MultimodalImportedDataset["sources"][number] }
+  | { kind: "typed"; columns: { declaration: FileColumnDeclaration;
+      values: (number | bigint | string | boolean | null)[]; validity: boolean[] }[] }
+  | { kind: "ragged"; source: Record<string, unknown>; channels: FileChannelDeclaration[];
+      timeReference: MultimodalTimeReference | null }
+  | { kind: "envi"; regions: CalibratedEnviRegion[] };
+
+export interface FileDataset {
+  schema: string;
+  name: string;
+  fingerprint: string;
+  cohort: {
+    sampleIds: string[];
+    groupIds: string[] | null;
+    partitions: string[] | null;
+    originIds: string[] | null;
+    independentUnitIds: string[] | null;
+    repetitionIds: string[] | null;
+    foldIds: (string | null)[] | null;
+    targets: { name: string; unit: string | null; classes: string[] | null;
+      values: (number | string | null)[]; validity: boolean[] }[];
+  };
+  sources: { id: string; presence: boolean[]; payload: FilePayload }[];
+  fileSha256: Record<string, string>;
+  provenance: Record<string, unknown>;
+}
+
+export function normalizeFileManifest(manifestJson: string): string;
+
+/** Supply sidecars through readWindow. Supply other files as named complete bytes. */
+export function assembleFileManifest(manifestJson: string, files: { name: string; bytes: Uint8Array }[],
+  decode: MultimodalDecoder, readWindow: EnviRangeDecoder, maxBytes: number): FileDataset;

@@ -1,0 +1,51 @@
+{
+  "schema": "nirs4all.multimodal-import.v2",
+  "name": "Field measurements with incomplete targets",
+  "metadata": {
+    "file": "mixed-files/cohort.csv",
+    "sampleId": "id",
+    "partition": "partition",
+    "targets": [
+      { "column": "biomass", "unit": "g", "allowMissing": true },
+      { "column": "grade", "classes": ["low", "high"], "allowMissing": true }
+    ]
+  },
+  "sources": [
+    {
+      "kind": "typed_csv",
+      "id": "field",
+      "file": "mixed-files/table.csv",
+      "sampleId": "id",
+      "columns": [
+        { "name": "count", "dtype": "int64" },
+        { "name": "site", "dtype": "categorical", "categories": ["Grassland", "Wetland"] }
+      ]
+    },
+    {
+      "kind": "ragged_csv",
+      "id": "weather",
+      "file": "mixed-files/weather.csv",
+      "sampleId": "id",
+      "time": "day",
+      "timeUnit": "day",
+      "timeReference": { "kind": "relative_event", "event": "harvest" },
+      "channels": [{ "name": "rain", "unit": "mm" }]
+    },
+    {
+      "kind": "envi",
+      "allowMissing": true,
+      "recipe": {
+        "schema": "nirs4all.envi-regions.v1",
+        "sourceId": "cube",
+        "regions": [
+          {
+            "sampleId": "east",
+            "header": "envi/example.hdr",
+            "payload": "envi/example.dat",
+            "window": { "rowStart": 0, "rowEnd": 2, "colStart": 1, "colEnd": 3 }
+          }
+        ]
+      }
+    }
+  ]
+}

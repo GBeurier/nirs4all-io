@@ -248,7 +248,8 @@ export interface AssembledMetadata {
   readonly n_rows: number;
   readonly columns: readonly {
     readonly name: string;
-    readonly values: readonly (number | string | boolean | null)[];
+    /** Integer cells outside the safe Number range are bigint. */
+    readonly values: readonly (number | bigint | string | boolean | null)[];
     readonly [key: string]: unknown;
   }[];
   readonly [key: string]: unknown;

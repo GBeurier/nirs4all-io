@@ -1,0 +1,3 @@
+id,biomass,grade,partition
+west,,low,train
+east,12.5,,test

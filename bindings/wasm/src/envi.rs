@@ -2,12 +2,15 @@
 use std::collections::BTreeMap;
 
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
-use nirs4all_formats::SpectralRecord;
+use nirs4all_formats::{Provenance, SpectralAxis, SpectralRecord};
 use nirs4all_io_core::materialize::envi::ENVI_CUBE_FORMAT;
 use nirs4all_io_core::materialize::envi_region::{
-    pack_envi_voxels, verify_envi_inputs, EnviRegionRecipe,
+    pack_envi_voxels, verify_envi_inputs, EnviCubeDType, EnviRegionDeclaration, EnviRegionRecipe,
 };
-use serde_json::json;
+use nirs4all_io_core::multimodal_import::file_manifest::BoundEnvi;
+use nirs4all_io_core::SpecError;
+use serde::Serialize;
+use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use crate::{canonical_json, to_js, WasmFile};
@@ -84,10 +87,7 @@ pub fn assemble_envi_regions(
                 JsError::new(&format!(
                     "ENVI sample `{}`: {}",
                     declaration.sample_id,
-                    Reflect::get(&error, &JsValue::from_str("message"))
-                        .ok()
-                        .and_then(|message| message.as_string())
-                        .unwrap_or_else(|| format!("{error:?}")),
+                    error_message(&error),
                 ))
             })?;
         let mut records: Vec<SpectralRecord> =
@@ -112,6 +112,63 @@ pub fn assemble_envi_regions(
             &owner_hashes,
         )
         .map_err(js_error)?;
+        regions.push(&BrowserRegion::new(declaration, record, None)?.into_js()?);
+    }
+    set(&output, "regions", &regions)?;
+    Ok(output)
+}
+
+/// Replay an ENVI declaration with the host's immutable range-backed decoder.
+#[wasm_bindgen(js_name = assembleEnviRegionRanges, skip_typescript)]
+pub fn assemble_envi_region_ranges(
+    recipe_json: &str,
+    read_window: &Function,
+    max_bytes: u32,
+) -> Result<JsValue, JsError> {
+    let recipe = EnviRegionRecipe::from_json(recipe_json).map_err(js_error)?;
+    let bound = read_region_ranges(&recipe, read_window, max_bytes as usize).map_err(js_error)?;
+    let output = to_js(&json!({
+        "sourceId": recipe.source_id,
+        "recipeJson": recipe.canonical_json().map_err(js_error)?,
+        "fileSha256": bound.file_sha256,
+    }))?;
+    let regions = Array::new();
+    for region in bound.regions {
+        regions.push(&region.into_js()?);
+    }
+    set(&output, "regions", &regions)?;
+    Ok(output)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BrowserRegion {
+    sample_id: String,
+    shape: [usize; 3],
+    origin: [u32; 2],
+    dtype: EnviCubeDType,
+    rows: SpectralAxis,
+    columns: SpectralAxis,
+    bands: SpectralAxis,
+    metadata: BTreeMap<String, Value>,
+    provenance: Provenance,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calibration: Option<Value>,
+    #[serde(skip)]
+    values: Vec<u8>,
+    #[serde(skip)]
+    validity: Vec<u8>,
+}
+
+impl BrowserRegion {
+    fn new(
+        declaration: EnviRegionDeclaration,
+        record: SpectralRecord,
+        calibration: Option<Value>,
+    ) -> Result<Self, JsError> {
+        if record.provenance.format != ENVI_CUBE_FORMAT || record.signals.len() != 1 {
+            return Err(JsError::new("Formats did not return one dense ENVI record"));
+        }
         let mut signal = record
             .signals
             .into_values()
@@ -132,6 +189,7 @@ pub fn assemble_envi_regions(
             .coords
             .remove("col")
             .ok_or_else(|| JsError::new("ENVI column coordinates are missing"))?;
+        let window = declaration.window;
         window
             .validate_geometry(shape, &rows.values, &columns.values)
             .map_err(js_error)?;
@@ -145,26 +203,147 @@ pub fn assemble_envi_regions(
             signal.values,
         )
         .map_err(js_error)?;
-        let region = to_js(&json!({
-            "sampleId": declaration.sample_id, "shape": shape,
-            "origin": [window.row_start, window.col_start], "dtype": storage.dtype,
-            "rows": rows, "columns": columns, "bands": signal.axis,
-            "metadata": record.metadata, "provenance": record.provenance,
-        }))?;
-        set(
-            &region,
-            "values",
-            &Uint8Array::from(storage.values.as_slice()),
-        )?;
-        set(
-            &region,
-            "validity",
-            &Uint8Array::from(storage.validity.as_slice()),
-        )?;
-        regions.push(&region);
+        Ok(Self {
+            sample_id: declaration.sample_id,
+            shape,
+            origin: [window.row_start, window.col_start],
+            dtype: storage.dtype,
+            rows,
+            columns,
+            bands: signal.axis,
+            metadata: record.metadata,
+            provenance: record.provenance,
+            calibration,
+            values: storage.values,
+            validity: storage.validity,
+        })
     }
-    set(&output, "regions", &regions)?;
-    Ok(output)
+
+    pub(crate) fn attach_buffers(&self, object: &JsValue) -> Result<(), JsError> {
+        set(object, "values", &Uint8Array::from(self.values.as_slice()))?;
+        set(
+            object,
+            "validity",
+            &Uint8Array::from(self.validity.as_slice()),
+        )
+    }
+
+    fn into_js(self) -> Result<JsValue, JsError> {
+        let object = to_js(&serde_json::to_value(&self).map_err(js_error)?)?;
+        self.attach_buffers(&object)?;
+        Ok(object)
+    }
+}
+
+/// Upper bound for simultaneously held voxel data across the Formats/IO WASM
+/// boundary. This covers the owner f64 buffers, typed output and validity.
+const MAX_BYTES_PER_VOXEL: usize = 32;
+
+pub(crate) fn read_region_ranges(
+    recipe: &EnviRegionRecipe,
+    read_window: &Function,
+    budget: usize,
+) -> Result<BoundEnvi<BrowserRegion>, SpecError> {
+    let error = |message: &str| SpecError::new(message);
+    let mut regions = Vec::new();
+    let mut file_sha256 = BTreeMap::new();
+    let mut decoded_bytes: usize = 0;
+    for declaration in &recipe.regions {
+        let remaining = budget.saturating_sub(decoded_bytes);
+        if remaining == 0 {
+            return Err(error("ENVI region outputs exceed the host byte budget"));
+        }
+        let js_window = serde_wasm_bindgen::to_value(&declaration.window)
+            .map_err(|cause| SpecError::new(cause.to_string()))?;
+        let response = Reflect::apply(
+            read_window,
+            &JsValue::NULL,
+            &Array::of4(
+                &JsValue::from_str(&declaration.header),
+                &JsValue::from_str(&declaration.payload),
+                &js_window,
+                &JsValue::from((remaining / MAX_BYTES_PER_VOXEL) as u32),
+            ),
+        )
+        .map_err(|cause| {
+            SpecError::new(format!(
+                "ENVI sample `{}`: {}",
+                declaration.sample_id,
+                error_message(&cause)
+            ))
+        })?;
+        let record: SpectralRecord =
+            serde_wasm_bindgen::from_value(crate::get(&response, "record").map_err(owner_error)?)
+                .map_err(|cause| SpecError::new(cause.to_string()))?;
+        let calibration: Value = serde_wasm_bindgen::from_value(
+            crate::get(&response, "calibration").map_err(owner_error)?,
+        )
+        .map_err(|cause| SpecError::new(cause.to_string()))?;
+        let sources = &record.provenance.sources;
+        match sources.as_slice() {
+            [header, payload]
+                if header.path == declaration.header
+                    && header.role == "header"
+                    && payload.path == declaration.payload
+                    && payload.role == "binary" =>
+            {
+                for file in [header, payload] {
+                    if file.sha256.len() != 64
+                        || !file
+                            .sha256
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    {
+                        return Err(error("Formats returned an invalid ENVI SHA-256"));
+                    }
+                    if file_sha256
+                        .get(&file.path)
+                        .is_some_and(|known| known != &file.sha256)
+                    {
+                        return Err(error(
+                            "Formats returned different bytes for the same ENVI binding",
+                        ));
+                    }
+                    file_sha256.insert(file.path.clone(), file.sha256.clone());
+                }
+            }
+            _ => {
+                return Err(error(
+                    "Formats provenance does not match the declared ENVI bindings",
+                ))
+            }
+        }
+        let region = BrowserRegion::new(declaration.clone(), record, Some(calibration))
+            .map_err(owner_error)?;
+        if region.validity.len() > remaining / MAX_BYTES_PER_VOXEL {
+            return Err(error("ENVI window exceeds the host voxel budget"));
+        }
+        decoded_bytes = decoded_bytes
+            .checked_add(region.values.len())
+            .and_then(|bytes| bytes.checked_add(region.validity.len()))
+            .ok_or_else(|| error("ENVI decoded byte count overflow"))?;
+        regions.push(region);
+    }
+    Ok(BoundEnvi {
+        regions,
+        decoded_bytes,
+        file_sha256,
+    })
+}
+
+pub(crate) fn error_message(error: &JsValue) -> String {
+    error
+        .as_string()
+        .or_else(|| {
+            Reflect::get(error, &JsValue::from_str("message"))
+                .ok()?
+                .as_string()
+        })
+        .unwrap_or_else(|| format!("{error:?}"))
+}
+
+fn owner_error(cause: JsError) -> SpecError {
+    SpecError::new(error_message(&cause.into()))
 }
 
 fn set(object: &JsValue, key: &str, value: &JsValue) -> Result<(), JsError> {

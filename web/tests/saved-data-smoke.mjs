@@ -148,14 +148,17 @@ try {
   const envi = await newPage();
   const support = await envi.evaluate(async () => {
     const io = await import("/pkg/io/nirs4all_io_wasm.js");
+    const formats = await import("/pkg/formats/nirs4all_formats_wasm.js");
     return {
       envi: typeof io.assembleEnviRegions === "function",
       masked: typeof io.normalizeMaskedRaggedDataset === "function",
+      range: typeof io.assembleEnviRegionRanges === "function" && typeof formats.EnviRangeScene === "function",
+      mixedFiles: typeof io.assembleFileManifest === "function",
     };
   });
-  if (process.env.IO_SAVED_DATA_EXTENSIONS === "1") assert.deepEqual(support, { envi: true, masked: true });
+  if (process.env.IO_SAVED_DATA_EXTENSIONS === "1") assert.deepEqual(support, { envi: true, masked: true, range: true, mixedFiles: true });
   await loadExample(envi, "envi");
-  if (support.envi) {
+  if (support.range) {
     const first = await result(envi);
     assert.deepEqual(first.regions.map(region => region.sampleId), ["east", "west"]);
     assert.deepEqual(first.regions[0].shape, [2, 2, 2]);
@@ -188,9 +191,10 @@ try {
 
     const limited = await newPage();
     await loadExample(limited, "envi");
+    const sceneRows = 131072;
     const header = (await readFile(join(samples, "envi/example.hdr"), "utf8"))
-      .replace("samples = 3", "samples = 16").replace("lines = 2", "lines = 1024");
-    const payload = Buffer.alloc(16 * 1024 * 4);
+      .replace("samples = 3", "samples = 16").replace("lines = 2", `lines = ${sceneRows}`);
+    const payload = Buffer.alloc(16 * sceneRows * 4);
     const original = await readFile(join(samples, "envi/example.dat"));
     original.copy(payload, 0, 0, 12);
     original.copy(payload, 16 * 4, 12);
@@ -202,7 +206,9 @@ try {
     });
     await memoryBudget(limited).fill("1");
     await validate(limited).click();
-    await limited.getByRole("alert").filter({ hasText: "ENVI recipe exceeds the host byte budget" }).waitFor();
+    await limited.getByRole("alert").filter({
+      hasText: "ENVI reader exceeds the memory budget",
+    }).waitFor();
     assert.match(await limited.getByRole("status").innerText(), /failed with a 1 MiB memory budget/);
     assert.equal(await save(limited).isDisabled(), true);
     await memoryBudget(limited).fill("4");
@@ -213,9 +219,37 @@ try {
     await limited.close();
   } else {
     await validate(envi).click();
-    await envi.getByRole("alert").filter({ hasText: "does not provide ENVI region materialization" }).waitFor();
+    await envi.getByRole("alert").filter({ hasText: "does not provide ENVI range materialization" }).waitFor();
     assert.equal(await save(envi).isDisabled(), true);
     await envi.close();
+  }
+
+  if (support.mixedFiles) {
+    const mixedFiles = await newPage();
+    await loadExample(mixedFiles, "mixedFiles");
+    const checked = await result(mixedFiles);
+    assert.deepEqual(checked.cohort.sampleIds, ["west", "east"]);
+    assert.deepEqual(checked.cohort.targets.map(({ values, validity }) => [values, validity]), [
+      [[null, 12.5], [false, true]], [["low", null], [true, false]],
+    ]);
+    assert.deepEqual(checked.sources[0].payload.columns[0].values, ["9007199254740992", "9007199254740993"]);
+    assert.deepEqual(checked.sources[1].payload.source.offsets.values, [0, 1, 4]);
+    assert.deepEqual(checked.sources[1].payload.source.value_validity.values, [[true], [true], [true], [false]]);
+    assert.deepEqual(checked.sources[2].presence, [false, true]);
+    assert.equal(checked.sources[2].payload.regions[0].sampleId, "east");
+    const saved = await download(mixedFiles);
+    assert.deepEqual(saved, await readFile(join(samples, "mixed-files/manifest.json")));
+    await mixedFiles.close();
+
+    const replay = await newPage();
+    await replay.getByLabel("Open JSON").setInputFiles({ name: "field.json", mimeType: "application/json", buffer: saved });
+    await replay.getByLabel("Bind mixed-files/cohort.csv", { exact: true }).waitFor();
+    const root = join(tmp, "new-root");
+    await cp(join(samples, "mixed-files"), join(root, "mixed-files"), { recursive: true });
+    await cp(join(samples, "envi"), join(root, "envi"), { recursive: true });
+    await replay.getByLabel("Add input folder", { exact: true }).setInputFiles(root);
+    assert.deepEqual(await result(replay), checked);
+    await replay.close();
   }
 
   const v3 = await newPage();

@@ -161,7 +161,8 @@ project license/provenance inventory plus the closure-specific CycloneDX SBOM.
 The additive `@nirs4all/io-wasm/assembled-wire` entry (`assembled-wire.mjs`,
 typed by `assembled-wire.d.ts`) exports `decodeAssembledFull(value)`. It takes the
 JSON value returned by a native host's `assembled_full` (pyo3, CLI or C ABI;
-`assembled_schema_version` 3) and returns the JS shape that `assembleDataset`
+`assembled_schema_version` 3) as original JSON text or a parsed object and
+returns the JS shape that `assembleDataset`
 returns for the same inputs. A browser can therefore read a dataset prepared
 natively without running the WASM module.
 
@@ -175,18 +176,25 @@ natively without running the WASM module.
   the NaN pattern; like `assembleDataset`, this view does not keep the weights
   precision record.
 - Masked cells are NaN. Observed float32/float64 values, signed zero and
-  subnormals are kept exactly. Metadata, identity, axes, vocabularies, folds,
-  warnings and audits are cloned unchanged. The input is not mutated.
+  subnormals are kept exactly. Identity, axes, vocabularies, folds, warnings
+  and audits keep their order and content. Metadata integer tokens outside
+  the safe Number range become `bigint`, preserving their digits and type.
+  Safe integers and floating-point values remain numbers. Text identifiers
+  such as `"001"` remain strings. The input is not mutated.
 
 The function throws `TypeError` for any other schema version, including the
 schema 2 wire of IO 0.2.x. It also throws for malformed packets, non-canonical
 hex, a masked placeholder other than `+0`, nonfinite observed values, unsafe
-integer shapes, row-count mismatches and labels outside their vocabulary. It
-performs no assembly, encoding, imputation, filtering or reordering.
+integer shapes, row-count mismatches and labels outside their vocabulary.
+If parsed metadata already contains an unsafe integral Number, pass the
+original JSON text. A modern JavaScript runtime with JSON reviver source
+support can distinguish an integer token from a floating-point token before
+the conversion loses precision. Use the original JSON for JSON interchange
+and structured cloning for the decoded BigInt values.
 
 ```js
 import { decodeAssembledFull } from "@nirs4all/io-wasm/assembled-wire";
-const dataset = decodeAssembledFull(JSON.parse(text)); // same shape as assembleDataset()
+const dataset = decodeAssembledFull(text); // same shape as assembleDataset()
 ```
 
 `node --test bindings/wasm/tests/assembled-wire.mjs` checks literal values from a

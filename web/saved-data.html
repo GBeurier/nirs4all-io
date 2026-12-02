@@ -31,6 +31,7 @@
               <select id="example">
                 <option value="packed">Variable-length time series and mixed cells</option>
                 <option value="mixed">Spectra and numeric table files</option>
+                <option value="mixedFiles">Typed table, weather and an ENVI region</option>
                 <option value="envi">ENVI cube regions</option>
               </select>
             </div>
@@ -61,7 +62,7 @@
                 <input type="number" id="file-budget" value="64" min="1" max="4095" step="1" required
                   aria-describedby="file-budget-help" />
               </label>
-              <p id="file-budget-help">IO counts input files and decoding against this budget. ENVI reads the full companion file even for a small region.</p>
+              <p id="file-budget-help">IO checks input buffers and decoding against this budget. The ENVI range reader hashes the companion in chunks and decodes the selected regions.</p>
             </div>
             <div class="saved-data-actions">
               <button type="button" class="primary" id="validate-document" disabled>Validate document</button>

@@ -10,17 +10,19 @@
  * the row-major target matrix) and weights as a `Float64Array`.
  * `decodeAssembledFull` produces that JS shape from the JSON wire.
  *
- * This is decoding only. It never assembles, encodes, imputes, filters or
- * reorders anything. All packets and non-numeric fields (metadata, identity,
- * axes, class vocabularies, folds, audits) are cloned unchanged. Masked cells
- * become NaN in the logical arrays, as in `assembleDataset`. Malformed or
- * unsupported input is refused with a TypeError.
+ * Decoding preserves packet order, identity, axes, folds and masks. Masked
+ * cells become NaN in the logical arrays, as in `assembleDataset`. Metadata
+ * integers outside JavaScript's safe Number range are represented as bigint.
+ * Pass the native JSON text to preserve their original digits.
  */
 
 const SCHEMA_VERSION = 3;
 const NUMERIC_FIELDS = ["dtype", "n_rows", "n_cols", "data_bytes_hex", "validity", "precision"];
 const PRECISION_FIELDS = ["dtype", "origin", "source_dtype", "requested_dtype", "consumer"];
 const WIDTH = { float32: 4, float64: 8 };
+const MIN_I64 = -(2n ** 63n);
+const MAX_U64 = 2n ** 64n - 1n;
+const INTEGER_TOKEN = /^-?(?:0|[1-9]\d*)$/;
 
 function fail(message) {
   throw new TypeError(`assembled wire: ${message}`);
@@ -209,7 +211,25 @@ function decodeTargets(block, nSamples, label) {
   block.y.data = data;
 }
 
-function decodeBlock(block, label) {
+function decodeMetadata(metadata, label, integerTokens) {
+  if (!Array.isArray(metadata?.columns)) return;
+  for (const column of metadata.columns) {
+    if (!Array.isArray(column.values)) continue;
+    if (integerTokens) {
+      for (const [index, token] of integerTokens.get(column.values) ?? []) {
+        const integer = BigInt(token);
+        if (integer < MIN_I64 || integer > MAX_U64) {
+          fail(`${label} metadata integer in column ${JSON.stringify(column.name)} is outside i64/u64`);
+        }
+        column.values[index] = integer;
+      }
+    } else if (column.values.some((value) => Number.isInteger(value) && !Number.isSafeInteger(value))) {
+      fail(`${label} metadata in column ${JSON.stringify(column.name)} has an unsafe integral Number. Pass the original assembled_full JSON text`);
+    }
+  }
+}
+
+function decodeBlock(block, label, integerTokens) {
   if (!isRecord(block)) fail(`${label} must be an object`);
   for (const field of ["x", "processings", "y", "weights"]) {
     if (!Object.hasOwn(block, field)) fail(`${label} requires ${field}`);
@@ -233,6 +253,7 @@ function decodeBlock(block, label) {
     });
   });
   decodeTargets(block, nSamples, label);
+  decodeMetadata(block.metadata, label, integerTokens);
   if (block.weights !== null) {
     const decoded = numericPacket(block.weights, `${label}.weights`);
     if (decoded.nCols !== 1) fail(`${label}.weights must have one column`);
@@ -244,24 +265,54 @@ function decodeBlock(block, label) {
 /**
  * Adapt a native `assembled_full` value (assembled schema 3) to the JS shape
  * returned by the WASM `assembleDataset`. The input is not mutated.
- * @param {unknown} value
+ * @param {unknown} input
  * @returns {unknown}
  */
-export function decodeAssembledFull(value) {
+export function decodeAssembledFull(input) {
+  const integerTokens = typeof input === "string" ? new WeakMap() : null;
+  const value = integerTokens ? parseAssembledJson(input, integerTokens) : input;
   if (!isRecord(value)) fail("assembled_full value must be an object");
   if (value.assembled_schema_version !== SCHEMA_VERSION) {
     fail(`unsupported assembled_schema_version ${JSON.stringify(value.assembled_schema_version)}; `
       + `expected ${SCHEMA_VERSION}`);
   }
-  let full;
-  try {
-    full = structuredClone(value);
-  } catch {
-    fail("assembled_full value must be plain JSON data");
+  let full = value;
+  if (!integerTokens) {
+    try {
+      full = structuredClone(value);
+    } catch {
+      fail("assembled_full value must be plain JSON data");
+    }
   }
   if (!isRecord(full.blocks)) fail("blocks must be an object");
   for (const [part, block] of Object.entries(full.blocks)) {
-    decodeBlock(block, `blocks[${JSON.stringify(part)}]`);
+    decodeBlock(block, `blocks[${JSON.stringify(part)}]`, integerTokens);
   }
   return full;
+}
+
+function parseAssembledJson(text, integerTokens) {
+  try {
+    return JSON.parse(text, rememberWideIntegers);
+  } catch (error) {
+    if (error instanceof SyntaxError) fail(`invalid assembled_full JSON: ${error.message}`);
+    throw error;
+  }
+
+  function rememberWideIntegers(key, cell, context) {
+    if (!Number.isInteger(cell) || Number.isSafeInteger(cell)) return cell;
+    const token = context?.source;
+    if (token === undefined) {
+      fail("exact wide integers in JSON text require JSON.parse reviver source support");
+    }
+    if (INTEGER_TOKEN.test(token)) {
+      let tokens = integerTokens.get(this);
+      if (tokens === undefined) {
+        tokens = new Map();
+        integerTokens.set(this, tokens);
+      }
+      tokens.set(key, token);
+    }
+    return cell;
+  }
 }

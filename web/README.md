@@ -144,12 +144,13 @@ results, and the exported file is the owner-validated canonical `DatasetSpec`.
 ## Dataset documents (`saved-data.html`)
 
 Open or edit a public Dataset v1/v2 record with embedded values, a file-backed
-multimodal import manifest, or an ENVI region declaration. The page validates
+multimodal import manifest v1 or v2, or an ENVI region declaration. The page validates
 public v1/v2 through IO's public JavaScript binding. File-backed manifests use
 IO WASM and the Formats decoder. ENVI regions and Dataset v3 require the
 corresponding WASM owner exports. The region example binds a header and payload,
 selects two half-open windows and displays the returned dtype, extent and masks.
-The page provides data validation and inspection.
+The file-backed v2 example combines a typed table, a variable-length weather
+series and an ENVI region with optional sources and independently masked targets.
 
 The download preserves the validated JSON. Embedded records contain their
 values. File-backed declarations retain relative paths and require the original
@@ -160,13 +161,14 @@ owner validates again. The owner result is separate from the saved declaration.
 The file-import and ENVI memory budget defaults to 64 MiB. Choose a whole
 number from 1 to 4095 MiB, the range that fits the WASM unsigned 32-bit byte
 parameter. The setting is local to the page and changing it invalidates the
-result. The browser reads the full ENVI header and companion into memory.
-IO counts the inputs, estimated decoding and copies against the budget even
-when the selected region is small. This budget does not guarantee that the
-browser has enough memory for the chosen value.
+result. The browser worker uses the Formats range reader for ENVI. The first
+binding hashes the companion in bounded chunks. Window reads decode only
+selected voxels. IO's byte budget covers bound ordinary input buffers and
+estimated decoding and copies. Browser process memory also includes the
+runtime, user interface and loaded WASM modules.
 
 Run `node web/tests/saved-data-smoke.mjs` from the IO root with the vendored
 browser assets. Set `PLAYWRIGHT_MODULE` to an installed Playwright module if
 needed. Use `IO_WEB_ROOT` to test an isolated browser staging directory and
-`IO_SAVED_DATA_EXTENSIONS=1` when it contains both ENVI and masked ragged WASM
-exports.
+`IO_SAVED_DATA_EXTENSIONS=1` to require the ENVI range, masked packed and
+file-backed v2 operations.
