@@ -7,8 +7,9 @@ use dag_ml_data::{
     SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId,
 };
 use nirs4all_io::materialize::envi::{
-    AxisKind as FormatsAxisKind, AxisOrder, EnviCubeDType, EnviCubeRegion, SpectralAxis,
+    AxisKind as FormatsAxisKind, AxisOrder, EnviCubeRegion, SpectralAxis,
 };
+use nirs4all_io::materialize::{HyperspectralCubeDType, HyperspectralCubeRegion};
 use nirs4all_io_core::materialize::envi::ENVI_CUBE_FORMAT;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
@@ -49,12 +50,17 @@ impl SourceProvider {
             .iter()
             .map(|(sample, region)| (sample, region))
             .collect::<Vec<_>>();
+        let band_profile = standalone_envi_profile(source_id, &observed)?;
         let CubeParts {
-            descriptor,
+            mut descriptor,
             store,
             mut identity,
             origin,
         } = build_cube(source_id, &observed, &observations, None)?;
+        descriptor.schema = BTreeMap::from([
+            ("io.envi_window_origin".into(), json!(origin)),
+            ("io.envi_band_profile".into(), band_profile),
+        ]);
         let mut relations = regions
             .into_iter()
             .zip(observations)
@@ -127,7 +133,7 @@ impl SourceProvider {
 /// Bind the observed cubes to their present rows in the canonical file cohort.
 pub(super) fn file_cube_parts(
     source_id: &SourceId,
-    regions: &[EnviCubeRegion],
+    regions: &[HyperspectralCubeRegion],
     samples: &[SampleId],
     presence: &[bool],
     observations: &[ObservationId],
@@ -152,29 +158,32 @@ struct CubeParts {
 
 fn build_cube(
     source_id: &SourceId,
-    regions: &[(&SampleId, &EnviCubeRegion)],
+    regions: &[(&SampleId, &HyperspectralCubeRegion)],
     observations: &[ObservationId],
     presence: Option<&[bool]>,
 ) -> Result<CubeParts, SpecError> {
     let (_, first) = regions
         .first()
-        .ok_or_else(|| err("at least one ENVI region is required"))?;
-    let calibration = envi_calibration(first)?;
+        .ok_or_else(|| err("at least one hyperspectral region is required"))?;
     let (dtype, dtype_name) = match first.dtype {
-        EnviCubeDType::U8 => (NdTensorDType::U8, "uint8"),
-        EnviCubeDType::U16 => (NdTensorDType::U16, "uint16"),
-        EnviCubeDType::U32 => (NdTensorDType::U32, "uint32"),
-        EnviCubeDType::I16 => (NdTensorDType::I16, "int16"),
-        EnviCubeDType::I32 => (NdTensorDType::I32, "int32"),
-        EnviCubeDType::F32 => (NdTensorDType::F32, "float32"),
-        EnviCubeDType::F64 => (NdTensorDType::F64, "float64"),
+        HyperspectralCubeDType::U8 => (NdTensorDType::U8, "uint8"),
+        HyperspectralCubeDType::U16 => (NdTensorDType::U16, "uint16"),
+        HyperspectralCubeDType::U32 => (NdTensorDType::U32, "uint32"),
+        HyperspectralCubeDType::I16 => (NdTensorDType::I16, "int16"),
+        HyperspectralCubeDType::I32 => (NdTensorDType::I32, "int32"),
+        HyperspectralCubeDType::F32 => (NdTensorDType::F32, "float32"),
+        HyperspectralCubeDType::F64 => (NdTensorDType::F64, "float64"),
     };
     let band_kind = match &first.bands.kind {
         FormatsAxisKind::Wavelength => AxisKind::Wavelength,
         FormatsAxisKind::Wavenumber => AxisKind::Wavenumber,
         FormatsAxisKind::Frequency => AxisKind::Frequency,
         FormatsAxisKind::Index => AxisKind::Feature,
-        _ => return Err(err("the ENVI band axis kind has no DMD cube mapping")),
+        _ => {
+            return Err(err(
+                "the hyperspectral band axis kind has no DMD cube mapping",
+            ))
+        }
     };
     let [height, width, bands] = first.shape;
     let mut repr = hyperspectral_cube();
@@ -187,20 +196,114 @@ fn build_cube(
     let voxels = height
         .checked_mul(width)
         .and_then(|pixels| pixels.checked_mul(bands))
-        .ok_or_else(|| err("ENVI region voxel count overflow"))?;
+        .ok_or_else(|| err("hyperspectral region voxel count overflow"))?;
     let scene_bytes = voxels
         .checked_mul(dtype.element_size())
-        .ok_or_else(|| err("ENVI region byte count overflow"))?;
+        .ok_or_else(|| err("hyperspectral region byte count overflow"))?;
     let mut unique = BTreeSet::new();
     let mut scenes = BTreeMap::new();
-    let mut seen_payloads = BTreeSet::new();
-    let ignore = first.metadata["envi"].get("data_ignore_value");
     for (sample, region) in regions {
         if !unique.insert(sample) {
             return Err(err(format!(
-                "ENVI source '{source_id}' repeats sample '{sample}'"
+                "hyperspectral source '{source_id}' repeats sample '{sample}'"
             )));
         }
+        if region.dtype != first.dtype
+            || region.origin != first.origin
+            || region.shape != first.shape
+            || region.rows != first.rows
+            || region.columns != first.columns
+            || region.bands != first.bands
+        {
+            return Err(err(format!("hyperspectral source `{source_id}` sample `{sample}` has a different dtype, ROI origin, shape, or coordinates")));
+        }
+        if region.profile != first.profile {
+            return Err(err(format!(
+                "hyperspectral source `{source_id}` sample `{sample}` has an incompatible measurement profile"
+            )));
+        }
+        if region.values.len() != scene_bytes || region.validity.len() != voxels {
+            return Err(err(format!("hyperspectral source `{source_id}` sample `{sample}` has unaligned voxel values or validity")));
+        }
+        let mut hashes = region
+            .provenance
+            .sources
+            .iter()
+            .map(|file| file.sha256.clone())
+            .collect::<Vec<_>>();
+        hashes.sort();
+        scenes.insert(sample.to_string(), hashes);
+    }
+    let mut values = Vec::new();
+    let mut validity = Vec::new();
+    for (buffer, row_bytes) in [(&mut values, scene_bytes), (&mut validity, voxels)] {
+        let len = observations
+            .len()
+            .checked_mul(row_bytes)
+            .ok_or_else(|| err("hyperspectral tensor size overflow"))?;
+        buffer.try_reserve_exact(len).map_err(err)?;
+    }
+    let mut observed = regions.iter();
+    for row in 0..observations.len() {
+        if presence.is_none_or(|mask| mask[row]) {
+            let (_, region) = observed
+                .next()
+                .ok_or_else(|| err("hyperspectral regions do not match tensor rows"))?;
+            values.extend_from_slice(&region.values);
+            validity.extend_from_slice(&region.validity);
+        } else {
+            values.resize(values.len() + scene_bytes, 0);
+            validity.resize(validity.len() + voxels, 0);
+        }
+    }
+    if observed.next().is_some() {
+        return Err(err("hyperspectral regions do not match tensor rows"));
+    }
+    let origin = first.origin;
+    let store = tensor_pair(
+        &repr,
+        dtype,
+        shape,
+        observations.to_vec(),
+        values,
+        validity,
+        presence.map(<[bool]>::to_vec),
+    )?;
+    Ok(CubeParts {
+        descriptor: SourceDescriptor {
+            id: source_id.clone(),
+            name: source_id.to_string(),
+            type_id: repr.type_id.clone(),
+            modality: "hyperspectral".into(),
+            native_representation: repr,
+            sample_key: "sample_id".into(),
+            granularity: SourceGranularity::PerSample,
+            schema: BTreeMap::from([
+                ("io.hyperspectral_window_origin".into(), json!(origin)),
+                ("io.hyperspectral_profile".into(), json!(first.profile)),
+            ]),
+            tags: BTreeMap::new(),
+            shape_contract: None,
+        },
+        store,
+        identity: json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]}),
+        origin,
+    })
+}
+
+// Preserve the explicitly ENVI recipe's descriptor and format-specific checks.
+fn standalone_envi_profile(
+    source_id: &SourceId,
+    regions: &[(&SampleId, &EnviCubeRegion)],
+) -> Result<Value, SpecError> {
+    let (_, first) = regions
+        .first()
+        .ok_or_else(|| err("at least one ENVI region is required"))?;
+    let calibration = envi_calibration(first)?;
+    let metadata = &first.metadata["envi"];
+    let ignore = metadata.get("data_ignore_value");
+    let mut payloads = BTreeSet::new();
+    for (sample, region) in regions {
         let current = envi_calibration(region)?;
         if let Some(field) = calibration
             .keys()
@@ -221,109 +324,33 @@ fn build_cube(
                 "ENVI source `{source_id}` sample `{sample}` has conflicting data ignore value"
             )));
         }
-        if region.provenance.format != ENVI_CUBE_FORMAT
-            || region.dtype != first.dtype
-            || region.origin != first.origin
-            || region.shape != first.shape
-            || region.rows != first.rows
-            || region.columns != first.columns
-            || region.bands != first.bands
-        {
-            return Err(err(format!("ENVI source `{source_id}` sample `{sample}` has a different profile, dtype, ROI origin, shape, or coordinates")));
-        }
-        if region.values.len() != scene_bytes || region.validity.len() != voxels {
-            return Err(err(format!("ENVI source `{source_id}` sample `{sample}` has unaligned voxel values or validity")));
-        }
         let payload = region
             .provenance
             .sources
             .iter()
             .find(|file| file.role == "binary")
             .ok_or_else(|| err("ENVI binary provenance is required for cube stacking"))?;
-        if !seen_payloads.insert(payload.sha256.as_str()) {
+        if !payloads.insert(payload.sha256.as_str()) {
             return Err(err(format!(
                 "ENVI source `{source_id}` sample `{sample}` repeats a binary payload"
             )));
         }
-        let mut hashes = region
-            .provenance
-            .sources
-            .iter()
-            .map(|file| file.sha256.clone())
-            .collect::<Vec<_>>();
-        hashes.sort();
-        scenes.insert(sample.to_string(), hashes);
     }
-    let mut values = Vec::new();
-    let mut validity = Vec::new();
-    for (buffer, row_bytes) in [(&mut values, scene_bytes), (&mut validity, voxels)] {
-        let len = observations
-            .len()
-            .checked_mul(row_bytes)
-            .ok_or_else(|| err("ENVI tensor size overflow"))?;
-        buffer.try_reserve_exact(len).map_err(err)?;
-    }
-    let mut observed = regions.iter();
-    for row in 0..observations.len() {
-        if presence.is_none_or(|mask| mask[row]) {
-            let (_, region) = observed
-                .next()
-                .ok_or_else(|| err("ENVI regions do not match tensor rows"))?;
-            values.extend_from_slice(&region.values);
-            validity.extend_from_slice(&region.validity);
-        } else {
-            values.resize(values.len() + scene_bytes, 0);
-            validity.resize(validity.len() + voxels, 0);
-        }
-    }
-    if observed.next().is_some() {
-        return Err(err("ENVI regions do not match tensor rows"));
-    }
-    let origin = first.origin;
-    let metadata = &first.metadata["envi"];
-    let band_profile = json!({
+    Ok(json!({
         "bbl": metadata.get("bbl"),
         "wavelength_units": metadata.get("wavelength_units"),
         "data_ignore_value": ignore,
         "calibration": calibration,
-    });
-    let store = tensor_pair(
-        &repr,
-        dtype,
-        shape,
-        observations.to_vec(),
-        values,
-        validity,
-        presence.map(<[bool]>::to_vec),
-    )?;
-    Ok(CubeParts {
-        descriptor: SourceDescriptor {
-            id: source_id.clone(),
-            name: source_id.to_string(),
-            type_id: repr.type_id.clone(),
-            modality: "hyperspectral".into(),
-            native_representation: repr,
-            sample_key: "sample_id".into(),
-            granularity: SourceGranularity::PerSample,
-            schema: BTreeMap::from([
-                ("io.envi_window_origin".into(), json!(origin)),
-                ("io.envi_band_profile".into(), band_profile),
-            ]),
-            tags: BTreeMap::new(),
-            shape_contract: None,
-        },
-        store,
-        identity: json!({"scenes": scenes, "origin": origin, "shape": [height, width, bands]}),
-        origin,
-    })
+    }))
 }
 
 fn envi_calibration(region: &EnviCubeRegion) -> Result<&serde_json::Map<String, Value>, SpecError> {
-    let is_admitted = region
-        .provenance
-        .sources
-        .iter()
-        .any(|file| file.role == "header")
+    let is_admitted = region.provenance.format == ENVI_CUBE_FORMAT
+        && region
+            .provenance
+            .sources
+            .iter()
+            .any(|file| file.role == "header")
         && region.metadata.get("envi").is_some_and(Value::is_object);
     if !is_admitted {
         return Err(err(
@@ -345,7 +372,7 @@ fn cube_axis(
 ) -> Result<AxisSpec, SpecError> {
     if axis.order == AxisOrder::NonMonotonic || size == 0 || axis.values.len() != size {
         return Err(err(format!(
-            "ENVI `{name}` axis requires one ordered coordinate per element"
+            "hyperspectral `{name}` axis requires one ordered coordinate per element"
         )));
     }
     let axis = AxisSpec {

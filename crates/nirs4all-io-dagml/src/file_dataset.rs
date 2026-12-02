@@ -11,7 +11,7 @@ use dag_ml_data::{
     SampleRelation, SampleRelationTable, SignalKind, SourceDescriptor, SourceGranularity, SourceId,
     TargetId,
 };
-use nirs4all_io::materialize::EnviCubeRegion;
+use nirs4all_io::materialize::HyperspectralCubeRegion;
 use nirs4all_io_core::multimodal_import::{
     file_manifest::{
         ColumnType, FileCohort, FileDataset, FilePayload, FileSource, FILE_MANIFEST_SCHEMA,
@@ -33,7 +33,7 @@ impl SourceProvider {
     /// Project the selected source and shared cohort from a materialized IO file manifest.
     /// Views include missing source rows and independently masked scalar targets.
     pub fn from_file_dataset(
-        dataset: &FileDataset<EnviCubeRegion>,
+        dataset: &FileDataset<HyperspectralCubeRegion>,
         source_id: &SourceId,
     ) -> Result<Self, SpecError> {
         if dataset.schema != FILE_MANIFEST_SCHEMA {
@@ -195,7 +195,7 @@ impl SourceProvider {
                     Some((RowPayload::Series(series), digest)),
                 )
             }
-            FilePayload::Envi { regions } => {
+            FilePayload::Hyperspectral { regions } => {
                 let present = samples
                     .iter()
                     .zip(&source.presence)
@@ -203,12 +203,12 @@ impl SourceProvider {
                     .map(|(sample, _)| sample.clone());
                 if present.count() != regions.len() {
                     return Err(err(
-                        "ENVI region count disagrees with the cohort presence mask",
+                        "hyperspectral region count disagrees with the cohort presence mask",
                     ));
                 }
                 let region = regions
                     .first()
-                    .ok_or_else(|| err("at least one ENVI region is required"))?;
+                    .ok_or_else(|| err("at least one hyperspectral region is required"))?;
                 check_tensor_budget(
                     dataset,
                     source_id,
@@ -223,7 +223,7 @@ impl SourceProvider {
                     &source.presence,
                     &observations,
                 )?;
-                return projection.finish(descriptor, store, samples, relations, targets, None);
+                (descriptor, store, None)
             }
         };
         projection.finish(descriptor, store, samples, relations, targets, row_payload)
@@ -253,8 +253,8 @@ fn descriptor(
 }
 
 struct FileProjection<'a> {
-    dataset: &'a FileDataset<EnviCubeRegion>,
-    source: &'a FileSource<EnviCubeRegion>,
+    dataset: &'a FileDataset<HyperspectralCubeRegion>,
+    source: &'a FileSource<HyperspectralCubeRegion>,
 }
 
 impl FileProjection<'_> {
@@ -300,7 +300,7 @@ impl FileProjection<'_> {
             _ => None,
         };
         let regions = match &self.source.payload {
-            FilePayload::Envi { regions } => Some(regions),
+            FilePayload::Hyperspectral { regions } => Some(regions),
             _ => None,
         };
         let mut region_iter = regions.into_iter().flatten();
@@ -356,8 +356,11 @@ impl FileProjection<'_> {
             }
             if present {
                 if let Some(region) = region_iter.next() {
-                    metadata.insert("io.envi_metadata".into(), json!(region.metadata));
-                    metadata.insert("io.envi_provenance".into(), json!(region.provenance));
+                    metadata.insert("io.hyperspectral_metadata".into(), json!(region.metadata));
+                    metadata.insert(
+                        "io.hyperspectral_provenance".into(),
+                        json!(region.provenance),
+                    );
                 }
             }
             let repetition_id = cohort
@@ -426,7 +429,7 @@ impl FileProjection<'_> {
 }
 
 fn check_tensor_budget(
-    dataset: &FileDataset<EnviCubeRegion>,
+    dataset: &FileDataset<HyperspectralCubeRegion>,
     source_id: &SourceId,
     row_shape: &[usize],
     element_size: usize,

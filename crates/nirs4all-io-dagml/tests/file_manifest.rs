@@ -10,7 +10,7 @@ use dag_ml_data::{
 };
 use dag_ml_data_provider::DagMlDataProvider;
 use nirs4all_io::materialize::LoadLimits;
-use nirs4all_io::multimodal_import::{load_file_manifest, load_file_manifest_with_envi_ranges};
+use nirs4all_io::multimodal_import::{load_file_manifest, load_file_manifest_with_ranges};
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::file_manifest::{FileManifest, FilePayload};
 use nirs4all_io_core::SpecError;
@@ -90,6 +90,33 @@ fn bind_again(root: &Path, originals: &BTreeMap<String, Vec<u8>>) -> BTreeMap<St
 }
 
 #[test]
+fn hyperspectral_projection_depends_on_cube_coordinates_and_profile() {
+    let declared = FileManifest::from_json(DECLARATION).unwrap();
+    let mut dataset = load_file_manifest(&declared, &original_files(), LIMITS, 65_536).unwrap();
+    let source = SourceId::new("cube").unwrap();
+    let expected = SourceProvider::from_file_dataset(&dataset, &source).unwrap();
+    let FilePayload::Hyperspectral { regions } = &mut dataset.sources[2].payload else {
+        panic!("fixture requires a hyperspectral source");
+    };
+    for region in regions {
+        // Simulate a reader with its own single-file layout and no ENVI metadata.
+        let payload = region.provenance.sources.pop().unwrap();
+        region.provenance.sources.clear();
+        region.provenance.sources.push(payload);
+        region.provenance.sources[0].role = "container".into();
+        region.provenance.format = "fixture-hyperspectral".into();
+        region.metadata.clear();
+    }
+    let projected = SourceProvider::from_file_dataset(&dataset, &source).unwrap();
+    let expected_schema = &expected.envelope().metadata["io.dataset_schema"];
+    let projected_schema = &projected.envelope().metadata["io.dataset_schema"];
+    assert_eq!(projected_schema, expected_schema);
+    let descriptor = &projected_schema["sources"][0]["schema"];
+    assert_eq!(descriptor["io.hyperspectral_window_origin"], json!([1, 1]));
+    assert!(descriptor["io.hyperspectral_profile"].is_object());
+}
+
+#[test]
 fn mixed_originals_rebind_and_project_by_exact_identity() {
     let declared = FileManifest::from_json(DECLARATION).unwrap();
     let files = original_files();
@@ -116,7 +143,7 @@ fn mixed_originals_rebind_and_project_by_exact_identity() {
         std::fs::File::open(relocated.path().join(name))
             .map_err(|error| SpecError::new(format!("test binding '{name}': {error}")))
     };
-    let ranged = load_file_manifest_with_envi_ranges(
+    let ranged = load_file_manifest_with_ranges(
         &reopened,
         &inputs_without_payloads,
         LoadLimits::default(),
@@ -261,7 +288,7 @@ fn sparse_dense_and_cube_projections_refuse_padding_beyond_the_host_budget() {
     let mut dense = recipe["sources"][3].clone();
     dense["allowMissing"] = json!(true);
     let mut cube = recipe["sources"][2].clone();
-    cube["recipe"]["regions"].as_array_mut().unwrap().remove(0);
+    cube["regions"].as_array_mut().unwrap().remove(0);
     recipe["sources"] = json!([dense, cube]);
     let recipe = FileManifest::from_json(&recipe.to_string()).unwrap();
     let mut files = original_files();
@@ -370,7 +397,7 @@ fn target_free_and_replaced_inputs_have_distinct_admitted_identity() {
 fn range_binding_reuses_scene_admission_and_checks_roi_limits() {
     let mut declaration: Value = serde_json::from_str(DECLARATION).unwrap();
     let mut repeated = declaration["sources"][2].clone();
-    repeated["recipe"]["sourceId"] = json!("cube_again");
+    repeated["id"] = json!("cube_again");
     declaration["sources"]
         .as_array_mut()
         .unwrap()
@@ -384,7 +411,7 @@ fn range_binding_reuses_scene_admission_and_checks_roi_limits() {
         .collect();
     let mut opened = Vec::new();
     let dataset =
-        load_file_manifest_with_envi_ranges(&declaration, &inputs, LoadLimits::default(), |name| {
+        load_file_manifest_with_ranges(&declaration, &inputs, LoadLimits::default(), |name| {
             opened.push(name.to_owned());
             Ok(std::io::Cursor::new(files[name].as_slice()))
         })
@@ -395,7 +422,7 @@ fn range_binding_reuses_scene_admission_and_checks_roi_limits() {
         max_decoded_file_bytes: 99,
         ..LoadLimits::default()
     };
-    let error = load_file_manifest_with_envi_ranges(&declaration, &inputs, limits, |name| {
+    let error = load_file_manifest_with_ranges(&declaration, &inputs, limits, |name| {
         Ok(std::io::Cursor::new(files[name].as_slice()))
     })
     .unwrap_err();

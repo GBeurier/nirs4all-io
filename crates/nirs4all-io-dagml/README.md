@@ -11,7 +11,7 @@ explicitly when an import contains several measurement families.
 | RGB `png_manifest` | `rgb_image` | u8, sample × height × width × RGB channel |
 | Genetics `numeric_csv`, `vcf_gt_dosage` | `dosage_matrix` | f32, sample × variant, exact 0/1/2 dosage |
 | Tabular `numeric_csv` | `tabular_numeric` | f64, sample × named feature, with per-cell validity |
-| Native ENVI window | `cube_hwb` | u8, i32, f32 or f64, sample × height × width × band |
+| Hyperspectral cube | `cube_hwb` | u8, u16, u32, i16, i32, f32 or f64, sample × height × width × band |
 | Public dataset v2 packed series | `series_mv` | f64 packed point × channel values, optional f64 time |
 | Opt-in masked public dataset v3 packed series | `series_mv` | f64 packed point × channel values, optional f64 time and a cell-validity mask |
 | Selected DatasetSpec metadata | `tabular_mixed` | Boolean, exact i64 and f64, text or declared categoricals |
@@ -42,25 +42,20 @@ selection of individual columns. Sample and group identifiers must meet the
 DMD identifier grammar. The dense DatasetPackage provider remains a separate
 entry point with its own supported payloads.
 
-Use `SourceProvider::from_envi_source` to project a replayed ENVI declaration.
-It binds the canonical declaration to the provider fingerprint and carries
-the embedded cohort's groups, origin labels, declared partitions and masked
-targets into identity-selected views.
+Use `SourceProvider::from_file_dataset` to project a source from an admitted
+`nirs4all.multimodal-import.v2` manifest. The same `cube_hwb` projection accepts
+hyperspectral acquisitions from any bound decoder. Each source shares one
+storage dtype, ROI origin, shape, ordered axes and normalized measurement
+profile. The view preserves source presence, voxel validity, and per-sample
+reader metadata and file provenance. Bad-band quality is separate from voxel
+validity. An observed zero retains its own validity bit.
 
-With the bridge's `cli` feature, `SourceProvider::from_envi_regions`
-accepts unlabeled `EnviCubeRegion` records from
-`nirs4all_io::materialize::read_envi_cube_region`. Supply one region per
-sample and use the same ROI origin, shape, ordered axes and storage type
-throughout. Stacking also requires byte-identical ENVI headers and distinct
-header/payload pairs. Formats 0.4 leaves gain, offset, reflectance scale,
-FWHM and data-value unit declarations in the original header. Distinct
-header bytes therefore refuse stacking even when the exposed fields agree.
-The source schema carries the common header SHA-256, band coordinates,
-wavelength units and parsed bad-band list when supplied. Each view identity
-carries its region's Formats metadata and file provenance. The provider
-also refuses incompatible geometry, a malformed bad-band list and ENVI types
-without an exact DMD tensor dtype. Values remain raw storage values, with
-voxel validity independent of bad-band quality flags.
+`SourceProvider::from_envi_source` also accepts an explicit ENVI recipe and
+projects any embedded cohort by sample identity. `from_envi_regions` accepts
+unlabeled ENVI windows read directly by the native facade. These entry points
+refuse repeated binary content and incompatible measurement profiles. ENVI
+header bytes may differ when the resolved calibration, axes and validity
+declarations agree.
 
 `SourceProvider::from_packed_dataset_v2` accepts the public IO v2 record and
 selects one packed source. The DMD view keeps offsets, time units, channel
@@ -81,6 +76,7 @@ Run the standalone witness from the repository root:
 ```bash
 cargo test --locked -p nirs4all-io-dagml --test imported_source
 cargo test --locked -p nirs4all-io-dagml --test cube_region
+cargo test --locked -p nirs4all-io-dagml --test file_manifest
 cargo test --locked -p nirs4all-io-dagml --test existing_handoffs
 ```
 
