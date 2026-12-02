@@ -607,9 +607,14 @@ pub fn assemble_multimodal_files(
         alignment,
         provenance,
     };
+    let mut digest = std::io::BufWriter::new(Sha256::new());
+    serde_json::to_writer(&mut digest, &result).map_err(|error| err(error.to_string()))?;
     result.fingerprint = format!(
         "{:x}",
-        Sha256::digest(serde_json::to_vec(&result).map_err(|error| err(error.to_string()))?)
+        digest
+            .into_inner()
+            .map_err(|error| err(error.to_string()))?
+            .finalize()
     );
     Ok(result)
 }

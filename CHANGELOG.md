@@ -1,14 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
-The candidate package series is 0.5.0. The ENVI refusal changes tabular
-admission, and declared delimited identity columns now preserve leading-zero
-identifiers. The Rust bridge pairs with DMD 0.3 for typed projections.
-
-- Declared multimodal imports reject predictors that reuse a target, identity,
-  group, partition or time column from the same named input. Imports also
-  reject source options that the selected profile cannot apply.
+- Declare portable file-backed multimodal cohorts with separate target and
+  source presence, typed column data, variable-length series and ENVI
+  regions. Rust and WASM replay the same logical file names. The original
+  one-complete-target v1 reader remains available.
+- Adopt Formats 0.4.1 for ENVI range reads and declared calibration. The
+  IO browser builder uses a worker with bounded companion reads. DMD 0.3
+  views preserve camera storage, cell and row masks and exact observations.
+- Preserve unsafe-width signed and unsigned metadata integers as JavaScript
+  `bigint` in the assembled view. The native JSON decoder accepts the
+  original text for exact integer transport and rejects unsafe integral
+  numbers in already-parsed metadata.
+- Preserve leading-zero identifiers in delimited input. Refuse feature
+  declarations that reuse target, sample, group, partition or time columns.
+  Route ENVI cubes through the region profile and refuse them in tabular
+  loading. Report source or field details for invalid declarations.
 
 ## 0.4.0
 
