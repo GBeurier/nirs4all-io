@@ -17,6 +17,8 @@ Import vendor data through a supported Formats reader and the named-record
 route, or use a [declared import operation](MULTIMODAL_IMPORT.md).
 ```
 
+For the contributor workflow, see [Coding agent instructions](https://github.com/GBeurier/nirs4all-io/blob/main/AGENT_OPERATIONS.md).
+
 ## The pipeline
 
 ### Input and output surfaces

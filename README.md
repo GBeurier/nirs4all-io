@@ -31,7 +31,7 @@ SpectroDataset outputs. The Rust bridge exposes `to_dag_ml_data` and
 `emit-dagml` in `crates/nirs4all-io-dagml`, along with identity-selected
 providers for supported representations. The [public API](docs/API.md) and
 [binding qualification](docs/IO_XLG_QUALIFICATION.md) name the available
-operations and limits. [Contributing](CONTRIBUTING.md) covers development.
+operations and limits. [Contributing](CONTRIBUTING.md) covers development. See [Coding agent instructions](AGENT_OPERATIONS.md) for the pull request workflow.
 
 ## Public dataset transport
 
