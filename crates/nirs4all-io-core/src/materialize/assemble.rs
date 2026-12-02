@@ -35,16 +35,16 @@ use crate::conventions::engine::get_stem;
 use crate::spec::dataset_spec::{
     AggregateSpec, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
 };
-use crate::spec::enums::{
-    Cardinality, Coverage, MergeMode, NaPolicy, PartitionBy, Role, SourceKind,
-};
+use crate::spec::enums::{Cardinality, Coverage, MergeMode, NaPolicy, Role, SourceKind};
 use crate::spec::selectors::Selector;
 use crate::spec::SpecError;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
 use super::folds::Fold;
-use super::frame::{Cell, Column, Frame, Matrix};
+#[cfg(test)]
+use super::frame::{Cell, Column};
+use super::frame::{Frame, Matrix};
 use super::join::{
     concat_features_with_limits, concat_samples_with_limits, join_tables_with_limits,
     merge_by_key_with_limits,
@@ -53,7 +53,7 @@ use super::loaders::{
     apply_na_policy, effective_params, read_sheet, read_table_bytes_for_keys,
     refuse_undeclared_delimiter, Sheet, TabularReadLimits,
 };
-use super::numeric::{NumericStorageOptions, PrecisionRecord};
+use super::numeric::NumericStorageOptions;
 
 /// A source payload supplied in-memory instead of a file path.
 ///
