@@ -56,6 +56,13 @@
         <section class="panel" aria-labelledby="validation-title">
           <div class="panel-head"><h2 id="validation-title">Validation</h2></div>
           <div class="saved-data-body">
+            <div id="file-budget-options" hidden>
+              <label class="saved-data-field" for="file-budget">Memory budget (MiB)
+                <input type="number" id="file-budget" value="64" min="1" max="4095" step="1" required
+                  aria-describedby="file-budget-help" />
+              </label>
+              <p id="file-budget-help">IO counts input files and decoding against this budget. ENVI reads the full companion file even for a small region.</p>
+            </div>
             <div class="saved-data-actions">
               <button type="button" class="primary" id="validate-document" disabled>Validate document</button>
               <button type="button" class="secondary" id="save-document" disabled>Download validated JSON</button>

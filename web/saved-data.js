@@ -1,6 +1,6 @@
 import { normalizeDataset } from "./vendor/io-public-dataset.mjs";
 
-const INPUT_BUDGET = 64 * 1024 * 1024;
+const BYTES_PER_MIB = 1024 * 1024;
 const IMPORT = "nirs4all.multimodal-import.v1";
 const ENVI = "nirs4all.envi-regions.v1";
 const examples = {
@@ -22,6 +22,8 @@ const editor = byId("document-text");
 const openInput = byId("open-document");
 const example = byId("example");
 const bindings = byId("file-bindings");
+const budgetOptions = byId("file-budget-options");
+const budget = byId("file-budget");
 const validate = byId("validate-document");
 const download = byId("save-document");
 const alert = byId("validation-error");
@@ -89,6 +91,20 @@ function showError(error) {
   alert.hidden = false;
 }
 
+function refreshValidation() {
+  const fileBacked = declaration?.kind === "import" || declaration?.kind === "envi";
+  const missing = declaration?.references.filter(name => !files.has(name)) ?? [];
+  const invalidBudget = fileBacked && !budget.validity.valid;
+  budgetOptions.hidden = !fileBacked;
+  budget.setAttribute("aria-invalid", String(invalidBudget));
+  validate.disabled = !declaration || missing.length > 0 || invalidBudget;
+  if (!declaration) status.textContent = "Open or enter a supported JSON document.";
+  else if (missing.length) status.textContent = `Bind the remaining ${missing.length} referenced file(s).`;
+  else if (invalidBudget) status.textContent = `Enter a whole number from ${budget.min} to ${budget.max} MiB.`;
+  else if (fileBacked) status.textContent = "Referenced files are bound. Validate them with the declaration.";
+  else status.textContent = "This record embeds its values. Validate it to check alignment.";
+}
+
 function refreshBindings() {
   bindings.replaceChildren();
   for (const name of declaration?.references ?? []) {
@@ -111,12 +127,7 @@ function refreshBindings() {
     line.append(label, selected);
     bindings.append(line);
   }
-  const missing = declaration?.references.filter(name => !files.has(name)) ?? [];
-  validate.disabled = !declaration || missing.length > 0;
-  if (!declaration) status.textContent = "Open or enter a supported JSON document.";
-  else if (missing.length) status.textContent = `Bind the remaining ${missing.length} referenced file(s).`;
-  else if (["packed", "masked"].includes(declaration.kind)) status.textContent = "This record embeds its values. Validate it to check alignment.";
-  else status.textContent = "Referenced files are bound. Validate them with the declaration.";
+  refreshValidation();
 }
 
 function prepare() {
@@ -171,7 +182,7 @@ async function fetchExample(path) {
   return response.arrayBuffer();
 }
 
-function showResult(value, version) {
+function showResult(value, version, budgetMiB) {
   summary.replaceChildren();
   const dataset = value.dataset ?? value;
   const sources = dataset.sources ?? [];
@@ -182,6 +193,7 @@ function showResult(value, version) {
   }
   const rows = [
     ["Owner", version],
+    ["Memory budget", budgetMiB === null ? null : `${budgetMiB} MiB`],
     ["Dataset", dataset.name ?? value.sourceId],
     ["Samples", dataset.sample_ids?.length ?? dataset.sampleIds?.length ?? value.regions?.length],
     ["Partitions", [...counts].map(([name, count]) => `${name}: ${count}`).join(", ")],
@@ -206,6 +218,7 @@ function showResult(value, version) {
 }
 
 editor.addEventListener("input", () => { original = null; prepare(); });
+budget.addEventListener("input", () => { invalidate(); refreshValidation(); });
 openInput.addEventListener("change", () => {
   const selected = openInput.files[0];
   if (selected) void setDocument(() => selected.arrayBuffer());
@@ -223,12 +236,14 @@ byId("load-example").addEventListener("click", () => {
 });
 validate.addEventListener("click", async () => {
   const snapshot = declaration;
+  const budgetMiB = budgetOptions.hidden ? null : budget.valueAsNumber;
+  const budgetBytes = budgetMiB === null ? null : budgetMiB * BYTES_PER_MIB;
   const bytes = original?.bytes ?? new TextEncoder().encode(snapshot.text);
   const bound = [...files];
   invalidate();
   const current = revision;
   validate.disabled = true;
-  status.textContent = "Validating…";
+  status.textContent = budgetMiB === null ? "Validating…" : `Validating with a ${budgetMiB} MiB memory budget…`;
   try {
     let value;
     let version;
@@ -238,6 +253,10 @@ validate.addEventListener("click", async () => {
       version = "IO public Dataset binding";
     } else {
       const { io, formats } = await loadImportOwner();
+      if (current !== revision) return;
+      if (budgetBytes !== null && bound.reduce((sum, [, file]) => sum + file.size, 0) > budgetBytes) {
+        throw new Error("Bound input files exceed the memory budget before decoding.");
+      }
       const inputFiles = snapshot.kind === "masked" ? [] : await Promise.all(bound.map(async ([name, file]) => ({
         name, bytes: new Uint8Array(await file.arrayBuffer()),
       })));
@@ -254,19 +273,19 @@ validate.addEventListener("click", async () => {
         if (typeof io.assembleEnviRegions !== "function") {
           throw new Error("This IO browser build does not provide ENVI region materialization.");
         }
-        value = io.assembleEnviRegions(snapshot.text, inputFiles, formats.openWithSidecars, INPUT_BUDGET);
+        value = io.assembleEnviRegions(snapshot.text, inputFiles, formats.openWithSidecars, budgetBytes);
       } else {
-        value = io.assembleMultimodalFiles(snapshot.text, inputFiles, formats.decodeMultimodalBytes, INPUT_BUDGET);
+        value = io.assembleMultimodalFiles(snapshot.text, inputFiles, formats.decodeMultimodalBytes, budgetBytes);
       }
     }
     if (current !== revision) return;
-    showResult(value, version);
+    showResult(value, version, budgetMiB);
     accepted = { bytes, value, ownerText };
     status.textContent = "Validated. The download contains the exact accepted JSON.";
     download.disabled = false;
   } catch (error) {
     if (current !== revision) return;
-    status.textContent = "Validation failed.";
+    status.textContent = budgetMiB === null ? "Validation failed." : `Validation failed with a ${budgetMiB} MiB memory budget.`;
     showError(error);
   } finally {
     if (current === revision) validate.disabled = false;

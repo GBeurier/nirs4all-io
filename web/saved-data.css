@@ -10,6 +10,7 @@
 .saved-data-field { display: grid; gap: 5px; }
 .saved-data-actions select, .saved-data textarea { max-width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
 .saved-data input { max-width: 100%; }
+.saved-data input[type="number"] { width: 8rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px; }
 .saved-data textarea { width: 100%; min-height: 20rem; resize: vertical; font: .85rem/1.5 var(--mono); background: #f8fafc; }
 .saved-data p { color: var(--muted); line-height: 1.6; }
 .saved-data [role="alert"] { color: #963343; overflow-wrap: anywhere; }

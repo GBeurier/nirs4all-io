@@ -50,6 +50,7 @@ async function newPage() {
 const save = page => page.getByRole("button", { name: "Download validated JSON" });
 const validate = page => page.getByRole("button", { name: "Validate document" });
 const editor = page => page.getByLabel("Dataset JSON", { exact: true });
+const memoryBudget = page => page.getByLabel("Memory budget (MiB)", { exact: true });
 
 async function result(page) {
   await validate(page).click();
@@ -78,6 +79,7 @@ try {
   const edited = (await editor(packed).inputValue()).replace("Ragged readings and mixed field notes", "Reviewed ragged readings");
   await editor(packed).fill(edited);
   const first = await result(packed);
+  assert.equal(await memoryBudget(packed).isVisible(), false);
   assert.equal(first.dataset.name, "Reviewed ragged readings");
   assert.deepEqual(first.dataset.sample_ids, ["a", "b", "c", "d"]);
   const [, series, observations] = first.dataset.sources;
@@ -104,6 +106,7 @@ try {
 
   const mixed = await newPage();
   await loadExample(mixed, "mixed");
+  assert.equal(await memoryBudget(mixed).inputValue(), "64");
   const checked = await result(mixed);
   assert.deepEqual(checked.sampleIds, ["002", "001"]);
   assert.deepEqual(checked.partitions, ["test", "train"]);
@@ -113,6 +116,16 @@ try {
   assert.deepEqual(checked.sources[1].data, [35, 25]);
   const manifest = await download(mixed);
   assert.deepEqual(manifest, await readFile(join(samples, "mixed/manifest.json")));
+  for (const invalid of ["4096", "0", "1.5", ""]) {
+    await memoryBudget(mixed).fill(invalid);
+    assert.equal(await validate(mixed).isDisabled(), true);
+    assert.equal(await save(mixed).isDisabled(), true);
+    assert.match(await mixed.getByRole("status").innerText(), /whole number from 1 to 4095 MiB/);
+  }
+  await memoryBudget(mixed).fill("1");
+  assert.deepEqual(await result(mixed), checked);
+  assert.equal(await mixed.locator("#owner-summary").getByText("1 MiB", { exact: true }).count(), 1);
+  assert.deepEqual(await download(mixed), manifest);
   await mixed.close();
 
   const mixedReplay = await newPage();
@@ -172,6 +185,32 @@ try {
     assert.deepEqual(await result(replay), first);
     assert.deepEqual(await download(replay), declaration);
     await replay.close();
+
+    const limited = await newPage();
+    await loadExample(limited, "envi");
+    const header = (await readFile(join(samples, "envi/example.hdr"), "utf8"))
+      .replace("samples = 3", "samples = 16").replace("lines = 2", "lines = 1024");
+    const payload = Buffer.alloc(16 * 1024 * 4);
+    const original = await readFile(join(samples, "envi/example.dat"));
+    original.copy(payload, 0, 0, 12);
+    original.copy(payload, 16 * 4, 12);
+    await limited.getByLabel("Bind example.hdr", { exact: true }).setInputFiles({
+      name: "example.hdr", mimeType: "text/plain", buffer: Buffer.from(header),
+    });
+    await limited.getByLabel("Bind example.dat", { exact: true }).setInputFiles({
+      name: "example.dat", mimeType: "application/octet-stream", buffer: payload,
+    });
+    await memoryBudget(limited).fill("1");
+    await validate(limited).click();
+    await limited.getByRole("alert").filter({ hasText: "ENVI recipe exceeds the host byte budget" }).waitFor();
+    assert.match(await limited.getByRole("status").innerText(), /failed with a 1 MiB memory budget/);
+    assert.equal(await save(limited).isDisabled(), true);
+    await memoryBudget(limited).fill("4");
+    const expanded = await result(limited);
+    assert.deepEqual(expanded.regions.map(region => region.values), first.regions.map(region => region.values));
+    assert.equal(await limited.locator("#owner-summary").getByText("4 MiB", { exact: true }).count(), 1);
+    assert.deepEqual(await download(limited), declaration);
+    await limited.close();
   } else {
     await validate(envi).click();
     await envi.getByRole("alert").filter({ hasText: "does not provide ENVI region materialization" }).waitFor();

@@ -157,6 +157,14 @@ inputs at replay. The browser does not verify that rebound bytes are original.
 Changing JSON or a binding clears validation and disables download until the
 owner validates again. The owner result is separate from the saved declaration.
 
+The file-import and ENVI memory budget defaults to 64 MiB. Choose a whole
+number from 1 to 4095 MiB, the range that fits the WASM unsigned 32-bit byte
+parameter. The setting is local to the page and changing it invalidates the
+result. The browser reads the full ENVI header and companion into memory.
+IO counts the inputs, estimated decoding and copies against the budget even
+when the selected region is small. This budget does not guarantee that the
+browser has enough memory for the chosen value.
+
 Run `node web/tests/saved-data-smoke.mjs` from the IO root with the vendored
 browser assets. Set `PLAYWRIGHT_MODULE` to an installed Playwright module if
 needed. Use `IO_WEB_ROOT` to test an isolated browser staging directory and
