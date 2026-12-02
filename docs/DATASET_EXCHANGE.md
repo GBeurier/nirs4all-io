@@ -1,0 +1,56 @@
+# Saving and reopening datasets
+
+A builder can save a declaration or a dataset containing its values. Choose
+the document matching the inputs and operation you want to repeat. IO validates
+and materializes the data. A host separately decides whether a training or
+diagnostic operation can run on that result.
+
+| Document | Data and operation | Entry point |
+| --- | --- | --- |
+| DatasetSpec, `schema_version: 1` | References tables and the user's choices for joins, column roles, targets, missing values and deterministic partitions. Rebind the original named inputs to repeat the assembly. | Native `load`, CLI `load`, WASM `validate` and `assembleDataset`. The table builder downloads the canonical specification and can reopen it. |
+| `nirs4all.multimodal-import.v1` | References named inputs and companions. Supports mixed cohorts of spectra, numeric tables, markers, fixed series and PNG images with one complete declared target. | Rust `load_multimodal_files` and WASM `assembleMultimodalFiles`. The public TypeScript declaration specifies the source options and typed results. |
+| `nirs4all.dataset.v2` | Self-contained public dataset, including unequal-length series, row presence, independent identities and target validity. | Rust `normalize_dataset`; the public browser dataset module accepts v2. The bridge can expose an identity-selected packed series. |
+| `nirs4all.dataset.v3`, masked packed series | Adds a boolean mask for packed measurement cells. An empty present sequence, an absent source row and a missing value at an observed time are distinct. | Rust `normalize_masked_ragged_dataset` and the native Python wheel's `normalize_masked_ragged_dataset_json`. Request a v3-capable reader when sharing the record. |
+
+IO also produces assembled output (version 3) and typed dataset packages (version
+4). These version numbers belong to different contracts. For example, a consumer
+of assembled output version 2 needs its own package pairing and tests before it
+can accept version 3.
+
+## Rebinding and validation
+
+1. Save the document used for the successful assembly. In a saved file recipe,
+   the referenced input bytes are supplied separately. Retain the original files
+   and their relative directory layout.
+2. In a new session, select the document and its inputs. An explicit file
+   binding can map a relocated file to a logical input name. Two files with
+   the same basename in different folders require their distinct relative names
+   or explicit bindings.
+3. Reassemble after replacing a file or editing a declaration. A successful
+   schema validation establishes that the settings are admissible. A successful
+   materialization establishes that those settings worked with the supplied
+   bytes. A filename alone cannot establish that the bytes are the original.
+4. Compare the output in the operation's declared representation. Preserve exact
+   sample/observation IDs, sample order, axes, units, validity and partitions.
+   For declared multimodal import, compare the dataset fingerprint as well. A
+   diagnostic host may explicitly retain missing values or suppress aggregation.
+   Keep the diagnostic specification alongside the user's original in that case.
+
+## Typed views for analysis
+
+The Rust IO–DMD bridge offers identity-selected views. Dense numeric values,
+fixed-series tensors, RGB, dosage and ENVI cube regions, packed series and mixed
+fields have different representations. Choose the supported projection for
+the source. A tensor's row-presence flag and its per-cell validity mask carry
+different information. Releasing a view or data handle follows the provider
+contract. Native Rust access to a projection does not establish support in
+every language binding.
+
+Existing v1 declared import returns f64 values for images and dosages. The new
+DMD projection preserves the declared image channel order and uses the named
+representation's dtype. A change to an established operation's returned dtype,
+shape, mask convention or identity requires an explicit compatibility decision.
+
+See the [declared file import](MULTIMODAL_IMPORT.md), [ragged series](RAGGED_SERIES.md)
+and [binding qualification](IO_XLG_QUALIFICATION.md) for the corresponding
+operations and limits.
