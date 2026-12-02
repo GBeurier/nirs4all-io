@@ -19,10 +19,10 @@ jobs:
   cross-cli:
     runs-on: ubuntu-latest
     env:
-      # Immutable qualified 0.2.16 peer; moving main is a separate cohort.
-      DMD_CONFORMANCE_SHA: eb2ad7835ca85feebf6f626d9f43f61575a1c9a9
-      # Paired, published 0.4.0 CLI; qualify newer peers in a separate batch.
-      DAG_CONFORMANCE_SHA: beaba0b62f9a65bca86c2f521fc482bd80092ba3
+      # DMD 0.3.0 source used by the paired native conformance check.
+      DMD_CONFORMANCE_SHA: 987df0b5980b27567137ad3a4c79080c5bb45c6d
+      # DAG 0.5.0 source used for the same envelope and tamper checks.
+      DAG_CONFORMANCE_SHA: 2e6bf62d25592c0a8f6b45433347e19c5f67ef98
     steps:
       - uses: actions/checkout@v7.0.0
       - uses: dtolnay/rust-toolchain@stable

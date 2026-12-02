@@ -63,7 +63,7 @@ const cases = [
   ["msa", ["msa_iso22029/example1.msa"], "emsa-mas-msa"],
   ["witec_wip", ["raman_witec/Sa4.wip"], "witec-wip"],
   ["envi_sli", ["envi_sli/synthetic_lib.sli", "envi_sli/synthetic_lib.hdr"], "envi-sli"],
-  ["erdas_lan", ["hyperspectral_cubes/92AV3C.lan", "hyperspectral_cubes/92AV3C.spc"], "erdas-lan-aviris"],
+  ["erdas_lan", ["hyperspectral_cubes/synthetic/synthetic_aviris.lan", "hyperspectral_cubes/synthetic/synthetic_aviris.spc"], "erdas-lan-aviris"],
   ["fgi_xml", ["fgi/synthetic_fgi.xml", "fgi/synthetic_fgi.h5"], "fgi-hdf5-xml"],
 ].map(([label, files, expectedText]) => ({ label, files, expectedText }));
 
