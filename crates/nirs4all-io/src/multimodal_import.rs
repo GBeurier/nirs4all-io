@@ -24,9 +24,50 @@ pub fn load_multimodal_files(
             .ok_or_else(|| SpecError::new(format!("declared file '{name}' is missing")))?;
         let asset = nirs4all_formats::decode_multimodal_bytes(&profile, bytes, max_decoded_bytes)
             .map_err(SpecError::new)?;
-        let neutral: DecodedAsset = serde_json::to_value(asset)
-            .and_then(serde_json::from_value)
-            .map_err(|error| SpecError::new(error.to_string()))?;
+        let neutral = match asset {
+            nirs4all_formats::DecodedMultimodal::Image {
+                schema,
+                source_sha256,
+                shape,
+                pixels,
+                layout,
+                intensity_range,
+                warnings,
+            } => DecodedAsset::Image {
+                schema,
+                source_sha256,
+                shape,
+                pixels,
+                layout,
+                intensity_range,
+                warnings,
+            },
+            nirs4all_formats::DecodedMultimodal::Genotype {
+                schema,
+                source_sha256,
+                sample_ids,
+                variant_ids,
+                original_variant_ids,
+                variant_metadata,
+                data,
+                validity,
+                phased_calls,
+                missing_calls,
+                warnings,
+            } => DecodedAsset::Genotype {
+                schema,
+                source_sha256,
+                sample_ids,
+                variant_ids,
+                original_variant_ids,
+                variant_metadata,
+                data,
+                validity,
+                phased_calls,
+                missing_calls,
+                warnings,
+            },
+        };
         decoded_total = neutral
             .decoded_bytes()
             .and_then(|bytes| decoded_total.checked_add(bytes))

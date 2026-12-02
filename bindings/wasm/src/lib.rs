@@ -96,25 +96,22 @@ pub fn assemble_multimodal_files(
         }
         decoded.insert(name, asset);
     }
-    let assembled = assemble_multimodal_files(&manifest, &raw, &decoded, limits)
+    let mut assembled = assemble_multimodal_files(&manifest, &raw, &decoded, limits)
         .map_err(|error| JsError::new(&error.message))?;
-    let object = to_js(
-        &serde_json::to_value(&assembled).map_err(|error| JsError::new(&error.to_string()))?,
-    )?;
-    let sources = get(&object, "sources")?;
-    for (index, source) in assembled.sources.iter().enumerate() {
-        let target = js_sys::Reflect::get_u32(&sources, index as u32).map_err(js_err)?;
-        js_sys::Reflect::set(&target, &"data".into(), &float64_array(&source.data))
-            .map_err(js_err)?;
-        js_sys::Reflect::set(
-            &target,
-            &"validity".into(),
-            &js_sys::Uint8Array::from(source.validity.as_slice()),
-        )
-        .map_err(js_err)?;
-    }
-    let target = get(&object, "target")?;
-    let target_values = assembled.target["values"]
+    // Send the scientific payload across once as typed arrays. Keep descriptors
+    // on the ordinary object path so their public shape remains stable.
+    let buffers: Vec<_> = assembled
+        .sources
+        .iter_mut()
+        .map(|source| {
+            (
+                std::mem::take(&mut source.data),
+                std::mem::take(&mut source.validity),
+            )
+        })
+        .collect();
+    let target_json = assembled.target["values"].take();
+    let target_values = target_json
         .as_array()
         .ok_or_else(|| JsError::new("assembled target values are absent"))?
         .iter()
@@ -124,6 +121,21 @@ pub fn assemble_multimodal_files(
                 .ok_or_else(|| JsError::new("assembled target must be numeric"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let object = to_js(
+        &serde_json::to_value(&assembled).map_err(|error| JsError::new(&error.to_string()))?,
+    )?;
+    let sources = get(&object, "sources")?;
+    for (index, (data, validity)) in buffers.into_iter().enumerate() {
+        let target = js_sys::Reflect::get_u32(&sources, index as u32).map_err(js_err)?;
+        js_sys::Reflect::set(&target, &"data".into(), &float64_array(&data)).map_err(js_err)?;
+        js_sys::Reflect::set(
+            &target,
+            &"validity".into(),
+            &js_sys::Uint8Array::from(validity.as_slice()),
+        )
+        .map_err(js_err)?;
+    }
+    let target = get(&object, "target")?;
     js_sys::Reflect::set(&target, &"values".into(), &float64_array(&target_values))
         .map_err(js_err)?;
     Ok(object)
