@@ -189,11 +189,17 @@ fn declared_mixed_import_projects_series_rgb_and_dosage_by_exact_identity() {
         axes[2]["coordinate"]["values"]["values"],
         json!(["rain", "air"])
     );
-    let declared_weather = &provenance["import_provenance"]["declaration"]["weather"];
-    assert_eq!(declared_weather["timeReference"], "harvest");
     assert_eq!(
-        declared_weather["variableUnits"],
+        source["schema"]["io.variable_units"],
         json!({"rain": "mm", "air": "degC"})
+    );
+    assert_eq!(
+        source["schema"]["io.time_reference"],
+        json!({"kind": "relative_event", "event": "harvest"})
+    );
+    assert_eq!(
+        provenance["import_provenance"]["declaration"]["study"],
+        "mixed-source qualification"
     );
     assert_eq!(provenance["import_fingerprint"], dataset.fingerprint);
 

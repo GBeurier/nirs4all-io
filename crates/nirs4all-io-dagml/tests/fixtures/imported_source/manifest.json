@@ -22,7 +22,9 @@
       "sampleId": "id",
       "time": "day",
       "features": ["rain", "air"],
-      "axis": {"kind": "time", "unit": "day", "values": [-1, 0]}
+      "axis": {"kind": "time", "unit": "day", "values": [-1, 0]},
+      "timeReference": {"kind": "relative_event", "event": "harvest"},
+      "variableUnits": {"rain": "mm", "air": "degC"}
     },
     {
       "id": "rgb",
@@ -40,10 +42,5 @@
       "file": "markers.vcf"
     }
   ],
-  "provenance": {
-    "weather": {
-      "timeReference": "harvest",
-      "variableUnits": {"rain": "mm", "air": "degC"}
-    }
-  }
+  "provenance": {"study": "mixed-source qualification"}
 }

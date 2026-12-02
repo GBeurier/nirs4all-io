@@ -55,6 +55,20 @@ pub struct SourceDeclaration {
     pub shape: Option<Vec<usize>>,
     /// `timeseries_csv` only: the column holding each row's declared time step.
     pub time: Option<String>,
+    /// `timeseries_csv` only: known units keyed by exact variable name.
+    pub variable_units: Option<BTreeMap<String, String>>,
+    /// `timeseries_csv` only: meaning of the numeric zero on the time axis.
+    pub time_reference: Option<TimeReference>,
+}
+
+/// Reference for numeric time coordinates of an explicitly declared series.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TimeReference {
+    /// Numeric offsets from a named event for each sample.
+    RelativeEvent { event: String },
+    /// Unix time in seconds since 1970-01-01T00:00:00Z.
+    UnixEpochUtc {},
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -118,6 +132,10 @@ pub struct ImportedSource {
     pub feature_names: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub axis: Option<AxisDeclaration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variable_units: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_reference: Option<TimeReference>,
     pub validity: Vec<u8>,
     pub provenance: Value,
 }
@@ -532,6 +550,8 @@ pub fn assemble_multimodal_files(
             shape: Vec::new(),
             feature_names: Vec::new(),
             axis: source.axis.clone(),
+            variable_units: source.variable_units.clone(),
+            time_reference: source.time_reference.clone(),
             validity: Vec::new(),
             provenance: Value::Null,
         };
@@ -742,8 +762,8 @@ pub fn assemble_multimodal_files(
                 || (source.modality == "timeseries" && axis.kind != "time")
                 || axis.values.len() != result.shape[0]
                 || axis.values.iter().any(|value| !value.is_finite())
-                || axis.unit.is_empty()
-                || axis.kind.is_empty()
+                || axis.unit.trim().is_empty()
+                || axis.kind.trim().is_empty()
                 || !(axis.values.windows(2).all(|pair| pair[0] < pair[1])
                     || axis.values.windows(2).all(|pair| pair[0] > pair[1]))
             {

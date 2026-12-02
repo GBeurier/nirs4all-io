@@ -1,5 +1,5 @@
 //! Column ownership in a declared multimodal import.
-use super::{err, ImportManifest, SpecError};
+use super::{err, ImportManifest, SourceDeclaration, SpecError, TimeReference};
 use std::collections::BTreeMap;
 
 /// Reject options the selected profile cannot apply, including before a host decode.
@@ -12,6 +12,8 @@ pub(super) fn validate_fields(manifest: &ImportManifest) -> Result<(), SpecError
             ("sampleId", source.sample_id.is_some(), csv),
             ("features", source.features.is_some(), csv),
             ("time", source.time.is_some(), series),
+            ("variableUnits", source.variable_units.is_some(), series),
+            ("timeReference", source.time_reference.is_some(), series),
             (
                 "shape",
                 source.shape.is_some(),
@@ -26,8 +28,40 @@ pub(super) fn validate_fields(manifest: &ImportManifest) -> Result<(), SpecError
                 )));
             }
         }
+        validate_series_metadata(source)?;
     }
     Ok(())
+}
+
+fn validate_series_metadata(source: &SourceDeclaration) -> Result<(), SpecError> {
+    if let Some(units) = &source.variable_units {
+        let variables = source.features.as_deref().unwrap_or_default();
+        for (variable, unit) in units {
+            if !variables.contains(variable) || unit.trim().is_empty() {
+                return Err(err(format!(
+                    "source '{}' in '{}' declares a blank unit or unknown variable '{}' in variableUnits",
+                    source.id, source.file, variable
+                )));
+            }
+        }
+    }
+    match &source.time_reference {
+        Some(TimeReference::RelativeEvent { event }) if event.trim().is_empty() => {
+            Err(err(format!(
+                "source '{}' in '{}' declares a blank timeReference event",
+                source.id, source.file
+            )))
+        }
+        Some(TimeReference::UnixEpochUtc {})
+            if source.axis.as_ref().is_none_or(|axis| axis.unit != "s") =>
+        {
+            Err(err(format!(
+                "source '{}' in '{}' requires time axis unit 's' for Unix UTC timeReference",
+                source.id, source.file
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 // Two names that can select the same path on another supported host are

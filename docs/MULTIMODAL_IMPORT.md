@@ -53,7 +53,7 @@ different named input is independent. A PNG mapping reserves its fixed
 | --- | --- |
 | `numeric_csv`, spectroscopy | `sampleId`, `features`, `axis` |
 | `numeric_csv`, genetics | `sampleId`, `features` |
-| `timeseries_csv` | `sampleId`, `features`, `time`, `axis` |
+| `timeseries_csv` | `sampleId`, `features`, `time`, `axis`, optional `variableUnits` and `timeReference` |
 | `png_manifest` | `shape` |
 | `vcf_gt_dosage` | The decoder supplies sample and marker identities. |
 
@@ -80,6 +80,18 @@ the variables in the time-major storage order. Genetics dosage CSV uses modality
 `numeric_csv`, and accepts only 0/1/2 or declared missing tokens (`NA`, `N/A`,
 `NaN` in any case, or empty). Missing source cells retain zero storage plus validity=false;
 targets must be complete. No missing value is silently filled for training.
+
+A series can declare `"variableUnits": {"rain": "mm", "air": "degC"}`.
+Each key must exactly match a name in `features`. A variable omitted from
+the map has no declared unit. To anchor relative coordinates, use
+`"timeReference": {"kind": "relative_event", "event": "harvest"}`.
+Coordinates are offsets from the named event for each sample in the axis
+unit. Use `"timeReference": {"kind": "unix_epoch_utc"}` with axis unit
+`"s"` for numeric Unix time. An absent reference leaves the time origin
+unspecified. IO retains these fields in the source and includes them in its
+fingerprint. The DMD bridge carries them in the source schema as
+`io.variable_units` and `io.time_reference`. Earlier readers reject the
+new fields as unknown.
 
 Targets are numeric by default. A class target declares `"targetKind":
 "categorical"` and its ordered `"classes"` vocabulary in the metadata

@@ -6,6 +6,9 @@ export interface MultimodalAxis {
   kind: string;
 }
 
+export type MultimodalTimeReference = { kind: "relative_event"; event: string }
+  | { kind: "unix_epoch_utc" };
+
 interface ImportSourceBase {
   id: string;
   label: string;
@@ -18,7 +21,8 @@ export type MultimodalImportSource = ImportSourceBase & (
   | { modality: "genetics"; profile: "vcf_gt_dosage" }
   | { modality: "image"; profile: "png_manifest"; shape: [number, number, 1 | 3] }
   | { modality: "timeseries"; profile: "timeseries_csv"; sampleId: string; features: string[];
-      time: string; axis: MultimodalAxis & {kind: "time"} }
+      time: string; axis: MultimodalAxis & {kind: "time"};
+      variableUnits?: Record<string, string>; timeReference?: MultimodalTimeReference }
 );
 
 export interface MultimodalImportManifest {
@@ -45,6 +49,7 @@ export interface MultimodalImportedDataset {
     id: string; label: string; modality: MultimodalImportSource["modality"]; sampleIds: string[];
     representation: "signal_1d" | "tabular_numeric" | "series_mv" | "gray_image" | "rgb_image";
     shape: number[]; featureNames: string[]; axis?: MultimodalAxis;
+    variableUnits?: Record<string, string>; timeReference?: MultimodalTimeReference;
     data: Float64Array; validity: Uint8Array; provenance: Record<string, unknown>;
   }[];
   alignment: { sourceId: string; matched: number; missing: number; refused: number }[];

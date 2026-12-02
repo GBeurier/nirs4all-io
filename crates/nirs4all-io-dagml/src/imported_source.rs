@@ -78,6 +78,22 @@ impl SourceProvider {
         let target_id = target.target_id.clone();
         let (relations, tensor_rows) =
             imported_relations(dataset, source, source_id, &sample_ids, &target_id)?;
+        let mut source_schema = BTreeMap::from([
+            (
+                "io.import_feature_names".into(),
+                json!(source.feature_names),
+            ),
+            (
+                "io.import_source_provenance".into(),
+                source.provenance.clone(),
+            ),
+        ]);
+        if let Some(units) = &source.variable_units {
+            source_schema.insert("io.variable_units".into(), json!(units));
+        }
+        if let Some(reference) = &source.time_reference {
+            source_schema.insert("io.time_reference".into(), json!(reference));
+        }
         let schema = DatasetSchema {
             dataset_id: format!("import.{}", dataset.fingerprint),
             sample_ids,
@@ -89,16 +105,7 @@ impl SourceProvider {
                 native_representation: representation.clone(),
                 sample_key: "sample_id".into(),
                 granularity: SourceGranularity::PerSample,
-                schema: BTreeMap::from([
-                    (
-                        "io.import_feature_names".into(),
-                        json!(source.feature_names),
-                    ),
-                    (
-                        "io.import_source_provenance".into(),
-                        source.provenance.clone(),
-                    ),
-                ]),
+                schema: source_schema,
                 tags: BTreeMap::new(),
                 shape_contract: None,
             }],
