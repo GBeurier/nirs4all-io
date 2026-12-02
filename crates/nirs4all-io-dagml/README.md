@@ -1,6 +1,6 @@
 # IO to DMD bridge
 
-`ImportedSourceProvider::from_dataset` projects one exact source from the
+`TensorSourceProvider::from_dataset` projects one exact source from the
 `ImportedDataset` returned by `nirs4all_io::multimodal_import::load_multimodal_files`.
 The original import DTO remains available to callers. Select each source
 explicitly when an import contains several measurement families.
@@ -10,6 +10,7 @@ explicitly when an import contains several measurement families.
 | `timeseries_csv` | `series_mv` | f64, sample × time × variable |
 | RGB `png_manifest` | `rgb_image` | u8, sample × height × width × RGB channel |
 | Genetics `numeric_csv`, `vcf_gt_dosage` | `dosage_matrix` | f32, sample × variant, exact 0/1/2 dosage |
+| Native ENVI window | `cube_hwb` | u8, i32, f32 or f64, sample × height × width × band |
 
 Use the provider's envelope to construct the DMD materialization request,
 then select sample IDs with `DagMlDataProvider::make_view`. The two owned
@@ -33,8 +34,18 @@ selection of individual columns. Sample and group identifiers must meet the
 DMD identifier grammar. The dense DatasetPackage provider remains a separate
 entry point with its own supported payloads.
 
+With the bridge's `cli` feature, `TensorSourceProvider::from_envi_regions`
+accepts unlabeled `EnviCubeRegion` records from
+`nirs4all_io::materialize::read_envi_cube_region`. Supply one region per
+sample and use the same ROI origin, shape, ordered axes and storage type
+throughout. The band coordinates and units are represented in the source
+schema. Each view identity carries its region's spatial metadata and file
+provenance. The provider explicitly refuses ENVI types without an exact DMD
+tensor dtype and regions with incompatible geometry.
+
 Run the standalone witness from the repository root:
 
 ```bash
 cargo test --locked -p nirs4all-io-dagml --test imported_source
+cargo test --locked -p nirs4all-io-dagml --test cube_region
 ```

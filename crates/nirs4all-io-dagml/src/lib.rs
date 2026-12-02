@@ -47,8 +47,10 @@ use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "cli")]
+mod cube_region;
 mod imported_source;
-pub use imported_source::ImportedSourceProvider;
+pub use imported_source::TensorSourceProvider;
 
 fn err<E: std::fmt::Display>(e: E) -> SpecError {
     SpecError::new(e.to_string())

@@ -23,20 +23,19 @@ use crate::{err, sanitize};
 const VALUES: &str = "values";
 const VALIDITY: &str = "validity";
 
-/// One fixed-shape source selected from a declared multimodal import.
+/// One fixed-shape source projected from IO into a DMD provider.
 ///
 /// The backing DMD provider owns both tensors. The values and per-element
 /// validity have identical geometry and follow the same observation IDs in
-/// each view. The complete import's fingerprint and provenance remain in the
-/// envelope.
-pub struct ImportedSourceProvider {
+/// each view. The envelope keeps the source's declared metadata and provenance.
+pub struct TensorSourceProvider {
     envelope: CoordinatorDataPlanEnvelope,
     source_id: SourceId,
-    target_id: TargetId,
+    target_id: Option<TargetId>,
     provider: InMemoryProvider,
 }
 
-impl ImportedSourceProvider {
+impl TensorSourceProvider {
     /// Project fixed series, HWC RGB, or diploid biallelic dosage from
     /// `nirs4all.multimodal-import.v1`. All declared samples must have a row
     /// in the selected source. Missing cells within that row stay masked.
@@ -97,19 +96,45 @@ impl ImportedSourceProvider {
             groups: Vec::new(),
             folds: Vec::new(),
         };
+        let store = tensor_store(source, source_id, &representation, dtype, tensor_rows)?;
+        Self::new(
+            "nirs4all-io.imported-source.v1",
+            schema,
+            relations,
+            store,
+            Some(target),
+            json!({
+                "import_fingerprint": dataset.fingerprint,
+                "import_provenance": dataset.provenance,
+                "target": target_metadata,
+            }),
+        )
+    }
+
+    pub(super) fn new(
+        profile: &str,
+        schema: DatasetSchema,
+        relations: SampleRelationTable,
+        store: NdTensorStore,
+        target: Option<CoordinatorTargetTable>,
+        provenance: Value,
+    ) -> Result<Self, SpecError> {
+        let source = &schema.sources[0];
+        let source_id = source.id.clone();
+        let representation = source.native_representation.id.clone();
         let plan = DataPlan {
-            id: "nirs4all-io.imported-source.v1".into(),
+            id: profile.into(),
             steps: vec![DataPlanStep {
                 kind: DataPlanStepKind::Materialize,
                 source_id: Some(source_id.clone()),
                 adapter_id: None,
                 input_representation: None,
-                output_representation: Some(representation.id.clone()),
+                output_representation: Some(representation.clone()),
                 fit_scope: FitScope::Stateless,
                 requires_user_choice: false,
                 metadata: BTreeMap::new(),
             }],
-            output_representation: representation.id.clone(),
+            output_representation: representation,
             issues: Vec::new(),
         };
         let mut envelope = CoordinatorDataPlanEnvelope::from_parts(&schema, plan, Some(&relations))
@@ -120,26 +145,27 @@ impl ImportedSourceProvider {
         envelope.metadata.insert(
             "io.import_projection".into(),
             json!({
-                "profile": "nirs4all-io.imported-source.v1",
+                "profile": profile,
                 "source_id": source_id,
-                "import_fingerprint": dataset.fingerprint,
-                "import_provenance": dataset.provenance,
-                "target": target_metadata,
+                "provenance": provenance,
                 "values_tensor": VALUES,
                 "validity_tensor": VALIDITY
             }),
         );
-        let store = tensor_store(source, source_id, representation, dtype, tensor_rows)?;
+        let target_id = target.as_ref().map(|table| table.target_id.clone());
         let provider = InMemoryProvider::new_with_tensors(
             envelope.clone(),
-            BTreeMap::from([(target_id.clone(), target)]),
+            target
+                .into_iter()
+                .map(|table| (table.target_id.clone(), table))
+                .collect(),
             NumericFeatureBufferStore::default(),
             store,
         )
         .map_err(err)?;
         Ok(Self {
             envelope,
-            source_id: source_id.clone(),
+            source_id,
             target_id,
             provider,
         })
@@ -150,15 +176,14 @@ impl ImportedSourceProvider {
         &self.envelope
     }
 
-    /// Exact selected import source identity.
+    /// Exact selected source identity.
     pub fn source_id(&self) -> &SourceId {
         &self.source_id
     }
 
-    /// Scalar target identity. The original name, unit and categorical order
-    /// are available in the import projection metadata.
-    pub fn target_id(&self) -> &TargetId {
-        &self.target_id
+    /// Scalar target identity, when the source has declared targets.
+    pub fn target_id(&self) -> Option<&TargetId> {
+        self.target_id.as_ref()
     }
 
     /// Return the owned row-major values and bool validity tensors for a view.
@@ -171,7 +196,7 @@ impl ImportedSourceProvider {
     }
 }
 
-impl DagMlDataProvider for ImportedSourceProvider {
+impl DagMlDataProvider for TensorSourceProvider {
     fn materialize(
         &self,
         request: &CoordinatorDataMaterializationRequest,
@@ -186,7 +211,7 @@ impl DagMlDataProvider for ImportedSourceProvider {
     ) -> dag_ml_data::Result<CoordinatorDataViewRecord> {
         if view.columns.is_some() {
             return Err(DataError::Validation(
-                "the imported tensor projection only supports whole row selection".into(),
+                "the IO tensor projection only supports whole row selection".into(),
             ));
         }
         self.provider.make_view(data, view)
@@ -210,7 +235,7 @@ impl DagMlDataProvider for ImportedSourceProvider {
         _name: &str,
     ) -> dag_ml_data::Result<CoordinatorFeatureBlock> {
         Err(DataError::Validation(
-            "the imported source exports typed features through tensor_blocks".into(),
+            "the IO tensor source exports typed features through tensor_blocks".into(),
         ))
     }
 
@@ -389,13 +414,7 @@ fn imported_relations(
             "imported groups or partitions are not aligned to sample IDs",
         ));
     }
-    let observation = |id: &str| {
-        let mut digest = Sha256::new();
-        digest.update(source_id.as_str().as_bytes());
-        digest.update([0]);
-        digest.update(id.as_bytes());
-        ObservationId::new(format!("obs.{:x}", digest.finalize())).map_err(err)
-    };
+    let observation = |id: &str| observation_id(source_id, id);
     let mut rows = Vec::with_capacity(sample_ids.len());
     for (index, sample) in sample_ids.iter().enumerate() {
         let mut metadata = BTreeMap::new();
@@ -431,10 +450,21 @@ fn imported_relations(
     Ok((SampleRelationTable { rows }, tensor_rows))
 }
 
+pub(super) fn observation_id(
+    source_id: &SourceId,
+    sample_id: &str,
+) -> Result<ObservationId, SpecError> {
+    let mut digest = Sha256::new();
+    digest.update(source_id.as_str().as_bytes());
+    digest.update([0]);
+    digest.update(sample_id.as_bytes());
+    ObservationId::new(format!("obs.{:x}", digest.finalize())).map_err(err)
+}
+
 fn tensor_store(
     source: &ImportedSource,
     source_id: &SourceId,
-    repr: RepresentationSpec,
+    repr: &RepresentationSpec,
     dtype: NdTensorDType,
     rows: Vec<ObservationId>,
 ) -> Result<NdTensorStore, SpecError> {
@@ -474,6 +504,17 @@ fn tensor_store(
             ))
         }
     };
+    tensor_pair(repr, dtype, shape, rows, bytes, source.validity.clone())
+}
+
+pub(super) fn tensor_pair(
+    repr: &RepresentationSpec,
+    dtype: NdTensorDType,
+    shape: Vec<usize>,
+    rows: Vec<ObservationId>,
+    values: Vec<u8>,
+    validity: Vec<u8>,
+) -> Result<NdTensorStore, SpecError> {
     NdTensorStore::from_inputs(vec![
         NdTensorInput {
             tensor_id: VALUES.into(),
@@ -483,18 +524,18 @@ fn tensor_store(
             shape: shape.clone(),
             observation_ids: rows.clone(),
             sample_ids: None,
-            data: bytes,
+            data: values,
             row_presence: None,
         },
         NdTensorInput {
             tensor_id: VALIDITY.into(),
-            representation_id: repr.id,
-            container: repr.container,
+            representation_id: repr.id.clone(),
+            container: repr.container.clone(),
             dtype: NdTensorDType::Bool,
             shape,
             observation_ids: rows,
             sample_ids: None,
-            data: source.validity.clone(),
+            data: validity,
             row_presence: None,
         },
     ])

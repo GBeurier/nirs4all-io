@@ -11,7 +11,7 @@ use dag_ml_data_provider::DagMlDataProvider;
 use nirs4all_io::multimodal_import::load_multimodal_files;
 use nirs4all_io_core::materialize::loaders::TabularReadLimits;
 use nirs4all_io_core::multimodal_import::{ImportManifest, ImportedDataset};
-use nirs4all_io_dagml::ImportedSourceProvider;
+use nirs4all_io_dagml::TensorSourceProvider;
 use serde_json::{json, Value};
 
 const LIMITS: TabularReadLimits = TabularReadLimits::new(1024, 1024, 100, 100, 4096);
@@ -55,7 +55,7 @@ fn projected(
     source: &str,
 ) -> (NdTensorBlock, NdTensorBlock, Value, Value) {
     let source_id = SourceId::new(source).unwrap();
-    let provider = ImportedSourceProvider::from_dataset(dataset, &source_id).unwrap();
+    let provider = TensorSourceProvider::from_dataset(dataset, &source_id).unwrap();
     let envelope = provider.envelope();
     let data = provider
         .materialize(&CoordinatorDataMaterializationRequest {
@@ -70,7 +70,7 @@ fn projected(
             plan_fingerprint: envelope.plan_fingerprint.clone(),
             relation_fingerprint: envelope.relation_fingerprint.clone(),
             output_representation: envelope.plan.output_representation.clone(),
-            source_ids: vec![source_id.clone()],
+            source_ids: vec![provider.source_id().clone()],
             require_relations: true,
             predict_cohort: None,
         })
@@ -111,13 +111,15 @@ fn projected(
             .collect::<Vec<_>>(),
         ["g1", "g2", "g1"]
     );
-    let targets = provider.target_block(view, provider.target_id()).unwrap();
+    let targets = provider
+        .target_block(view, provider.target_id().unwrap())
+        .unwrap();
     assert_eq!(targets.sample_ids, values.sample_ids);
     assert_eq!(
         targets.values,
         [json!("green"), json!("ripe"), json!("green")]
     );
-    let meta = &envelope.metadata["io.import_projection"];
+    let meta = &envelope.metadata["io.import_projection"]["provenance"];
     assert_eq!(meta["target"]["classes"], json!(["ripe", "green"]));
     assert_eq!(meta["target"]["unit"], "class");
     let mut invalid_view = selection;

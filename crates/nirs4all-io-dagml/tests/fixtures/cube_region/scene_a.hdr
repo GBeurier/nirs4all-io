@@ -1,0 +1,12 @@
+ENVI
+file type = ENVI Standard
+samples = 3
+lines = 2
+bands = 2
+interleave = bip
+data type = 4
+byte order = 0
+data ignore value = -9999
+wavelength = {710, 700}
+wavelength units = Nanometers
+map info = {UTM, 1, 1, 500000, 4600000, 10, 10, 31, North, WGS-84, units=Meters}
