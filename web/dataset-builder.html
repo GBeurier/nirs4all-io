@@ -136,6 +136,18 @@
       <span id="status">Waiting for files.</span>
     </div>
 
+    <details class="panel" id="saved-spec">
+      <summary>Open a saved dataset specification</summary>
+      <p class="sub">Choose the exported JSON and its original table files. Select their folder to match relative paths, or bind each named input individually.</p>
+      <label>Specification <input type="file" accept=".json,application/json" data-declaration /></label>
+      <label>Match files <input type="file" multiple data-inputs disabled /></label>
+      <label>Match folder <input type="file" webkitdirectory multiple data-folder disabled /></label>
+      <div data-bindings style="display:grid;gap:0.4em;margin:0.8em 0"></div>
+      <button class="nav-btn" type="button" disabled>Assemble saved specification</button>
+      <p role="status" aria-live="polite"></p>
+      <div id="saved-preview"></div>
+    </details>
+
     <section class="panel" id="files-panel">
       <h2>1. Files</h2>
       <p class="sub">Each file is kept as the exact bytes you provided and sent unchanged to the owner.</p>

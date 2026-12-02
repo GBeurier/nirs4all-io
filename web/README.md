@@ -129,6 +129,10 @@ results, and the exported file is the owner-validated canonical `DatasetSpec`.
   rejected here: use the main builder for them.
 - **Build.** `node build-dataset-builder.mjs --tgz <accepted nirs4all-ui .1 package> --node-modules <dir>`
   verifies the package digest and writes `vendor/ui-columns/`. Smoke: `node tests/dataset-builder-smoke.mjs`.
-- **Known limits.** `proposeDataset` takes no parsing parameters, so proposals for a file whose delimiter you
-  chose are computed without it (the page says so). `file://` is not supported for this page. Google Fonts
-  and GoatCounter are optional network requests.
+- **Saved specifications.** Open a downloaded DatasetSpec v1 with the original named
+  table files. Select their folder to match relative paths, or bind a file explicitly
+  to each reference. The reader sends the original JSON to IO and shows the materialized
+  partitions. Replacing a file clears the result and requires a fresh assembly.
+- **Parsing and deployment.** The page passes explicit per-file parsing options to
+  `proposeDataset`. Serve this page over HTTP. Google Fonts and GoatCounter are optional
+  network requests.

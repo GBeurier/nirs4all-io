@@ -151,6 +151,30 @@ async function sampleFlow() {
   assert(exported === canonical, "downloaded specification differs from the owner's canonical text");
   assert(download.suggestedFilename().endsWith(".nirs4all.json"), "unexpected download name");
   assert(await page.locator("#preview-cards [data-partition]").count() >= 1, "no materialized partition card");
+  const expected = await page.evaluate(() => JSON.stringify(window.NIRS4ALL_IO_BUILDER_STATE.assembled));
+  const reopened = await newPage();
+  const panel = reopened.locator("#saved-spec");
+  await panel.locator("summary").click();
+  await panel.locator("[data-declaration]").setInputFiles({
+    name: "saved.nirs4all.json", mimeType: "application/json", buffer: Buffer.from(exported),
+  });
+  const button = panel.getByRole("button");
+  const paths = info.files.map(file => path.join(root, "samples", file.name));
+  await panel.locator("[data-inputs]").setInputFiles(paths.slice(1));
+  assert(await button.isDisabled(), "a missing binding allowed assembly");
+  await panel.locator("[data-inputs]").setInputFiles(paths[0]);
+  await button.click();
+  await reopened.waitForFunction(() => window.NIRS4ALL_IO_BUILDER_STATE.reopenedDataset);
+  const actual = await reopened.evaluate(() => JSON.stringify(window.NIRS4ALL_IO_BUILDER_STATE.reopenedDataset));
+  assert(actual === expected, "reopening the downloaded spec changed the dataset");
+  await panel.locator("[data-inputs]").setInputFiles(files([[info.files[0].name, "bad\ninput\n"]]));
+  assert(await reopened.evaluate(() => window.NIRS4ALL_IO_BUILDER_STATE.reopenedDataset === null), "replacement retained an earlier result");
+  await panel.locator("[data-declaration]").setInputFiles({
+    name: "future.json", mimeType: "application/json", buffer: Buffer.from('{"schema_version":99,"sources":[]}'),
+  });
+  await reopened.waitForFunction(() => document.querySelector("#saved-spec [role=status]").textContent.includes("schema_version"));
+  assert(await button.isDisabled(), "unknown version allowed assembly");
+  await reopened.close();
   await page.close();
 }
 

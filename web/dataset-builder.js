@@ -9,6 +9,7 @@
  * components. It has no table parser, no role or partition heuristic, no numerical method and no
  * missing-value logic: unsupported behaviours are refused visibly, never silently dropped.
  */
+import { mountSavedSpec } from "./saved-spec.js";
 import { mountColumnMapping } from "./vendor/ui-columns/column-mapping.mjs";
 
 // --------------------------------------------------------------------------- //
@@ -779,6 +780,7 @@ async function removeFile(name) {
 }
 
 function reset() {
+  resetSavedSpec();
   state.epoch += 1;
   state.revision += 1;
   Object.assign(state, {
@@ -1351,18 +1353,22 @@ function renderPreview() {
   for (const line of provenanceLines()) notes.push(msg("", line));
   $("#preview-notes").replaceChildren(...notes);
 
+  renderPartitionCards(assembled, previewMounts, $("#preview-cards"));
+}
+
+function renderPartitionCards(assembled, mounts, container) {
   const parts = assembled ? Object.keys(assembled.blocks || {}) : [];
-  for (const [part, mount] of [...previewMounts]) {
-    if (!parts.includes(part)) { mount.handle.unmount(); mount.el.remove(); previewMounts.delete(part); }
+  for (const [part, mount] of [...mounts]) {
+    if (!parts.includes(part)) { mount.handle.unmount(); mount.el.remove(); mounts.delete(part); }
   }
   const ui = window.Nirs4allUIBrowser;
   for (const part of parts) {
     const view = blockView(part, assembled.blocks[part], assembled);
-    const existing = previewMounts.get(part);
+    const existing = mounts.get(part);
     if (existing) { existing.handle.update({ view }); continue; }
     const el = h("div", { dataset: { partition: part } });
-    $("#preview-cards").append(el);
-    previewMounts.set(part, { el, handle: ui.mountDatasetPreview(el, { view }) });
+    container.append(el);
+    mounts.set(part, { el, handle: ui.mountDatasetPreview(el, { view }) });
   }
 }
 
@@ -1481,6 +1487,15 @@ function downloadExport() {
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+const savedPreviewMounts = new Map();
+const resetSavedSpec = mountSavedSpec($("#saved-spec"), async () => {
+  if (!(await runtimeReady)) throw new Error("The IO runtime is unavailable.");
+  return io;
+}, (dataset) => {
+  state.reopenedDataset = dataset;
+  renderPartitionCards(dataset, savedPreviewMounts, $("#saved-preview"));
+});
 
 $("#add-files").addEventListener("click", () => $("#file-input").click());
 $("#file-input").addEventListener("change", async (event) => {
