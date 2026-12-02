@@ -65,11 +65,18 @@ export type MultimodalDecoder = (profile: "vcf_gt_dosage" | "png8", bytes: Uint8
 export function assembleMultimodalFiles(manifestJson: string, files: {name: string; bytes: Uint8Array}[],
   decode: MultimodalDecoder, maxDecodedBytes: number): MultimodalImportedDataset;
 
+export interface HyperspectralWindow {
+  rowStart: number;
+  rowEnd: number;
+  colStart: number;
+  colEnd: number;
+}
+
 export interface EnviRegionRecipe {
   schema: "nirs4all.envi-regions.v1";
   sourceId: string;
   regions: { sampleId: string; header: string; payload: string;
-    window: { rowStart: number; rowEnd: number; colStart: number; colEnd: number } }[];
+    window: HyperspectralWindow }[];
   /** Existing public IO dataset v2 or v3 document with the same sample IDs. */
   cohort?: {
     dataset: Record<string, unknown>;
@@ -79,10 +86,10 @@ export interface EnviRegionRecipe {
     | {schema: "nirs4all.dataset.v3"; schema_version: 3});
 }
 
-export type EnviRegionAxis = MultimodalAxis & {order: "ascending" | "descending" | "non_monotonic"};
+export type HyperspectralAxis = MultimodalAxis & {order: "ascending" | "descending" | "non_monotonic"};
+export type EnviRegionAxis = HyperspectralAxis;
 
-export interface ImportedEnviRegion {
-  sampleId: string;
+interface ImportedCubeRegion {
   shape: [number, number, number];
   origin: [number, number];
   dtype: "u8" | "i16" | "i32" | "f32" | "f64" | "u16" | "u32";
@@ -90,9 +97,13 @@ export interface ImportedEnviRegion {
   values: Uint8Array;
   /** One bool byte per voxel, in the same H × W × band order. */
   validity: Uint8Array;
-  rows: EnviRegionAxis; columns: EnviRegionAxis; bands: EnviRegionAxis;
+  rows: HyperspectralAxis; columns: HyperspectralAxis; bands: HyperspectralAxis;
   metadata: Record<string, unknown>;
   provenance: Record<string, unknown>;
+}
+
+export interface ImportedEnviRegion extends ImportedCubeRegion {
+  sampleId: string;
 }
 
 export function normalizeEnviRegionRecipe(recipeJson: string): string;
@@ -136,12 +147,19 @@ export interface FileColumnDeclaration {
   categories?: string[] | null;
 }
 export interface FileChannelDeclaration { name: string; unit?: string | null }
+export interface FileHyperspectralRegion {
+  sampleId: string;
+  /** Logical input paths keyed by format-defined role. */
+  files: Record<string, string>;
+  /** Omit for a format that supports whole-scene selection. ENVI requires a window. */
+  window?: HyperspectralWindow;
+}
 export type FileSourceDeclaration = { allowMissing?: boolean } & (
   | { kind: "dense"; declaration: MultimodalImportSource }
   | { kind: "typed_csv"; id: string; file: string; sampleId: string; columns: FileColumnDeclaration[] }
   | { kind: "ragged_csv"; id: string; file: string; sampleId: string; time: string;
       timeUnit: string; channels: FileChannelDeclaration[]; timeReference?: MultimodalTimeReference }
-  | { kind: "envi"; recipe: Omit<EnviRegionRecipe, "cohort"> }
+  | { kind: "hyperspectral"; id: string; format: string; regions: FileHyperspectralRegion[] }
 );
 export interface FileManifest {
   schema: "nirs4all.multimodal-import.v2";
@@ -155,13 +173,20 @@ export interface FileManifest {
   provenance?: Record<string, unknown>;
 }
 
+export interface ImportedHyperspectralRegion extends ImportedCubeRegion {
+  profile: {
+    calibration: Record<string, unknown> | null;
+    dataIgnoreValue: number | null;
+  };
+}
+
 export type FilePayload =
   | { kind: "dense"; source: MultimodalImportedDataset["sources"][number] }
   | { kind: "typed"; columns: { declaration: FileColumnDeclaration;
       values: (number | bigint | string | boolean | null)[]; validity: boolean[] }[] }
   | { kind: "ragged"; source: Record<string, unknown>; channels: FileChannelDeclaration[];
       timeReference: MultimodalTimeReference | null }
-  | { kind: "envi"; regions: CalibratedEnviRegion[] };
+  | { kind: "hyperspectral"; regions: ImportedHyperspectralRegion[] };
 
 export interface FileDataset {
   schema: string;
@@ -186,6 +211,19 @@ export interface FileDataset {
 
 export function normalizeFileManifest(manifestJson: string): string;
 
-/** Supply sidecars through readWindow. Supply other files as named complete bytes. */
+export interface HyperspectralDecodeRequest {
+  format: string;
+  sampleId: string;
+  files: Record<string, string>;
+  window?: HyperspectralWindow;
+}
+
+/** Bind the exact named files and check the selected shape against maxVoxels before decoding.
+ * ENVI accepts the Formats owner record and calibration. Other formats supply a common typed
+ * region with a matching sample, format and full SHA-256 provenance for every file role. */
+export type HyperspectralDecoder = (request: HyperspectralDecodeRequest, maxVoxels: number) =>
+  { record: unknown; calibration: unknown } | { region: ImportedHyperspectralRegion & { sampleId: string } };
+
+/** Supply hyperspectral files through the format callback. Other files use named complete bytes. */
 export function assembleFileManifest(manifestJson: string, files: { name: string; bytes: Uint8Array }[],
-  decode: MultimodalDecoder, readWindow: EnviRangeDecoder, maxBytes: number): FileDataset;
+  decode: MultimodalDecoder, readHyperspectral: HyperspectralDecoder, maxBytes: number): FileDataset;

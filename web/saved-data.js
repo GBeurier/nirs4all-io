@@ -71,7 +71,7 @@ function documentProfile(text) {
       throw new Error("Each ENVI region must name its header and payload.");
     }
     const references = [...new Set(names)];
-    return { kind: "envi", references, rangeNames: references };
+    return { kind: "envi", references, hyperspectralFiles: references };
   }
   if (parsed?.schema === IMPORT) {
     // Read names for the picker. IO admits the manifest and materializes all sources.
@@ -83,15 +83,31 @@ function documentProfile(text) {
   }
   if (parsed?.schema === FILE_IMPORT) {
     const sources = Array.isArray(parsed.sources) ? parsed.sources : [];
-    const ranges = sources.filter(source => source?.kind === "envi").flatMap(source =>
-      Array.isArray(source.recipe?.regions)
-        ? source.recipe.regions.flatMap(region => [region?.header, region?.payload]) : []);
-    const names = [parsed.metadata?.file, ...ranges, ...sources.filter(source => source?.kind !== "envi")
+    const fileRoles = new Map();
+    for (const source of sources.filter(source => source?.kind === "hyperspectral")) {
+      for (const region of Array.isArray(source.regions) ? source.regions : []) {
+        if (!region?.files || typeof region.files !== "object" || Array.isArray(region.files)) {
+          throw new Error("Each hyperspectral region must name its files by role.");
+        }
+        for (const [role, name] of Object.entries(region.files)) {
+          if (!fileRoles.has(name)) fileRoles.set(name, new Set());
+          fileRoles.get(name).add(role);
+        }
+      }
+    }
+    const ordinary = [parsed.metadata?.file, ...sources.filter(source => source?.kind !== "hyperspectral")
       .map(source => source?.kind === "dense" ? source.declaration?.file : source?.file)];
+    const names = [...ordinary, ...fileRoles.keys()];
     if (names.some(name => typeof name !== "string" || !name)) {
       throw new Error("The file-backed manifest must name its cohort and source files.");
     }
-    return { kind: "fileImport", references: [...new Set(names)], rangeNames: [...new Set(ranges)] };
+    const ordinaryNames = new Set(ordinary);
+    return {
+      kind: "fileImport",
+      references: [...new Set(names)],
+      hyperspectralFiles: [...fileRoles.keys()].filter(name => !ordinaryNames.has(name)),
+      fileRoles,
+    };
   }
   throw new Error("Choose a public Dataset record, an IO multimodal import manifest or an ENVI region declaration. DatasetSpec v1 opens in the named-table builder.");
 }
@@ -145,7 +161,8 @@ function refreshBindings() {
     const selected = document.createElement("span");
     selected.className = "bound-status";
     selected.textContent = files.has(name) ? `Selected: ${files.get(name).name}` : "File needed";
-    label.append(name, input);
+    const roles = declaration?.fileRoles?.get(name);
+    label.append(roles?.size ? `${name} (${[...roles].join(", ")})` : name, input);
     line.append(label, selected);
     bindings.append(line);
   }
@@ -208,6 +225,11 @@ function showResult(value, version, budgetMiB) {
   summary.replaceChildren();
   const dataset = value.dataset ?? value;
   const sources = dataset.sources ?? [];
+  const regions = value.regions ?? sources.flatMap(({ payload, presence }) => {
+    if (payload?.kind !== "hyperspectral") return [];
+    const sampleIds = dataset.cohort.sampleIds.filter((_, index) => presence[index]);
+    return payload.regions.map((region, index) => ({ ...region, sampleId: sampleIds[index] }));
+  });
   const counts = new Map();
   const partitionData = dataset.cohort?.partitions ?? dataset.partitions;
   const partitions = Array.isArray(partitionData) ? partitionData : partitionData?.values ?? [];
@@ -223,7 +245,7 @@ function showResult(value, version, budgetMiB) {
     ["Sources", sources.map(source => {
       if (source.payload) {
         const label = { dense: source.payload.source?.representation, typed: "typed table",
-          ragged: "variable-length time series", envi: "hyperspectral regions" }[source.payload.kind];
+          ragged: "variable-length time series", hyperspectral: "hyperspectral regions" }[source.payload.kind];
         return `${source.id} · ${label}`;
       }
       const shape = source.array?.shape ?? source.shape ?? [];
@@ -232,7 +254,7 @@ function showResult(value, version, budgetMiB) {
       return `${source.name ?? source.label} · ${representation} · ${shape.join(" × ")}${source.time_unit ? ` · ${source.time_unit}` : ""}`;
     }).join(", ")],
     ["IO fingerprint", value.fingerprint],
-    ["Regions", value.regions?.map(region => `${region.sampleId} · ${region.dtype} · ${region.shape.join(" × ")}`).join(", ")],
+    ["Regions", regions.map(region => `${region.sampleId} · ${region.dtype} · ${region.shape.join(" × ")}`).join(", ")],
   ];
   for (const [label, content] of rows) {
     if (content == null || content === "") continue;

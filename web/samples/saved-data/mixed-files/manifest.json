@@ -32,20 +32,17 @@
       "channels": [{ "name": "rain", "unit": "mm" }]
     },
     {
-      "kind": "envi",
+      "kind": "hyperspectral",
+      "id": "cube",
+      "format": "envi-standard-cube",
       "allowMissing": true,
-      "recipe": {
-        "schema": "nirs4all.envi-regions.v1",
-        "sourceId": "cube",
-        "regions": [
-          {
-            "sampleId": "east",
-            "header": "envi/example.hdr",
-            "payload": "envi/example.dat",
-            "window": { "rowStart": 0, "rowEnd": 2, "colStart": 1, "colEnd": 3 }
-          }
-        ]
-      }
+      "regions": [
+        {
+          "sampleId": "east",
+          "files": { "header": "envi/example.hdr", "binary": "envi/example.dat" },
+          "window": { "rowStart": 0, "rowEnd": 2, "colStart": 1, "colEnd": 3 }
+        }
+      ]
     }
   ]
 }

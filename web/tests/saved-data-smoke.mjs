@@ -236,7 +236,14 @@ try {
     assert.deepEqual(checked.sources[1].payload.source.offsets.values, [0, 1, 4]);
     assert.deepEqual(checked.sources[1].payload.source.value_validity.values, [[true], [true], [true], [false]]);
     assert.deepEqual(checked.sources[2].presence, [false, true]);
-    assert.equal(checked.sources[2].payload.regions[0].sampleId, "east");
+    assert.equal(checked.sources[2].payload.kind, "hyperspectral");
+    const [region] = checked.sources[2].payload.regions;
+    assert.deepEqual(checked.cohort.sampleIds.filter((_, index) => checked.sources[2].presence[index]), ["east"]);
+    assert.ok(!Object.hasOwn(region, "sampleId"));
+    assert.equal(region.profile.dataIgnoreValue, 65535);
+    assert.deepEqual(region.profile.calibration.wavelength, [450, 550]);
+    assert.equal(await mixedFiles.getByText("envi/example.hdr (header)", { exact: true }).count(), 1);
+    assert.equal(await mixedFiles.getByText("envi/example.dat (binary)", { exact: true }).count(), 1);
     const saved = await download(mixedFiles);
     assert.deepEqual(saved, await readFile(join(samples, "mixed-files/manifest.json")));
     await mixedFiles.close();
@@ -250,6 +257,23 @@ try {
     await replay.getByLabel("Add input folder", { exact: true }).setInputFiles(root);
     assert.deepEqual(await result(replay), checked);
     await replay.close();
+
+    const unsupported = await newPage();
+    const declared = JSON.parse(saved);
+    declared.sources[2].format = "different-hyperspectral-format";
+    const [declaration] = declared.sources[2].regions;
+    declaration.files = { capture: declaration.files.binary, settings: declaration.files.header };
+    delete declaration.window;
+    await unsupported.getByLabel("Open JSON").setInputFiles({
+      name: "field.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(declared)),
+    });
+    await unsupported.getByText("envi/example.dat (capture)", { exact: true }).waitFor();
+    await unsupported.getByText("envi/example.hdr (settings)", { exact: true }).waitFor();
+    await unsupported.getByLabel("Add input folder", { exact: true }).setInputFiles(root);
+    await validate(unsupported).click();
+    await unsupported.getByRole("alert").filter({ hasText: "Unsupported hyperspectral format" }).waitFor();
+    assert.equal(await save(unsupported).isDisabled(), true);
+    await unsupported.close();
   }
 
   const v3 = await newPage();

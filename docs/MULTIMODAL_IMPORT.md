@@ -148,7 +148,7 @@ cohort to the original files. Use `FileManifest::from_json` to admit the
 declaration, `canonical_json` to save it, and Rust
 `nirs4all_io::multimodal_import::load_file_manifest` to bind and materialize it.
 The host supplies original bytes at their logical names and chooses tabular
-and decoded byte limits. `load_file_manifest_with_envi_ranges` takes the
+and decoded byte limits. `load_file_manifest_with_ranges` takes the
 other inputs and ENVI headers as bytes, plus a callback that opens each
 immutable ENVI companion as a `Read + Seek` source by its exact logical name.
 It applies `LoadLimits` before reading source data or allocating a region,
@@ -177,7 +177,12 @@ an original triggers validation and produces a different fingerprint.
     {"kind": "ragged_csv", "id": "weather", "file": "weather.csv", "sampleId": "id",
       "time": "minute", "timeUnit": "min", "allowMissing": true,
       "timeReference": {"kind": "relative_event", "event": "capture"},
-      "channels": [{"name": "rain", "unit": "mm"}]}
+      "channels": [{"name": "rain", "unit": "mm"}]},
+    {"kind": "hyperspectral", "id": "capture", "format": "envi-standard-cube",
+      "allowMissing": true, "regions": [
+        {"sampleId": "plot-1", "files": {"header": "camera/plot.hdr", "binary": "camera/plot.dat"},
+         "window": {"rowStart": 0, "rowEnd": 2, "colStart": 4, "colEnd": 9}}
+      ]}
   ]
 }
 ```
@@ -205,16 +210,45 @@ every repeated origin or independent unit to belong to one provider group.
 | `{"kind":"dense","declaration":{…}}` | The v1 dense source options above. Spectra, dosage, PNG, numeric tables and fixed weather retain their shapes and masks. Every present fixed weather row has all declared time steps. |
 | `typed_csv` | Ordered independently typed columns with optional units and per-cell validity. Types are `boolean` (`true`/`false`), `int64`, `float64`, `text` and `categorical`. Declare categorical vocabulary in storage order. |
 | `ragged_csv` | Variable-length packed f64 values, exact per-point time coordinates, per-sample boundaries and presence, and channel validity. Rows are ordered by time within each sample, and duplicate times refuse. Channel units and time references remain attached. |
-| `{"kind":"envi","recipe":{…}}` | Exact typed and masked ENVI window per present sample. The region recipe uses the shared file-backed cohort. |
+| `hyperspectral` | Exact typed and masked rows × columns × bands per present sample, with axes, provenance and a normalized measurement profile. |
 
 Source-level `allowMissing` permits an absent sample row and defaults to
 false. Unknown IDs, missing original files and ambiguous relative names
 refuse. Each declared source needs at least one observation to establish its
 measurement profile. The PNG index refers to logical input names relative to
 the manifest root. The result carries row presence for every source. Dense assets and
-ENVI regions store only present rows, typed tables use aligned nulls, and
+hyperspectral regions store only present rows, typed tables use aligned nulls, and
 packed series use empty segments with presence cleared. These policies keep
 absent observations distinct from present observations with missing cells.
+
+A hyperspectral source declares a `format` ID and one role-to-path `files` map
+per present sample. File roles belong to the declared format. The existing
+ENVI decoder uses `envi-standard-cube`, exactly the `header` and `binary`
+roles, and an explicit half-open pixel window. A format that supports
+whole scenes can omit the window. An unsupported format needs a host
+decoder before the declaration can be materialized. The saved-data page
+supports the ENVI format. Native hosts can pass their own decoder to
+`load_file_manifest_with_hyperspectral_decoder`. It receives the declared
+format, ordered file bindings and remaining byte budget, and returns
+`BoundHyperspectral<HyperspectralCubeRegion>`.
+
+For WASM, pass a synchronous hyperspectral callback to
+`assembleFileManifest`. The callback receives
+`({ format, sampleId, files, window? }, maxVoxels)` and checks the selected
+extent against `maxVoxels` before decoding. Keep the referenced files
+immutable while assembling. For ENVI, pass the Formats range reader's
+`{ record, calibration }` response. For another format, pass
+`{ region }` with the requested `sampleId` and the common hyperspectral
+region fields. The materialized regions follow true entries of the source's
+presence array in cohort order. Each carries shape, origin, dtype,
+little-endian `Uint8Array` values, a bool-byte `Uint8Array` validity mask,
+row/column/band axes, metadata, file provenance and `profile`. The profile
+declares a calibration map or
+`null` and a resolved `dataIgnoreValue` or `null`. Provenance identifies
+the requested format and exact role, logical path and full SHA-256 for each
+input file. A custom format uses the same manifest, output and provider
+contracts. The standalone `nirs4all.envi-regions.v1` document has its own
+established operations described below.
 
 Rust `SourceProvider::from_file_dataset` projects a selected source with the
 same cohort and all declared targets. Reordered views keep IDs, units, labels,

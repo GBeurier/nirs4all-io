@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 const HASH_SPAN_BYTES = 1024 * 1024;
 const VOXEL_WORK_BYTES = 32;
+const ENVI_CUBE_FORMAT = "envi-standard-cube";
 
 const owners = Promise.all([
   import("./pkg/io/nirs4all_io_wasm.js"),
@@ -21,27 +22,30 @@ self.onmessage = async ({ data }) => {
   }
 };
 
-async function materialize(io, formats, { kind, text, bound, rangeNames, budgetBytes }) {
-  if (rangeNames.length && (typeof formats.EnviRangeScene !== "function"
-      || (kind === "envi" && typeof io.assembleEnviRegionRanges !== "function"))) {
+async function materialize(io, formats, { kind, text, bound, references, hyperspectralFiles, budgetBytes }) {
+  if (kind === "envi" && typeof io.assembleEnviRegionRanges !== "function") {
     throw new Error("This browser build does not provide ENVI range materialization.");
   }
   if (kind === "fileImport" && typeof io.assembleFileManifest !== "function") {
     throw new Error("This browser build does not provide file-backed multimodal v2 materialization.");
   }
   const files = new Map(bound);
-  const ranged = new Set(rangeNames);
-  const ordinary = [...files].filter(([name]) => !ranged.has(name));
+  const decoderFiles = new Set(hyperspectralFiles);
+  const ordinary = references.filter(name => !decoderFiles.has(name))
+    .map(name => [name, files.get(name)]);
   const ordinaryBytes = ordinary.reduce((total, [, file]) => total + file.size, 0);
   if (ordinaryBytes >= budgetBytes) throw new Error("Bound input files exceed the memory budget before decoding.");
   const inputFiles = await Promise.all(ordinary.map(async ([name, file]) => ({
     name, bytes: new Uint8Array(await file.arrayBuffer()),
   })));
   const maxBytes = budgetBytes - ordinaryBytes;
-  const reader = new FileReaderSync();
+  let reader;
   const scenes = new Map();
 
-  function readWindow(header, payload, window, maxVoxels) {
+  function readEnviWindow(header, payload, window, maxVoxels) {
+    if (typeof formats.EnviRangeScene !== "function") {
+      throw new Error("This browser build does not provide ENVI range materialization.");
+    }
     const headerFile = files.get(header);
     const payloadFile = files.get(payload);
     if (!headerFile || !payloadFile) throw new Error("Bind the declared ENVI header and binary companion.");
@@ -51,9 +55,10 @@ async function materialize(io, formats, { kind, text, bound, rangeNames, budgetB
     const key = JSON.stringify([header, payload]);
     let scene = scenes.get(key);
     if (!scene) {
+      reader ??= new FileReaderSync();
       const headerBytes = new Uint8Array(reader.readAsArrayBuffer(headerFile));
       const companion = formats.sidecarRequirements(header, headerBytes)
-        .find(requirement => requirement.format === "envi-standard-cube" && requirement.role === "binary");
+        .find(requirement => requirement.format === ENVI_CUBE_FORMAT && requirement.role === "binary");
       const binaryName = payload.split("/").at(-1);
       if (!companion || ![companion.path, ...companion.alternatives].includes(binaryName)) {
         throw new Error(`The companion '${payload}' does not match the Formats declaration in '${header}'.`);
@@ -74,9 +79,18 @@ async function materialize(io, formats, { kind, text, bound, rangeNames, budgetB
     };
   }
 
+  function readHyperspectral({ format, files: bindings, window }, maxVoxels) {
+    switch (format) {
+      case ENVI_CUBE_FORMAT:
+        return readEnviWindow(bindings.header, bindings.binary, window, maxVoxels);
+      default:
+        throw new Error(`Unsupported hyperspectral format '${format}'.`);
+    }
+  }
+
   try {
-    if (kind === "envi") return io.assembleEnviRegionRanges(text, readWindow, maxBytes);
-    return io.assembleFileManifest(text, inputFiles, formats.decodeMultimodalBytes, readWindow, maxBytes);
+    if (kind === "envi") return io.assembleEnviRegionRanges(text, readEnviWindow, maxBytes);
+    return io.assembleFileManifest(text, inputFiles, formats.decodeMultimodalBytes, readHyperspectral, maxBytes);
   } finally {
     for (const scene of scenes.values()) scene.free();
   }

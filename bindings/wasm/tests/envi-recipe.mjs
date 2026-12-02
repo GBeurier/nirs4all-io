@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CECILL-2.1 OR AGPL-3.0-or-later
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -110,9 +111,16 @@ const packedComposition = replay(JSON.stringify({
 }))
 assert.deepEqual(packedComposition.regions.map(region => region.sampleId), ['a', 'b', 'c'])
 assert.deepEqual(JSON.parse(packedComposition.recipeJson).cohort, JSON.parse(normalizedPacked))
+const fileManifest = (source, ids = ['001', '002']) => [{
+  schema: 'nirs4all.multimodal-import.v2',
+  name: 'hyperspectral bindings',
+  metadata: { file: 'cohort.csv', sampleId: 'id' },
+  sources: [source],
+}, [{ name: 'cohort.csv', bytes: Buffer.from(['id', ...ids, ''].join('\n')) }]]
+
 if (typeof formats.EnviRangeScene === 'function') {
   const inputs = new Map(files.map(file => [file.name, file.bytes]))
-  const ranged = io.assembleEnviRegionRanges(JSON.stringify(recipe), (header, payload, window, maxVoxels) => {
+  const readEnvi = (header, payload, window, maxVoxels) => {
     const bytes = inputs.get(payload)
     const scene = new formats.EnviRangeScene(header, inputs.get(header), payload, bytes.length,
       (offset, length) => bytes.subarray(offset, offset + length))
@@ -121,7 +129,8 @@ if (typeof formats.EnviRangeScene === 'function') {
       assert.ok(scene.windowShape(...bounds).reduce((a, b) => a * b, 1) <= maxVoxels)
       return { record: scene.readWindow(...bounds), calibration: scene.calibration() }
     } finally { scene.free() }
-  }, budget)
+  }
+  const ranged = io.assembleEnviRegionRanges(JSON.stringify(recipe), readEnvi, budget)
   assert.equal(ranged.recipeJson, result.recipeJson)
   for (const [region, expected] of ranged.regions.map((region, index) => [region, result.regions[index]])) {
     assert.deepEqual(region.shape, expected.shape)
@@ -130,5 +139,86 @@ if (typeof formats.EnviRangeScene === 'function') {
     assert.deepEqual(region.bands, expected.bands)
     assert.equal(ranged.fileSha256[region.provenance.sources[1].path], expected.provenance.sources[1].sha256)
   }
+
+  const [manifest, cohort] = fileManifest({
+    kind: 'hyperspectral', id: 'camera', format: 'envi-standard-cube',
+    regions: recipe.regions.map(({ sampleId, header, payload, window }) => ({
+      sampleId, files: { header, binary: payload }, window,
+    })),
+  })
+  const build = () => io.assembleFileManifest(JSON.stringify(manifest), cohort, formats.decodeMultimodalBytes,
+    ({ format, sampleId, files, window }, maxVoxels) => {
+      assert.equal(format, 'envi-standard-cube')
+      assert.equal(files.header, recipe.regions.find(region => region.sampleId === sampleId).header)
+      return readEnvi(files.header, files.binary, window, maxVoxels)
+    }, budget)
+  const built = build()
+  const { presence, payload } = built.sources[0]
+  assert.equal(payload.kind, 'hyperspectral')
+  assert.deepEqual(built.cohort.sampleIds.filter((_, index) => presence[index]), ['001', '002'])
+  assert.deepEqual(payload.regions.map(({ values }) => values), ranged.regions.map(({ values }) => values))
+  assert.ok(payload.regions.every(region => !Object.hasOwn(region, 'sampleId')))
+  assert.deepEqual(payload.regions[0].values, first.values)
+  assert.deepEqual(payload.regions[0].profile.calibration.wavelength, [710, 700])
+  assert.equal(payload.regions[0].profile.dataIgnoreValue, -9999)
+  assert.ok(!Object.hasOwn(payload.regions[0], 'calibration'))
+  inputs.set('lab/scene_b.dat', inputs.get('lab/scene_a.dat'))
+  assert.throws(build, /repeats a binary payload/)
+}
+
+{
+  const fileBindings = { capture: 'lab/measurement.bin', settings: 'lab/settings.json' }
+  const inputFiles = new Map([
+    [fileBindings.capture, Uint8Array.of(0xff, 0xff, 0, 0, 42, 0, 16, 0)],
+    [fileBindings.settings, Buffer.from('{"unit":"reflectance"}')],
+  ])
+  const [manifest, cohort] = fileManifest({
+    kind: 'hyperspectral', id: 'camera', format: 'synthetic-hsi',
+    regions: [{ sampleId: 'plot', files: fileBindings }],
+  }, ['plot'])
+  const text = JSON.stringify(manifest)
+  assert.deepEqual(JSON.parse(io.normalizeFileManifest(text)).sources[0].regions[0].files, fileBindings)
+  const axis = (values, unit, kind) => ({ values, unit, kind, order: 'ascending' })
+  const decode = (request, maxVoxels) => {
+    assert.deepEqual(request, { format: 'synthetic-hsi', sampleId: 'plot', files: fileBindings })
+    assert.ok(maxVoxels >= 4)
+    return { region: {
+      sampleId: request.sampleId,
+      shape: [1, 2, 2], origin: [0, 0], dtype: 'u16',
+      values: inputFiles.get(request.files.capture), validity: Uint8Array.of(1, 0, 1, 1),
+      rows: axis([0], 'pixel', 'index'), columns: axis([0, 1], 'pixel', 'index'),
+      bands: axis([450, 550], 'nm', 'wavelength'), metadata: {},
+      profile: { calibration: { dataUnits: 'reflectance' }, dataIgnoreValue: null },
+      provenance: {
+        format: request.format, reader: 'synthetic-test-decoder', reader_version: '1',
+        record_schema_version: '0.2.0', parsed_at_utc: null, warnings: [],
+        sources: Object.entries(request.files).map(([role, path]) => ({
+          role, path, archive: null, sha256: createHash('sha256').update(inputFiles.get(path)).digest('hex'),
+        })),
+      },
+    } }
+  }
+  const build = (read) => io.assembleFileManifest(text, cohort, formats.decodeMultimodalBytes, read, budget)
+  const result = build(decode)
+  const { kind, regions: [region] } = result.sources[0].payload
+  assert.equal(kind, 'hyperspectral')
+  assert.ok(!Object.hasOwn(region, 'sampleId'))
+  assert.deepEqual(region.values, inputFiles.get(fileBindings.capture))
+  assert.deepEqual(region.validity, Uint8Array.of(1, 0, 1, 1))
+  assert.equal(new DataView(region.values.buffer, region.values.byteOffset).getUint16(0, true), 65535)
+  assert.deepEqual(region.profile, { calibration: { dataUnits: 'reflectance' }, dataIgnoreValue: null })
+  assert.equal(result.fileSha256[fileBindings.settings], createHash('sha256').update(inputFiles.get(fileBindings.settings)).digest('hex'))
+  assert.throws(() => build((...args) => {
+    const result = decode(...args)
+    result.region.provenance.sources[0].role = 'different_role'
+    return result
+  }), /provenance does not match/)
+  assert.throws(() => build((...args) => {
+    const result = decode(...args)
+    result.region.values = Uint8Array.of(1)
+    return result
+  }), /length|size|shape/)
+  assert.throws(() => build(() => { throw new Error('Unsupported hyperspectral format') }),
+    /Unsupported hyperspectral format/)
 }
 console.log(`Portable ENVI source and masked ragged cohort passed with Formats ${formats.version()}`)

@@ -14,7 +14,7 @@ use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::envi::{error_message, read_region_ranges};
+use crate::envi::{error_message, read_hyperspectral};
 use crate::{canonical_json, float64_array, get, js_err, refuse_envi_files, to_js, WasmFile};
 
 /// Explicit multimodal file profile. IO parses declarations/CSV and aligns IDs;
@@ -166,13 +166,13 @@ pub fn normalize_file_manifest(text: &str) -> Result<String, JsError> {
         .map_err(js_error)
 }
 
-/// Materialize file-backed v2 using owner byte and ENVI range decoders.
+/// Materialize file-backed v2 using owner byte and hyperspectral decoders.
 #[wasm_bindgen(js_name = assembleFileManifest, skip_typescript)]
 pub fn assemble_file_manifest_wasm(
     text: &str,
     files: JsValue,
     decode: &Function,
-    read_window: &Function,
+    decode_hyperspectral: &Function,
     max_bytes: u32,
 ) -> Result<JsValue, JsError> {
     let manifest = FileManifest::from_json(text).map_err(js_error)?;
@@ -190,7 +190,7 @@ pub fn assemble_file_manifest_wasm(
         &decoded,
         limits,
         max_bytes as usize,
-        |recipe, remaining| read_region_ranges(recipe, read_window, remaining),
+        |declaration, remaining| read_hyperspectral(declaration, decode_hyperspectral, remaining),
     )
     .map_err(js_error)?;
     // Keep dense outputs out of the intermediate JSON string. Typed table
@@ -232,7 +232,7 @@ pub fn assemble_file_manifest_wasm(
                 }
             }
             FilePayload::Ragged { .. } => {}
-            FilePayload::Envi { regions } => {
+            FilePayload::Hyperspectral { regions } => {
                 let outputs = get(&payload, "regions")?;
                 for (index, region) in regions.iter().enumerate() {
                     let object = Reflect::get_u32(&outputs, index as u32).map_err(js_err)?;
