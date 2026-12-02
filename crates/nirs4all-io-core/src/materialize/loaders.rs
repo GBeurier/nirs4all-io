@@ -11,6 +11,7 @@
 //! then delegates here, so the same decoder backs both the native (path) and the
 //! in-memory paths.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use crate::infer::table::{ColDtype, NumericKind};
@@ -951,7 +952,7 @@ pub fn discovery_table(bytes: &[u8], params: &LoadingParams) -> Option<Frame> {
 }
 
 pub fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Result<Frame, SpecError> {
-    read_table_bytes_impl(bytes, params, None)
+    read_table_bytes_for_keys(bytes, params, None, &HashSet::new())
 }
 
 /// Decode tabular bytes while enforcing streaming record, field, and frame
@@ -961,7 +962,7 @@ pub fn read_table_bytes_with_limits(
     params: &LoadingParams,
     limits: TabularReadLimits,
 ) -> Result<Frame, SpecError> {
-    read_table_bytes_impl(bytes, params, Some(limits))
+    read_table_bytes_for_keys(bytes, params, Some(limits), &HashSet::new())
 }
 
 /// Decode exact delimited cell lexemes without dtype inference or NA policy.
@@ -1064,10 +1065,11 @@ pub fn read_delimited_records(
     Ok(records)
 }
 
-fn read_table_bytes_impl(
+pub(crate) fn read_table_bytes_for_keys(
     bytes: &[u8],
     params: &LoadingParams,
     limits: Option<TabularReadLimits>,
+    keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     let delimiter = params
         .delimiter
@@ -1145,7 +1147,25 @@ fn read_table_bytes_impl(
                 .iter()
                 .map(|r| r.get(j).cloned().unwrap_or_default())
                 .collect();
-            infer_column(name, &raw, decimal)
+            let mut column = infer_column(name, &raw, decimal);
+            if keys.contains(name)
+                && column.is_numeric_dtype()
+                && raw.iter().any(|token| is_padded_identifier(token))
+            {
+                let mut numeric_text = Vec::with_capacity(raw.len());
+                for (value, token) in column.values.iter_mut().zip(raw) {
+                    if is_padded_identifier(&token) {
+                        *value = Cell::Str(token);
+                        numeric_text.push(false);
+                    } else {
+                        numeric_text.push(matches!(value, Cell::Str(_)));
+                    }
+                }
+                column.numeric_text = numeric_text;
+                column.dtype = ColDtype::String;
+                column.numeric_kind = NumericKind::NonNumeric;
+            }
+            column
         })
         .collect();
     apply_na_policy(
@@ -1156,6 +1176,10 @@ fn read_table_bytes_impl(
         },
         &params.na,
     )
+}
+
+fn is_padded_identifier(token: &str) -> bool {
+    token.len() > 1 && token.starts_with('0') && token.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn preserve_empty_csv_records(input: &[u8], delimiter: u8, has_header: bool) -> Vec<u8> {

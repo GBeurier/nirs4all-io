@@ -41,6 +41,7 @@ from .loaders import (
     restore_numeric_cells,
     restore_numeric_keys,
     restore_numeric_metadata,
+    restore_padded_keys,
 )
 from .numeric import NumericContractError, NumericStorageOptions, PrecisionRecord, effective_coercion, int_to_f32, round_storage, to_ir_f64
 
@@ -290,6 +291,19 @@ def _source_key_columns(source: SourceSpec, spec: DatasetSpec) -> set[str]:
     return keys
 
 
+def _source_lexical_keys(source: SourceSpec, spec: DatasetSpec) -> set[str]:
+    keys = set(_as_key_list(source.key) or [])
+    si = spec.sample_index
+    keys.update(_as_key_list(si.key) or [])
+    keys.update(key for key in (si.observation_id, si.repetition_id, si.group_id, si.derive_from, spec.repetition) if key is not None)
+    if source.join is not None:
+        keys.update(_as_key_list(source.join.right_on) or [])
+    for peer in spec.sources:
+        if peer.join is not None and peer.join.right == source.id:
+            keys.update(_as_key_list(peer.join.left_on) or [])
+    return keys
+
+
 def _load_source_frame(
     source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict]
 ) -> tuple[pd.DataFrame, str, str | None, list[str] | None, dict[str, str], pd.DataFrame | None, str | list[str], _MetadataScope, list[int] | None, pd.DataFrame | None, _NumericScope]:
@@ -304,8 +318,11 @@ def _load_source_frame(
     for path, table in zip(paths, tables, strict=True):
         if table.text_tokens:
             refuse_undeclared_delimiter(path, params, source.id)
+    numeric_keys = list(_source_key_columns(source, spec))
+    lexical_keys = _source_lexical_keys(source, spec)
     for table in tables:
-        table.df = restore_numeric_keys(table.df, table.raw, list(_source_key_columns(source, spec)), table.decimal, table.text_tokens)
+        table.df = restore_numeric_keys(table.df, table.raw, numeric_keys, table.decimal, table.text_tokens)
+        table.df = restore_padded_keys(table.df, table.raw, lexical_keys, delimited=table.text_tokens)
     for t in tables:
         if t.na_report.get("na_detected"):
             audits.append({"source": source.id, "na": t.na_report})
@@ -550,11 +567,14 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
             origin = [text_tokens.get(column, False)] if isinstance(text_tokens, dict) else delimited
             df = restore_numeric_cells(df, raw_text, [column], entry if isinstance(entry, str) else list(entry), defer=True, delimited=origin)
     # Only delimited-origin metadata has numeric-text authority; decoded spreadsheet cells keep their types.
+    lexical_keys = _source_lexical_keys(source, spec)
     for column, role in roles.items():
         metadata_origin = text_tokens.get(column, False) if isinstance(text_tokens, dict) else text_tokens
         if role == "metadata" and (any(metadata_origin) if isinstance(metadata_origin, list) else metadata_origin):
             metadata_decimal = decimal if row_counts is not None else _scope_entry(numeric_scope, column)
             df = restore_numeric_metadata(df, raw_text, [column], metadata_decimal if isinstance(metadata_decimal, (str, list)) else list(metadata_decimal), row_counts, typed_cells, delimited=metadata_origin)
+            if column in lexical_keys:
+                df = restore_padded_keys(df, raw_text, {column}, delimited=metadata_origin, segments=row_counts)
     # stamp a per-source positional row index AFTER role-splitting so it does
     # not shift positional selectors (e.g. `-1` keeps pointing at the last user
     # column, not at the row-idx sentinel). The column survives joins as any

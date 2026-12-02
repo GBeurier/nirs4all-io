@@ -19,6 +19,18 @@ assert.throws(() => wasm.validate(JSON.stringify({ partitions: { by: "random" } 
 
 assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
 
+{
+  const fixture = require("../../../tests/fixtures/delimited_identity_lexemes.json");
+  const files = Object.entries(fixture.files).map(([name, text]) => ({
+    name, bytes: new TextEncoder().encode(text),
+  }));
+  const train = wasm.assembleDataset(files, [], JSON.stringify(fixture.spec)).blocks.train;
+  const metadata = Object.fromEntries(train.metadata.columns.map((column) => [column.name, column.values]));
+  for (const [name, expected] of Object.entries(fixture.metadata)) {
+    assert.deepStrictEqual(metadata[name], expected, name);
+  }
+}
+
 // Named ENVI cube bytes cannot enter the delimited reader, even if the
 // payload happens to be valid CSV. File paths scope companion association.
 {

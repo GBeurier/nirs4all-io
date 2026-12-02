@@ -246,6 +246,18 @@ def test_load_variations_survive_partition_split(tmp_path):
 # --------------------------------------------------------------------------- #
 # Weights column -> SpectroDataset metadata `__sample_weight__`                #
 # --------------------------------------------------------------------------- #
+def test_delimited_identity_lexemes_survive_oracle_load(tmp_path):
+    fixture = _path_json.loads((_Path(__file__).parent / "fixtures" / "delimited_identity_lexemes.json").read_text(encoding="utf-8"))
+    for name, contents in fixture["files"].items():
+        (tmp_path / name).write_text(contents, encoding="utf-8")
+    result = nio.load(fixture["spec"], target="assembled", base_dir=tmp_path)
+    train = result.to_full_dict()["blocks"]["train"]
+    metadata = {column["name"]: column["values"] for column in train["metadata"]["columns"]}
+    assert {name: metadata[name] for name in fixture["metadata"]} == fixture["metadata"]
+    np.testing.assert_array_equal(result.blocks["train"].X[0], [[0.0, 1.0], [1.0, 2.0]])
+    np.testing.assert_array_equal(result.blocks["train"].y, [[15.0], [20.0]])
+
+
 def test_load_weights_become_metadata_column(tmp_path):
     df = pd.DataFrame(np.random.rand(5, 3), columns=["400", "401", "402"])
     df["y"] = np.arange(5.0)

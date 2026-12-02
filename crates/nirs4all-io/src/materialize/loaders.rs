@@ -20,7 +20,7 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use nirs4all_formats::{
-    decode_xlsx_cells, probe_bytes, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION,
+    builtin_probes, decode_xlsx_cells, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION,
     XLSX_CELLS_VERSION,
 };
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
@@ -40,7 +40,7 @@ use super::limits::{limit_error, LoadLimits, ReadBudget};
 pub use nirs4all_io_core::materialize::loaders::{effective_params, LoadedTable};
 
 fn check_envi_header(path: &Path, header: &Path, bytes: &[u8]) -> Result<(), SpecError> {
-    if probe_bytes(header, bytes)
+    if builtin_probes(bytes, header)
         .iter()
         .any(|candidate| candidate.format == ENVI_CUBE_FORMAT)
     {
@@ -57,19 +57,22 @@ pub(crate) fn read_tabular_source_bytes(
 ) -> Result<Vec<u8>, SpecError> {
     let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("dat") || ext.eq_ignore_ascii_case("img") {
-        let header = path.with_extension("hdr");
-        match std::fs::metadata(&header) {
-            Ok(metadata) if metadata.is_file() => {
-                let bytes = budget.read_raw(&header)?;
-                check_envi_header(path, &header, &bytes)?;
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(SpecError::new(format!(
-                    "cannot inspect potential ENVI header '{}': {error}",
-                    header.display()
-                )));
+        for extension in ["hdr", "HDR"] {
+            let header = path.with_extension(extension);
+            match std::fs::metadata(&header) {
+                Ok(metadata) if metadata.is_file() => {
+                    let bytes = budget.read_raw(&header)?;
+                    check_envi_header(path, &header, &bytes)?;
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(SpecError::new(format!(
+                        "cannot inspect potential ENVI header '{}': {error}",
+                        header.display()
+                    )));
+                }
             }
         }
     }

@@ -84,6 +84,12 @@ fn load_refuses_envi_cube_before_tabular_fallback() {
     }
 
     write_spec("scene.dat");
+    let uppercase_header = dir.join("scene.HDR");
+    std::fs::rename(&header, &uppercase_header).unwrap();
+    let (ok, output, error) = run(&["load", config.to_str().unwrap()]);
+    assert!(!ok && output.is_empty(), "{output}");
+    assert!(error.contains("ENVI Standard cube"), "{error}");
+    std::fs::remove_file(uppercase_header).unwrap();
     std::fs::write(&header, b"columns\n1\n2\n").unwrap();
     let (ok, paired, error) = run(&["load", config.to_str().unwrap()]);
     assert!(ok, "{error}");

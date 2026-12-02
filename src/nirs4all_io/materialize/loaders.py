@@ -712,7 +712,7 @@ def _read_vendor(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     try:
         import nirs4all_formats as nfmt  # lazy: optional dependency
     except ImportError as exc:  # pragma: no cover - depends on optional install
-        raise LoaderError(f"reading vendor file {path.name!r} requires the 'nirs4all-formats' package (pip install nirs4all-io[formats])") from exc
+        raise LoaderError(f"reading vendor file {path.name!r} requires the 'nirs4all-formats' package (pip install nirs4all-formats)") from exc
 
     open_recordset = getattr(nfmt, "open_recordset", None)
     if not callable(open_recordset):
@@ -746,6 +746,10 @@ def _refuse_envi_cube_as_table(path: Path, ext: str) -> None:
     if ext not in {".hdr", ".img", ".dat"}:
         return
     header = path if ext == ".hdr" else path.with_suffix(".hdr")
+    probe = path
+    if ext != ".hdr" and not header.is_file():
+        header = path.with_suffix(".HDR")
+        probe = header
     if not header.is_file():
         return
     try:
@@ -753,10 +757,10 @@ def _refuse_envi_cube_as_table(path: Path, ext: str) -> None:
     except ImportError as exc:
         raise LoaderError(
             f"probing ambiguous input {path.name!r} with header {header.name!r} "
-            "requires 'nirs4all-formats' (pip install nirs4all-io-oracle[formats])"
+            "requires 'nirs4all-formats' (pip install nirs4all-formats)"
         ) from exc
     try:
-        candidates = probe_path(path)
+        candidates = probe_path(probe)
     except Exception as exc:
         raise LoaderError(f"nirs4all-formats could not probe {path.name!r}: {exc}") from exc
     if any(probe.get("format") == "envi-standard-cube" for probe in candidates):
@@ -1110,6 +1114,32 @@ def restore_numeric_keys(df: pd.DataFrame, raw: pd.DataFrame | None, columns: li
         if out is df:
             out = df.copy()
         out[column] = replacement
+    return out
+
+
+def restore_padded_keys(df: pd.DataFrame, raw: pd.DataFrame | None, keys: set[str], *, delimited: bool | list[bool], segments: list[int] | None = None) -> pd.DataFrame:
+    """Keep leading zeroes of unsigned integer identifiers from delimited cells."""
+    if raw is None or delimited is False:
+        return df
+    bounds = _segment_bounds(segments, len(df))
+    flags = [delimited] * len(bounds) if isinstance(delimited, bool) else delimited
+    out = df
+    for column in keys.intersection(df.columns).intersection(raw.columns):
+        current = df[column]
+        tokens = raw[column].tolist()
+        positions = [
+            row
+            for (start, stop), is_delimited in zip(bounds, flags, strict=True)
+            if is_delimited
+            for row in range(start, stop)
+            if isinstance(tokens[row], str) and len(tokens[row]) > 1 and tokens[row].startswith("0") and tokens[row].isascii() and tokens[row].isdecimal()
+        ]
+        if positions:
+            if out is df:
+                out = df.copy()
+            values = current.astype(object).copy()
+            values.iloc[positions] = [tokens[row] for row in positions]
+            out[column] = values
     return out
 
 

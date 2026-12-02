@@ -35,8 +35,8 @@ use super::join::{
     merge_by_key_with_limits,
 };
 use super::loaders::{
-    apply_na_policy, effective_params, is_comma_pair, read_sheet, read_table_bytes,
-    read_table_bytes_with_limits, refuse_undeclared_delimiter, Sheet, TabularReadLimits,
+    apply_na_policy, effective_params, is_comma_pair, read_sheet, read_table_bytes_for_keys,
+    refuse_undeclared_delimiter, Sheet, TabularReadLimits,
 };
 use super::numeric::{NumericStorageOptions, PrecisionRecord};
 
@@ -714,14 +714,12 @@ fn frame_from_source(
     source_id: &str,
     params: &LoadingParams,
     tabular_limits: Option<TabularReadLimits>,
+    lexical_keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     match &src.payload {
         SourcePayload::Bytes(bytes) => {
             refuse_undeclared_delimiter(bytes, params, source_id, &src.name)?;
-            match tabular_limits {
-                Some(limits) => read_table_bytes_with_limits(bytes, params, limits),
-                None => read_table_bytes(bytes, params),
-            }
+            read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys)
         }
         SourcePayload::Frame(frame) => {
             if let Some(limits) = tabular_limits {
@@ -793,9 +791,10 @@ fn load_source_frame_mem(
             crate::pyfmt::py_repr(&source.input)
         )));
     }
+    let lexical_keys = source_lexical_keys(source, spec);
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits))
+        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     for frame in &frames {
         if let Some(report) = super::loaders::ignored_input_na_report(frame) {
@@ -1450,6 +1449,32 @@ fn join_key_columns(source: &SourceSpec) -> HashSet<String> {
     cols
 }
 
+fn source_lexical_keys(source: &SourceSpec, spec: &DatasetSpec) -> HashSet<String> {
+    let mut keys: HashSet<_> = key_list(&source.key).into_iter().flatten().collect();
+    keys.extend(key_list(&spec.sample_index.key).into_iter().flatten());
+    keys.extend(
+        [
+            &spec.sample_index.observation_id,
+            &spec.sample_index.repetition_id,
+            &spec.sample_index.group_id,
+            &spec.sample_index.derive_from,
+            &spec.repetition,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned(),
+    );
+    if let Some(join) = &source.join {
+        keys.extend(key_list(&join.right_on).into_iter().flatten());
+    }
+    for join in spec.sources.iter().filter_map(|peer| peer.join.as_ref()) {
+        if join.right == source.id {
+            keys.extend(key_list(&join.left_on).into_iter().flatten());
+        }
+    }
+    keys
+}
+
 fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>, SpecError> {
     let headers = df.column_names();
     let dtypes = df.dtype_labels();
@@ -1715,9 +1740,10 @@ fn read_variation_frame_mem(
             source.id, variation.name
         )));
     }
+    let lexical_keys = HashSet::new();
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits))
+        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     let names: Vec<String> = (0..frames.len()).map(|i| i.to_string()).collect();
     let scope = NumericScope::inputs(

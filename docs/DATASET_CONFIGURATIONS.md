@@ -100,6 +100,12 @@ Before V1, public target names now retain their source-native labels (for exampl
 
 ## 3. Sample identity — `sample_index`
 
+For delimited sources, declared sample, observation, group, repetition and join
+keys keep unsigned digit tokens with leading zeroes exactly as written. For
+example, `001` is an identifier distinct from numeric `1`. Ordinary numeric
+measurements, other metadata and already typed sources retain their normal
+storage and conversion rules.
+
 Identity is kept **distinct** from per-source alignment keys and join keys.
 
 `to_dag_ml_data()` is stricter than `load(target="assembled")`: it emits only
@@ -659,8 +665,8 @@ Accepted alias families (verbatim from nirs4all's normalizer) — partition × r
 | MATLAB | `.mat` (v5 + v7.3, + variable) | 🟡 | needs `scipy`/`h5py` |
 | Vendor spectra | OPUS/JCAMP/SPC/ASD/SED/SIG/… | 🟡 | `nirs4all-formats` (lazy; never reparsed here) |
 
-The tabular DatasetSpec reader refuses ENVI Standard cube headers and their
-same-stem `.dat` or `.img` companions, including payloads that look like
+The tabular DatasetSpec reader refuses ENVI Standard cube headers (`.hdr` or
+`.HDR`) and their same-stem `.dat` or `.img` companions, including payloads that look like
 delimited text. Use Formats to read the cube with its geometry and validity
 intact. An ordinary `.dat` table still uses the delimited reader when there is
 no ENVI Standard companion.

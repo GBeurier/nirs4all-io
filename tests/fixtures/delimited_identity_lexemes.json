@@ -1,0 +1,40 @@
+{
+  "spec": {
+    "schema_version": 1,
+    "name": "Leading identity witness",
+    "sample_index": {
+      "by": "id",
+      "key": "sample_id",
+      "observation_id": "obs",
+      "repetition_id": "rep",
+      "group_id": "group"
+    },
+    "params": {"has_header": true, "delimiter": ","},
+    "sources": [
+      {
+        "id": "nir",
+        "role": "mixed",
+        "input": "readings.csv",
+        "columns": {"features": ["1000", "1100"], "targets": ["protein"], "metadata": ["sample_id", "obs", "rep", "group", "scan", "tag"]}
+      },
+      {
+        "id": "lookup",
+        "role": "metadata",
+        "input": "lookup.csv",
+        "join": {"to": "nir", "left_on": "scan", "right_on": "scan_label"}
+      }
+    ]
+  },
+  "files": {
+    "readings.csv": "sample_id,obs,rep,group,scan,tag,1000,1100,protein\n001,010,01,001,0010,009,0,1,15\n1,10,1,1,10,010,1,2,20\n",
+    "lookup.csv": "scan_label,quality\n10,plain\n0010,padded\n"
+  },
+  "metadata": {
+    "sample_id": ["001", 1],
+    "obs": ["010", 10],
+    "rep": ["01", 1],
+    "group": ["001", 1],
+    "tag": [9, 10],
+    "quality": ["padded", "plain"]
+  }
+}

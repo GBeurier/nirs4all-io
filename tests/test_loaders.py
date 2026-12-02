@@ -35,6 +35,16 @@ ENVI_HEADER = (
 
 
 @pytest.mark.formats
+def test_load_refuses_dat_with_uppercase_envi_header(tmp_path):
+    pytest.importorskip("nirs4all_formats")
+    (tmp_path / "scene.HDR").write_text(ENVI_HEADER, encoding="ascii")
+    source = tmp_path / "scene.dat"
+    source.write_bytes(b"1,2\n")
+    with pytest.raises(LoaderError, match="ENVI Standard cube"):
+        read_table(source, LoadingParams(has_header=False, delimiter=","))
+
+
+@pytest.mark.formats
 @pytest.mark.parametrize(("suffix", "payload"), [(".dat", b"1,2\n"), (".img", b"1,2\n"), (".hdr", b"1,2\n"), (".dat", b"3,4\n5,6\n")])
 def test_load_refuses_envi_cube_before_tabular_fallback(tmp_path, suffix, payload):
     pytest.importorskip("nirs4all_formats")

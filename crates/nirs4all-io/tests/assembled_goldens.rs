@@ -99,3 +99,31 @@ fn formats_vendor_nirs_control() {
     .unwrap();
     assert_eq!(assembled.blocks["train"].x[0].data, [0.125, 0.25, 0.75]);
 }
+
+#[test]
+fn delimited_identity_lexemes_survive_native_load() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/delimited_identity_lexemes.json"
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, contents) in fixture["files"].as_object().unwrap() {
+        std::fs::write(dir.path().join(name), contents.as_str().unwrap()).unwrap();
+    }
+    let spec = nirs4all_io::core::spec::DatasetSpec::from_value(&fixture["spec"]).unwrap();
+    let result = assemble(&spec, dir.path()).unwrap();
+    let full = result.to_full_value().unwrap();
+    let metadata = full["blocks"]["train"]["metadata"]["columns"]
+        .as_array()
+        .unwrap();
+    for (column, expected) in fixture["metadata"].as_object().unwrap() {
+        let actual = metadata
+            .iter()
+            .find(|item| item["name"] == column.as_str())
+            .unwrap();
+        assert_eq!(&actual["values"], expected, "{column}");
+    }
+    let block = &result.blocks["train"];
+    assert_eq!(block.x[0].data, [0.0, 1.0, 1.0, 2.0]);
+    assert_eq!(block.y.as_ref().unwrap().data, [15.0, 20.0]);
+}
