@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+use std::collections::BTreeMap;
+
+use nirs4all_io_core::materialize::loaders::TabularReadLimits;
+use nirs4all_io_core::multimodal_import::file_manifest::{
+    assemble_file_manifest, FileDataset, FileManifest,
+};
+use nirs4all_io_core::SpecError;
+use serde_json::Value;
+
+const DECLARATION: &str = r#"{
+    "schema":"nirs4all.multimodal-import.v2","name":"reference",
+    "metadata":{"file":"cohort.csv","sampleId":"id",
+                "targets":[{"column":"y","allowMissing":true}]},
+    "sources":[
+        {"kind":"typed_csv","id":"context","file":"meta.csv","sampleId":"id",
+         "allowMissing":true,"columns":[{"name":"measure","dtype":"float64"}]},
+        {"kind":"ragged_csv","id":"weather","file":"weather.csv","sampleId":"id",
+         "time":"time","timeUnit":"s","allowMissing":true,"channels":[{"name":"rain"}]}
+    ]
+}"#;
+
+fn assemble(cohort: &str, table: &str, weather: &str) -> Result<FileDataset<Value>, SpecError> {
+    let source = FileManifest::from_json(DECLARATION)?;
+    let input = [
+        ("cohort.csv", cohort),
+        ("meta.csv", table),
+        ("weather.csv", weather),
+    ]
+    .into_iter()
+    .map(|(name, bytes)| (name.to_owned(), bytes.as_bytes().to_vec()))
+    .collect();
+    assemble_file_manifest(
+        &source,
+        &input,
+        &BTreeMap::new(),
+        TabularReadLimits::new(65536, 65536, 65536, 65536, 8192),
+        65536,
+        |_, _| unreachable!("this file manifest has no ENVI source"),
+    )
+}
+
+#[test]
+fn observed_nonfinite_values_are_refused_before_any_null_conversion() {
+    for invalid in ["inf", "-inf", "1e999"] {
+        let cases = [
+            (
+                format!("id,y\n001,{invalid}\n"),
+                "id,measure\n001,7\n".into(),
+                "id,time,rain\n001,0,1\n".into(),
+            ),
+            (
+                "id,y\n001,1\n".into(),
+                format!("id,measure\n001,{invalid}\n"),
+                "id,time,rain\n001,0,1\n".into(),
+            ),
+            (
+                "id,y\n001,1\n".into(),
+                "id,measure\n001,7\n".into(),
+                format!("id,time,rain\n001,0,{invalid}\n"),
+            ),
+            (
+                "id,y\n001,1\n".into(),
+                "id,measure\n001,7\n".into(),
+                format!("id,time,rain\n001,{invalid},3\n"),
+            ),
+        ];
+        for (cohort, table, weather) in cases {
+            assert!(assemble(&cohort, &table, &weather).is_err(), "{invalid}");
+        }
+    }
+
+    let missing = assemble(
+        "id,y\n001,nan\n",
+        "id,measure\n001,7\n",
+        "id,time,rain\n001,0,nan\n",
+    )
+    .unwrap();
+    assert_eq!(missing.cohort.targets[0].validity, [false]);
+    assert!(assemble(
+        "id,y\n001,1\n",
+        "id,measure\n001,nan\n",
+        "id,time,rain\n001,0,3\n"
+    )
+    .is_err());
+    assert!(assemble(
+        "id,y\n001,1\n",
+        "id,measure\n001,7\n",
+        "id,time,rain\n001,nan,3\n"
+    )
+    .is_err());
+}
+
+#[test]
+fn sparse_table_rejects_unknown_and_duplicate_ids_and_keeps_canonical_order() {
+    let cohort = "id,y\nB,1\nA,2\nC,3\n";
+    let weather = "id,time,rain\nA,0,7\n";
+    let dataset = assemble(cohort, "id,measure\nA,8\nB,9\n", weather).unwrap();
+    assert_eq!(dataset.cohort.sample_ids, ["B", "A", "C"]);
+    assert_eq!(dataset.sources[0].presence, [true, true, false]);
+    let raw = serde_json::to_value(dataset).unwrap();
+    assert_eq!(
+        raw["sources"][0]["payload"]["columns"][0]["values"],
+        serde_json::json!([9, 8, null]),
+    );
+    for table in [
+        "id,measure\nA,8\nD,9\n",
+        "id,measure\nA,8\nA,9\n",
+        "id,measure\n,8\n",
+    ] {
+        assert!(assemble(cohort, table, weather).is_err(), "{table:?}");
+    }
+}
+
+#[test]
+fn an_envi_binding_cannot_pair_different_source_directories() {
+    let manifest = r#"{
+        "schema":"nirs4all.multimodal-import.v2","name":"mixed",
+        "metadata":{"file":"cohort.csv","sampleId":"id"},
+        "sources":[{"kind":"envi","recipe":{
+            "schema":"nirs4all.envi-regions.v1","sourceId":"envi",
+            "regions":[{"sampleId":"001","header":"a/raw.hdr","payload":"b/raw.dat",
+                        "window":{"rowStart":1,"rowEnd":2,"colStart":1,"colEnd":2}}]
+        }}]
+    }"#;
+    let error = FileManifest::from_json(manifest).unwrap_err();
+    assert!(error.message.contains("same folder"), "{error}");
+}
