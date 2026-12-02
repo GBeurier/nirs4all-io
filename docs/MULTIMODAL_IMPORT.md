@@ -36,6 +36,11 @@ be complete; partitions are `train` or `test`, and a group cannot cross them.
 
 ## Column ownership and profile options
 
+Names refer to the byte buffers supplied by the caller. Use one spelling per
+file and distinct relative paths for different files. The importer refuses
+declarations that differ only by ASCII case, slash style or dot segments.
+The caller must avoid binding different logical names to the same physical asset.
+
 A CSV can supply both metadata and measurements. On each named input file,
 `features` may select measurement columns only. IO reserves the metadata target,
 sample ID, group and partition, along with every source's sample ID and time

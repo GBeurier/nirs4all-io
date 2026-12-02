@@ -328,6 +328,21 @@ fn shared_csv_roles_apply_to_features_by_file_and_column() {
         assert_eq!(message, format!("source 'markers' in 'combined.csv' cannot use column '{column}' as a feature because it is declared as {role}"));
     }
 
+    for alias in [
+        "./combined.csv",
+        "COMBINED.CSV",
+        "folder/../combined.csv",
+        ".\\combined.csv",
+    ] {
+        let mut document = declaration.clone();
+        document["sources"][0]["file"] = json!(alias);
+        document["sources"][0]["features"] = json!(["y"]);
+        assert!(assemble(document)
+            .unwrap_err()
+            .message
+            .contains("ambiguous input names"));
+    }
+
     // A coordinate or key declared by a later source already owns that column.
     for (field, role) in [("time", "time"), ("sampleId", "sampleId")] {
         let mut document = declaration.clone();

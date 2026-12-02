@@ -142,6 +142,13 @@ pub struct ImportedDataset {
 fn err(message: impl Into<String>) -> SpecError {
     SpecError::new(message)
 }
+fn source_digest(files: &BTreeMap<String, Vec<u8>>, name: &str) -> Result<String, SpecError> {
+    let bytes = files
+        .get(name)
+        .ok_or_else(|| err(format!("declared file '{name}' is missing")))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
 fn distinct(values: &[String], label: &str) -> Result<(), SpecError> {
     if values.is_empty()
         || values.iter().any(|value| value.trim().is_empty())
@@ -599,7 +606,7 @@ pub fn assemble_multimodal_files(
                 } = asset
                 {
                     if schema != "nirs4all.formats.multimodal.v1"
-                        || source_sha256 != &format!("{:x}", Sha256::digest(&files[&source.file]))
+                        || source_sha256 != &source_digest(files, &source.file)?
                         || ids.len().checked_mul(variant_ids.len()) != Some(data.len())
                         || validity.len() != data.len()
                         || data.iter().any(|value| ![0.0, 1.0, 2.0].contains(value))
@@ -633,6 +640,22 @@ pub fn assemble_multimodal_files(
                 if source.shape.is_none() {
                     return Err(err("PNG source requires a declared fixed HWC shape"));
                 }
+                let declared_cells = source
+                    .shape
+                    .iter()
+                    .flatten()
+                    .try_fold(sample_ids.len() as u64, |n, &axis| {
+                        n.checked_mul(axis as u64)
+                    });
+                if declared_cells
+                    .and_then(|n| n.checked_add(total_cells))
+                    .is_none_or(|n| n > limits.max_cells)
+                {
+                    return Err(err(format!(
+                        "source '{}' declared image storage exceeds the host cell budget",
+                        source.id
+                    )));
+                }
                 let mapping = table(&source.file, files, limits)?;
                 let indices = order(&sample_ids, &mapping.strings("sample_id")?, &source.id)?;
                 let column = mapping.column("file")?;
@@ -662,7 +685,7 @@ pub fn assemble_multimodal_files(
                                 .iter()
                                 .try_fold(1_usize, |n, size| n.checked_mul(*size))
                                 != Some(pixels.len())
-                            || source_sha256 != &format!("{:x}", Sha256::digest(&files[file]))
+                            || source_sha256 != &source_digest(files, file)?
                         {
                             return Err(err("decoded PNG contract/hash/shape mismatch"));
                         }

@@ -30,9 +30,38 @@ pub(super) fn validate_fields(manifest: &ImportManifest) -> Result<(), SpecError
     Ok(())
 }
 
+// Two names that can select the same path on another supported host are
+// ambiguous in a portable manifest. File acquisition stays with the host.
+fn portable_key(name: &str) -> String {
+    let path = name.replace('\\', "/").to_ascii_lowercase();
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
 /// Declarations sharing one named file also share its physical columns.
 /// Build the role index before inspecting features so declaration order has no effect.
 pub(super) fn validate_features(manifest: &ImportManifest) -> Result<(), SpecError> {
+    let mut spellings = BTreeMap::new();
+    let names =
+        std::iter::once(&manifest.metadata.file).chain(manifest.sources.iter().map(|s| &s.file));
+    for name in names {
+        if let Some(previous) = spellings.insert(portable_key(name), name) {
+            if previous != name {
+                return Err(err(format!(
+                    "ambiguous input names '{previous}' and '{name}': use one spelling per input or distinct relative paths"
+                )));
+            }
+        }
+    }
     let metadata = &manifest.metadata;
     let mut files = BTreeMap::<&str, BTreeMap<&str, &str>>::new();
     let roles = files.entry(&metadata.file).or_default();
