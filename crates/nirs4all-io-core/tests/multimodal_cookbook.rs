@@ -12,6 +12,76 @@ const CATALOGUE: &[&str] = &[
 ];
 
 #[test]
+fn numeric_table_is_a_measurement_source_with_spectra() {
+    let declaration = json!({
+        "schema": "nirs4all.multimodal-import.v1",
+        "caseId": "lab-quality-study",
+        "name": "mixed cohort",
+        "metadata": {"file":"table.csv", "sampleId":"id", "target":"y", "targetUnit":"g"},
+        "sources": [
+            {"id":"nir", "label":"NIR", "modality":"spectroscopy", "profile":"numeric_csv",
+             "file":"nir.csv", "sampleId":"id", "features":["900","1000"],
+             "axis":{"values":[900,1000], "unit":"nm", "kind":"wavelength"}},
+            {"id":"table", "label":"Measurements", "modality":"tabular", "profile":"numeric_csv",
+             "file":"table.csv", "sampleId":"id", "features":["volume","mass"]}
+        ]
+    });
+    let manifest = serde_json::from_value(declaration.clone()).unwrap();
+    let mut files = BTreeMap::from([
+        (
+            "table.csv".into(),
+            b"id,y,mass,volume\n001,2,NA,0\n010,3,308.5,9\n".to_vec(),
+        ),
+        (
+            "nir.csv".into(),
+            b"id,900,1000\n010,0.2,0.3\n001,0.1,0.2\n".to_vec(),
+        ),
+    ]);
+    let limits = TabularReadLimits::new(1024, 1024, 100, 100, 4096);
+    let result = assemble_multimodal_files(&manifest, &files, &BTreeMap::new(), limits).unwrap();
+    assert_eq!(result.case_id, "lab-quality-study");
+    assert_eq!(result.sample_ids, ["001", "010"]);
+    assert_eq!(result.sources[0].representation, "signal_1d");
+    assert_eq!(result.sources[1].representation, "tabular_numeric");
+    assert_eq!(result.sources[1].feature_names, ["volume", "mass"]);
+    assert_eq!(result.sources[1].data, [0.0, 0.0, 9.0, 308.5]);
+    assert_eq!(result.sources[1].validity, [1, 0, 1, 1]);
+
+    let mut leak = declaration.clone();
+    leak["sources"][1]["features"] = json!(["y"]);
+    let leak = serde_json::from_value(leak).unwrap();
+    assert!(
+        assemble_multimodal_files(&leak, &files, &BTreeMap::new(), limits)
+            .unwrap_err()
+            .message
+            .contains("declared as target")
+    );
+    let mut missing_target = declaration.clone();
+    missing_target["metadata"]
+        .as_object_mut()
+        .unwrap()
+        .remove("target");
+    assert!(serde_json::from_value::<ImportManifest>(missing_target).is_err());
+    let mut multiple_targets = declaration;
+    multiple_targets["metadata"]["targets"] = json!(["y", "volume"]);
+    assert!(serde_json::from_value::<ImportManifest>(multiple_targets).is_err());
+
+    files.insert(
+        "table.csv".into(),
+        b"id,y,mass,volume\n001,2,text,0\n".to_vec(),
+    );
+    files.insert("nir.csv".into(), b"id,900,1000\n001,0.1,0.2\n".to_vec());
+    assert!(assemble_multimodal_files(&manifest, &files, &BTreeMap::new(), limits).is_err());
+    files.insert("table.csv".into(), b"id,y,mass,volume\n001,,1,0\n".to_vec());
+    assert!(
+        assemble_multimodal_files(&manifest, &files, &BTreeMap::new(), limits)
+            .unwrap_err()
+            .message
+            .contains("target values must be complete")
+    );
+}
+
+#[test]
 fn numeric_ids_are_exact_reordered_and_missing_dosage_is_preserved() {
     assert!(CATALOGUE.contains(&"numeric_csv"));
     let declaration = json!({"schema":"nirs4all.multimodal-import.v1","caseId":"genetics","name":"fixture",

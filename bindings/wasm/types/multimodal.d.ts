@@ -17,6 +17,7 @@ interface ImportSourceBase {
 
 export type MultimodalImportSource = ImportSourceBase & (
   | { modality: "spectroscopy"; profile: "numeric_csv"; sampleId: string; features: string[]; axis: MultimodalAxis }
+  | { modality: "tabular"; profile: "numeric_csv"; sampleId: string; features: string[] }
   | { modality: "genetics"; profile: "numeric_csv"; sampleId: string; features: string[] }
   | { modality: "genetics"; profile: "vcf_gt_dosage" }
   | { modality: "image"; profile: "png_manifest"; shape: [number, number, 1 | 3] }
@@ -27,7 +28,8 @@ export type MultimodalImportSource = ImportSourceBase & (
 
 export interface MultimodalImportManifest {
   schema: "nirs4all.multimodal-import.v1";
-  caseId: "spectroscopy" | "genetics" | "images" | "timeseries";
+  /** Descriptive case identifier. A host may expose a narrower set of cases. */
+  caseId: string;
   name: string;
   metadata: {
     file: string; sampleId: string; target: string; targetUnit: string; group?: string; partition?: string;

@@ -2,8 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_data::{
-    genotype_dosage_matrix, rgb_image, series_mv, target_categorical, target_numeric,
-    CoordinateDType, CoordinateSpec, CoordinateValues, CoordinatorDataHandleRecord,
+    genotype_dosage_matrix, rgb_image, series_mv, tabular_numeric, target_categorical,
+    target_numeric, CoordinateDType, CoordinateSpec, CoordinateValues, CoordinatorDataHandleRecord,
     CoordinatorDataMaterializationRequest, CoordinatorDataPlanEnvelope, CoordinatorDataViewRecord,
     CoordinatorFeatureBlock, CoordinatorMultiTargetBlock, CoordinatorRelationSet,
     CoordinatorTargetBlock, CoordinatorTargetTable, CoordinatorTargetValue, DataError, DataPlan,
@@ -45,7 +45,7 @@ pub(super) enum RowPayload {
 }
 
 impl SourceProvider {
-    /// Project fixed series, HWC RGB, or diploid biallelic dosage from
+    /// Project fixed series, HWC RGB, numeric tables, or diploid biallelic dosage from
     /// `nirs4all.multimodal-import.v1`. All declared samples must have a row
     /// in the selected source. Missing cells within that row stay masked.
     pub fn from_dataset(
@@ -406,6 +406,14 @@ fn source_representation(
             let mut repr = genotype_dosage_matrix();
             repr.axes[1].coordinate = Some(labels(source.feature_names.iter().map(String::as_str)));
             (repr, NdTensorDType::F32)
+        }
+        ("tabular", "numeric_csv", "tabular_numeric", [width])
+            if source.axis.is_none() && source.feature_names.len() == *width =>
+        {
+            let mut repr = tabular_numeric();
+            repr.container = "ndarray".into();
+            repr.axes[1].coordinate = Some(labels(source.feature_names.iter().map(String::as_str)));
+            (repr, NdTensorDType::F64)
         }
         _ => {
             return Err(source_error(

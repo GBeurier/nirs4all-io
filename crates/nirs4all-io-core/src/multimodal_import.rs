@@ -16,6 +16,7 @@ pub const MULTIMODAL_IMPORT_PROFILE: &str = "nirs4all.multimodal-import.v1";
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ImportManifest {
     pub schema: String,
+    /// Descriptive case identifier. Hosts choose which cases they expose.
     pub case_id: String,
     pub name: String,
     pub metadata: MetadataDeclaration,
@@ -429,8 +430,7 @@ pub fn assemble_multimodal_files(
     limits: TabularReadLimits,
 ) -> Result<ImportedDataset, SpecError> {
     if manifest.schema != MULTIMODAL_IMPORT_PROFILE
-        || !["spectroscopy", "genetics", "images", "timeseries"]
-            .contains(&manifest.case_id.as_str())
+        || manifest.case_id.trim().is_empty()
         || manifest.name.trim().is_empty()
     {
         return Err(err(
@@ -536,7 +536,8 @@ pub fn assemble_multimodal_files(
     let mut alignment = Vec::new();
     let mut total_cells = target_values.len() as u64;
     for source in &manifest.sources {
-        if !["spectroscopy", "genetics", "image", "timeseries"].contains(&source.modality.as_str())
+        if !["spectroscopy", "genetics", "image", "timeseries", "tabular"]
+            .contains(&source.modality.as_str())
         {
             return Err(err("unsupported declared modality"));
         }

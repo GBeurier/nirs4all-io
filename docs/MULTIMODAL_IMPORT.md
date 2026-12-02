@@ -34,6 +34,11 @@ Duplicate IDs, missing/extra source IDs, absent declared columns or rectangular
 shape defects refuse. Optional metadata `group` and `partition` declarations must
 be complete; partitions are `train` or `test`, and a group cannot cross them.
 
+`caseId` is a nonblank descriptive identifier in native and WASM IO.
+Hosts can limit their published cases. For example, the Web laboratory
+offers specific cases and checks the case ID before opening a workflow.
+IO materialization does not establish that a host can execute a case.
+
 ## Column ownership and profile options
 
 Names refer to the byte buffers supplied by the caller. Use one spelling per
@@ -53,6 +58,7 @@ different named input is independent. A PNG mapping reserves its fixed
 | --- | --- |
 | `numeric_csv`, spectroscopy | `sampleId`, `features`, `axis` |
 | `numeric_csv`, genetics | `sampleId`, `features` |
+| `numeric_csv`, tabular | `sampleId`, `features` |
 | `timeseries_csv` | `sampleId`, `features`, `time`, `axis`, optional `variableUnits` and `timeReference` |
 | `png_manifest` | `shape` |
 | `vcf_gt_dosage` | The decoder supplies sample and marker identities. |
@@ -64,7 +70,7 @@ source, named input and option or reserved column.
 
 The numeric profile requires explicit ordered `features` and its `sampleId`
 column; spectral sources also require an independent finite monotonic axis,
-unit and kind. Time-series sources (case and modality `timeseries`, for example the daily
+unit and kind. Time-series sources (modality `timeseries`, for example the daily
 weather before harvest or process sensor logs) are one multivariate series per
 sample, declared with profile `timeseries_csv` in long format: one row per
 (sample, time step), the declared `sampleId` and `time` columns, and one column
@@ -80,6 +86,13 @@ the variables in the time-major storage order. Genetics dosage CSV uses modality
 `numeric_csv`, and accepts only 0/1/2 or declared missing tokens (`NA`, `N/A`,
 `NaN` in any case, or empty). Missing source cells retain zero storage plus validity=false;
 targets must be complete. No missing value is silently filled for training.
+
+A general numeric table uses modality `tabular` and profile `numeric_csv`.
+It is a separate measurement source and can accompany spectra, series or
+other declared sources. It preserves the ordered column names, f64 values
+and per-cell validity as `tabular_numeric`. Text fields require a typed
+table route. For heterogeneous columns, use typed DatasetSpec roles and the
+DMD bridge's explicitly selected `tabular_mixed` fields.
 
 A series can declare `"variableUnits": {"rain": "mm", "air": "degC"}`.
 Each key must exactly match a name in `features`. A variable omitted from
@@ -101,6 +114,15 @@ of each sample in `values`. The vocabulary is declared, never discovered from th
 data. `classes` without the categorical kind, an undeclared or blank label,
 duplicate classes, fewer than two classes and other kinds refuse. Without
 `targetKind` (or with `"continuous"`) the output and fingerprint are unchanged.
+
+Declared import v1 requires exactly one complete target across the cohort.
+Leaving out `target`, declaring a list of targets or leaving target cells
+blank is a validation error. Use DatasetSpec with explicit source roles for
+unlabeled data or several target columns. The Rust DatasetPackage bridge
+preserves per-target presence when the package has incomplete scalar
+targets. Public dataset v2 supports masked targets, and the separately
+versioned packed v3 route also preserves per-measurement series validity.
+The native ENVI region operation permits unlabeled cube inputs.
 
 `png_manifest` declares image modality, a fixed `shape:[H,W,C]`, and a mapping
 CSV containing exactly `sample_id,file`. Files decode through Formats `png8`;

@@ -20,7 +20,7 @@ const MAX_DECODE_BYTES: usize = 4096;
 fn fixture() -> (ImportManifest, BTreeMap<String, Vec<u8>>) {
     let manifest =
         serde_json::from_str(include_str!("fixtures/imported_source/manifest.json")).unwrap();
-    let files: [(&str, &[u8]); 7] = [
+    let files: [(&str, &[u8]); 8] = [
         (
             "metadata.csv",
             include_bytes!("fixtures/imported_source/metadata.csv"),
@@ -36,6 +36,10 @@ fn fixture() -> (ImportManifest, BTreeMap<String, Vec<u8>>) {
         (
             "markers.vcf",
             include_bytes!("fixtures/imported_source/markers.vcf"),
+        ),
+        (
+            "quality.csv",
+            include_bytes!("fixtures/imported_source/quality.csv"),
         ),
         ("a.png", include_bytes!("fixtures/imported_source/a.png")),
         ("b.png", include_bytes!("fixtures/imported_source/b.png")),
@@ -163,6 +167,7 @@ fn declared_mixed_import_projects_series_rgb_and_dosage_by_exact_identity() {
     let (manifest, files) = fixture();
     let dataset = load_multimodal_files(&manifest, &files, LIMITS, MAX_DECODE_BYTES).unwrap();
     assert_eq!(dataset.sample_ids, ["001", "010", "002"]);
+    assert_eq!(dataset.case_id, "harvest-study");
 
     let (weather, weather_valid, source, provenance) = projected(&dataset, "weather");
     assert_eq!(weather.representation_id.as_str(), "series_mv");
@@ -247,6 +252,24 @@ fn declared_mixed_import_projects_series_rgb_and_dosage_by_exact_identity() {
         .as_str()
         .unwrap()
         .contains("phase discarded"));
+
+    let (table, table_valid, source, _) = projected(&dataset, "quality");
+    assert_eq!(table.representation_id.as_str(), "tabular_numeric");
+    assert_eq!(table.dtype, NdTensorDType::F64);
+    assert_eq!(table.shape, [3, 2]);
+    let expected = [2.25f64, 0.0, 4.0, 0.0, 3.5, 2.0];
+    assert_eq!(
+        table.data,
+        expected
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(table_valid.data, [1, 0, 1, 1, 1, 1]);
+    assert_eq!(
+        source["native_representation"]["axes"][1]["coordinate"]["values"]["values"],
+        json!(["firmness", "volume"])
+    );
 }
 
 #[test]

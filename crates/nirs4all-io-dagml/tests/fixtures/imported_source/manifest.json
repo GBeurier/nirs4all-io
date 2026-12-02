@@ -1,6 +1,6 @@
 {
   "schema": "nirs4all.multimodal-import.v1",
-  "caseId": "timeseries",
+  "caseId": "harvest-study",
   "name": "mixed-import",
   "metadata": {
     "file": "metadata.csv",
@@ -40,6 +40,15 @@
       "modality": "genetics",
       "profile": "vcf_gt_dosage",
       "file": "markers.vcf"
+    },
+    {
+      "id": "quality",
+      "label": "Quality measurements",
+      "modality": "tabular",
+      "profile": "numeric_csv",
+      "file": "quality.csv",
+      "sampleId": "sample_id",
+      "features": ["firmness", "volume"]
     }
   ],
   "provenance": {"study": "mixed-source qualification"}

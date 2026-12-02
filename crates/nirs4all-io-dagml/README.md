@@ -10,6 +10,7 @@ explicitly when an import contains several measurement families.
 | `timeseries_csv` | `series_mv` | f64, sample × time × variable |
 | RGB `png_manifest` | `rgb_image` | u8, sample × height × width × RGB channel |
 | Genetics `numeric_csv`, `vcf_gt_dosage` | `dosage_matrix` | f32, sample × variant, exact 0/1/2 dosage |
+| Tabular `numeric_csv` | `tabular_numeric` | f64, sample × named feature, with per-cell validity |
 | Native ENVI window | `cube_hwb` | u8, i32, f32 or f64, sample × height × width × band |
 | Public dataset v2 packed series | `series_mv` | f64 packed point × channel values, optional f64 time |
 | Opt-in masked public dataset v3 packed series | `series_mv` | f64 packed point × channel values, optional f64 time and a cell-validity mask |
