@@ -15,6 +15,7 @@
 //! and the browser (no-fs) paths (D-R4 / D-R7).
 
 mod records;
+pub(crate) use records::is_record_metadata_column;
 use records::{pick_signal, records_to_frame, rows_to_frame};
 
 use std::collections::{HashMap, HashSet};

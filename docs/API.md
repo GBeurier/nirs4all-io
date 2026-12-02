@@ -156,6 +156,24 @@ def to_io_spec(self) -> dict | tuple[dict, pathlib.Path]: ...
 load/join/package materialization. Parsing still belongs to `nirs4all-formats`
 through IO's vendor loader; datasets only supplies catalog paths and roles.
 
+### Rust named spectral records
+
+Decode vendor data with Formats, then pass the records to IO as named
+`InMemorySource` values with `SourcePayload::Records`. Use
+`infer_decoded_records` to propose a DatasetSpec over the same source names and
+`assemble_in_memory` to execute it. The browser's decoded-record entry points
+use the same scalar projection.
+Native file-backed table loading refuses recognized JCAMP-DX spectra named
+`.dx`, `.jdx` or `.jcamp` and directs callers to the decoded-record route.
+
+The projection keeps the selected signal's band order, coordinates and unit.
+The inferred spec assigns scalar metadata and targets to their own roles.
+Structured fields such as JCAMP's labeled data record object remain in the
+original Formats record alongside its provenance. A tabular selector for a
+structured field is refused. Signal, target and metadata columns must have
+distinct names. Supply any label needed by the table as an explicit scalar
+metadata or target field in the source records.
+
 ### Rust ENVI cube regions
 
 `nirs4all_io::materialize::read_envi_cube_region` opens an ENVI Standard header

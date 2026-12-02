@@ -20,8 +20,8 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use nirs4all_formats::{
-    builtin_probes, decode_xlsx_cells, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION,
-    XLSX_CELLS_VERSION,
+    builtin_probes, decode_xlsx_cells, probe_bytes, XlsxCellValue, XlsxDecodeError,
+    XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
 };
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
 use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
@@ -79,6 +79,18 @@ pub(crate) fn read_tabular_source_bytes(
     let bytes = budget.read(path)?;
     if ext.eq_ignore_ascii_case("hdr") {
         check_envi_header(path, path, &bytes)?;
+    }
+    if ["dx", "jdx", "jcamp"]
+        .iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        && probe_bytes(path, &bytes)
+            .iter()
+            .any(|candidate| candidate.format == "jcamp-dx")
+    {
+        return Err(SpecError::new(format!(
+            "JCAMP-DX spectrum '{}' requires the decoded-record path; read it with nirs4all-formats and supply the named records",
+            path.display()
+        )));
     }
     Ok(bytes)
 }

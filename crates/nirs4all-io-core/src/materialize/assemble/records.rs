@@ -125,9 +125,8 @@ pub(super) fn rows_to_frame(
 ///   CSV path).
 /// - `metadata{sample_id, partition, id, ...}` → string/key columns, so the
 ///   existing partition (`PartitionBy::Column`) and identity/join logic runs
-///   unchanged. The formats-layer `row_index` provenance counter is dropped: it
-///   carries no dataset meaning and its numeric "0","1",… cells would otherwise
-///   be picked up as a phantom feature by the `auto` features selector.
+///   unchanged. Structured metadata and the Formats provenance counter
+///   `row_index` remain in the original records.
 pub(super) fn records_to_frame(
     records: &[Value],
     params: &LoadingParams,
@@ -239,7 +238,12 @@ pub(super) fn records_to_frame(
                         .get(key)
                         .and_then(Value::as_object)
                         .into_iter()
-                        .flat_map(move |values| values.keys().map(move |name| (key, name)))
+                        .flat_map(move |values| {
+                            values.iter().filter_map(move |(name, value)| {
+                                (key != "metadata" || is_record_metadata_column(name, value))
+                                    .then_some((key, name))
+                            })
+                        })
                 })
             })
             .collect();
@@ -282,12 +286,8 @@ pub(super) fn records_to_frame(
         }
         // metadata
         if let Some(metadata) = record.get("metadata").and_then(Value::as_object) {
-            for key in metadata.keys() {
-                // `row_index` is a formats-layer per-row provenance counter (0..n), not
-                // a dataset column. Emitting it would let the `auto` features selector
-                // (which takes every unassigned *numeric* column) coerce its "0","1",…
-                // cells into a phantom feature, widening X by one and shifting the axis.
-                if key == "row_index" {
+            for (key, value) in metadata {
+                if !is_record_metadata_column(key, value) {
                     continue;
                 }
                 if !meta_order.contains(key) {
@@ -297,6 +297,18 @@ pub(super) fn records_to_frame(
             }
         }
     }
+    let mut names = HashSet::new();
+    if let Some(name) = feature_headers
+        .iter()
+        .chain(&target_order)
+        .chain(&meta_order)
+        .find(|name| !names.insert(name.as_str()))
+    {
+        return Err(SpecError::new(format!(
+            "decoded records have an ambiguous column name '{name}'"
+        )));
+    }
+
     // Second pass: fill target/metadata per record (None for absent keys).
     for record in records {
         let targets = record.get("targets").and_then(Value::as_object);
@@ -339,6 +351,10 @@ pub(super) fn records_to_frame(
         n_rows: n,
         header_unit: header_unit_from_axis(&axis_unit),
     })
+}
+
+pub(crate) fn is_record_metadata_column(name: &str, value: &Value) -> bool {
+    name != "row_index" && !value.is_object() && !value.is_array()
 }
 
 /// Map a decoded record axis unit to a `Frame` header_unit string.

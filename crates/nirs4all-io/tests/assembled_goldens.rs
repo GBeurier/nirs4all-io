@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use nirs4all_io::canonical_json;
+use nirs4all_io::core::infer::memory::{infer_decoded_records, DecodedRecordSet};
+use nirs4all_io::core::materialize::{assemble_in_memory, InMemorySource, SourcePayload};
 use nirs4all_io::core::spec::validate_spec;
 use nirs4all_io::infer::infer_path;
 use nirs4all_io::materialize::assemble;
@@ -64,11 +66,13 @@ fn assembled_cases_match_goldens() {
 
 #[test]
 fn formats_vendor_nirs_control() {
-    let bytes = include_bytes!("../../../tests/fixtures/formats_vendor_nirs.dx");
-    let records = nirs4all_formats::open_bytes("spectrum.dx", bytes).unwrap();
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/formats_vendor_nirs.dx");
+    let records = nirs4all_formats::open_path(path).unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].provenance.format, "jcamp-dx");
     let record = serde_json::to_value(&records[0]).unwrap();
+    assert!(record["metadata"]["jcamp"].is_object());
     let signal = record["signals"]
         .as_object()
         .unwrap()
@@ -86,18 +90,118 @@ fn formats_vendor_nirs_control() {
         "sources": [{"id": "nirs", "role": "features", "input": "spectrum.dx"}]
     }))
     .unwrap();
-    let source = nirs4all_io::core::materialize::InMemorySource {
+    let source = InMemorySource {
         name: "spectrum.dx".into(),
-        payload: nirs4all_io::core::materialize::SourcePayload::Records(vec![record]),
+        payload: SourcePayload::Records(vec![record.clone()]),
     };
-    let assembled = nirs4all_io::core::materialize::assemble_in_memory(
+    let assembled = assemble_in_memory(
         &spec,
-        &[source],
+        std::slice::from_ref(&source),
         &Default::default(),
         None,
     )
     .unwrap();
-    assert_eq!(assembled.blocks["train"].x[0].data, [0.125, 0.25, 0.75]);
+    assert_jcamp_spectrum(&assembled);
+
+    let structured_selector =
+        nirs4all_io::core::spec::DatasetSpec::from_value(&serde_json::json!({
+            "name": "vendor",
+            "sources": [{"id": "nirs", "role": "mixed", "input": "spectrum.dx",
+                "columns": {"metadata": ["jcamp"], "features": "rest"}}]
+        }))
+        .unwrap();
+    let error =
+        assemble_in_memory(&structured_selector, &[source], &Default::default(), None).unwrap_err();
+    assert!(error.message.contains("jcamp"), "{error:?}");
+
+    // A caller can add scalar sample labels and targets while keeping the
+    // original structured Formats metadata beside them.
+    let mut labelled_record = record;
+    labelled_record["metadata"]["sample_id"] = serde_json::json!("001");
+    labelled_record["metadata"]["batch"] = serde_json::json!("run-2");
+    labelled_record["targets"]["protein"] = serde_json::json!(12.5);
+    let mut colliding_record = labelled_record.clone();
+    colliding_record["targets"]["1000"] = serde_json::json!(42.0);
+    let colliding_set = DecodedRecordSet {
+        source: "spectrum.dx".into(),
+        format: Some("jcamp-dx".into()),
+        records: vec![colliding_record],
+    };
+    let colliding_spec = infer_decoded_records(std::slice::from_ref(&colliding_set))
+        .unwrap()
+        .resolved_spec
+        .unwrap();
+    let error = assemble_in_memory(
+        &colliding_spec,
+        &[InMemorySource {
+            name: colliding_set.source,
+            payload: SourcePayload::Records(colliding_set.records),
+        }],
+        &Default::default(),
+        None,
+    )
+    .unwrap_err();
+    assert!(error.message.contains("ambiguous column name '1000'"));
+
+    let record_set = DecodedRecordSet {
+        source: "spectrum.dx".into(),
+        format: Some("jcamp-dx".into()),
+        records: vec![labelled_record],
+    };
+    let plan = infer_decoded_records(std::slice::from_ref(&record_set)).unwrap();
+    assert_eq!(
+        plan.columns[0]["record_roles"]["metadata"],
+        serde_json::json!(["batch", "sample_id"])
+    );
+    let inferred = plan.resolved_spec.unwrap();
+    let assembled = assemble_in_memory(
+        &inferred,
+        &[InMemorySource {
+            name: record_set.source,
+            payload: SourcePayload::Records(record_set.records),
+        }],
+        &Default::default(),
+        None,
+    )
+    .unwrap();
+    assert_jcamp_spectrum(&assembled);
+    let block = &assembled.blocks["train"];
+    assert_eq!(block.y.as_ref().unwrap().data, [12.5]);
+    assert_eq!(block.y_headers, ["protein"]);
+    let metadata = block.metadata.as_ref().unwrap();
+    assert_eq!(metadata.str_column("sample_id"), ["001"]);
+    assert_eq!(metadata.str_column("batch"), ["run-2"]);
+    assert!(!metadata.has_column("jcamp"));
+    assert_eq!(assembled.identity.sample_id.as_deref(), Some("sample_id"));
+}
+
+fn assert_jcamp_spectrum(assembled: &nirs4all_io::materialize::AssembledDataset) {
+    let block = &assembled.blocks["train"];
+    assert_eq!(block.n_samples, 1);
+    assert_eq!(block.x[0].data, [0.125, 0.25, 0.75]);
+    assert_eq!(block.feature_headers[0], ["1000", "1010", "1020"]);
+    assert_eq!(block.header_units, ["nm"]);
+    assert_eq!(
+        block.feature_axes[0],
+        [serde_json::json!({
+            "name": "wavelength",
+            "unit": "nm",
+            "coordinates": [1000.0, 1010.0, 1020.0]
+        })]
+    );
+}
+
+#[test]
+fn formats_vendor_jcamp_refuses_the_native_tabular_route() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let spec = nirs4all_io::core::spec::DatasetSpec::from_value(&serde_json::json!({
+        "name": "vendor",
+        "sources": [{"id": "nirs", "role": "features", "input": "formats_vendor_nirs.dx"}]
+    }))
+    .unwrap();
+    let error = assemble(&spec, &path).unwrap_err();
+    assert!(error.message.contains("JCAMP-DX spectrum"));
+    assert!(error.message.contains("requires the decoded-record path"));
 }
 
 #[test]

@@ -430,7 +430,7 @@ fn float_target_has_no_mapping() {
 }
 
 #[test]
-fn records_to_frame_drops_row_index_provenance() {
+fn records_to_frame_projects_scalar_metadata_only() {
     // formats tags every decoded CSV row with metadata.row_index (0..n). It must
     // NOT survive into the assembled frame: the `auto` features selector takes
     // every unassigned numeric column, so a "0","1",… row_index column would be
@@ -441,7 +441,12 @@ fn records_to_frame_drops_row_index_provenance() {
                 "axis": { "values": [400.0, 402.0, 404.0], "unit": "nm" },
                 "values": vals,
             } },
-            "metadata": { "row_index": idx, "sample_id": format!("s{idx}") }
+            "metadata": {
+                "row_index": idx,
+                "sample_id": format!("s{idx}"),
+                "jcamp": {"title": "Synthetic spectrum"},
+                "warnings": ["example"]
+            }
         })
     };
     let records = vec![mk([0.40, 0.41, 0.42], 0), mk([0.50, 0.51, 0.52], 1)];

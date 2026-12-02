@@ -22,6 +22,7 @@ use crate::infer::identity::{configure_generated_keys, detect_sample_id, repetit
 use crate::infer::plan::{DatasetPlan, Decision};
 use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
 use crate::infer::InferOptions;
+use crate::materialize::assemble::is_record_metadata_column;
 use crate::materialize::loaders::is_na;
 use crate::pyfmt::{py_round, py_str_scalar};
 use crate::spec::dataset_spec::LoadingParams;
@@ -426,10 +427,7 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
         for record in &set.records {
             if let Some(metadata) = record.get("metadata").and_then(Value::as_object) {
                 for (key, value) in metadata {
-                    // Formats attaches this provenance counter to every decoded
-                    // row. The assembler deliberately drops it, so inference
-                    // must not emit an impossible column selector for it.
-                    if key == "row_index" {
+                    if !is_record_metadata_column(key, value) {
                         continue;
                     }
                     metadata_keys.insert(key.clone());
@@ -438,9 +436,15 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
                     }
                 }
                 if identity_key.is_none() {
-                    if metadata.contains_key("sample_id") {
+                    if metadata
+                        .get("sample_id")
+                        .is_some_and(|value| is_record_metadata_column("sample_id", value))
+                    {
                         identity_key = Some("sample_id".to_string());
-                    } else if metadata.contains_key("id") {
+                    } else if metadata
+                        .get("id")
+                        .is_some_and(|value| is_record_metadata_column("id", value))
+                    {
                         identity_key = Some("id".to_string());
                     }
                 }
