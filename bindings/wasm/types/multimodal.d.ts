@@ -166,6 +166,7 @@ export type FilePayload =
 export interface FileDataset {
   schema: string;
   name: string;
+  manifestSha256: string;
   fingerprint: string;
   cohort: {
     sampleIds: string[];

@@ -6,10 +6,13 @@ import { pathToFileURL } from 'node:url'
 
 const ownerModule = await import(pathToFileURL(resolve(process.argv[2])))
 const io = typeof ownerModule.assembleEnviRegions === 'function' ? ownerModule : ownerModule.default
-const formats = await import('../../../web/pkg/formats/nirs4all_formats_wasm.js')
-const wasm = readFileSync(new URL('../../../web/pkg/formats/nirs4all_formats_wasm_bg.wasm', import.meta.url))
+const formatsGlue = process.env.IO_FORMATS_BROWSER
+  ? pathToFileURL(resolve(process.env.IO_FORMATS_BROWSER))
+  : new URL('../../../web/pkg/formats/nirs4all_formats_wasm.js', import.meta.url)
+const formats = await import(formatsGlue)
+const wasm = readFileSync(new URL('nirs4all_formats_wasm_bg.wasm', formatsGlue))
 await formats.default({ module_or_path: wasm })
-assert.equal(formats.version(), '0.4.0')
+assert.match(formats.version(), /^0\.4\./)
 
 const files = ['scene_a.hdr', 'scene_a.dat', 'scene_b.hdr', 'scene_b.dat'].map(name => ({
   name: `lab/${name}`,
@@ -107,4 +110,25 @@ const packedComposition = replay(JSON.stringify({
 }))
 assert.deepEqual(packedComposition.regions.map(region => region.sampleId), ['a', 'b', 'c'])
 assert.deepEqual(JSON.parse(packedComposition.recipeJson).cohort, JSON.parse(normalizedPacked))
-console.log('Portable ENVI source and masked ragged cohort passed with Formats 0.4.0')
+if (typeof formats.EnviRangeScene === 'function') {
+  const inputs = new Map(files.map(file => [file.name, file.bytes]))
+  const ranged = io.assembleEnviRegionRanges(JSON.stringify(recipe), (header, payload, window, maxVoxels) => {
+    const bytes = inputs.get(payload)
+    const scene = new formats.EnviRangeScene(header, inputs.get(header), payload, bytes.length,
+      (offset, length) => bytes.subarray(offset, offset + length))
+    try {
+      const bounds = [window.rowStart, window.rowEnd, window.colStart, window.colEnd]
+      assert.ok(scene.windowShape(...bounds).reduce((a, b) => a * b, 1) <= maxVoxels)
+      return { record: scene.readWindow(...bounds), calibration: scene.calibration() }
+    } finally { scene.free() }
+  }, budget)
+  assert.equal(ranged.recipeJson, result.recipeJson)
+  for (const [region, expected] of ranged.regions.map((region, index) => [region, result.regions[index]])) {
+    assert.deepEqual(region.shape, expected.shape)
+    assert.deepEqual(region.values, expected.values)
+    assert.deepEqual(region.validity, expected.validity)
+    assert.deepEqual(region.bands, expected.bands)
+    assert.equal(ranged.fileSha256[region.provenance.sources[1].path], expected.provenance.sources[1].sha256)
+  }
+}
+console.log(`Portable ENVI source and masked ragged cohort passed with Formats ${formats.version()}`)
