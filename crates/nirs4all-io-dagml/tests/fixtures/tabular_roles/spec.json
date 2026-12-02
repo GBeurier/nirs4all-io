@@ -1,0 +1,31 @@
+{
+  "task_type": "regression",
+  "sample_index": {"by": "id", "key": "id"},
+  "sources": [
+    {
+      "id": "nir",
+      "role": "mixed",
+      "input": "spectra.csv",
+      "key": "id",
+      "columns": [
+        {"role": "features", "select": ["900", "1000"]},
+        {"role": "metadata", "select": ["id"]}
+      ],
+      "params": {"header_unit": "nm"}
+    },
+    {
+      "id": "table",
+      "role": "mixed",
+      "input": "attributes.csv",
+      "key": "id",
+      "columns": [
+        {"role": "metadata", "select": ["site", "count", "enabled", "set"]},
+        {"role": "targets", "select": ["y"]},
+        {"role": "weights", "select": ["w"]}
+      ],
+      "join": {"left": "nir", "right": "table", "left_on": "id", "right_on": "id", "how": "1:1", "coverage": "complete"}
+    }
+  ],
+  "partitions": {"by": "column", "column": "set", "train_values": ["train"], "test_values": ["test"]},
+  "params": {"delimiter": ",", "has_header": true, "na": {"policy": "ignore"}}
+}

@@ -1,0 +1,4 @@
+id,site,count,enabled,w,y,set
+010,north,8,false,1.5,30,test
+001,south,0,true,0.5,10,train
+002,east,NA,true,1,NA,train

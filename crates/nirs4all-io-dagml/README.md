@@ -48,4 +48,17 @@ Run the standalone witness from the repository root:
 ```bash
 cargo test --locked -p nirs4all-io-dagml --test imported_source
 cargo test --locked -p nirs4all-io-dagml --test cube_region
+cargo test --locked -p nirs4all-io-dagml --test existing_handoffs
 ```
+
+The existing handoff witness joins a mixed-type metadata table and spectra
+through DatasetSpec and `PackageProvider`. It checks reordered numeric
+features, metadata nulls, numeric weights, declared partitions and the target
+mask. Mixed feature columns have no numeric matrix projection.
+
+The packed v2 witness qualifies IO's offsets, channels, time coordinates and
+row presence alongside the dense sibling's DMD identity view. It feeds an
+explicitly chosen view of nonempty series into DMD numeric collation and
+checks the coordinate and measurement padding masks. The packed v2 source
+itself stays in IO. The matrix provider refuses it and the DMD collation
+operation refuses empty rows.
