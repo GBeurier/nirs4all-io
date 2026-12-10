@@ -92,8 +92,8 @@ def _cells(value: Any):
         yield value
 
 
-def dataset_content_bytes(record: Mapping[str, Any]) -> bytes:
-    """Hash logical raw values; text storage widths are not logical types."""
+def dataset_content_record(record: Any) -> dict[str, Any]:
+    """Normalize logical content once for whole-dataset and component identity."""
     from .public_dataset import dataset
     value = dataset(record).to_dict()
     raw = value["dataset"]
@@ -117,7 +117,12 @@ def dataset_content_bytes(record: Mapping[str, Any]) -> bytes:
         array = raw.get(field)
         if array is not None and (re.fullmatch(r"<U[0-9]+", array["dtype"]) or array["dtype"] == "object" and all(isinstance(cell, str) for cell in _cells(array["values"]))):
             array["dtype"] = "string"
-    return canonical_content_bytes(value)
+    return value
+
+
+def dataset_content_bytes(record: Mapping[str, Any]) -> bytes:
+    """Hash logical raw values; text storage widths are not logical types."""
+    return canonical_content_bytes(dataset_content_record(record))
 
 
 DATASET_CONTENT_PROFILE = "nirs4all.io.dataset-content.v1"
