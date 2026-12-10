@@ -229,6 +229,36 @@ record, mask, URI and processing-stack payloads rather than flattening them.
 Multi-source fusion remains an explicit `dag-ml-data` provider concern. This
 does not add a Python `load(..., target="dag-ml-data")` mode.
 
+### Rust spectral projection
+
+`nirs4all_io_core::public_dataset::materialize_spectral_projection` attaches
+a producer's fixed-grid result to an existing public dataset. Pass the input
+record, the source name, and the declared `test` or `predict` partition. Pass
+the producer rows as a projection object:
+
+```json
+{
+  "source_id": "nir",
+  "sample_ids": ["sample-b", "sample-a"],
+  "array": {"dtype": "float64", "shape": [2, 2], "values": [[4.5, 6.0], [1.5, 2.0]]},
+  "axis_coordinates": [4100, 4700],
+  "axis_unit": "cm^-1"
+}
+```
+
+The dataset must contain one complete floating-point `signal_1d` source. The
+input and output wavelength grids must be explicit, finite and strictly
+ascending. IO refuses output coordinates outside the input domain, a different
+unit, and any missing, extra or duplicate projected sample ID.
+
+The result follows the input record's apply order and includes only rows in the
+selected partition. The output preserves group, origin, experimental-unit,
+repetition, partition and optional target metadata. The new wavelength descriptor
+defines the output columns. The returned `nirs4all.spectral-projection.v1`
+provenance contains the input and output source-schema and dataset-content
+fingerprints and the ordered output row-relation fingerprint. The caller owns
+validation of the fit schema, the producer method and its fitted state.
+
 ## Integration contracts
 
 - **No runtime `nirs4all` dependency.** `import nirs4all_io` never imports `nirs4all`

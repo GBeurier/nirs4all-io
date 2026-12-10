@@ -1152,7 +1152,10 @@ pub fn metadata_number(value: &Value) -> DatasetResult<f64> {
 }
 
 pub fn dataset_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
-    let mut normalized = normalize_dataset(value)?;
+    dataset_content_bytes_normalized(normalize_dataset(value)?)
+}
+
+fn dataset_content_bytes_normalized(mut normalized: Value) -> DatasetResult<Vec<u8>> {
     let raw = &mut normalized["dataset"];
     let u07 = raw["sources"]
         .as_array()
@@ -1891,4 +1894,191 @@ pub fn labelled_dataset_content_identity(value: &Value) -> DatasetResult<Value> 
     Ok(
         json!({"profile":"nirs4all.io.dataset-content.v1","algorithm":"sha256","fingerprint":format!("{:x}",Sha256::digest(labelled_dataset_content_bytes(value)?))}),
     )
+}
+
+/// Materialize a fixed-grid spectral result in the input record's apply order.
+///
+/// The producer supplies one row per sample in the selected `test` or
+/// `predict` partition. Join by sample ID and keep IO's row metadata, while
+/// replacing the source values and physical wavelength descriptor. Both grids
+/// must be ascending and the output grid must stay in the input domain and unit.
+/// The returned provenance fingerprints describe the IO records and their
+/// row relations. Execution and fitted-state attestation belong to the caller.
+pub fn materialize_spectral_projection(
+    value: &Value,
+    source_id: &str,
+    apply_partition: &str,
+    projection: &Value,
+) -> DatasetResult<(Value, Value)> {
+    use sha2::{Digest, Sha256};
+
+    if !matches!(apply_partition, "test" | "predict") {
+        return fail("Spectral projection requires a test or predict partition");
+    }
+    closed(
+        projection,
+        &[
+            "source_id",
+            "sample_ids",
+            "array",
+            "axis_coordinates",
+            "axis_unit",
+        ],
+        &[],
+    )?;
+    let normalized = normalize_dataset(value)?;
+    let raw = &normalized["dataset"];
+    let sources = raw["sources"].as_array().unwrap();
+    let source = &sources[0];
+    if sources.len() != 1
+        || source["name"] != source_id
+        || projection["source_id"] != source_id
+        || source["representation_id"] != "signal_1d"
+        || !matches!(
+            source["array"]["dtype"].as_str(),
+            Some("float32" | "float64")
+        )
+        || source["presence_mask"]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|present| present != true)
+    {
+        return fail(
+            "Spectral projection requires one selected complete floating-point signal source",
+        );
+    }
+    let input_axis = ascending_wavelengths(&source["axis_coordinates"]["wavelength"])?;
+    let output_axis = ascending_wavelengths(&projection["axis_coordinates"])?;
+    let unit = source["axis_units"]["wavelength"]
+        .as_str()
+        .ok_or("Input wavelength unit is required")?;
+    if projection["axis_unit"] != unit {
+        return fail("Spectral projection wavelength unit differs from input");
+    }
+    if output_axis[0] < input_axis[0] || output_axis.last() > input_axis.last() {
+        return fail("Spectral projection wavelengths must stay in the input domain");
+    }
+
+    let ids = raw["sample_ids"].as_array().unwrap();
+    let cohort: Vec<usize> = raw["partitions"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, partition)| (partition == apply_partition).then_some(i))
+        .collect();
+    let projection_ids = strings(&projection["sample_ids"], true)?;
+    let projected_array = &projection["array"];
+    if cohort.is_empty()
+        || dimensions(&projected_array["shape"])? != [cohort.len(), output_axis.len()]
+        || projection_ids.len() != cohort.len()
+        || !matches!(
+            projected_array["dtype"].as_str(),
+            Some("float32" | "float64")
+        )
+    {
+        return fail("Spectral projection requires a complete floating-point matrix for the apply cohort and grid");
+    }
+    let projected_rows = projected_array["values"]
+        .as_array()
+        .filter(|rows| rows.len() == cohort.len())
+        .ok_or("Spectral projection row count differs from apply cohort")?;
+    closed(projected_array, &["dtype", "shape", "values"], &[])?;
+    let rows_by_id: BTreeMap<_, _> = projection_ids
+        .iter()
+        .map(String::as_str)
+        .zip(projected_rows)
+        .collect();
+    let rows = cohort
+        .iter()
+        .map(|&i| {
+            rows_by_id
+                .get(ids[i].as_str().unwrap())
+                .copied()
+                .ok_or("Spectral projection sample IDs differ from apply cohort")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let subset =
+        |values: &Value| -> Value { json!(cohort.iter().map(|&i| &values[i]).collect::<Vec<_>>()) };
+    let mut output = json!({
+        "schema": normalized["schema"],
+        "schema_version": normalized["schema_version"],
+        "origin_ids": subset(&normalized["origin_ids"]),
+        "fold_ids": subset(&normalized["fold_ids"]),
+        "dataset": {
+            "schema": raw["schema"], "schema_version": raw["schema_version"], "name": raw["name"],
+            "source_alignment": "strict", "target_names": raw["target_names"], "task_type": raw["task_type"],
+        },
+    });
+    let out = &mut output["dataset"];
+    for field in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
+        if let Some(values) = raw.get(field) {
+            out[field] = subset(values);
+        }
+    }
+    for field in ["groups", "partitions", "y", "target_mask"] {
+        out[field] = if raw[field].is_null() {
+            Value::Null
+        } else {
+            let mut shape = raw[field]["shape"].clone();
+            shape[0] = json!(cohort.len());
+            json!({"dtype": raw[field]["dtype"], "shape": shape, "values": subset(&raw[field]["values"])})
+        };
+    }
+    out["sources"] = json!([{
+        "name": source_id,
+        "sample_ids": out["sample_ids"],
+        "representation_id": "signal_1d",
+        "axes": source["axes"],
+        "feature_names": null,
+        "axis_units": {"wavelength": unit},
+        "axis_coordinates": {"wavelength": projection["axis_coordinates"]},
+        "array": {"dtype": projected_array["dtype"], "shape": projected_array["shape"], "values": rows}
+    }]);
+    let output = normalize_dataset(&output)?;
+    let input_schema = public_source_schema_normalized(&normalized, source_id)?;
+    let output_schema = public_source_schema_normalized(&output, source_id)?;
+    let relations = json!({
+        "sample_ids": output["dataset"]["sample_ids"],
+        "origin_ids": output["origin_ids"],
+        "fold_ids": output["fold_ids"],
+        "groups": output["dataset"]["groups"],
+        "partitions": output["dataset"]["partitions"],
+        "independent_unit_ids": output["dataset"]["independent_unit_ids"],
+        "repetition_ids": output["dataset"]["repetition_ids"],
+    });
+    let fingerprint = |bytes: Vec<u8>| format!("{:x}", Sha256::digest(bytes));
+    let provenance = json!({
+        "schema": "nirs4all.spectral-projection.v1",
+        "source_id": source_id,
+        "apply_partition": apply_partition,
+        "input_source_schema": input_schema,
+        "output_source_schema": output_schema,
+        "input_source_schema_fingerprint": fingerprint(canonical_content_bytes(&input_schema)?),
+        "output_source_schema_fingerprint": fingerprint(canonical_content_bytes(&output_schema)?),
+        "output_relation_fingerprint": fingerprint(canonical_content_bytes(&relations)?),
+        "input_content_fingerprint": fingerprint(dataset_content_bytes_normalized(normalized)?),
+        "output_content_fingerprint": fingerprint(dataset_content_bytes_normalized(output.clone())?),
+    });
+    Ok((output, provenance))
+}
+
+fn ascending_wavelengths(value: &Value) -> DatasetResult<Vec<f64>> {
+    let coordinates = value
+        .as_array()
+        .ok_or("Explicit wavelength coordinates are required")?
+        .iter()
+        .map(|value| {
+            value
+                .as_f64()
+                .filter(|number| number.is_finite())
+                .ok_or("Wavelength coordinates must be finite numbers")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if coordinates.is_empty() || coordinates.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return fail("Wavelength coordinates must be strictly ascending");
+    }
+    Ok(coordinates)
 }
