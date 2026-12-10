@@ -5,7 +5,7 @@ description = "Command-line front end for nirs4all-io: infer / to-spec / validat
 version.workspace = true
 edition.workspace = true
 # Parquet60 keeps the supported ZSTD codec on its patched dependency graph.
-rust-version = "1.88"
+rust-version = "1.89"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

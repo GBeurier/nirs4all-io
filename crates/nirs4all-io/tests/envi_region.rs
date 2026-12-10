@@ -112,7 +112,7 @@ fn region_masks_integer_ignore_value_independently_of_band_quality() {
 }
 
 #[test]
-fn region_refuses_source_types_that_would_lose_integer_precision() {
+fn region_refuses_nonrepresentable_i64_voxels() {
     let dir = tempfile::tempdir().unwrap();
     let hdr = dir.path().join("scene.hdr");
     std::fs::write(&hdr, HEADER.replace("data type = 4", "data type = 14")).unwrap();
@@ -130,7 +130,13 @@ fn region_refuses_source_types_that_would_lose_integer_precision() {
         LoadLimits::default(),
     )
     .unwrap_err();
-    assert!(error.message.contains("64-bit integer storage"));
+    assert!(
+        error
+            .message
+            .contains("cannot be represented exactly as f64"),
+        "unexpected ENVI refusal: {}",
+        error.message
+    );
 }
 
 #[test]

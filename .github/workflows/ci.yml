@@ -20,11 +20,11 @@ jobs:
         run: bash scripts/audit_rust_locks.sh
 
   rust-msrv:
-    name: File-loading compiler floor (Rust 1.88)
+    name: File-loading compiler floor (Rust 1.89)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.0
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.89.0
       - run: cargo check --workspace --all-targets --locked
 
   rust:

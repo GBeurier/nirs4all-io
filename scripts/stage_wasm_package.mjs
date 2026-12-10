@@ -21,7 +21,7 @@ const legalMirrors = [
   "crates/nirs4all-io-capi",
   "crates/nirs4all-io-cli",
 ];
-const wasmLicenseClosureChecksum = "32c2ef89f2dabbd125cdc77c188eac17bf2d19e2e90d2e0c9346e15ed9d84fbb";
+const wasmLicenseClosureChecksum = "c3e19f416d4a1d45f021c60cb9ade3511293514d0d60a317a5f2775fe767a7bc";
 const lockedLicenseSources = [
   {
     packageName: "ryu",
@@ -36,6 +36,13 @@ const lockedLicenseSources = [
     crateChecksum: "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
     licenseFile: "Unicode-3.0.txt",
     licenseChecksum: "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1",
+  },
+  {
+    packageName: "foldhash",
+    version: "0.2.0",
+    crateChecksum: "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb",
+    licenseFile: "Zlib-foldhash.txt",
+    licenseChecksum: "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744",
   },
   {
     packageName: "zlib-rs",

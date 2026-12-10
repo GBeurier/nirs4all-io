@@ -59,6 +59,7 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `clap` | `MIT OR Apache-2.0` | https://github.com/clap-rs/clap |
 | `wasm-bindgen`, `js-sys` | `MIT OR Apache-2.0` | https://github.com/wasm-bindgen/wasm-bindgen |
 | `unicode-ident` (transitive build/runtime support) | `MIT AND Unicode-3.0` selected from `(MIT OR Apache-2.0) AND Unicode-3.0` | https://github.com/dtolnay/unicode-ident |
+| `foldhash` (through `serde_json`) | `Zlib` | https://github.com/orlp/foldhash |
 | `zlib-rs` (through Formats / `zip`) | `Zlib` | https://github.com/trifectatechfoundation/zlib-rs |
 
 ## Bundled license-family texts (`LICENSES/`)
@@ -67,6 +68,7 @@ it deliberately contains no timestamp, UUID, or local build path.
 - `LICENSES/BSD-3-Clause.txt` — BSD-3-Clause
 - `LICENSES/MIT.txt` — MIT
 - `LICENSES/Unicode-3.0.txt` — Unicode-3.0
+- `LICENSES/Zlib-foldhash.txt` — foldhash
 - `LICENSES/Zlib.txt` — zlib-rs
 
 Binary distributions select the MIT branch for dependencies offered as

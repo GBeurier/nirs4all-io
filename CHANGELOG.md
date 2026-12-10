@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- Materialize fixed-grid spectral projections with row identity, target masks and source provenance.
+- Expose content-derived producer identities through the Python dataset API.
+- Ship the IO dataset record preview used by the `.n4a` inspector at `@nirs4all/io-wasm/inspection`.
+- Adopt the Formats 0.5 series for its updated spreadsheet decoder and use Rust 1.89 for file-loading crates.
+- Update the Rust dependency locks to serde_json 1.0.157.
+
 ## 0.5.0
 
 - Declare portable file-backed multimodal cohorts with separate target and

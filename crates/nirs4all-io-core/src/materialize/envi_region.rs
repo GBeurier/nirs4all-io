@@ -305,20 +305,21 @@ pub fn pack_envi_voxels(
     {
         return Err(error("ENVI region shape and voxel count differ"));
     }
-    let dtype =
-        match code {
-            Some(1) => U8,
-            Some(2) => I16,
-            Some(3) => I32,
-            Some(4) => F32,
-            Some(5) => F64,
-            Some(12) => U16,
-            Some(13) => U32,
-            Some(14 | 15) => return Err(error(
-                "ENVI 64-bit integer storage cannot be recovered exactly from Formats 0.4 records",
-            )),
-            _ => return Err(error("unsupported ENVI storage type")),
-        };
+    let dtype = match code {
+        Some(1) => U8,
+        Some(2) => I16,
+        Some(3) => I32,
+        Some(4) => F32,
+        Some(5) => F64,
+        Some(12) => U16,
+        Some(13) => U32,
+        Some(14 | 15) => {
+            return Err(error(
+                "ENVI 64-bit integer storage is outside the IO region contract",
+            ))
+        }
+        _ => return Err(error("unsupported ENVI storage type")),
+    };
     let mut validity = Vec::new();
     validity.try_reserve_exact(decoded.len()).map_err(error)?;
     let values = match dtype {
