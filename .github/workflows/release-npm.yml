@@ -141,8 +141,10 @@ jobs:
           cp -r exact-npm/package exact-npm/raw/pkg
           cp bindings/wasm/tests/node_smoke.cjs exact-npm/raw/tests/
           cp bindings/wasm/tests/idiomatic_smoke.mjs exact-npm/package/tests/
+          cp bindings/wasm/tests/inspection.mjs exact-npm/package/tests/
           node exact-npm/raw/tests/node_smoke.cjs
           node exact-npm/package/tests/idiomatic_smoke.mjs
+          node --test exact-npm/package/tests/inspection.mjs
           node --input-type=module -e '
             const nio = await import("./exact-npm/package/idiomatic.mjs");
             if (!/^\d+\.\d+\.\d+/.test(nio.version())) throw new Error("packed idiomatic wrapper failed");
@@ -166,11 +168,12 @@ jobs:
           )
           cat > "${consumer}/check.mts" <<'EOF'
           import { numericCoordinates, type NumericCoordinatesPacket } from "@nirs4all/io-wasm/numeric-wire";
+          import { datasetInspectionPorts } from "@nirs4all/io-wasm/inspection";
           import type { AssembledAxisCoordinates } from "@nirs4all/io-wasm/types";
           const packet: NumericCoordinatesPacket = { kind: "numeric", count: 0, data_bytes_hex: "" };
           const coordinates: Float64Array = numericCoordinates(packet, 0);
           const axis: AssembledAxisCoordinates = packet;
-          void [coordinates, axis];
+          void [coordinates, axis, datasetInspectionPorts];
           EOF
           (cd "${consumer}" && npx --yes --package typescript@5.7.3 tsc --noEmit --strict --module nodenext --moduleResolution nodenext check.mts)
           python scripts/scan_artifact_paths.py "${PACKAGES[0]}"

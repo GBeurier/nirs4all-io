@@ -356,6 +356,8 @@ manifest.files = [...new Set([
   "idiomatic.d.ts",
   "public-dataset.mjs",
   "public-dataset.d.ts",
+  "inspection.mjs",
+  "inspection.d.ts",
   "numeric-wire.mjs",
   "numeric-wire.d.ts",
   "assembled-wire.mjs",
@@ -395,6 +397,11 @@ manifest.exports = {
     import: "./public-dataset.mjs",
     default: "./public-dataset.mjs",
   },
+  "./inspection": {
+    types: "./inspection.d.ts",
+    import: "./inspection.mjs",
+    default: "./inspection.mjs",
+  },
 };
 
 fs.mkdirSync(path.join(pkgDir, "types"), { recursive: true });
@@ -403,6 +410,8 @@ fs.mkdirSync(path.join(pkgDir, "LICENSES"), { recursive: true });
 fs.copyFileSync(path.join(wasm, "idiomatic.d.ts"), path.join(pkgDir, "idiomatic.d.ts"));
 fs.copyFileSync(path.join(wasm, "public-dataset.mjs"), path.join(pkgDir, "public-dataset.mjs"));
 fs.copyFileSync(path.join(wasm, "public-dataset.d.ts"), path.join(pkgDir, "public-dataset.d.ts"));
+fs.copyFileSync(path.join(wasm, "inspection.mjs"), path.join(pkgDir, "inspection.mjs"));
+fs.copyFileSync(path.join(wasm, "inspection.d.ts"), path.join(pkgDir, "inspection.d.ts"));
 fs.copyFileSync(path.join(wasm, "numeric-wire.mjs"), path.join(pkgDir, "numeric-wire.mjs"));
 fs.copyFileSync(path.join(wasm, "numeric-wire.d.ts"), path.join(pkgDir, "numeric-wire.d.ts"));
 fs.copyFileSync(path.join(wasm, "assembled-wire.mjs"), path.join(pkgDir, "assembled-wire.mjs"));
