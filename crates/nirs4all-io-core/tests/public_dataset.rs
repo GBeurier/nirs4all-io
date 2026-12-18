@@ -1,7 +1,7 @@
 use nirs4all_io_core::public_dataset::{
-    canonical_content_bytes, dataset_content_bytes, dense_dataset_package, matrix_dataset_package,
-    multimodal_runtime_input, normalize_dataset, normalize_masked_ragged_dataset,
-    public_source_schema, u07_sources,
+    canonical_content_bytes, canonical_content_tree, dataset_content_bytes, dense_dataset_package,
+    matrix_dataset_package, multimodal_runtime_input, normalize_dataset,
+    normalize_masked_ragged_dataset, public_source_schema, u07_sources,
 };
 use serde_json::{json, Value};
 fn input() -> Value {
@@ -333,6 +333,8 @@ fn content_bytes_match_shared_unicode_and_numeric_golden() {
     ))
     .unwrap();
     let bytes = canonical_content_bytes(&golden["input"]).unwrap();
+    let tree = canonical_content_tree(&golden["input"]).unwrap();
+    assert_eq!(serde_json::to_vec(&tree).unwrap(), bytes);
     assert_eq!(
         String::from_utf8(bytes.clone()).unwrap(),
         golden["canonical_content_utf8"]
@@ -341,6 +343,41 @@ fn content_bytes_match_shared_unicode_and_numeric_golden() {
     assert_eq!(
         canonical_content_bytes(&json!([0, 1, 1000])).unwrap(),
         canonical_content_bytes(&json!([-0.0, 1.0, 1e3])).unwrap()
+    );
+}
+
+#[test]
+fn content_tree_and_bytes_preserve_binary64_boundaries_and_empty_containers() {
+    let value = json!({
+        "bounds": [i64::MIN, u64::MAX, 9_007_199_254_740_993_u64, f64::from_bits(1), f64::MIN],
+        "": {"z": {}, "a": []}
+    });
+    let expected = json!([
+        "object",
+        [
+            [
+                "",
+                ["object", [["a", ["array", []]], ["z", ["object", []]]]]
+            ],
+            [
+                "bounds",
+                [
+                    "array",
+                    [
+                        ["number", "c3e0000000000000"],
+                        ["number", "43f0000000000000"],
+                        ["number", "4340000000000000"],
+                        ["number", "0000000000000001"],
+                        ["number", "ffefffffffffffff"]
+                    ]
+                ]
+            ]
+        ]
+    ]);
+    assert_eq!(canonical_content_tree(&value).unwrap(), expected);
+    assert_eq!(
+        canonical_content_bytes(&value).unwrap(),
+        serde_json::to_vec(&expected).unwrap()
     );
 }
 

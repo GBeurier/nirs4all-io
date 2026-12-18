@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Fixed-size raw dataset transport. Identity alignment belongs to IO.
+use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1083,47 +1084,48 @@ fn flatten(value: &Value, out: &mut Vec<Value>) {
     }
 }
 
+// Stream the identity tags over borrowed values. Only explicit tree callers
+// need a second JSON tree, which can be much larger than the input spectra.
+struct Tagged<'a>(&'a Value);
+struct TaggedArray<'a>(&'a [Value]);
+
+impl Serialize for TaggedArray<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(Tagged))
+    }
+}
+
+impl Serialize for Tagged<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Null => ["null"].serialize(serializer),
+            Value::Bool(value) => ("bool", value).serialize(serializer),
+            Value::String(value) => ("string", value).serialize(serializer),
+            Value::Number(value) => {
+                let number = value
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| serde::ser::Error::custom("Content numbers must be finite"))?;
+                let bits = if number == 0.0 { 0 } else { number.to_bits() };
+                ("number", format_args!("{bits:016x}")).serialize(serializer)
+            }
+            Value::Array(values) => ("array", TaggedArray(values)).serialize(serializer),
+            Value::Object(values) => {
+                let mut fields: Vec<_> = values.iter().map(|(k, v)| (k, Tagged(v))).collect();
+                fields.sort_unstable_by_key(|(key, _)| *key);
+                ("object", fields).serialize(serializer)
+            }
+        }
+    }
+}
+
 /// Owner raw-content contract: tagged JSON tree with binary64 numeric tokens.
 pub fn canonical_content_tree(value: &Value) -> DatasetResult<Value> {
-    Ok(match value {
-        Value::Null => json!(["null"]),
-        Value::Bool(value) => json!(["bool", value]),
-        Value::String(value) => json!(["string", value]),
-        Value::Number(value) => {
-            let number = value
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .ok_or("Content numbers must be finite")?;
-            json!([
-                "number",
-                format!(
-                    "{:016x}",
-                    if number == 0.0 { 0.0_f64 } else { number }.to_bits()
-                )
-            ])
-        }
-        Value::Array(values) => json!([
-            "array",
-            values
-                .iter()
-                .map(canonical_content_tree)
-                .collect::<DatasetResult<Vec<_>>>()?
-        ]),
-        Value::Object(values) => {
-            let mut keys: Vec<_> = values.keys().collect();
-            keys.sort();
-            json!([
-                "object",
-                keys.into_iter()
-                    .map(|key| Ok(json!([key, canonical_content_tree(&values[key])?])))
-                    .collect::<DatasetResult<Vec<Value>>>()?
-            ])
-        }
-    })
+    serde_json::to_value(Tagged(value)).map_err(|error| error.to_string())
 }
 
 pub fn canonical_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
-    serde_json::to_vec(&canonical_content_tree(value)?).map_err(|error| error.to_string())
+    serde_json::to_vec(&Tagged(value)).map_err(|error| error.to_string())
 }
 
 pub fn metadata_number(value: &Value) -> DatasetResult<f64> {
