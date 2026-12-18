@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Reuse the validated projection when constructing a DAG data provider.
+  This avoids reconstructing the projection twice while preserving
+  dataset identity checks, feature and target fingerprints and row order.
+
 ## 0.6.0
 
 - Materialize fixed-grid spectral projections with row identity, target masks and source provenance.

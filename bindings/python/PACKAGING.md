@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later -->
 # Python wheel packaging
 
-The published wheel links the Rust IO facade and the Formats 0.4 registry with
+The published wheel links the Rust IO facade and the Formats 0.5 registry with
 its default feature set disabled. The facade uses Formats for typed XLSX cells,
 ENVI cube admission, and the declared multimodal decoders. Install the separate
 Formats wheel to decode vendor spectroscopy records from Python. The development
