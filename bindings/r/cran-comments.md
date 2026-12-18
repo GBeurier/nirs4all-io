@@ -3,7 +3,21 @@
 
 Maintainer: Grégory Beurier (CIRAD) <gregory.beurier@cirad.fr>
 
-## Submission summary
+## Release 0.6 preparation
+
+CRAN submission is deferred. The 0.6.1 Linux candidate built with R 4.3.3
+had a source archive of about 19 MiB and imported `jsonlite`. The offline
+`R CMD check --as-cran --no-manual` reported a license warning for
+`CeCILL-2.1` and six notes. Recheck the exact submission artifact using
+current R and report its size, license diagnostics and platform results.
+
+## Historical submission draft
+
+The following text predates the expanded Rust dependency closure. Its
+sizes, checks and platform list are historical and must be replaced before
+submission.
+
+### Submission summary
 
 * This is a **new submission**.
 * `nirs4allio` is a thin R binding for the Rust-first `nirs4all-io`
@@ -139,7 +153,7 @@ author.
 * `cargo build` parallelism is bounded with `-j 2` per CRAN's "Using Rust"
   policy.
 
-## Paste-ready CRAN submission comment
+## Historical CRAN submission comment
 
 ```text
 This is a new submission.

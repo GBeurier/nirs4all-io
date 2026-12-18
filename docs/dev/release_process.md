@@ -204,21 +204,17 @@ a branch dispatch can never publish.
 
 ### Rust → crates.io
 
-`release-crates.yml` publishes the four workspace crates leaf-first
-(`nirs4all-io-core → nirs4all-io → nirs4all-io-capi → nirs4all-io-cli`). The four
-names are verified **free** on crates.io. The internal crates carry an explicit
-`version` in the root `[workspace.dependencies]` (alongside `path`) so each
-published crate resolves its in-tree dependency from crates.io; the workflow's
-`sleep 30` lets the sparse index catch up between crates. A downstream crate's
-`cargo publish --dry-run` only fully verifies once its dependency is actually on
-crates.io — so the dispatch dry-run reports the leaf crate cleanly and the
-downstream crates show "no matching package … on crates.io index" until the real
-leaf-first publish lands them. One-time: generate a crates.io API
-token with publish-new + publish-update scope and add it as the GitHub Actions
-secret `CARGO_REGISTRY_TOKEN`. Validate first with the `workflow_dispatch`
-dry-run (`dry_run = true` runs `cargo publish --dry-run` for every crate). The
-real publish fires only on a non-pre-release `vX.Y.Z` tag; crates.io is
-immutable, so a bad version can only be **yanked**, never replaced.
+`release-crates.yml` publishes five workspace crates in dependency order
+(`nirs4all-io-core → nirs4all-io → nirs4all-io-dagml → nirs4all-io-capi → nirs4all-io-cli`).
+Use `workflow_dispatch` with `dry_run=true` or run
+`cargo publish --workspace --dry-run --locked` from a clean checkout.
+Cargo stages unpublished siblings together so downstream checks can resolve
+the exact workspace versions before the first upload.
+
+The release job uses `CARGO_REGISTRY_TOKEN` on a stable `vX.Y.Z` tag.
+Each upload waits for the sparse index before publishing the next crate.
+A failed job can resume after an already published version. Published
+versions are immutable and can only be yanked.
 
 ### JS → npm (`@nirs4all/io-wasm`)
 
@@ -272,37 +268,12 @@ self-contained source tarball from the release workflow, then upload **only**
 | Your name | `Gregory Beurier` |
 | Your email | **`gregory.beurier@cirad.fr`** — must match the `Maintainer` (`cre`) in `DESCRIPTION` **exactly** |
 | Upload | `nirs4allio_<version>.tar.gz` (the R source tarball only — never a binary, the repo zip, or the Python sdist) |
-| Optional comment to CRAN | **paste the block below** |
+| Optional comment to CRAN | Prepare a current summary from the exact source archive and check logs. |
 
-**Paste-ready CRAN submission comment** (kept in sync with
-`bindings/r/cran-comments.md`):
-
-```text
-This is a new submission.
-
-nirs4allio is a thin R binding for the Rust-first nirs4all-io dataset-assembly
-bridge for the nirs4all NIRS / spectroscopy ecosystem. It exposes the stable
-n4io_* C ABI to R: normalize arbitrary inputs into a canonical DatasetSpec,
-infer a DatasetPlan, and validate a DatasetSpec; the JSON surface crosses the
-C ABI and results are canonical JSON strings. License: CeCILL-2.1 | AGPL-3.
-
-Self-contained source tarball: the package vendors the nirs4all-io Rust core and
-its crates.io transitive dependencies and compiles them OFFLINE at install time
-via src/Makevars(.win) (no network, no external monorepo crates/). The Cargo /
-rustc toolchain is declared in SystemRequirements.
-
-Test environments: local Ubuntu/WSL2 R release (offline standalone install ->
-installs, loads, native path active); CI matrix (release-r.yml) on Ubuntu 22.04
-(R release + devel), macOS 15 (R release, arm64), Windows Server 2022 (R
-release); win-builder + R-hub v2 run manually before submission.
-
-R CMD check --as-cran: 0 ERRORs. Any WARNING/NOTE comes from the bundled
-third-party Rust sources or the local toolchain, not from the package's own R or
-build logic. The package does no network access during install/examples/tests
-and imports only base R.
-
-Maintainer: Grégory Beurier (CIRAD), gregory.beurier@cirad.fr.
-```
+The binding imports `jsonlite`. The expanded Rust dependency closure affects
+both source and installed sizes. Record both sizes and explain every warning
+and note before submission. The [historical notes](../../bindings/r/cran-comments.md)
+describe an earlier package and are unsuitable for direct submission.
 
 > **Historical CRAN version note:** CRAN rejects SemVer pre-release suffixes
 > (`0.1.0-alpha.0`). During the pre-`0.1.0` phase the R spelling was the

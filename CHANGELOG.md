@@ -2,6 +2,9 @@
 
 ## 0.6.1
 
+- Stream canonical dataset tags directly into the identity bytes. This
+  reduces peak memory for large spectral arrays while preserving the
+  binary64 encoding, object field order and existing fingerprints.
 - Reuse the validated projection when constructing a DAG data provider.
   This avoids reconstructing the projection twice while preserving
   dataset identity checks, feature and target fingerprints and row order.

@@ -55,21 +55,21 @@ jobs:
           DRY: ${{ (github.event_name == 'workflow_dispatch' && (inputs.dry_run != 'false' || github.ref_type != 'tag')) && '1' || '' }}
         run: |
           set -euo pipefail
+          # Verify unpublished sibling dependencies in Cargo's staging registry.
+          if [ -n "$DRY" ]; then
+            cargo publish --workspace --dry-run --locked
+            exit 0
+          fi
           publish() {
             crate="$1"
-            echo "::group::publish ${crate} (dry=${DRY:-0})"
-            if [ -n "${DRY}" ]; then
-              cargo publish -p "${crate}" --dry-run --allow-dirty
-            else
-              # crates.io is immutable: tolerate an already-uploaded version on
-              # a resumed run, but fail on any other error.
-              if ! cargo publish -p "${crate}" 2>&1 | tee /tmp/pub.log; then
-                grep -qiE 'already (exists|uploaded)|is already being published|crate version .* is already' /tmp/pub.log \
-                  || { echo "::error::publish ${crate} failed"; exit 1; }
-              fi
-              # Let the sparse index catch up before the next crate resolves it.
-              sleep 30
+            echo "::group::publish ${crate}"
+            # Allow resuming a partial release of immutable versions.
+            if ! cargo publish -p "${crate}" 2>&1 | tee /tmp/pub.log; then
+              grep -qiE 'already (exists|uploaded)|is already being published|crate version .* is already' /tmp/pub.log \
+                || { echo "::error::publish ${crate} failed"; exit 1; }
             fi
+            # Let the sparse index catch up before the next crate resolves it.
+            sleep 30
             echo "::endgroup::"
           }
           publish nirs4all-io-core
