@@ -28,7 +28,8 @@ classifiers = [
 dynamic = ["version"]
 dependencies = [
     "numpy>=1.24.0",
-    "pandas>=2.0.0",
+    # The byte oracle relies on pandas 3 temporal resolution and numeric inference.
+    "pandas>=3.0.0",
     "pyyaml>=6.0.0",
     "jsonschema>=4.17.0",
 ]

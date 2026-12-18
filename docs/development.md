@@ -3,6 +3,9 @@
 Production assembly lives in Rust. Language bindings expose the supported
 owner operations. The independent Python implementation in `src/nirs4all_io`
 is used for parity tests.
+Use pandas 3.0 or later for this oracle. pandas 2.3.3 changes temporal
+units and numeric inference in the byte fixtures. The published Rust-backed
+wheel keeps its own pandas requirements in `bindings/python/pyproject.toml`.
 
 ## Current references
 
