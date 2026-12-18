@@ -1576,8 +1576,9 @@ impl PackageProvider {
         let target_ids = package_target_ids(&schema, &target_names)?;
         let mut envelope = envelope_from_parts(&assembled, &schema, plan, relations.as_ref())?;
         let selected = assembled.identity.source_ids.clone();
+        // The owner checks the package and its audit while deriving this receipt.
+        // Validating it again would reconstruct the same projection from scratch.
         let (executed_projection, _, _) = package.executed_projection(&selected).map_err(err)?;
-        executed_projection.validate(package).map_err(err)?;
         envelope.data_content_fingerprint =
             Some(executed_projection.feature_content_fingerprint.clone());
         envelope.target_content_fingerprint = executed_projection
@@ -2287,6 +2288,9 @@ mod tests {
                 .unwrap();
         emitted.validate(&package).unwrap();
         assert_eq!(&emitted, provider.executed_projection());
+        let mut reordered = emitted;
+        reordered.sample_ids.swap(0, 1);
+        assert!(reordered.validate(&package).is_err());
         assert_ne!(
             provider.envelope().data_content_fingerprint.as_deref(),
             Some(package.manifest().root.as_str())
@@ -2476,6 +2480,22 @@ mod tests {
             .unwrap()
             .values[0] = Cell::Str("primary invalid".into());
         assert!(build_dag_ml_data_parts(&assembled_with_block(invalid)).is_err());
+    }
+
+    #[test]
+    fn provider_rejects_dataset_identity_without_owner_evidence() {
+        let mut package = to_dataset_package(&assembled_with_block(base_block())).unwrap();
+        package.audits.push(serde_json::json!({
+            "dataset_content_identity": {
+                "profile": "nirs4all.io.dataset-content.v1",
+                "algorithm": "sha256",
+                "fingerprint": "0".repeat(64)
+            }
+        }));
+        let error = PackageProvider::from_package_source(&package, "spectra")
+            .err()
+            .unwrap();
+        assert!(error.message.contains("actual owner dataset record"));
     }
 
     #[test]
