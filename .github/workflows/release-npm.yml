@@ -13,7 +13,7 @@
 # - workflow_dispatch (publish input) -> build + smoke + (publish=true) publish
 #
 # Publish uses npm trusted publishing when configured for this repository and
-# workflow, or the NPM_TOKEN repository secret as the token-based fallback.
+# workflow. Only tag pushes may use the NPM_TOKEN fallback.
 # Provenance (publishConfig.provenance=true, injected below) needs the
 # id-token: write permission and a public repo.
 name: release-npm
@@ -211,9 +211,9 @@ jobs:
             PKG_VER=$(node -p "require('./exact-npm/package/package.json').version")
             PKG_NAME=$(node -p "require('./exact-npm/package/package.json').name")
             RELEASE_TAG="v${PKG_VER}"
-            RELEASE_COMMIT="d3594e26818f334622576efed325db7fe3247e08"
+            RELEASE_COMMIT="5e65d9886caa5703506d5b7238c415c9ed58b8b5"
             test "${PKG_NAME}" = "@nirs4all/io-wasm"
-            test "${RELEASE_TAG}" = "v0.2.2"
+            test "${RELEASE_TAG}" = "v0.6.1"
             test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "${RELEASE_COMMIT}"
             git merge-base --is-ancestor "${RELEASE_COMMIT}" HEAD
             # Only this workflow and its release regression tests may differ.
@@ -243,7 +243,7 @@ jobs:
       - name: Publish to npm (provenance)
         if: steps.gate.outputs.do == 'true'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.NPM_TOKEN || '' }}
         # Idempotent publish: npm has no --skip-existing, and republishing an
         # already-present version hard-fails with E403 ("cannot publish over the
         # previously published versions"). Probe the registry first and skip the
@@ -260,4 +260,11 @@ jobs:
             echo "${PKG_NAME}@${PKG_VER} already published; skipping."
             exit 0
           fi
-          npm publish "./${PACKAGES[0]}" --access public
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            # Only publish the exact bytes qualified on the original tag.
+            echo "7b60107d23abe9675c80e64c76fe399c1f784400a1d62c1c477cf3e1d708793e  ${PACKAGES[0]}" | sha256sum --check
+            # No setup-node token placeholder during trusted publisher recovery.
+            unset NODE_AUTH_TOKEN
+            export NPM_CONFIG_USERCONFIG=/dev/null
+          fi
+          npm publish "./${PACKAGES[0]}" --access public --registry=https://registry.npmjs.org/

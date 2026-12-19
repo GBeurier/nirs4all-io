@@ -87,7 +87,12 @@ def test_npm_publication_supports_oidc_and_qualifies_the_published_tarball() -> 
     install = next(step for step in steps if step.get("name") == "Install npm with trusted publishing support")
     assert install["run"] == "npm install --global npm@11.19.1"
     publish = next(step for step in steps if step.get("name") == "Publish to npm (provenance)")
-    assert publish["env"]["NODE_AUTH_TOKEN"] == "${{ secrets.NPM_TOKEN }}"
+    assert publish["env"]["NODE_AUTH_TOKEN"] == "${{ github.event_name == 'push' && secrets.NPM_TOKEN || '' }}"
+    recovery = publish["run"].split('if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then', 1)[1].split("fi\n", 1)[0]
+    assert "7b60107d23abe9675c80e64c76fe399c1f784400a1d62c1c477cf3e1d708793e" in recovery
+    assert "sha256sum --check" in recovery
+    assert "unset NODE_AUTH_TOKEN" in recovery
+    assert "export NPM_CONFIG_USERCONFIG=/dev/null" in recovery
     assert publish["run"].index('test "${PKG_NAME}" = "@nirs4all/io-wasm"') < publish["run"].index("if npm view")
     assert 'npm publish "./${PACKAGES[0]}" --access public' in publish["run"]
     qualify = next(step for step in steps if step.get("name") == "Smoke-test the exact retained npm tarball")
@@ -98,22 +103,22 @@ def test_npm_publication_supports_oidc_and_qualifies_the_published_tarball() -> 
 
 
 @pytest.mark.parametrize("changed_path, version, name, tag_state, accepted", [
-    (None, "0.2.2", "@nirs4all/io-wasm", "original", True),
-    (".github/workflows/release-npm.yml", "0.2.2", "@nirs4all/io-wasm", "original", True),
-    ("tests/test_release_scripts.py", "0.2.2", "@nirs4all/io-wasm", "original", True),
-    ("src/nirs4all_io/api.py", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    ("Cargo.toml", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    ("bindings/wasm/Cargo.lock", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    ("bindings/r/Cargo.lock.rust", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    ("scripts/stage_wasm_package.mjs", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    ("bindings/wasm/COPY_PROVENANCE.md", "0.2.2", "@nirs4all/io-wasm", "original", False),
-    (".github/workflows/release-validation.yml", "0.2.2", "@nirs4all/io-wasm", "original", False),
+    (None, "0.6.1", "@nirs4all/io-wasm", "original", True),
+    (".github/workflows/release-npm.yml", "0.6.1", "@nirs4all/io-wasm", "original", True),
+    ("tests/test_release_scripts.py", "0.6.1", "@nirs4all/io-wasm", "original", True),
+    ("src/nirs4all_io/api.py", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    ("Cargo.toml", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    ("bindings/wasm/Cargo.lock", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    ("bindings/r/Cargo.lock.rust", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    ("scripts/stage_wasm_package.mjs", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    ("bindings/wasm/COPY_PROVENANCE.md", "0.6.1", "@nirs4all/io-wasm", "original", False),
+    (".github/workflows/release-validation.yml", "0.6.1", "@nirs4all/io-wasm", "original", False),
     (None, "0.2.0", "@nirs4all/io-wasm", "original", False),
     (None, "0.2.3", "@nirs4all/io-wasm", "original", False),
-    (None, "0.2.2", "@nirs4all/io", "original", False),
-    (None, "0.2.2", "@nirs4all/io-wasm", "missing", False),
-    (".github/workflows/release-npm.yml", "0.2.2", "@nirs4all/io-wasm", "moved", False),
-    (None, "0.2.2", "@nirs4all/io-wasm", "unrelated", False),
+    (None, "0.6.1", "@nirs4all/io", "original", False),
+    (None, "0.6.1", "@nirs4all/io-wasm", "missing", False),
+    (".github/workflows/release-npm.yml", "0.6.1", "@nirs4all/io-wasm", "moved", False),
+    (None, "0.6.1", "@nirs4all/io-wasm", "unrelated", False),
 ])
 def test_npm_manual_repair_requires_original_tag_and_product_sources(
     tmp_path: Path, changed_path: str | None, version: str, name: str, tag_state: str, accepted: bool,
@@ -122,7 +127,7 @@ def test_npm_manual_repair_requires_original_tag_and_product_sources(
     gate = next(step["run"] for step in workflow["jobs"]["build-and-publish"]["steps"] if step.get("id") == "gate")
     branch = 'elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish }}" = "true" ]; then\n'
     identity_guard = gate.split(branch, 1)[1].split("for mirror", 1)[0]
-    release_commit = "d3594e26818f334622576efed325db7fe3247e08"
+    release_commit = "5e65d9886caa5703506d5b7238c415c9ed58b8b5"
     assert f'RELEASE_COMMIT="{release_commit}"' in identity_guard
 
     def git(*arguments: str) -> str:
@@ -141,15 +146,15 @@ def test_npm_manual_repair_requires_original_tag_and_product_sources(
     git("add", ".")
     git("commit", "-m", "Original release fixture")
     fixture_commit = git("rev-parse", "HEAD")
-    git("tag", "v0.2.2")
+    git("tag", "v0.6.1")
     if changed_path is not None:
         (tmp_path / changed_path).write_text("repair change\n", encoding="utf-8")
         git("add", ".")
         git("commit", "-m", "Repair fixture")
     if tag_state == "missing":
-        git("tag", "-d", "v0.2.2")
+        git("tag", "-d", "v0.6.1")
     elif tag_state == "moved":
-        git("tag", "-f", "v0.2.2")
+        git("tag", "-f", "v0.6.1")
     elif tag_state == "unrelated":
         git("checkout", "--orphan", "unrelated")
         git("commit", "-m", "Unrelated fixture")
