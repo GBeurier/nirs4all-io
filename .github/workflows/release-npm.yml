@@ -55,6 +55,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Build manual recovery from the original release commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          set -euo pipefail
+          RELEASE_COMMIT="5e65d9886caa5703506d5b7238c415c9ed58b8b5"
+          test "$(git rev-parse --verify "refs/tags/v0.6.1^{commit}")" = "${RELEASE_COMMIT}"
+          git merge-base --is-ancestor "${RELEASE_COMMIT}" HEAD
+          # Only this workflow and its release regression tests may differ.
+          # All product sources, locks, staging and legal files stay at the tag.
+          git diff --quiet "${RELEASE_COMMIT}" -- . \
+            ':(exclude).github/workflows/release-npm.yml' \
+            ':(exclude)tests/test_release_scripts.py'
+          # The SBOM derives the source commit and tree from HEAD.
+          git switch --detach "${RELEASE_COMMIT}"
+
       - uses: actions/setup-python@v6.3.0
         with:
           python-version: "3.11"
@@ -211,16 +226,9 @@ jobs:
             PKG_VER=$(node -p "require('./exact-npm/package/package.json').version")
             PKG_NAME=$(node -p "require('./exact-npm/package/package.json').name")
             RELEASE_TAG="v${PKG_VER}"
-            RELEASE_COMMIT="5e65d9886caa5703506d5b7238c415c9ed58b8b5"
             test "${PKG_NAME}" = "@nirs4all/io-wasm"
             test "${RELEASE_TAG}" = "v0.6.1"
-            test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "${RELEASE_COMMIT}"
-            git merge-base --is-ancestor "${RELEASE_COMMIT}" HEAD
-            # Only this workflow and its release regression tests may differ.
-            # All product sources, locks, staging and legal files stay at the tag.
-            git diff --quiet "${RELEASE_COMMIT}" -- . \
-              ':(exclude).github/workflows/release-npm.yml' \
-              ':(exclude)tests/test_release_scripts.py'
+            test "$(git rev-parse HEAD)" = "$(git rev-parse 'refs/tags/v0.6.1^{commit}')"
             for mirror in \
               bindings/python/COPY_PROVENANCE.md \
               bindings/r/inst/COPY_PROVENANCE.md \
@@ -233,7 +241,7 @@ jobs:
               cmp COPY_PROVENANCE.md "${mirror}"
             done
             python scripts/check_r_reduced_workspace.py
-            echo "Manual npm repair retains ${RELEASE_TAG} product sources (${RELEASE_COMMIT})."
+            echo "Manual npm repair retains ${RELEASE_TAG} product sources ($(git rev-parse HEAD))."
             echo "do=true" >> "$GITHUB_OUTPUT"
           else
             echo "do=false" >> "$GITHUB_OUTPUT"

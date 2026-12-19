@@ -124,9 +124,13 @@ def test_npm_manual_repair_requires_original_tag_and_product_sources(
     tmp_path: Path, changed_path: str | None, version: str, name: str, tag_state: str, accepted: bool,
 ) -> None:
     workflow = yaml.load((ROOT / ".github/workflows/release-npm.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    gate = next(step["run"] for step in workflow["jobs"]["build-and-publish"]["steps"] if step.get("id") == "gate")
+    steps = workflow["jobs"]["build-and-publish"]["steps"]
+    checkout = next(step for step in steps if step.get("name") == "Build manual recovery from the original release commit")
+    assert checkout["if"] == "github.event_name == 'workflow_dispatch' && inputs.publish"
+    assert steps.index(checkout) < next(i for i, step in enumerate(steps) if "configure_release_env.py" in step.get("run", ""))
+    gate = next(step["run"] for step in steps if step.get("id") == "gate")
     branch = 'elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish }}" = "true" ]; then\n'
-    identity_guard = gate.split(branch, 1)[1].split("for mirror", 1)[0]
+    identity_guard = checkout["run"] + gate.split(branch, 1)[1].split("for mirror", 1)[0]
     release_commit = "5e65d9886caa5703506d5b7238c415c9ed58b8b5"
     assert f'RELEASE_COMMIT="{release_commit}"' in identity_guard
 
@@ -177,6 +181,8 @@ node() {
         cwd=tmp_path, capture_output=True, text=True,
     )
     assert (result.returncode == 0) is accepted, result.stdout + result.stderr
+    if accepted:
+        assert git("rev-parse", "HEAD") == fixture_commit
 
 
 def test_formats_python_oracle_uses_a_minor_level_range() -> None:
