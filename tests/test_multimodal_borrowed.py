@@ -6,7 +6,7 @@ import mmap
 import numpy as np
 import pytest
 
-from nirs4all_io import MultimodalDataset, TensorSource
+from nirs4all_io import MultimodalDataset, RaggedSeriesSource, TensorSource, multimodal
 from nirs4all_io.provider import _cohort_fingerprint
 
 
@@ -136,3 +136,77 @@ def test_refuses_mismatched_declaration(signal, variant, error):
         sources = {}
     with pytest.raises(ValueError, match=error):
         MultimodalDataset.from_dict(payload, borrowed_sources=sources)
+
+
+def test_export_omits_only_selected_values_without_serializing_them(signal, monkeypatch):
+    ordinary, _, values = signal
+    metadata = TensorSource([[3], [4]], ordinary.sample_ids, representation_id="tabular_numeric")
+    cohort = MultimodalDataset({"other": metadata, **ordinary.sources}, sample_ids=ordinary.sample_ids)
+    expected = cohort.to_dict()
+    assert cohort.to_dict(borrowed_sources=()) == expected
+    original = multimodal._array_to_dict
+
+    def serialize(array):
+        assert array.shape != values.shape
+        return original(array)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(multimodal, "_array_to_dict", serialize)
+        payload = cohort.to_dict(borrowed_sources=("nir",))
+
+    selected = payload["sources"][1]
+    assert selected["array"] == {"dtype": "float64", "shape": [2, 2]}
+    borrowed = np.frombuffer(values.tobytes(), dtype="<f8").reshape(values.shape)
+    restored = MultimodalDataset.from_dict(payload, borrowed_sources={"nir": borrowed})
+    assert restored.to_dict() == expected
+    assert np.shares_memory(restored.sources["nir"].values, borrowed)
+
+
+@pytest.mark.parametrize(
+    "variant, error",
+    [
+        ("duplicates", "duplicate source names"),
+        ("unknown", "Unknown borrowed source names"),
+        ("ragged", "signal_1d"),
+        ("order", "in order"),
+        ("presence", "all rows present"),
+        ("masked", "plain NumPy array"),
+        ("float32", "float64"),
+        ("big_endian", "float64"),
+        ("fortran", "C-contiguous"),
+        ("writable", "read-only backing"),
+    ],
+)
+def test_export_refuses_ineligible_sources(signal, variant, error):
+    ordinary, _, values = signal
+    names = ("nir",)
+    cohort = ordinary
+    if variant == "duplicates":
+        names = ("nir", "nir")
+    elif variant == "unknown":
+        names = ("extra",)
+    elif variant == "order":
+        # Simulate divergence after the normal constructor aligned this cohort.
+        object.__setattr__(ordinary.sources["nir"], "sample_ids", ordinary.sample_ids[::-1])
+    elif variant == "writable":
+        ordinary.sources["nir"].values.setflags(write=True)
+    elif variant == "masked":
+        masked = np.ma.array(values, mask=[[False, True], [False, False]])
+        object.__setattr__(ordinary.sources["nir"], "values", masked)
+    else:
+        if variant == "ragged":
+            source = RaggedSeriesSource(values, [0, 1, 2], ordinary.sample_ids)
+        else:
+            if variant == "float32":
+                values = values.astype("<f4")
+            elif variant == "big_endian":
+                values = values.astype(">f8")
+            elif variant == "fortran":
+                values = np.asfortranarray(values)
+            source = TensorSource(
+                values, ordinary.sample_ids, representation_id="signal_1d",
+                presence_mask=[False, True] if variant == "presence" else None,
+            )
+        cohort = MultimodalDataset({"nir": source}, sample_ids=ordinary.sample_ids)
+    with pytest.raises(ValueError, match=error):
+        cohort.to_dict(borrowed_sources=names)

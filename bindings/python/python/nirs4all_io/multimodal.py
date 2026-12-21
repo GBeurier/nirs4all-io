@@ -26,7 +26,7 @@ positional row labels.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
 from math import isfinite
 from types import MappingProxyType
@@ -83,7 +83,9 @@ def _readonly(values: Any) -> np.ndarray:
     return array
 
 
-def _borrow_readonly_signal(values: np.ndarray) -> np.ndarray:
+def _borrowable_signal(values: np.ndarray, representation_id: str) -> np.ndarray:
+    if representation_id != "signal_1d":
+        raise ValueError("Borrowed sources require the signal_1d representation")
     if not isinstance(values, np.ndarray) or np.ma.isMaskedArray(values):
         raise ValueError("Borrowed source values must be a plain NumPy array")
     array = np.asarray(values)
@@ -91,6 +93,23 @@ def _borrow_readonly_signal(values: np.ndarray) -> np.ndarray:
         raise ValueError("Borrowed sources require a rank-2 native little-endian float64 array")
     if not array.flags.c_contiguous or not array.flags.aligned:
         raise ValueError("Borrowed source values must be C-contiguous and aligned")
+    if array.flags.writeable:
+        raise ValueError("Borrowed source values require a read-only backing buffer")
+    return array
+
+
+def _require_borrowed_presence(presence: Sequence[bool] | np.ndarray | None, row_count: int) -> None:
+    mask = np.asarray(presence)
+    if np.ma.isMaskedArray(presence) or mask.dtype.kind != "b" or mask.shape != (row_count,) or not mask.all():
+        raise ValueError("Borrowed sources require all rows present in presence_mask")
+
+
+def _require_borrowed_order(source_ids: Sequence[str], dataset_ids: Sequence[str]) -> None:
+    if tuple(source_ids) != tuple(dataset_ids):
+        raise ValueError("Borrowed source sample_ids must match dataset sample IDs in order")
+
+
+def _borrow_readonly_signal(array: np.ndarray) -> np.ndarray:
     # A read-only view over a writable owner can still change by aliasing.
     # Follow NumPy and memoryview wrappers to the actual buffer exporter.
     owner: Any = array
@@ -341,9 +360,7 @@ class TensorSource:
             # silently losing the numeric column before the pipeline sees it.
             raw_values = np.asarray(raw_values, dtype=object)
         if _borrow_values:
-            if self.representation_id != "signal_1d":
-                raise ValueError("Borrowed sources require the signal_1d representation")
-            values = _borrow_readonly_signal(raw_values)
+            values = _borrow_readonly_signal(_borrowable_signal(raw_values, self.representation_id))
         else:
             values = _readonly(raw_values)
         if values.ndim != len(expected_axes):
@@ -355,8 +372,8 @@ class TensorSource:
         presence = _readonly(np.ones(len(ids), dtype=bool) if self.presence_mask is None else self.presence_mask)
         if presence.dtype.kind != "b" or presence.shape != (len(ids),):
             raise ValueError("presence_mask must have boolean dtype and exactly one dimension matching source sample_ids")
-        if _borrow_values and not presence.all():
-            raise ValueError("Borrowed sources require all rows present in presence_mask")
+        if _borrow_values:
+            _require_borrowed_presence(presence, len(ids))
         if any(size == 0 for size in values.shape[1:]):
             raise ValueError("Source feature, spatial, time and channel axes must be non-empty")
         axes = expected_axes if self.axes is None else tuple(self.axes)
@@ -775,7 +792,7 @@ class MultimodalDataset:
             },
         }
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, borrowed_sources: Collection[str] = ()) -> dict[str, Any]:
         """Return the versioned, closed JSON representation of this raw cohort.
 
         Buffers use nested arrays plus explicit dtype and shape; source order,
@@ -789,7 +806,32 @@ class MultimodalDataset:
         Ragged source records use ``source_kind='ragged_series'`` and carry
         packed values, offsets and optional per-point time coordinates. Dense
         source records and their existing version-1 fingerprints stay unchanged.
+
+        For names in ``borrowed_sources``, emit only the array dtype and shape
+        so the caller can supply the values separately to ``from_dict``.
+        Eligible read-only signal_1d arrays have native little-endian float64
+        storage and exactly the cohort's rows in order, all present. The caller
+        must protect the published backing before the receiver borrows it.
         """
+        if isinstance(borrowed_sources, (str, bytes)):
+            raise ValueError("borrowed_sources must be a collection of distinct source names")
+        names = set(borrowed_sources)
+        if len(names) != len(borrowed_sources):
+            raise ValueError("borrowed_sources contains duplicate source names")
+        unknown = names - self.sources.keys()
+        if unknown:
+            raise ValueError(f"Unknown borrowed source names: {sorted(map(str, unknown))}")
+        declarations = {}
+        for name in names:
+            source = self.sources[name]
+            if not isinstance(source, TensorSource):
+                raise ValueError("Borrowed sources require the signal_1d representation")
+            values = _borrowable_signal(source.values, source.representation_id)
+            _require_borrowed_order(source.sample_ids, self.sample_ids)
+            if values.shape[0] != len(self.sample_ids):
+                raise ValueError("Borrowed source shape must match dataset sample IDs")
+            _require_borrowed_presence(source.presence_mask, len(self.sample_ids))
+            declarations[name] = {"dtype": str(values.dtype), "shape": list(values.shape)}
         return {
             "schema": _JSON_SCHEMA,
             "schema_version": _JSON_SCHEMA_VERSION,
@@ -804,7 +846,7 @@ class MultimodalDataset:
                     "feature_names": None if source.feature_names is None else list(source.feature_names),
                     "axis_units": dict(source.axis_units or {}),
                     "axis_coordinates": {axis: list(values) for axis, values in (source.axis_coordinates or {}).items()},
-                    "array": _array_to_dict(source.values),
+                    "array": declarations[name] if name in declarations else _array_to_dict(source.values),
                     "presence_mask": _array_to_dict(np.asarray(source.presence_mask)),
                 }
                 for name, source in self.sources.items()
@@ -889,8 +931,7 @@ class MultimodalDataset:
                 dtype, shape = array["dtype"], array["shape"]
                 if not isinstance(dtype, str) or dtype not in {"float64", "<f8"}:
                     raise ValueError(f"Borrowed {label}.dtype must declare native little-endian float64")
-                if source["sample_ids"] != record["sample_ids"]:
-                    raise ValueError(f"Borrowed {label}.sample_ids must match dataset sample IDs in order")
+                _require_borrowed_order(source["sample_ids"], record["sample_ids"])
                 values = borrowed.pop(name)
                 if (not isinstance(values, np.ndarray) or not isinstance(shape, list)
                         or any(type(size) is not int or size < 0 for size in shape) or tuple(shape) != np.asarray(values).shape):
