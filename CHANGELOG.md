@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1
+
+- Use two explicit adjacent binary64 wavelengths in the R projection test.
+  Decimal parsing with limited intermediate precision could give the same
+  input coordinate twice on macOS ARM.
+- Apply standard normal variate preprocessing to the synthetic signal used
+  in the Python detection test. A separate signed, non-centered input tests
+  abstention. Detection rules and projection outputs are unchanged.
+
 ## 0.7.0
 
 - Plan a rectangular projection from decoded Formats data with the new
