@@ -27,7 +27,7 @@ positional row labels.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from math import isfinite
 from types import MappingProxyType
 from typing import Any, Literal
@@ -81,6 +81,39 @@ def _readonly(values: Any) -> np.ndarray:
     array = np.array(values, copy=True)
     array.setflags(write=False)
     return array
+
+
+def _borrow_readonly_signal(values: np.ndarray) -> np.ndarray:
+    if not isinstance(values, np.ndarray) or np.ma.isMaskedArray(values):
+        raise ValueError("Borrowed source values must be a plain NumPy array")
+    array = np.asarray(values)
+    if array.ndim != 2 or array.dtype != np.dtype("<f8") or not array.dtype.isnative:
+        raise ValueError("Borrowed sources require a rank-2 native little-endian float64 array")
+    if not array.flags.c_contiguous or not array.flags.aligned:
+        raise ValueError("Borrowed source values must be C-contiguous and aligned")
+    # A read-only view over a writable owner can still change by aliasing.
+    # Follow NumPy and memoryview wrappers to the actual buffer exporter.
+    owner: Any = array
+    while isinstance(owner, (np.ndarray, memoryview)):
+        if isinstance(owner, np.ndarray):
+            if owner.flags.writeable:
+                raise ValueError("Borrowed source values require a read-only backing buffer")
+            owner = owner.base
+        else:
+            owner = owner.obj
+    try:
+        with memoryview(owner) as backing:
+            if not backing.readonly or not backing.c_contiguous:
+                raise ValueError("Borrowed source values require a contiguous read-only backing buffer")
+            backing_bytes = np.frombuffer(backing, dtype=np.uint8)
+    except (BufferError, TypeError) as exc:
+        raise ValueError("Borrowed source values require a read-only backing buffer") from exc
+    # Pin an actual buffer export. Holding just the ndarray's original base
+    # does not stop mmap.close() when NumPy was constructed with buffer=mmap.
+    offset = array.ctypes.data - backing_bytes.ctypes.data
+    if offset < 0 or offset + array.nbytes > backing_bytes.nbytes:
+        raise ValueError("Borrowed source values must be within the read-only backing buffer")
+    return backing_bytes[offset:offset + array.nbytes].view(array.dtype).reshape(array.shape)
 
 
 def _experimental_labels(values: Any, size: int, label: str) -> tuple[str, ...] | None:
@@ -293,8 +326,9 @@ class TensorSource:
     axis_units: Mapping[str, str | None] | None = field(default=None, kw_only=True)
     axis_coordinates: Mapping[str, Sequence[Any] | np.ndarray] | None = field(default=None, kw_only=True)
     presence_mask: Sequence[bool] | np.ndarray | None = field(default=None, kw_only=True, repr=False)
+    _borrow_values: InitVar[bool] = field(default=False, kw_only=True)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _borrow_values: bool) -> None:
         ids = _identities(self.sample_ids, "source sample_ids")
         if self.representation_id not in _AXES:
             raise ValueError(f"Unsupported in-memory representation_id: {self.representation_id!r}")
@@ -306,7 +340,12 @@ class TensorSource:
             # NumPy otherwise promotes [[20.0, "cultivar-a"]] to strings,
             # silently losing the numeric column before the pipeline sees it.
             raw_values = np.asarray(raw_values, dtype=object)
-        values = _readonly(raw_values)
+        if _borrow_values:
+            if self.representation_id != "signal_1d":
+                raise ValueError("Borrowed sources require the signal_1d representation")
+            values = _borrow_readonly_signal(raw_values)
+        else:
+            values = _readonly(raw_values)
         if values.ndim != len(expected_axes):
             raise ValueError(f"{self.representation_id} requires rank {len(expected_axes)} ({expected_axes}), got shape {values.shape}")
         if values.shape[0] != len(ids):
@@ -316,6 +355,8 @@ class TensorSource:
         presence = _readonly(np.ones(len(ids), dtype=bool) if self.presence_mask is None else self.presence_mask)
         if presence.dtype.kind != "b" or presence.shape != (len(ids),):
             raise ValueError("presence_mask must have boolean dtype and exactly one dimension matching source sample_ids")
+        if _borrow_values and not presence.all():
+            raise ValueError("Borrowed sources require all rows present in presence_mask")
         if any(size == 0 for size in values.shape[1:]):
             raise ValueError("Source feature, spatial, time and channel axes must be non-empty")
         axes = expected_axes if self.axes is None else tuple(self.axes)
@@ -779,7 +820,9 @@ class MultimodalDataset:
         }
 
     @classmethod
-    def from_dict(cls, payload: Mapping[str, Any]) -> MultimodalDataset:
+    def from_dict(
+        cls, payload: Mapping[str, Any], *, borrowed_sources: Mapping[str, np.ndarray] | None = None,
+    ) -> MultimodalDataset:
         """Restore the declared JSON cohort through the normal validation path.
 
         Unknown fields, unsupported schema versions, shape/dtype disagreement,
@@ -799,6 +842,13 @@ class MultimodalDataset:
         (``dataset_facade._declared_float_cells``): integer cells of a declared float array
         are domain-checked, exact in float64 or directly rounded for float32, and float32
         overflow/underflow refuses. Typed host arrays are not reinterpreted.
+
+        For a named entry in ``borrowed_sources``, that source's array record
+        must contain only ``dtype`` and ``shape``. The caller supplies an
+        already validated rank-2 native little-endian float64 signal on an
+        immutable backing. Its rows must match the dataset sample IDs in order
+        and all must be present. The array storage is borrowed without copying;
+        the source retains the backing for the lifetime of the view.
         """
         record = _closed_fields(
             payload, {"schema", "schema_version", "name", "sample_ids", "sources", "y", "groups", "partitions"},
@@ -813,6 +863,7 @@ class MultimodalDataset:
         source_records = record["sources"]
         if not isinstance(source_records, list) or not source_records:
             raise ValueError("multimodal dataset.sources must be a non-empty array")
+        borrowed = {} if borrowed_sources is None else dict(borrowed_sources)
         sources: dict[str, TensorSource | RaggedSeriesSource] = {}
         fields = {"name", "sample_ids", "representation_id", "axes", "feature_names", "axis_units", "axis_coordinates", "array"}
         for index, raw_source in enumerate(source_records):
@@ -821,6 +872,8 @@ class MultimodalDataset:
                 name = raw_source["name"]
                 if not isinstance(name, str) or not name.strip() or name in sources:
                     raise ValueError("Multimodal JSON source names must be non-empty and unique")
+                if name in borrowed:
+                    raise ValueError("Borrowed sources require the signal_1d representation")
                 sources[name] = ragged
                 continue
             source = _closed_fields(raw_source, fields, f"sources[{index}]", optional=frozenset({"presence_mask"}))
@@ -829,12 +882,30 @@ class MultimodalDataset:
                 raise ValueError("Multimodal JSON source names must be non-empty and unique")
             if not isinstance(source["sample_ids"], list):
                 raise ValueError(f"Source {name!r}.sample_ids must be an array")
+            label = f"source {name!r}"
+            borrow_values = name in borrowed
+            if borrow_values:
+                array = _closed_fields(source["array"], {"dtype", "shape"}, f"borrowed {label}.array")
+                dtype, shape = array["dtype"], array["shape"]
+                if not isinstance(dtype, str) or dtype not in {"float64", "<f8"}:
+                    raise ValueError(f"Borrowed {label}.dtype must declare native little-endian float64")
+                if source["sample_ids"] != record["sample_ids"]:
+                    raise ValueError(f"Borrowed {label}.sample_ids must match dataset sample IDs in order")
+                values = borrowed.pop(name)
+                if (not isinstance(values, np.ndarray) or not isinstance(shape, list)
+                        or any(type(size) is not int or size < 0 for size in shape) or tuple(shape) != np.asarray(values).shape):
+                    raise ValueError(f"Borrowed {label}.shape must exactly match the array shape")
+            else:
+                values = _array_from_dict(source["array"], label)
             sources[name] = TensorSource(
-                _array_from_dict(source["array"], f"source {name!r}"), source["sample_ids"],
+                values, source["sample_ids"],
                 representation_id=source["representation_id"], axes=source["axes"],
                 feature_names=source["feature_names"], axis_units=source["axis_units"], axis_coordinates=source["axis_coordinates"],
-                presence_mask=None if source.get("presence_mask") is None else _array_from_dict(source["presence_mask"], f"source {name!r}.presence_mask"),
+                presence_mask=None if source.get("presence_mask") is None else _array_from_dict(source["presence_mask"], f"{label}.presence_mask"),
+                _borrow_values=borrow_values,
             )
+        if borrowed:
+            raise ValueError(f"Unknown borrowed source names: {sorted(map(str, borrowed))}")
         return cls(
             sources, sample_ids=record["sample_ids"], name=record["name"],
             y=None if record["y"] is None else _array_from_dict(record["y"], "y"),
