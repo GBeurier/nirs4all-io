@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 # EPIC 12.1 — direct parity oracle: the pyo3 binding's Rust→SpectroDataset must
-# equal nirs4all's own DatasetConfigs (tests/test_parity.py). Needs the sibling
-# nirs4all + dag-ml + dag-ml-data; this gate must run for real on main.
+# equal the published SDK's DatasetConfigs on the fixtures in test_parity.py.
 name: Parity oracle
 on:
   workflow_call:
@@ -20,22 +19,70 @@ jobs:
       - uses: actions/setup-python@v6.3.0
         with:
           python-version: "3.11"
-      - name: Fetch parity oracle repos
+      - name: Install the published SDK oracle cohort
         run: |
-          git clone --depth 1 https://github.com/GBeurier/nirs4all.git ../nirs4all
-          git clone --depth 1 https://github.com/GBeurier/dag-ml.git ../dag-ml
-          git clone --depth 1 https://github.com/GBeurier/dag-ml-data.git ../dag-ml-data
-      - name: Build the binding wheel + run the parity oracle
+          python -m venv "$RUNNER_TEMP/parity-venv"
+          python -m pip download --only-binary=:all: --no-deps \
+            --dest "$RUNNER_TEMP/parity-reference" 'nirs4all==1.10.0'
+          sdk="$RUNNER_TEMP/parity-reference/nirs4all-1.10.0-py3-none-any.whl"
+          echo "b039e85dc4af1de4ff10071d2996cc3fd24f9eed56dc9458eecef869c09db618  $sdk" | sha256sum --check
+          "$RUNNER_TEMP/parity-venv/bin/python" -m pip install "$sdk" pytest \
+            'dag-ml==0.12.1' 'dag-ml-data==0.3.1' 'nirs4all-io==0.6.1' \
+            'nirs4all-formats==0.5.0' 'nirs4all-core==0.10.0' \
+            'nirs4all-methods==1.10.0' 'pls4all==1.10.0'
+      - name: Build the IO binding wheel
         run: |
-          pip install maturin pytest
-          maturin build -m bindings/python/Cargo.toml --interpreter python3 --out dist
-          # The binding (nirs4all_io) + real nirs4all — no pure-Python MVP here.
-          pip install dist/*.whl
-          mkdir -p ../dag-ml/dist
-          maturin build -m ../dag-ml/crates/dag-ml-py/Cargo.toml --interpreter python3 --out ../dag-ml/dist
-          pip install ../dag-ml/dist/*.whl
-          mkdir -p ../dag-ml-data/dist
-          maturin build -m ../dag-ml-data/crates/dag-ml-data-py/Cargo.toml --interpreter python3 --out ../dag-ml-data/dist
-          pip install ../dag-ml-data/dist/*.whl
-          pip install -e ../nirs4all
-          python -m pytest tests/test_parity.py -m parity -v
+          python -m pip install maturin
+          maturin build --locked -m bindings/python/Cargo.toml --interpreter python3 --out "$RUNNER_TEMP/parity-dist"
+      - name: Verify the two wheel origins and run all three parity cases
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+        run: |
+          python="$RUNNER_TEMP/parity-venv/bin/python"
+          target="$RUNNER_TEMP/parity-io"
+          wheels=("$RUNNER_TEMP"/parity-dist/nirs4all_io-*.whl)
+          test "${#wheels[@]}" -eq 1
+          "$python" -m pip install --no-deps --target "$target" "${wheels[0]}"
+          "$python" -IB - "$target" "${wheels[0]}" \
+            "$RUNNER_TEMP/parity-reference/nirs4all-1.10.0-py3-none-any.whl" "$RUNNER_TEMP/parity.xml" <<'PY'
+          import sys
+          from importlib.metadata import version
+          from pathlib import Path
+          from xml.etree import ElementTree
+          from zipfile import ZipFile
+
+          target, io_wheel, sdk_wheel, report = map(Path, sys.argv[1:])
+          target = target.resolve()
+          sys.path.insert(0, str(target))
+
+          import nirs4all.data
+          import nirs4all_io
+          import nirs4all_io._native
+          import pytest
+
+          assert version("nirs4all") == "1.10.0", "Unexpected SDK oracle version"
+          sdk_data = Path(nirs4all.data.__file__).resolve()
+          assert sdk_data.is_relative_to(Path(sys.prefix).resolve()), f"SDK outside oracle venv: {sdk_data}"
+          with ZipFile(sdk_wheel) as wheel:
+              assert sdk_data.read_bytes() == wheel.read("nirs4all/data/__init__.py"), f"Wrong SDK data module: {sdk_data}"
+          print(f"nirs4all.data 1.10.0 loaded from {sdk_data}", flush=True)
+
+          with ZipFile(io_wheel) as wheel:
+              for module in (nirs4all_io, nirs4all_io._native):
+                  actual = Path(module.__file__).resolve()
+                  assert actual.is_relative_to(target), f"IO outside candidate target: {actual}"
+                  assert actual.read_bytes() == wheel.read(actual.relative_to(target).as_posix()), f"IO wheel mismatch: {actual}"
+                  print(f"{module.__name__} loaded from {actual}", flush=True)
+
+          result = pytest.main([
+              "tests/test_parity.py", "-m", "parity", "-v", "-p", "no:cacheprovider",
+              f"--basetemp={report.with_suffix('.tmp')}", f"--junitxml={report}",
+          ])
+          if result:
+              raise SystemExit(result)
+          cases = ElementTree.parse(report).findall(".//testcase")
+          unsuccessful = {"skipped", "failure", "error"}
+          assert len(cases) == 3 and not any(child.tag in unsuccessful for case in cases for child in case), (
+              "Expected three passing parity cases without skips"
+          )
+          PY
