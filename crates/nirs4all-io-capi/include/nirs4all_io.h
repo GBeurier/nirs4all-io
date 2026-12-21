@@ -126,6 +126,20 @@ enum n4io_status_t n4io_load_summary_with_limits(struct n4io_context_t *ctx,
                                                  const char *limits_json,
                                                  char **out);
 
+// Validate the identity of a decoded rectangular projection and select its
+// target. `projection_json` carries sample IDs, axis labels, candidate
+// categorical labels and host attestations, never matrix, axis or numeric
+// target values. Writes `{axis_kind, target}` to `*out` (owned), where `target`
+// is `none`, `numeric_column`, `categorical_column` or `categorical_metadata`.
+// A refused projection returns `N4IO_ERR_SPEC`; a malformed descriptor returns
+// `N4IO_ERR_INVALID_ARGUMENT`.
+//
+// # Safety
+// All pointers must be valid for the call; `out` writable.
+enum n4io_status_t n4io_plan_rectangular_projection(struct n4io_context_t *ctx,
+                                                    const char *projection_json,
+                                                    char **out);
+
 // Validate a `DatasetSpec` JSON. Returns `N4IO_OK` if valid, else
 // `N4IO_ERR_SPEC` with the aggregate message in the context error buffer.
 //

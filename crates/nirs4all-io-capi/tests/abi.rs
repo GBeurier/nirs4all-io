@@ -56,7 +56,7 @@ fn abi_version_round_trips() {
     unsafe {
         let p = n4io_abi_version();
         assert!(!p.is_null());
-        assert_eq!(CStr::from_ptr(p).to_str().unwrap(), "0.3.0");
+        assert_eq!(CStr::from_ptr(p).to_str().unwrap(), "0.4.0");
         n4io_string_free(p);
     }
 }
@@ -108,9 +108,10 @@ fn abi_compatibility_matrix() {
     assert_eq!(n4io_check_abi_compatibility(0, 1), n4io_status_t::N4IO_OK);
     assert_eq!(n4io_check_abi_compatibility(0, 2), n4io_status_t::N4IO_OK);
     assert_eq!(n4io_check_abi_compatibility(0, 3), n4io_status_t::N4IO_OK);
+    assert_eq!(n4io_check_abi_compatibility(0, 4), n4io_status_t::N4IO_OK);
     // header wants a newer minor than the library exposes
     assert_eq!(
-        n4io_check_abi_compatibility(0, 4),
+        n4io_check_abi_compatibility(0, 5),
         n4io_status_t::N4IO_ERR_VERSION_INCOMPATIBLE
     );
     // major mismatch
@@ -230,6 +231,77 @@ fn load_summary_returns_assembled_summary() {
         let summary = summary.expect("summary output");
         assert!(summary.contains("\"blocks\""));
         assert!(summary.ends_with('\n'), "canonical JSON ends with newline");
+        n4io_context_destroy(ctx);
+    }
+}
+
+#[test]
+fn rectangular_projection_plans_refuses_and_rejects_malformed_descriptors() {
+    unsafe {
+        let mut ctx: *mut n4io_context_t = std::ptr::null_mut();
+        n4io_context_create(&mut ctx);
+        let descriptor = |ids: serde_json::Value| {
+            serde_json::json!({
+                "matrix": {"rows": 2, "columns": 1, "finite": true},
+                "sample_ids": ids,
+                "axis": {"coordinates": 1, "finite": true, "kind": null, "unit": "nm"},
+                "signal_type": "absorbance",
+                "target": {
+                    "name": "group",
+                    "column": {"type": "categorical", "labels": ["b", "a"]},
+                    "metadata": null
+                }
+            })
+            .to_string()
+        };
+        let valid = descriptor(serde_json::json!(["s2", "s1"]));
+        let duplicate = descriptor(serde_json::json!(["s1", "s1"]));
+        for (input, expected, error) in [
+            (
+                duplicate.as_str(),
+                n4io_status_t::N4IO_ERR_SPEC,
+                "formats sample IDs must be unique non-empty strings",
+            ),
+            (valid.as_str(), n4io_status_t::N4IO_OK, ""),
+            (
+                "{\"ignored\":1}",
+                n4io_status_t::N4IO_ERR_INVALID_ARGUMENT,
+                "projection JSON: unknown field `ignored`",
+            ),
+            (
+                "{not json",
+                n4io_status_t::N4IO_ERR_INVALID_ARGUMENT,
+                "projection JSON: ",
+            ),
+        ] {
+            let input = CString::new(input).unwrap();
+            // A failure must overwrite a stale output pointer with NULL.
+            let mut out: *mut c_char = std::ptr::NonNull::dangling().as_ptr();
+            let status = n4io_plan_rectangular_projection(ctx, input.as_ptr(), &mut out);
+            assert_eq!(status, expected, "{}", last_error(ctx));
+            if status == n4io_status_t::N4IO_OK {
+                assert_eq!(last_error(ctx), "");
+                assert_eq!(
+                    CStr::from_ptr(out).to_str().unwrap(),
+                    "{\n  \"axis_kind\": \"unspecified\",\n  \"target\": \"categorical_column\"\n}\n"
+                );
+                n4io_string_free(out);
+            } else {
+                assert!(out.is_null());
+                assert!(last_error(ctx).starts_with(error), "{}", last_error(ctx));
+            }
+        }
+
+        let mut out: *mut c_char = std::ptr::null_mut();
+        assert_eq!(
+            n4io_plan_rectangular_projection(ctx, std::ptr::null(), &mut out),
+            n4io_status_t::N4IO_ERR_INVALID_ARGUMENT
+        );
+        assert!(out.is_null());
+        assert_eq!(
+            n4io_plan_rectangular_projection(ctx, c"{}".as_ptr(), std::ptr::null_mut()),
+            n4io_status_t::N4IO_ERR_INVALID_ARGUMENT
+        );
         n4io_context_destroy(ctx);
     }
 }

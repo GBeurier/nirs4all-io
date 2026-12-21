@@ -85,6 +85,31 @@ SEXP r_n4io_validate(SEXP spec_json) {
     return R_NilValue;
 }
 
+// Plan a decoded projection. An owner refusal is raised with its exact text and
+// no call, as stop(message, call. = FALSE) does; other failures are adapter bugs.
+SEXP r_n4io_plan_rectangular_projection(SEXP projection_json) {
+    const char *projection = req_cstr(projection_json, "projection_json");
+    n4io_context_t *ctx = NULL;
+    if (n4io_context_create(&ctx) != N4IO_OK)
+        Rf_error("n4io: failed to create context");
+    char *out = NULL;
+    n4io_status_t st = n4io_plan_rectangular_projection(ctx, projection, &out);
+    if (st != N4IO_OK) {
+        const char *msg = n4io_context_last_error(ctx);
+        char buf[1024];
+        snprintf(buf, sizeof(buf), "%s", msg ? msg : "unknown error");
+        n4io_context_destroy(ctx);
+        if (st == N4IO_ERR_SPEC)
+            Rf_errorcall(R_NilValue, "%s", buf);
+        Rf_error("n4io error: %s", buf);
+    }
+    SEXP res = PROTECT(Rf_ScalarString(Rf_mkCharCE(out ? out : "", CE_UTF8)));
+    n4io_string_free(out);
+    n4io_context_destroy(ctx);
+    UNPROTECT(1);
+    return res;
+}
+
 SEXP r_n4io_abi_version(void) {
     char *v = n4io_abi_version();
     SEXP res = PROTECT(Rf_mkString(v ? v : ""));
@@ -98,10 +123,13 @@ static const R_CallMethodDef call_methods[] = {
     {"r_n4io_infer", (DL_FUNC)&r_n4io_infer, 2},
     {"r_n4io_load_summary", (DL_FUNC)&r_n4io_load_summary, 3},
     {"r_n4io_validate", (DL_FUNC)&r_n4io_validate, 1},
+    {"r_n4io_plan_rectangular_projection", (DL_FUNC)&r_n4io_plan_rectangular_projection, 1},
     {"r_n4io_abi_version", (DL_FUNC)&r_n4io_abi_version, 0},
     {NULL, NULL, 0}};
 
 void R_init_nirs4allio(DllInfo *info) {
+    if (n4io_check_abi_compatibility(0, 4) != N4IO_OK)
+        Rf_error("nirs4allio requires IO ABI 0.4 or a compatible later minor");
     R_registerRoutines(info, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(info, FALSE);
 }

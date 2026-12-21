@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- Plan a rectangular projection from decoded Formats data with the new
+  `n4io_plan_rectangular_projection` operation in C ABI 0.4.0. The host
+  supplies numeric shape and finiteness facts. IO validates the descriptors,
+  labels and axes and selects the requested target without rounding spectra
+  or wavelengths through a JSON summary.
+- In R, `nio_from_formats()` accepts a file or a decoded Formats dataset.
+  Missing categorical labels are rejected even when R stores the missing
+  value as an explicit factor level. The literal string `"NA"` remains a
+  valid class label.
+
 ## 0.6.1
 
 - Stream canonical dataset tags directly into the identity bytes. This

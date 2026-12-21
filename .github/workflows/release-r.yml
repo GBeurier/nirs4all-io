@@ -67,6 +67,7 @@ jobs:
             runs_on: windows-2022
             r_version: "release"
     env:
+      NIRS4ALL_REQUIRE_FORMATS: "1"
       R_KEEP_PKG_SOURCE: yes
       # NB: N4IO_R_VENDOR is intentionally NOT a job-wide env. It must be set
       # ONLY for the pre-vendor step below (which runs in the checkout, where
@@ -102,6 +103,7 @@ jobs:
         with:
           r-version: ${{ matrix.cfg.r_version }}
           use-public-rspm: true
+          extra-repositories: https://gbeurier.r-universe.dev
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
@@ -109,6 +111,7 @@ jobs:
           extra-packages: |
             any::rcmdcheck
             any::jsonlite
+            any::nirs4allformats
 
       # Populate bindings/r/src/rust/vendored/ + vendor.tar.xz from the in-repo
       # crates/ (gitignored, absent at checkout). N4IO_R_VENDOR=1 is scoped to

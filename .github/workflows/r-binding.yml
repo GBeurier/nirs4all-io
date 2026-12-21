@@ -10,11 +10,21 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    env:
+      NIRS4ALL_REQUIRE_FORMATS: "1"
     steps:
       - uses: actions/checkout@v7.0.0
       - uses: dtolnay/rust-toolchain@stable
       - uses: r-lib/actions/setup-r@v2
-      - name: Build capi + install R package + smoke
+        with:
+          use-public-rspm: true
+          extra-repositories: https://gbeurier.r-universe.dev
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: bindings/r
+          extra-packages: |
+            any::nirs4allformats
+      - name: Build capi, install the R package and test the Formats projection
         run: bash bindings/r/build_and_test.sh
 
   # The Windows install links the Rust static library with the Rtools linker, so
@@ -25,6 +35,7 @@ jobs:
     name: R CMD check (Windows)
     runs-on: windows-2022
     env:
+      NIRS4ALL_REQUIRE_FORMATS: "1"
       R_KEEP_PKG_SOURCE: yes
       _R_CHECK_CRAN_INCOMING_REMOTE_: false
     steps:
@@ -38,12 +49,14 @@ jobs:
         with:
           r-version: "release"
           use-public-rspm: true
+          extra-repositories: https://gbeurier.r-universe.dev
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           working-directory: bindings/r
           extra-packages: |
             any::rcmdcheck
             any::jsonlite
+            any::nirs4allformats
       - name: Vendor the Rust core into the R package
         shell: bash
         run: cd bindings/r && N4IO_R_VENDOR=1 ./configure

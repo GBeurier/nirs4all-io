@@ -30,3 +30,5 @@ R_LIBS_USER="${lib}:${R_LIBS_USER:-}" R CMD INSTALL --no-multiarch --library="${
 
 echo ">> smoke"
 R_LIBS_USER="${lib}:${R_LIBS_USER:-}" Rscript "${pkg_dir}/tests/smoke.R"
+echo ">> Formats projection"
+R_LIBS_USER="${lib}:${R_LIBS_USER:-}" Rscript "${pkg_dir}/tests/formats.R"

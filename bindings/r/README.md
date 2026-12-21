@@ -44,6 +44,15 @@ S3 methods: `print` / `format` for `n4io_plan` and `n4io_spec`,
 `ambiguous`, `n_alternatives`), and `as.list` for both classes. `conventions` is
 a character vector of convention names.
 
+`nio_from_formats(source, target = NULL, signal = NULL)` accepts a path or
+an existing `nirs4allformats_dataset`. It returns a dense spectral matrix and
+the optional selected target, preserving sample order, spectral axes and
+per-record metadata and provenance. It requires the optional
+`nirs4allformats` package (0.5.0 or later in the 0.5 series). Files use the existing Formats reader and its R
+projection for signal selection and rectangularity. IO's R adapter validates
+sample and axis identities and selects the target. An equivalent full-precision
+projection for decoded spectral records in the native IO API is still pending.
+
 ## Low-level functions (`n4io_*`)
 
 | Function | Signature | Returns |

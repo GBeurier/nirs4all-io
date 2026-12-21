@@ -840,7 +840,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-capi"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "nirs4all-io",
  "serde_json",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "csv",
  "indexmap",

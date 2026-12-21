@@ -83,6 +83,17 @@ returns canonical JSON by value instead.
 
 ## 7. Symbol governance
 
+ABI **0.4.0** adds `n4io_plan_rectangular_projection(ctx, projection_json, out)`;
+existing signatures and outputs are unchanged. The descriptor is typed in
+`nirs4all-io-core/src/rectangular_projection.rs`. The host attests the shape,
+type and finiteness of the matrix, axis and numeric target, and sends sample
+IDs, axis labels and candidate categorical labels as text. Matrix, axis and
+numeric target values MUST NOT cross in this JSON. The result is
+`{axis_kind, target}`, with `target` one of `none`, `numeric_column`,
+`categorical_column` or `categorical_metadata`. Projection refusals return
+`N4IO_ERR_SPEC` with a message bindings surface verbatim; malformed descriptors
+return `N4IO_ERR_INVALID_ARGUMENT`. The output pointer is NULL on either failure.
+
 ABI **0.3.0** adds `n4io_load_summary_with_limits`; old signatures and canonical
 outputs are unchanged. NULL limits select finite defaults; a separate JSON
 object overrides individual positive integer fields, or the explicit JSON
@@ -164,7 +175,7 @@ Python-oracle parity, a C ABI addition or executed binding qualification.
   identity-rich fixture to byte-identical assembled-summary-v3 JSON. A runtime
   absence is recorded as `unavailable`, a build/contract failure as `refused`,
   and either disposition prevents closure. This bounded summary gate does not
-  qualify full v3 bytes, masks or precision, and C ABI 0.3 does not transport
+  qualify full v3 bytes, masks or precision, and C ABI 0.4 does not transport
   materialized arrays.
 - ABI: symbol-snapshot diff + Linux/macOS export-prefix grep + forbidden-dep audit + the
   compatibility probe on load; an MSVC/Windows leg.

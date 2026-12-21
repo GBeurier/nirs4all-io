@@ -14,13 +14,16 @@ use std::ffi::{c_char, CStr, CString};
 
 use nirs4all_io::api::{to_spec, Input};
 use nirs4all_io::canonical_json;
+use nirs4all_io::core::rectangular_projection::{
+    plan_rectangular_projection, RectangularProjection,
+};
 use nirs4all_io::core::spec::{validate_spec, DatasetSpec};
 use serde_json::Value;
 
 /// ABI version string. Independent of crate semver (D-R6); bump on ABI change.
-pub const N4IO_ABI_VERSION: &str = "0.3.0";
+pub const N4IO_ABI_VERSION: &str = "0.4.0";
 const ABI_MAJOR: u32 = 0;
-const ABI_MINOR: u32 = 3;
+const ABI_MINOR: u32 = 4;
 
 /// Status code returned by every fallible call. `N4IO_OK == 0`.
 #[repr(C)]
@@ -413,6 +416,60 @@ pub unsafe extern "C" fn n4io_load_summary_with_limits(
         Err(e) => {
             set_error(ctx, &e.message);
             n4io_status_t::N4IO_ERR_SPEC
+        }
+    }
+}
+
+/// Validate the identity of a decoded rectangular projection and select its
+/// target. `projection_json` carries sample IDs, axis labels, candidate
+/// categorical labels and host attestations, never matrix, axis or numeric
+/// target values. Writes `{axis_kind, target}` to `*out` (owned), where `target`
+/// is `none`, `numeric_column`, `categorical_column` or `categorical_metadata`.
+/// A refused projection returns `N4IO_ERR_SPEC`; a malformed descriptor returns
+/// `N4IO_ERR_INVALID_ARGUMENT`.
+///
+/// # Safety
+/// All pointers must be valid for the call; `out` writable.
+#[no_mangle]
+pub unsafe extern "C" fn n4io_plan_rectangular_projection(
+    ctx: *mut n4io_context_t,
+    projection_json: *const c_char,
+    out: *mut *mut c_char,
+) -> n4io_status_t {
+    clear_error(ctx);
+    if out.is_null() {
+        set_error(ctx, "out pointer is null");
+        return n4io_status_t::N4IO_ERR_INVALID_ARGUMENT;
+    }
+    *out = std::ptr::null_mut();
+    let Some(projection_json) = cstr_to_str(projection_json) else {
+        set_error(ctx, "projection_json is null or not UTF-8");
+        return n4io_status_t::N4IO_ERR_INVALID_ARGUMENT;
+    };
+    let parsed = nirs4all_io::core::canonical_json::parse_json_value(projection_json)
+        .and_then(serde_json::from_value::<RectangularProjection>);
+    let projection = match parsed {
+        Ok(projection) => projection,
+        Err(e) => {
+            set_error(ctx, &format!("projection JSON: {e}"));
+            return n4io_status_t::N4IO_ERR_INVALID_ARGUMENT;
+        }
+    };
+    let selection = match plan_rectangular_projection(&projection) {
+        Ok(selection) => selection,
+        Err(e) => {
+            set_error(ctx, &e.message);
+            return n4io_status_t::N4IO_ERR_SPEC;
+        }
+    };
+    let json = serde_json::to_value(selection)
+        .map_err(|e| e.to_string())
+        .and_then(|value| canonical_json(&value).map_err(|e| e.to_string()));
+    match json {
+        Ok(s) => write_out(ctx, out, s),
+        Err(e) => {
+            set_error(ctx, &e);
+            n4io_status_t::N4IO_ERR_INTERNAL
         }
     }
 }
