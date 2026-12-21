@@ -64,9 +64,22 @@ def test_detect_signal_type_absorbance():
 
 
 def test_detect_signal_type_preprocessed():
-    x = np.random.randn(20, 50)  # mean~0, std~1 -> SNV-like
+    rng = np.random.default_rng(42)
+    wavelengths = np.linspace(1000, 1800, 50)
+    band = np.exp(-0.5 * ((wavelengths - 1450) / 90) ** 2)
+    baseline = rng.uniform(0.15, 0.35, (20, 1))
+    amplitude = rng.uniform(0.25, 0.55, (20, 1))
+    raw = baseline + amplitude * band + rng.normal(0, 0.01, (20, 50))
+    x = (raw - raw.mean(axis=1, keepdims=True)) / raw.std(axis=1, keepdims=True)
     sig, score, _ = detect_signal_type(x)
     assert sig == "preprocessed"
+
+
+def test_detect_signal_type_abstains_on_noncentered_signed_data():
+    # Mean 0.2 and standard deviation near 1, with values below -0.5.
+    x = np.array([[-0.8, 1.2], [-0.7, 1.1]])
+    sig, _, _ = detect_signal_type(x)
+    assert sig == "unknown"
 
 
 # --------------------------------------------------------------------------- #

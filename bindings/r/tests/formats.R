@@ -21,7 +21,8 @@ if (formats_available) {
             identical(from_file$provenance, decoded$provenance))
 
   ids <- c("sample-b", "sample-a")
-  wavelengths <- c(1100.1234567890123, 1100.1234567890125)
+  # Pin adjacent binary64 values: R's decimal reader uses less precision on macOS arm64.
+  wavelengths <- c(0x1.1307e6b74dd1cp10, 0x1.1307e6b74dd1dp10)
   spectra <- matrix(c(0.12345678901234567, 2, 3, 4), nrow = 2L)
   records <- list(list(group = "meta-b", details = list(gain = 1.125)),
                   list(group = "meta-a"))
