@@ -21,7 +21,7 @@ const legalMirrors = [
   "crates/nirs4all-io-capi",
   "crates/nirs4all-io-cli",
 ];
-const wasmLicenseClosureChecksum = "e1eb3cf15cfe8b5faf54c1ed015e6644436b5da247a3b3a2f457686f7a7e1b16";
+const wasmLicenseClosureChecksum = "8ce69de63d6546f68811d5277697280ba4c7f6d4acb2f359a3164c43da915599";
 const lockedLicenseSources = [
   {
     packageName: "ryu",
