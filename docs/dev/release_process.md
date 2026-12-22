@@ -45,7 +45,7 @@ transport in every non-Python host remain separate work.
 ## Single source of truth
 
 The canonical version is the **`[workspace.package] version` in the root
-`Cargo.toml`** (Cargo SemVer, currently `0.2.6`).
+`Cargo.toml`** (Cargo SemVer).
 `scripts/bump_version.sh` propagates it to every binding manifest, translating
 the spelling each ecosystem requires:
 

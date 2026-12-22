@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+- Preserve declared sample, observation, group and repetition roles when
+  Python materializes a `SpectroDataset`. Projecting a declared group or
+  distinct specimen and observation identities now requires a consumer with
+  `set_identity_columns`. Use a compatible consumer or request
+  `target="dataset_package"` to retain the complete declaration.
+- Python `load((X, y, split))` accepts explicit `val` or `validation` labels
+  as a separate partition. Validation rows remain distinct from test rows.
+
 ## 0.7.1
 
 - Use two explicit adjacent binary64 wavelengths in the R projection test.
