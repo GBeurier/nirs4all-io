@@ -271,7 +271,11 @@ fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // The local Python candidate uses Cargo's X.Y.Z-dev.N and PEP 440's X.Y.Z.devN.
+    m.add(
+        "__version__",
+        env!("CARGO_PKG_VERSION").replace("-dev.", ".dev"),
+    )?;
     m.add_function(wrap_pyfunction!(detect_task_type, m)?)?;
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
