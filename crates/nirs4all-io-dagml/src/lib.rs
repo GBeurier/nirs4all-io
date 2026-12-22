@@ -1045,10 +1045,15 @@ fn validate_partition_contracts(
     assembled: &AssembledDataset,
     first_block: &PartitionBlock,
 ) -> Result<(), DagMlPreflightError> {
+    // Each partition numbers its classes by first appearance and labels are
+    // decoded per partition, so only the set of text targets must agree.
+    let text_targets = |block: &PartitionBlock| -> BTreeSet<String> {
+        block.y_categorical.keys().cloned().collect()
+    };
     for (partition, block) in &assembled.blocks {
         if block.y.is_some() != first_block.y.is_some()
             || block.y_headers != first_block.y_headers
-            || block.y_categorical != first_block.y_categorical
+            || text_targets(block) != text_targets(first_block)
         {
             return Err(DagMlPreflightError::PartitionLayoutConflict {
                 partition: partition.clone(),

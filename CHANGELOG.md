@@ -8,6 +8,9 @@
 - Refuse `member`, `usecols`, `columns`, `skiprows`, `key` and `variable` in
   `params.format` for delimited text. They were ignored: `member` always read
   the first file of a ZIP archive, and `usecols` loaded every column.
+- Hand text classes to DAG-ML when the train and test files meet them in another
+  order. Such datasets were refused with "target layout differs", although every
+  partition carries its own class list.
 - Pass repeated origins on with declared groups or experimental units. Sample
   relations kept only the groups, so two rows of one origin could be placed in
   training and validation. They now also carry `io.origin_id`, and DAG-ML keeps
