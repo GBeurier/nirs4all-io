@@ -11,6 +11,7 @@ never imports ``nirs4all`` (import-boundary test). numpy/pandas are not nirs4all
 """
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
@@ -291,6 +292,24 @@ def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) ->
         ds.add_targets(targets)
     if metadata is not None:
         ds.add_metadata(metadata)
+
+    provenance = (full.get("identity") or {}).get("provenance") or {}
+    identity_columns = {
+        role: provenance[role]
+        for role in ("sample_id", "observation_id", "group_id", "repetition_id")
+        if provenance.get(role) is not None
+    }
+    if identity_columns:
+        setter = getattr(ds, "set_identity_columns", None)
+        if callable(setter):
+            setter(**identity_columns)
+        else:
+            warnings.warn(
+                "SpectroDataset consumer does not support set_identity_columns; declared identity roles "
+                "remain available in the IO dataset package, but only their metadata values were projected.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
     for src_idx, accumulated_procs in enumerate(accumulated):
         for name, parts in accumulated_procs.items():
             array = np.concatenate(parts, axis=0) if len(parts) > 1 else parts[0]

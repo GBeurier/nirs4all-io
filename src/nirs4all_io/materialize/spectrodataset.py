@@ -26,6 +26,7 @@ rules. Missing cells stay NaN, never imputed.
 from __future__ import annotations
 
 import struct
+import warnings
 from typing import Any
 
 import numpy as np
@@ -381,6 +382,24 @@ def project_spectrodataset(
         ds.add_targets(y_table)
     if metadata_table is not None:
         ds.add_metadata(metadata_table)
+
+    provenance = assembled.identity
+    identity_columns = {
+        role: provenance[role]
+        for role in ("sample_id", "observation_id", "group_id", "repetition_id")
+        if provenance.get(role) is not None
+    }
+    if identity_columns:
+        setter = getattr(ds, "set_identity_columns", None)
+        if callable(setter):
+            setter(**identity_columns)
+        else:
+            warnings.warn(
+                "SpectroDataset consumer does not support set_identity_columns; declared identity roles "
+                "remain available in the IO dataset package, but only their metadata values were projected.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
     # Now that all partitions are added, attach the named preprocessing variants
     # as additional processings on each source (parallel to the raw features).
