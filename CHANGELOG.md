@@ -38,9 +38,11 @@
   training and validation. They now also carry `io.origin_id`, and DAG-ML keeps
   such rows together. Other records keep their relations and fingerprints.
 - Infer cm-1 for an axis that reaches beyond 3000 without a written unit. Mid
-  infrared axes such as 400 to 4000, and near infrared axes beside a target
-  column, were proposed in nm. An axis with decimal commas and a short written
-  unit such as `700cm-1` now also get their unit. A declared unit still wins.
+  infrared axes such as 400 to 4000, and near infrared axes beside a name or
+  target column, were proposed in nm. All 24 curated datasets with a documented
+  unit and such an axis are in cm-1. An axis with decimal commas and a short
+  written unit such as `700cm-1` now also get their unit. A declared unit still
+  wins.
 - R: read `integer64` spectra, wavelengths and targets exactly, with or without
   the `bit64` package, and refuse values of 2^53 or more. They were read as
   numbers near zero.

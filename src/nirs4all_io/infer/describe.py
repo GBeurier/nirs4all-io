@@ -202,6 +202,8 @@ def detect_header_unit(header_row: list[str]) -> tuple[str, float]:
             pure = len(vals) == len(filled)
             if pure and 350 <= lo <= 2500 and hi <= 2500:
                 return "nm", 0.8
+            if pure and lo > 2500 and hi <= MAX_WAVELENGTH_NM:
+                return "cm-1", 0.8
             # The digit patterns count a four-digit wavenumber as a wavelength.
             # Near infrared ends at 2500 nm, so a larger axis is in cm-1.
             if MAX_WAVELENGTH_NM < hi <= 15000:

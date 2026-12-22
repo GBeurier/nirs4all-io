@@ -370,6 +370,9 @@ pub fn detect_header_unit(header_row: &[String]) -> (String, f64) {
             if pure && (350.0..=2500.0).contains(&lo) && hi <= 2500.0 {
                 return ("nm".to_string(), 0.8);
             }
+            if pure && lo > 2500.0 && hi <= MAX_WAVELENGTH_NM {
+                return ("cm-1".to_string(), 0.8);
+            }
             // The digit patterns count a four-digit wavenumber as a wavelength.
             // Near infrared ends at 2500 nm, so a larger axis is in cm-1.
             if hi > MAX_WAVELENGTH_NM && hi <= 15000.0 {
