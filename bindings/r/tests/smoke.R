@@ -160,4 +160,12 @@ if (nzchar(corpus)) {
   stopifnot("structure" %in% cdf$decision, "task_type" %in% cdf$decision)
 }
 
+# Declared numbers keep every bit: jsonlite would write 4 decimals.
+fill <- 0.1234567890123456
+declared <- nio_to_spec(list(sources = list(list(
+  id = "x", role = "features", input = "a.csv",
+  params = list(na = list(policy = "replace", fill = list(method = "value", fill_value = fill)))
+))))
+stopifnot(identical(declared$sources[[1L]]$params$na$fill$fill_value, fill))
+
 cat("R binding smoke OK\n")

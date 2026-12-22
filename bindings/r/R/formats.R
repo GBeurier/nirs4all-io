@@ -25,9 +25,9 @@ nio_from_formats <- function(source, target = NULL, signal = NULL) {
   } else {
     stop("source must be a file path or nirs4allformats_dataset", call. = FALSE)
   }
-  X <- as.matrix(dataset)
+  X <- .nio_numbers(as.matrix(dataset), "X")
   ids <- dataset$sample_ids
-  wavelengths <- dataset$wavelengths
+  wavelengths <- .nio_numbers(dataset$wavelengths, "wavelengths")
   numeric_matrix <- is.matrix(X) && is.numeric(X)
 
   # Gather both target candidates; the Rust owner decides which one is used.
@@ -35,7 +35,7 @@ nio_from_formats <- function(source, target = NULL, signal = NULL) {
   column <- metadata <- NULL
   if (nzchar(name)) {
     if (is.data.frame(dataset$targets) && name %in% names(dataset$targets))
-      column <- dataset$targets[[name]]
+      column <- .nio_numbers(dataset$targets[[name]], paste0("target '", name, "'"))
     metadata <- .nio_metadata_labels(dataset$metadata, name)
   }
 
@@ -76,6 +76,25 @@ nio_from_formats <- function(source, target = NULL, signal = NULL) {
        provenance = dataset$provenance)
 }
 
+# An integer64 vector stores its 64 bits in a double. Without bit64 loaded, and
+# in storage.mode<- even with it, base R reads 5 as 2.5e-323. This reads the bits
+# themselves, so bit64 is not needed. Other values are returned unchanged.
+.nio_numbers <- function(value, what) {
+  if (!inherits(value, "integer64")) return(value)
+  words <- readBin(writeBin(as.vector(unclass(value)), raw(), endian = "little"),
+                   "integer", n = 2L * length(value), size = 4L, endian = "little")
+  words[is.na(words)] <- -2^31
+  low <- words[c(TRUE, FALSE)]
+  high <- words[c(FALSE, TRUE)]
+  number <- high * 2^32 + ifelse(low < 0, low + 2^32, low)
+  number[high == -2^31 & low == 0] <- NA_real_
+  if (any(abs(number) >= 2^53, na.rm = TRUE))
+    stop(what, " contains an integer64 of 2^53 or more, which R doubles round",
+         call. = FALSE)
+  attributes(number) <- attributes(unclass(value))
+  number
+}
+
 # One text scalar, or "" for anything else; the owner refuses empty text.
 .nio_text <- function(x) {
   if (is.character(x) && length(x) == 1L && !is.na(x)) as.character(x) else ""
@@ -106,6 +125,6 @@ nio_from_formats <- function(source, target = NULL, signal = NULL) {
 }
 
 .nio_plan_projection <- function(projection) {
-  json <- jsonlite::toJSON(projection, auto_unbox = TRUE, null = "null", na = "null")
+  json <- .nio_to_json(projection, na = "null")
   jsonlite::fromJSON(.Call("r_n4io_plan_rectangular_projection", json))
 }

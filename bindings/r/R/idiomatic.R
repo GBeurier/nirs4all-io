@@ -13,6 +13,12 @@
 
 # --- native input -> the JSON value the C ABI expects --------------------------
 
+# Encode an R list. jsonlite keeps 4 decimals by default; 17 significant digits
+# keep every double exactly.
+.nio_to_json <- function(x, ...) {
+  jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", digits = I(17), ...)
+}
+
 # The canonical JSON string carried by a typed object (stored as the `.json`
 # attribute by .nio_parse), or NULL for anything else.
 .nio_json <- function(x) attr(x, ".json", exact = TRUE)
@@ -22,7 +28,7 @@
 # a quoted string (path), a JSON array (file list), or a JSON object (spec).
 .nio_input_json <- function(input) {
   if (inherits(input, "n4io_spec")) {
-    return(.nio_json(input) %||% jsonlite::toJSON(unclass(input), auto_unbox = TRUE, null = "null"))
+    return(.nio_json(input) %||% .nio_to_json(unclass(input)))
   }
   if (is.character(input)) {
     if (length(input) == 1L) {
@@ -31,7 +37,7 @@
     return(jsonlite::toJSON(input, auto_unbox = FALSE))
   }
   if (is.list(input)) {
-    return(jsonlite::toJSON(input, auto_unbox = TRUE, null = "null"))
+    return(.nio_to_json(input))
   }
   stop("input must be a path (character scalar), a file list (character vector), or a config list", call. = FALSE)
 }
@@ -73,7 +79,7 @@
     options$file_params <- file_params
   }
   if (length(options) == 0L) return(NULL)
-  jsonlite::toJSON(options, auto_unbox = TRUE, null = "null")
+  .nio_to_json(options)
 }
 
 # Parse a JSON string returned by the ABI into an R list, preserving the
@@ -160,7 +166,7 @@ nio_to_spec <- function(input, conventions = NULL) {
 #' @seealso [n4io_load_summary()] for the raw JSON surface.
 #' @export
 nio_load <- function(input, conventions = NULL, limits = NULL) {
-  limits_json <- if (is.null(limits)) NULL else jsonlite::toJSON(limits, auto_unbox = TRUE)
+  limits_json <- if (is.null(limits)) NULL else .nio_to_json(limits)
   json <- n4io_load_summary(.nio_input_json(input), .nio_conventions_json(conventions), limits_json)
   .nio_parse(json)
 }
@@ -182,11 +188,11 @@ nio_load <- function(input, conventions = NULL, limits = NULL) {
 #' @export
 nio_validate <- function(spec) {
   json <- if (inherits(spec, "n4io_spec")) {
-    .nio_json(spec) %||% jsonlite::toJSON(unclass(spec), auto_unbox = TRUE, null = "null")
+    .nio_json(spec) %||% .nio_to_json(unclass(spec))
   } else if (is.character(spec) && length(spec) == 1L) {
     spec
   } else if (is.list(spec)) {
-    jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null")
+    .nio_to_json(spec)
   } else {
     stop("spec must be an n4io_spec, a list, or a JSON string", call. = FALSE)
   }
@@ -204,7 +210,7 @@ nio_resolved_spec <- function(plan) {
     stop("plan must be an n4io_plan from nio_infer()", call. = FALSE)
   }
   spec_list <- plan$resolved_spec
-  json <- jsonlite::toJSON(spec_list, auto_unbox = TRUE, null = "null")
+  json <- .nio_to_json(spec_list)
   structure(.nio_parse(json), class = "n4io_spec")
 }
 
