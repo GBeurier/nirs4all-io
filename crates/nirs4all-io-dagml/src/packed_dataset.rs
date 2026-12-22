@@ -8,7 +8,9 @@ use dag_ml_data::{
     SampleId, SampleRelation, SampleRelationTable, SourceDescriptor, SourceGranularity, SourceId,
     TargetId, REPRESENTATION_SERIES_MV,
 };
-use nirs4all_io_core::public_dataset::{normalize_dataset, normalize_masked_ragged_dataset};
+use nirs4all_io_core::public_dataset::{
+    group_hides_origins, normalize_dataset, normalize_masked_ragged_dataset,
+};
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 
@@ -66,6 +68,7 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
     };
     let groups = raw["groups"]["values"].as_array();
     let independent_units = raw["independent_unit_ids"].as_array();
+    let hidden_origins = group_hides_origins(normalized);
     let cohort = sample_ids
         .iter()
         .zip(observation_ids)
@@ -85,6 +88,12 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
             }
             if let Some(units) = independent_units {
                 metadata.insert("independent_unit_id".into(), units[index].clone());
+            }
+            if hidden_origins {
+                metadata.insert(
+                    "io.origin_id".into(),
+                    normalized["origin_ids"][index].clone(),
+                );
             }
             let group = groups
                 .or(independent_units)

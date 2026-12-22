@@ -996,6 +996,18 @@ fn normalize_dataset_record(
     }
     Ok(out)
 }
+/// Whether origins repeat while `group_id` carries another relation (groups or
+/// units). Such origins still forbid separating their samples, so projections
+/// pass them on as `io.origin_id`, which DAG-ML joins with the group.
+pub fn group_hides_origins(normalized: &Value) -> bool {
+    let raw = &normalized["dataset"];
+    let grouped = !raw["groups"].is_null() || raw["independent_unit_ids"].is_array();
+    grouped
+        && normalized["origin_ids"].as_array().is_some_and(|origins| {
+            let distinct = origins.iter().map(Value::as_str).collect::<BTreeSet<_>>();
+            distinct.len() != origins.len()
+        })
+}
 fn mask_true(shape: &[usize]) -> Value {
     if shape.is_empty() {
         json!(true)
@@ -1699,6 +1711,15 @@ fn matrix_dataset_package_impl(
                         .collect(),
                 ));
             }
+        }
+        if group_hides_origins(&normalized) {
+            columns.push(Column::from_cells(
+                "io.origin_id",
+                positions
+                    .iter()
+                    .map(|i| Cell::Str(origins[*i].clone()))
+                    .collect(),
+            ));
         }
         if let Some(repetitions) = raw["repetition_ids"].as_array() {
             columns.push(Column::from_cells(
