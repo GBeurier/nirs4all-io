@@ -570,7 +570,7 @@ def _refuse_oversized_unsigned(path: Path, columns: list[str] | None) -> None:
         return
     table = pq.read_table(path, columns=names)
     for name in names:
-        largest = pc.max(table.column(name)).as_py()
+        largest = pc.call_function("max", [table.column(name)]).as_py()
         if largest is not None and largest > 2**63 - 1:
             raise LoaderError(f"parquet column {name!r} contains integer value {largest} outside i64 range")
 
