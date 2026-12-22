@@ -278,6 +278,7 @@ def projection_constructor(request):
 
 def _projection_packet():
     full = packet()
+    del full["identity"]["provenance"]["sample_id"]
     full["folds"] = []
     full["task_type"] = "auto"
     for block in full["blocks"].values():
@@ -285,6 +286,16 @@ def _projection_packet():
         block["weights"] = None
         block["processings"] = [[]]
     return full
+
+
+def test_real_sdk_refuses_declared_sample_identity_when_column_is_absent():
+    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
+    from nirs4all.data import SpectroDataset
+
+    full = _projection_packet()
+    full["identity"]["provenance"]["sample_id"] = "sid"
+    with pytest.raises(ValueError, match="Unknown metadata column 'sid' for identity role sample_id"):
+        nio.load(DatasetPackage(full), target="spectrodataset", spectro_dataset_cls=SpectroDataset)
 
 
 def _projected_targets(ds):

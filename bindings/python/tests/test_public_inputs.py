@@ -515,6 +515,7 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
         assert origin == os.environ["L2_SDK_EXPECTED"]
     state = source_array_transport
     full = state["full"]
+    del full["identity"]["provenance"]["sample_id"]
     del full["blocks"]["val"]
     full["partition_order"] = ["train", "test", "predict"]
     full["folds"] = []
