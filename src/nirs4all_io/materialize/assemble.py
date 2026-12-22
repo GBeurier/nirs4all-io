@@ -542,7 +542,7 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
         derived = df[si.derive_from].astype(str)
         df[si.key] = derived.str.replace(si.derive_pattern, "", regex=True) if si.derive_pattern else derived
     roles = _split_roles(source, df, infer_dtypes(df))
-    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id, spec.repetition):
+    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id):
         if isinstance(identity_column, str):
             roles.pop(identity_column, None)
             if identity_column in df.columns:
@@ -938,8 +938,8 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
                     train_rows = np.flatnonzero(mask).tolist()
 
     assembled.audits = audits
-    if spec.repetition is not None and not any(block.metadata is not None and spec.repetition in block.metadata.columns for block in assembled.blocks.values()):
-        raise SpecError(f"repetition column '{spec.repetition}' is not in any source")
+    if spec.repetition is not None and not any((block.metadata is not None and spec.repetition in block.metadata.columns) or spec.repetition in block.y_headers for block in assembled.blocks.values()):
+        assembled.warnings.append(f"repetition column '{spec.repetition}' is not in the metadata: repeated measurements are not grouped")
     _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
     return assembled
 
@@ -1099,6 +1099,8 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
         block.weights_source_dtype = weight_owner.source_dtypes.get(native_cols[weight_cols[0]])
 
     meta_cols = [c for c in combined.columns if c in role_cols and role_cols[c][0] == "metadata"]
+    if spec.repetition in combined.columns and spec.repetition not in role_cols:
+        meta_cols.append(spec.repetition)  # it is only a join key: it has no role of its own
     if meta_cols:
         # the numeric-authority refusal applies to the rows that survived NA removal (see ``restore_numeric_metadata``)
         refuse_numeric_cells(combined, meta_cols)

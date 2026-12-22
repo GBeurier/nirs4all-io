@@ -1148,7 +1148,6 @@ fn build_source_table(
         si.observation_id.as_deref(),
         si.repetition_id.as_deref(),
         si.group_id.as_deref(),
-        spec.repetition.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -1519,15 +1518,13 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
 
     if let Some(column) = &assembled.repetition {
         let known = |block: &PartitionBlock| {
-            block
-                .metadata
-                .as_ref()
-                .is_some_and(|m| m.has_column(column))
+            let metadata = block.metadata.as_ref();
+            metadata.is_some_and(|m| m.has_column(column)) || block.y_headers.contains(column)
         };
         if !assembled.blocks.values().any(known) {
-            return Err(SpecError::new(format!(
-                "repetition column '{column}' is not in any source"
-            )));
+            assembled.warnings.push(format!(
+                "repetition column '{column}' is not in the metadata: repeated measurements are not grouped"
+            ));
         }
     }
     assembled.audits = audits;

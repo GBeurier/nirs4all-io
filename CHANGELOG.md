@@ -16,9 +16,9 @@
 - Hand text classes to DAG-ML when the train and test files meet them in another
   order. Such datasets were refused with "target layout differs", although every
   partition carries its own class list.
-- Keep the column named by `repetition` in the metadata when it is also the join
-  key, and refuse a name that is in no source. Without the column, a host cannot
-  keep the repeated measurements of a sample on one side of a split.
+- Keep the column named by `repetition` in the metadata when it is only the join
+  key. Without the column, a host cannot keep the repeated measurements of a
+  sample on one side of a split. A name that is in no source gives a warning.
 - Name the keys without a match when a join is refused.
 - Refuse a split that cannot be applied. `partitions` beside `train_x` keys or a
   source `partition`, and the key `partition` on the dataset, were ignored:

@@ -145,8 +145,29 @@ fn repeated_scans_share_the_target_of_their_sample() {
     assert_eq!(block.y.as_ref().unwrap().data, [2.5, 1.5, 2.5, 1.5]);
     assert_eq!(data.repetition.as_deref(), Some("id"));
 
-    let error = scans("sample").unwrap_err();
-    assert!(error.contains("repetition column 'sample'"), "{error}");
+    // A name that no file holds changes neither X nor y, and it is said.
+    assert!(data.warnings.is_empty());
+    let unknown = scans("sample").unwrap();
+    assert_eq!(unknown.blocks["train"].x[0].data, block.x[0].data);
+    assert!(unknown.warnings[0].contains("'sample'"));
+}
+
+/// Naming a repetition column does not take it away from its declared role.
+#[test]
+fn a_repetition_column_keeps_its_declared_role() {
+    let data = load(
+        &[("X.csv", "rep;1000\n1;10\n1;12\n2;20\n")],
+        json!({
+            "params": {"delimiter": ";"},
+            "repetition": "rep",
+            "sources": [{"id": "x", "role": "mixed", "input": "X.csv",
+                         "columns": {"features": ["1000"], "targets": ["rep"]}}],
+        }),
+    )
+    .unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.x[0].data, [10., 12., 20.]);
+    assert_eq!(block.y.as_ref().unwrap().data, [1., 1., 2.]);
 }
 
 /// Neighbouring integers above 2^53 are one number in double precision.
