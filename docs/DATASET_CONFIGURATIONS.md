@@ -327,6 +327,8 @@ params:
   na:
     policy: auto               # auto(=abort) | abort | remove_sample | remove_feature | replace | ignore
     fill: { method: value, fill_value: 0, per_column: true }   # method: value|forward_fill|backward_fill
+  na_values: ["<LOD", -999]    # texts or numbers that mark a missing value, added to the built-in ones
+  keep_default_na: true        # false: only an empty cell and na_values are missing
   categorical: auto            # auto | preserve | none
   format:                      # format-specific
     sheet_name: 0              # Excel
@@ -415,6 +417,9 @@ The same vocabulary serves inspection, inference and materialization for
 features, targets and metadata. A token in an otherwise numeric column is a
 missing value and the column stays numeric; in a text column the cell is
 missing and the other labels stay text, so a token is never a class label.
+
+Declare any other marker in `na_values`. A text matches a cell with exactly this
+text, a number matches every cell of equal value: `-999` also marks `-999.0`.
 
 The policy is applied per column role, once columns are assigned. A column
 assigned to `ignore` (explicitly, or left out by a legacy `*_filter`) is not

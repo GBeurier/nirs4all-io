@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Read `na_values` and `keep_default_na` in loading parameters. They were
+  ignored: with `na_values: [-999]`, the value -999 was loaded as a measurement.
+  `na_values` lists the texts or numbers that mark a missing value, besides the
+  built-in markers. `keep_default_na: false` keeps only the empty cell and the
+  declared markers. The cells then follow `na_policy`.
 - Refuse binary files such as `.npy`, `.npz` and `.mat` in the tabular reader.
   They were read as delimited text, which gave one feature with missing values
   and no error. Decode them first and supply arrays or decoded records.

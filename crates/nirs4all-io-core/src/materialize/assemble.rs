@@ -51,7 +51,7 @@ use super::join::{
 };
 use super::loaders::{
     apply_na_policy, effective_params, read_sheet, read_table_bytes_for_keys,
-    refuse_undeclared_delimiter, Sheet, TabularReadLimits,
+    refuse_undeclared_delimiter, MissingMarkers, Sheet, TabularReadLimits,
 };
 use super::numeric::NumericStorageOptions;
 
@@ -651,7 +651,11 @@ fn frame_from_source(
         }
         SourcePayload::Sheets(sheets) => read_sheet(sheets, params, tabular_limits),
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
-        SourcePayload::Records(records) => records_to_frame(records, params, tabular_limits),
+        SourcePayload::Records(records) => {
+            let mut frame = records_to_frame(records, params, tabular_limits)?;
+            MissingMarkers::declared(params).apply(&mut frame);
+            Ok(frame)
+        }
     }
 }
 
@@ -691,6 +695,7 @@ fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, Spe
     if let Some(unit) = params.header_unit {
         out.header_unit = unit.value().to_string();
     }
+    MissingMarkers::declared(params).apply(&mut out);
     apply_na_policy(&out, &params.na)
 }
 

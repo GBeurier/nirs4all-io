@@ -121,6 +121,8 @@ pub fn effective_params(global: &LoadingParams, source: &LoadingParams) -> Loadi
         signal_type: source.signal_type.or(global.signal_type),
         encoding: or_str(&source.encoding, &global.encoding),
         na: merge_na(&global.na, &source.na),
+        na_values: source.na_values.clone().or(global.na_values.clone()),
+        keep_default_na: source.keep_default_na.or(global.keep_default_na),
         categorical: source.categorical.or(global.categorical),
         format: FormatParams { values: fmt },
     }
@@ -141,6 +143,76 @@ pub(crate) fn is_na(cell: &str) -> bool {
         .any(|token| token.eq_ignore_ascii_case(cell))
 }
 
+/// The cells one source reads as missing: an empty cell, the vocabulary above
+/// unless `keep_default_na` is false, and the declared `na_values`. A declared
+/// number also matches a cell of equal value (`-999` matches `-999.0`).
+#[derive(Default)]
+pub(crate) struct MissingMarkers {
+    without_defaults: bool,
+    tokens: Vec<String>,
+    numbers: Vec<f64>,
+}
+
+impl MissingMarkers {
+    pub(crate) fn declared(params: &LoadingParams) -> Self {
+        let tokens = params.na_values.clone().unwrap_or_default();
+        Self {
+            without_defaults: params.keep_default_na == Some(false),
+            numbers: tokens
+                .iter()
+                .filter_map(|token| parse_float(token))
+                .collect(),
+            tokens,
+        }
+    }
+
+    fn matches_text(&self, cell: &str, decimal: char) -> bool {
+        cell.is_empty()
+            || (!self.without_defaults && is_na(cell))
+            || self.tokens.iter().any(|token| token == cell)
+            || (!self.numbers.is_empty()
+                && parse_float(&super::frame::numeric_view(cell, decimal))
+                    .is_some_and(|value| self.matches_number(value)))
+    }
+
+    fn matches_number(&self, value: f64) -> bool {
+        self.numbers.contains(&value)
+    }
+
+    /// Mark the declared values of an already typed table as missing.
+    pub(crate) fn apply(&self, frame: &mut Frame) {
+        if self.tokens.is_empty() {
+            return;
+        }
+        for column in &mut frame.columns {
+            let missing: Vec<bool> = column
+                .values
+                .iter()
+                .map(|cell| match cell {
+                    Cell::Str(text) => {
+                        self.tokens.contains(text)
+                            || parse_float(text).is_some_and(|value| self.matches_number(value))
+                    }
+                    Cell::Int(value) => self.matches_number(*value as f64),
+                    Cell::Float(value) => self.matches_number(*value),
+                    Cell::Bool(_) | Cell::Na => false,
+                })
+                .collect();
+            if missing.contains(&true) {
+                let cells = column
+                    .values
+                    .iter()
+                    .zip(missing)
+                    .map(|(cell, missing)| if missing { Cell::Na } else { cell.clone() })
+                    .collect();
+                let source_dtype = column.source_dtype.take();
+                *column = Column::from_cells(&column.name, cells);
+                column.source_dtype = source_dtype;
+            }
+        }
+    }
+}
+
 fn parse_float(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
@@ -149,7 +221,8 @@ fn parse_float(s: &str) -> Option<f64> {
     t.parse::<f64>().ok()
 }
 
-fn infer_column(name: &str, raw: &[String], decimal: char) -> Column {
+fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMarkers) -> Column {
+    let is_na = |cell: &str| missing.matches_text(cell, decimal);
     let norm = |c: &str| super::frame::numeric_view(c, decimal).into_owned();
     let mut has_na = false;
     let mut all_int = true;
@@ -557,9 +630,17 @@ fn sheet_cell_text(cell: &SheetCell) -> String {
     }
 }
 
-fn project_sheet_cell(cell: SheetCell) -> (Cell, bool) {
+fn project_sheet_cell(cell: SheetCell, missing: &MissingMarkers) -> (Cell, bool) {
     match cell {
-        SheetCell::Cell(Cell::Str(text)) if is_na(&text) => (Cell::Na, false),
+        SheetCell::Cell(Cell::Str(text)) if missing.matches_text(&text, '.') => (Cell::Na, false),
+        SheetCell::IntegerLexeme(token)
+            if parse_float(&token).is_some_and(|value| missing.matches_number(value)) =>
+        {
+            (Cell::Na, false)
+        }
+        SheetCell::Float64 { bits, .. } if missing.matches_number(f64::from_bits(bits)) => {
+            (Cell::Na, false)
+        }
         SheetCell::Cell(cell) => (cell, false),
         SheetCell::IntegerLexeme(token) => match token.parse::<i64>() {
             Ok(value) => (Cell::Int(value), false),
@@ -650,6 +731,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
                 .unwrap_or(&Value::from(0))
         )));
     };
+    let missing = MissingMarkers::declared(params);
     let has_header = params.has_header.unwrap_or(true) && !records.is_empty();
     let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
@@ -707,7 +789,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
                         .get(j)
                         .cloned()
                         .map(Into::into)
-                        .map(project_sheet_cell)
+                        .map(|cell| project_sheet_cell(cell, &missing))
                         .unwrap_or((Cell::Na, false))
                 })
                 .collect();
@@ -1129,6 +1211,7 @@ pub(crate) fn read_table_bytes_for_keys(
         .chars()
         .next()
         .unwrap_or('.');
+    let missing = MissingMarkers::declared(params);
     let has_header = params.has_header.unwrap_or(true);
     let records = read_delimited_records(bytes, delimiter, has_header, limits)?;
     let first_width = if has_header {
@@ -1191,7 +1274,7 @@ pub(crate) fn read_table_bytes_for_keys(
                 .iter()
                 .map(|r| r.get(j).cloned().unwrap_or_default())
                 .collect();
-            let mut column = infer_column(name, &raw, decimal);
+            let mut column = infer_column(name, &raw, decimal, &missing);
             if keys.contains(name)
                 && column.is_numeric_dtype()
                 && raw.iter().any(|token| is_padded_identifier(token))
@@ -1274,7 +1357,7 @@ mod tests {
             vec![" -0 ", "9007199254740993", ""],
         ] {
             let raw = tokens.into_iter().map(str::to_owned).collect::<Vec<_>>();
-            let column = infer_column("x", &raw, '.');
+            let column = infer_column("x", &raw, '.', &MissingMarkers::default());
             assert!(
                 matches!(column.values[0], Cell::Float(value) if value.to_bits() == (-0.0_f64).to_bits())
             );
@@ -1284,14 +1367,17 @@ mod tests {
         }
         for tokens in [vec!["-0", "3"], vec!["-0", "9007199254740993", "3"]] {
             let raw = tokens.into_iter().map(str::to_owned).collect::<Vec<_>>();
-            let column = infer_column("x", &raw, '.');
+            let column = infer_column("x", &raw, '.', &MissingMarkers::default());
             assert_eq!(column.values[0], Cell::Int(0));
         }
         let raw = ["-0", "9007199254740993", "1.5"]
             .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let frame = Frame::from_columns(vec![infer_column("x", &raw, '.')], "text");
+        let frame = Frame::from_columns(
+            vec![infer_column("x", &raw, '.', &MissingMarkers::default())],
+            "text",
+        );
         let matrix = frame
             .coerce_numeric_with_storage(
                 &["x".into()],
@@ -1305,7 +1391,7 @@ mod tests {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         assert_eq!(
-            infer_column("m", &raw, '.').values[0],
+            infer_column("m", &raw, '.', &MissingMarkers::default()).values[0],
             Cell::Str("-0".into())
         );
     }

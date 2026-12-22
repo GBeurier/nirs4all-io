@@ -219,6 +219,23 @@ impl FormatParams {
     }
 }
 
+/// Read `na_values`: one missing-value marker or a list of them. A number is
+/// kept as its text and also matches a cell of equal value.
+fn missing_value_tokens(value: &Value) -> Result<Vec<String>, SpecError> {
+    let token = |value: &Value| match value {
+        Value::String(text) => Ok(text.clone()),
+        Value::Number(number) => Ok(number.to_string()),
+        _ => Err(SpecError::new(format!(
+            "params.na_values must be a text, a number or a list of them, got {}",
+            py_repr(value)
+        ))),
+    };
+    match value {
+        Value::Array(values) => values.iter().map(token).collect(),
+        one => Ok(vec![token(one)?]),
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoadingParams {
     pub delimiter: Option<String>,
@@ -228,6 +245,10 @@ pub struct LoadingParams {
     pub signal_type: Option<SignalType>,
     pub encoding: Option<String>,
     pub na: NaConfig,
+    /// Values that mark a missing cell, added to the built-in vocabulary.
+    pub na_values: Option<Vec<String>>,
+    /// `false` keeps the built-in vocabulary (`NA`, `null`, ...) as text.
+    pub keep_default_na: Option<bool>,
     pub categorical: Option<CategoricalMode>,
     pub format: FormatParams,
 }
@@ -255,6 +276,11 @@ impl LoadingParams {
             })?,
             encoding: opt_string(d.get("encoding")),
             na: NaConfig::from_params(d)?,
+            na_values: coerce_opt(d, "na_values", missing_value_tokens)?,
+            keep_default_na: coerce_opt(d, "keep_default_na", |v| {
+                v.as_bool()
+                    .ok_or_else(|| SpecError::new("params.keep_default_na must be true or false"))
+            })?,
             categorical: coerce_opt(d, "categorical", |v| {
                 CategoricalMode::coerce(v, "params.categorical")
             })?,
@@ -281,6 +307,12 @@ impl LoadingParams {
         let policy_not_auto = na_obj.get("policy").and_then(|v| v.as_str()) != Some("auto");
         if policy_not_auto || na_obj.contains_key("fill") {
             map.insert("na".into(), na);
+        }
+        if let Some(tokens) = &self.na_values {
+            map.insert("na_values".into(), Value::from(tokens.clone()));
+        }
+        if let Some(keep) = self.keep_default_na {
+            map.insert("keep_default_na".into(), Value::Bool(keep));
         }
         let fmt = self.format.to_value();
         if !fmt.as_object().unwrap().is_empty() {

@@ -112,6 +112,22 @@ class FormatParams:
         return dict(self.values)
 
 
+def _missing_value_tokens(value: Any) -> list[str] | None:
+    """Read ``na_values``: one missing-value marker or a list of them; a number is kept as its text."""
+    if value is None:
+        return None
+    markers = value if isinstance(value, list) else [value]
+    if any(isinstance(marker, bool) or not isinstance(marker, (str, int, float)) for marker in markers):
+        raise SpecError(f"params.na_values must be a text, a number or a list of them, got {value!r}")
+    return [str(marker) for marker in markers]
+
+
+def _optional_bool(value: Any, field: str) -> bool | None:
+    if value is not None and not isinstance(value, bool):
+        raise SpecError(f"{field} must be true or false")
+    return value
+
+
 @dataclass
 class LoadingParams:
     delimiter: str | None = None
@@ -121,6 +137,8 @@ class LoadingParams:
     signal_type: SignalType | None = None
     encoding: str | None = None
     na: NaConfig = field(default_factory=NaConfig)
+    na_values: list[str] | None = None  # markers of a missing cell, added to the built-in vocabulary
+    keep_default_na: bool | None = None  # False keeps the built-in vocabulary (``NA``, ``null``, ...) as text
     categorical: CategoricalMode | None = None
     format: FormatParams = field(default_factory=FormatParams)
 
@@ -136,6 +154,8 @@ class LoadingParams:
             signal_type=SignalType.coerce(d["signal_type"], field="params.signal_type") if d.get("signal_type") is not None else None,
             encoding=d.get("encoding"),
             na=NaConfig.from_params(d),
+            na_values=_missing_value_tokens(d.get("na_values")),
+            keep_default_na=_optional_bool(d.get("keep_default_na"), "params.keep_default_na"),
             categorical=CategoricalMode.coerce(d["categorical"], field="params.categorical") if d.get("categorical") is not None else None,
             format=FormatParams.from_dict(d.get("format")),
         )
@@ -155,6 +175,10 @@ class LoadingParams:
         na = self.na.to_dict()
         if na.get("policy") != "auto" or na.get("fill"):
             out["na"] = na
+        if self.na_values is not None:
+            out["na_values"] = list(self.na_values)
+        if self.keep_default_na is not None:
+            out["keep_default_na"] = self.keep_default_na
         fmt = self.format.to_dict()
         if fmt:
             out["format"] = fmt

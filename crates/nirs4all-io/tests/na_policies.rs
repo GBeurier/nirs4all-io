@@ -207,6 +207,66 @@ fn a_missing_target_is_never_filled_or_encoded_as_a_class() {
     }
 }
 
+/// Row 1 of `b` holds a detection-limit note instead of a number.
+const NOTE: &str = "a;b\n1;2\n3;<LOD\n5;6\n";
+
+fn note(params: Value) -> Result<Vec<f64>, String> {
+    let mut params = params;
+    params["delimiter"] = json!(";");
+    load(
+        &[("X.csv", NOTE)],
+        json!({"train_x": "X.csv", "global_params": params}),
+    )
+    .map(|data| data.blocks["train"].x[0].data.clone())
+}
+
+#[test]
+fn a_declared_marker_follows_the_policy() {
+    let with = |policy: &str| note(json!({"na": policy, "na_values": ["<LOD"]}));
+    assert!(with("auto").unwrap_err().contains("'b' (row: 1)"));
+    assert_eq!(with("remove_sample").unwrap(), [1., 2., 5., 6.]);
+    assert_eq!(with("remove_feature").unwrap(), [1., 3., 5.]);
+    assert_same(&with("ignore").unwrap(), &[1., 2., 3., f64::NAN, 5., 6.]);
+}
+
+#[test]
+fn a_declared_number_marks_every_cell_of_equal_value() {
+    let y = |markers: Value| {
+        load(
+            &[
+                ("X.csv", "a\n1\n2\n3\n4\n"),
+                ("Y.csv", "y\n1.5\n-999\n-999.0\n4\n"),
+            ],
+            json!({"train_x": "X.csv", "train_y": "Y.csv", "global_params":
+                {"delimiter": ";", "na": "ignore", "na_values": markers}}),
+        )
+        .map(|data| data.blocks["train"].y.as_ref().unwrap().data.clone())
+    };
+    let nan = f64::NAN;
+    assert_same(&y(json!(-999)).unwrap(), &[1.5, nan, nan, 4.]);
+    assert_same(&y(json!(["-999", 4])).unwrap(), &[1.5, nan, nan, nan]);
+    assert!(y(json!({"y": -999}))
+        .unwrap_err()
+        .contains("params.na_values"));
+}
+
+#[test]
+fn the_built_in_words_can_be_kept_as_text() {
+    // `NA` is a class here; the empty cell stays missing.
+    let y = |keep: bool| {
+        let data = load(
+            &[("X.csv", "a\n1\n2\n3\n"), ("Y.csv", "y;z\nNA;1\nK;2\n;3\n")],
+            json!({"train_x": "X.csv", "train_y": "Y.csv", "global_params":
+                {"delimiter": ";", "na": "ignore", "keep_default_na": keep}}),
+        )
+        .unwrap();
+        data.blocks["train"].y.as_ref().unwrap().data.clone()
+    };
+    let nan = f64::NAN;
+    assert_same(&y(true), &[nan, 1., 0., 2., nan, 3.]);
+    assert_same(&y(false), &[0., 1., 1., 2., nan, 3.]);
+}
+
 #[test]
 fn text_classes_do_not_depend_on_the_sdk_option_categorical_mode() {
     // `preserve` in this SDK option means: keep the text. It must not blank it.

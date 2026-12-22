@@ -108,6 +108,8 @@ def effective_params(global_params: LoadingParams | None, source_params: Loading
         signal_type=over.signal_type or base.signal_type,
         encoding=over.encoding or base.encoding,
         na=na,
+        na_values=over.na_values if over.na_values is not None else base.na_values,
+        keep_default_na=over.keep_default_na if over.keep_default_na is not None else base.keep_default_na,
         categorical=over.categorical or base.categorical,
         format=FormatParams(values=fmt_values),
     )
@@ -352,11 +354,40 @@ def discovery_table(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, pd
     return (df, raw) if df.shape == raw.shape else None
 
 
+def _vocabulary(params: LoadingParams) -> frozenset[str]:
+    """The built-in missing-value tokens this source reads; an empty cell is always missing."""
+    return frozenset({""}) if params.keep_default_na is False else _PANDAS_NA_TOKENS
+
+
+def _is_declared_missing(cell: Any, markers: list[str], decimal: str = ".") -> bool:
+    """Whether a cell is one of the declared ``na_values``: the same text, or a number of equal value."""
+    if isinstance(cell, bool) or cell is None:
+        return False
+    text = cell if isinstance(cell, str) else repr(float(cell)) if isinstance(cell, (int, float, np.number)) else ""
+    if text in markers:
+        return True
+    if isinstance(cell, str):
+        text = cell.replace(decimal, ".").strip()
+    return bool(_DECIMAL_TEXT.fullmatch(text)) and any(_DECIMAL_TEXT.fullmatch(marker.strip()) and float(marker) == float(text) for marker in markers)
+
+
+def _blank_declared(frame: pd.DataFrame, params: LoadingParams, blank: Any, decimal: str = ".") -> pd.DataFrame:
+    """Replace the declared ``na_values`` of a table by ``blank``."""
+    if not params.na_values:
+        return frame
+    out = frame.copy()
+    for column in out.columns:
+        missing = out[column].map(lambda cell: _is_declared_missing(cell, params.na_values, decimal)).astype(bool)
+        if missing.any():
+            out[column] = out[column].mask(missing, blank)
+    return out
+
+
 def _csv_options(params: LoadingParams) -> dict[str, Any]:
     options: dict[str, Any] = {
         "sep": params.delimiter or ";", "decimal": params.decimal_separator or ".",
         "header": 0 if params.has_header is not False else None,
-        "na_values": _NA_VALUES, "keep_default_na": True,
+        "na_values": [*sorted(_vocabulary(params)), *(params.na_values or [])], "keep_default_na": False,
         "skip_blank_lines": False, "index_col": False, "engine": "python",
     }
     if params.format.values.get("usecols") is not None:
@@ -401,7 +432,8 @@ def _read_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.
     except Exception:
         raw = None
     if raw is not None:
-        df = _exact_decimal_columns(_restore_csv_text(_restore_na_tokens(df, raw), raw, decimal), raw, decimal)
+        raw = _blank_declared(raw, params, "", decimal)
+        df = _exact_decimal_columns(_restore_csv_text(_restore_na_tokens(df, raw, _vocabulary(params)), raw, decimal), raw, decimal)
     return df, header_unit, raw
 
 
@@ -470,7 +502,7 @@ def _exact_decimal_columns(df: pd.DataFrame, raw: pd.DataFrame, decimal: str) ->
     return out
 
 
-def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
+def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame, vocabulary: frozenset[str] = _PANDAS_NA_TOKENS) -> pd.DataFrame:
     """Missing tokens pandas left as text stay missing.
 
     A column pandas can only read as text after a numeric attempt failed (e.g. ``[18446744073709551615, ""]``: the
@@ -486,7 +518,7 @@ def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame) -> pd.DataFrame:
         tokens = raw[column]
         if not isinstance(tokens, pd.Series):
             continue
-        stale = (tokens.isin(_PANDAS_NA_TOKENS) & series.notna()).to_numpy(dtype=bool)
+        stale = (tokens.isin(vocabulary) & series.notna()).to_numpy(dtype=bool)
         if stale.any():
             if out is df:
                 out = df.copy()
@@ -673,7 +705,7 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
         kwargs["usecols"] = fmt["usecols"]
     if fmt.get("skiprows") is not None:
         kwargs["skiprows"] = fmt["skiprows"]
-    df = pd.read_excel(path, **kwargs, na_values=_NA_VALUES)
+    df = pd.read_excel(path, **kwargs, na_values=[*sorted(_vocabulary(params)), *(params.na_values or [])], keep_default_na=False)
     if isinstance(df, dict):
         kwargs["sheet_name"], df = next(iter(df.items()))
     labels = list(df.columns)
@@ -692,9 +724,10 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
     except Exception:
         raw = None
     if raw is not None:
+        raw = _blank_declared(raw, params, None)
         for column in df.columns:
             missing = df[column].isna()
-            unrecognised = raw[column].map(lambda cell: isinstance(cell, str) and cell in _PANDAS_NA_TOKENS) & ~missing
+            unrecognised = raw[column].map(lambda cell: isinstance(cell, str) and cell in _vocabulary(params)) & ~missing
             if unrecognised.any():
                 df[column] = pd.Series([None if absent else cell for cell, absent in zip(df[column].astype(object), unrecognised, strict=True)], index=df.index, dtype=object)
                 missing = missing | unrecognised
@@ -795,6 +828,8 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
         except Exception:
             df, unit = _read_vendor(path, params)
     source_dtypes = _declared_dtypes(path, ext, df)
+    if raw is None:
+        df = _blank_declared(df, params, np.nan)
     df, na_report = apply_na_policy(df, params.na)
     return LoadedTable(
         df=df,

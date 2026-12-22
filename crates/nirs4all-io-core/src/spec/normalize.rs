@@ -59,6 +59,8 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "na",
     "na_policy",
     "na_fill_config",
+    "na_values",
+    "keep_default_na",
     "categorical",
     "encoding",
     "signal_type",

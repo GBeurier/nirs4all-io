@@ -442,7 +442,26 @@
           ]
         },
         "na": {
-          "type": "object"
+          "type": [
+            "object",
+            "string"
+          ]
+        },
+        "na_values": {
+          "type": [
+            "array",
+            "string",
+            "number"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        },
+        "keep_default_na": {
+          "type": "boolean"
         },
         "format": {
           "type": "object"
