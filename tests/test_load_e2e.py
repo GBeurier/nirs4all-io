@@ -1201,3 +1201,15 @@ def test_decimal_inference_vectors(tmp_path, case, form, method, target):
             assert plan.params[_Path(source.input).name]["decimal_separator"]["value"] == ","
     if case.get("ids"):
         assert spec.sample_index.key == "id"
+
+@pytest.mark.parametrize("with_test", [False, True])
+def test_array_validation_partition_keeps_aligned_reference_values(with_test):
+    x = np.arange(10, dtype=np.float64).reshape(5, 2) / 7
+    y = np.array([3.125, -0.0, 9.5, 7.25, 2.25])
+    split = ["val", "train", "test" if with_test else "train", "val", "train"]
+
+    blocks = nio.load((x, y, split), target="assembled").blocks
+
+    assert list(blocks) == (["train", "test", "val"] if with_test else ["train", "val"])
+    np.testing.assert_array_equal(blocks["val"].X[0], x[[0, 3]])
+    np.testing.assert_array_equal(blocks["val"].y.ravel(), y[[0, 3]])

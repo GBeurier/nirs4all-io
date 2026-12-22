@@ -19,6 +19,18 @@ IO also produces assembled output (version 3) and typed dataset packages (versio
 of assembled output version 2 needs its own package pairing and tests before it
 can accept version 3.
 
+## Declaring partitions for NumPy inputs
+
+Use `nirs4all_io.load((X, y, split), target="dataset_package")` with one exact
+label per input row. Use `train`, `val`, `test`, or `predict` in the
+one-dimensional `split` sequence. For example, `["val", "train", "val"]`
+keeps input rows 0 and 2 in validation and row 1 in training, with no test
+partition. Within each partition, features and targets retain their input
+row order. Supply aligned `X` and `y` arrays. For explicit sample IDs, use a
+DatasetSpec with a declared identity column and partition rules. IO
+materializes these memberships. The execution owner decides how to use them
+for fitting, selection and evaluation.
+
 ## Rebinding and validation
 
 1. Save the document used for the successful assembly. In a saved file recipe,

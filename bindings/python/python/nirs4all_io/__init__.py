@@ -343,7 +343,8 @@ def load(
 
     Args:
         input: A path (``str`` or :class:`~pathlib.Path`), a list of files, or a
-            config ``dict``.
+            config ``dict``, or a NumPy input. For ``(X, y, split)``, supply one
+            ``train``, ``test``, ``val``, or ``predict`` label per row.
         target: ``"assembled"`` → the rounded structural summary ``dict``;
             ``"spectrodataset"`` → a nirs4all ``SpectroDataset`` (lazy import).
         conventions: Optional convention names.

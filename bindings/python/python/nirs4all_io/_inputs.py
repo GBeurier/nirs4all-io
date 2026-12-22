@@ -147,9 +147,16 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
     spec: dict[str, Any] = {"name": name or "array_dataset", "sources": sources, "params": {"na": {"policy": "ignore"}}}
     if split is not None:
         split = np.asarray(split)
-        if split.ndim != 1 or len(split) != len(x) or not np.isin(split, ["train", "test", "predict"]).all():
-            raise ValueError("split must contain one train/test/predict label per row")
-        spec["partitions"] = {"by": "index", **{part: np.flatnonzero(split == part).tolist() for part in ("train", "test", "predict")}}
+        partitions = ("train", "test", "val", "predict")
+        if split.ndim != 1 or len(split) != len(x) or not np.isin(split, partitions).all():
+            raise ValueError("split must contain one train/test/val/predict label per row")
+        indices = {part: np.flatnonzero(split == part).tolist() for part in partitions}
+        # Preserve the existing declaration when validation was not supplied.
+        if indices["val"]:
+            indices = {part: rows for part, rows in indices.items() if rows}
+        else:
+            del indices["val"]
+        spec["partitions"] = {"by": "index", **indices}
     elif y is None:
         sources[0]["partition"] = "predict"
         for source in sources[1:]:

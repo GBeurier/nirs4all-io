@@ -23,6 +23,72 @@ def test_array_tuple_preserves_values_partition_order_and_package():
         np.testing.assert_array_equal(blocks[partition].y.ravel(), y[split == partition])
 
 
+@pytest.mark.parametrize("with_test", [False, True])
+def test_array_validation_preserves_partition_values_and_source_row_order(with_test):
+    x = np.arange(10, dtype=np.float64).reshape(5, 2) / 7
+    y = np.array([3.125, -0.0, 9.5, 7.25, 2.25])
+    split = ["val", "train", "test" if with_test else "train", "val", "train"]
+
+    blocks = nio.load((x, y, split), target="dataset_package").to_assembled().blocks
+
+    expected = {"train": [1, 4] if with_test else [1, 2, 4]}
+    if with_test:
+        expected["test"] = [2]
+    expected["val"] = [0, 3]
+    assert list(blocks) == list(expected)
+    for part, indices in expected.items():
+        np.testing.assert_array_equal(blocks[part].X[0], x[indices])
+        np.testing.assert_array_equal(blocks[part].y.ravel().view(np.uint64), y[indices].view(np.uint64))
+
+
+@pytest.mark.parametrize(
+    "split,y,match",
+    [
+        ([["train", "val"], ["train", "test"], ["val", "test"]], [1., 2., 3.], "split"),
+        (["train", "val", "test"], [1., 2.], "targets"),
+    ],
+)
+def test_array_validation_requires_one_partition_per_aligned_row(split, y, match):
+    with pytest.raises(ValueError, match=match):
+        nio.load((np.arange(6.).reshape(3, 2), np.array(y), split))
+
+
+def test_declared_validation_preserves_explicit_ids_and_refuses_overlap(tmp_path):
+    source = tmp_path / "rows.csv"
+    source.write_text("x;y;sid\n2;12.25;v-10\n1;11.25;t-9\n3;13.25;h-1\n4;14.25;v-2\n", encoding="utf-8")
+    spec = {
+        "task_type": "regression",
+        "sources": [
+            {
+                "id": "rows",
+                "role": "mixed",
+                "input": str(source),
+                "key": "sid",
+                "columns": [
+                    {"role": "features", "select": ["x"]},
+                    {"role": "targets", "select": ["y"]},
+                    {"role": "metadata", "select": ["sid"]},
+                ],
+            }
+        ],
+        "sample_index": {"by": "id", "key": "sid"},
+        "partitions": {"by": "index", "train": [1], "test": [2], "val": [0, 3]},
+    }
+
+    package = nio.load(spec, target="dataset_package")
+    assert package.identity["sample_id"] == "sid"
+    blocks = package.to_assembled().blocks
+    assert {part: block.metadata["sid"].tolist() for part, block in blocks.items()} == {
+        "train": ["t-9"],
+        "test": ["h-1"],
+        "val": ["v-10", "v-2"],
+    }
+    np.testing.assert_array_equal(blocks["val"].y.ravel(), [12.25, 14.25])
+    spec["partitions"]["train"].append(0)
+    with pytest.raises(ValueError, match="partitions must be disjoint"):
+        nio.load(spec, target="dataset_package")
+
+
 def test_arrays_with_metadata_and_x_only_prediction_have_no_synthetic_targets():
     x = np.arange(12, dtype=np.float32).reshape(4, 3)
     package = nio.load({"X": x, "metadata": pd.DataFrame({"subject": ["b", "a", "b", "c"]})}, target="package")
@@ -429,7 +495,7 @@ def test_source_array_public_limits_refuse_before_native_transport(source_array_
 
 
 @pytest.mark.parametrize("inp", [(np.ones((2, 2)), np.ones(3)),
-                                  (np.ones((2, 2)), np.ones(2), np.array(["train", "val"]))])
+                                  (np.ones((2, 2)), np.ones(2), np.array(["train", "invalid"]))])
 def test_source_array_public_alignment_and_existing_split_vocabulary(source_array_transport, inp):
     with pytest.raises(ValueError):
         nio.load(inp, target="spectrodataset")

@@ -264,7 +264,12 @@ def _assemble_in_memory_raw(inp: Any, name: str | None, options: NumericStorageO
         assembled.blocks[partition] = _block(np.ones(n, dtype=bool))
     else:
         split = np.asarray(split)
-        for part in ("train", "test", "predict"):
+        partitions = ("train", "test", "val", "predict")
+        if split.ndim != 1 or len(split) != n or not np.isin(split, partitions).all():
+            raise ValueError("split must contain one train/test/val/predict label per row")
+        if y_array is not None and (y_array.ndim not in {1, 2} or len(y_array) != n):
+            raise ValueError("targets must have the same number of rows as X")
+        for part in partitions:
             mask = split == part
             if mask.any():
                 assembled.blocks[part] = _block(mask)
