@@ -347,9 +347,9 @@ proposed in nm.
 
 The native loader reads delimited text (also in `.gz`, or as the first file of a
 `.zip`), `.xlsx`, `.xlsm` and Parquet. It refuses binary files such as `.npy`,
-`.npz` and `.mat`: decode them first and supply the arrays. It also refuses
-`usecols`, `columns`, `member`, `key` and `variable` for delimited text; use the
-source `columns` selectors instead.
+`.npz` and `.mat`: decode them first and supply the arrays. It does not apply
+`usecols`, `columns`, `skiprows` and `member` to delimited text, and refuses a
+request that would need them; use the source `columns` selectors instead.
 
 Native IO refuses explicit `mean` and `median` fill methods at spec admission,
 including under inactive `ignore` or drop policies and without missing data.

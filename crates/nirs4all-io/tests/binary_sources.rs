@@ -71,6 +71,15 @@ fn numpy_and_matlab_files_are_refused_instead_of_read_as_text() {
 }
 
 #[test]
+fn a_nul_inside_a_text_cell_does_not_make_the_file_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.csv");
+    std::fs::write(&path, b"1000;note\n1;a\0b\n3;c\n").unwrap();
+    let frame = read_table(&path, &Default::default()).unwrap();
+    assert_eq!(frame.numeric_column_f64("1000"), [1., 3.]);
+}
+
+#[test]
 fn latin1_text_is_still_a_table() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("latin1.csv");

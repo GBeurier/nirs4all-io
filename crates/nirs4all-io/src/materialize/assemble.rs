@@ -182,6 +182,7 @@ fn gather_parquet_projections(
     for source in &spec.sources {
         let source_params = effective_params(&spec.params, &source.params);
         for (_, path) in resolve_named(&source.input, base_dir)? {
+            refuse_other_member(&path, &source_params)?;
             update_projection(&mut projections, &path, &source_params)?;
         }
         for variation in &source.variations {
@@ -190,11 +191,41 @@ fn gather_parquet_projections(
                 params = effective_params(&params, &variation.params);
             }
             for (_, path) in resolve_named(&variation.input, base_dir)? {
+                refuse_other_member(&path, &params)?;
                 update_projection(&mut projections, &path, &params)?;
             }
         }
     }
     Ok(projections)
+}
+
+/// The first file of a ZIP archive is loaded: refuse a request for another one.
+fn refuse_other_member(path: &Path, params: &LoadingParams) -> Result<(), SpecError> {
+    let member = params.format.values.get("member").filter(|v| !v.is_null());
+    let is_zip = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+    let (Some(member), true) = (member, is_zip) else {
+        return Ok(());
+    };
+    let first = std::fs::File::open(path)
+        .ok()
+        .and_then(|file| zip::ZipArchive::new(file).ok())
+        .and_then(|mut archive| {
+            let entry = archive.by_index(0).ok()?;
+            let name = entry.name().ok()?.into_owned();
+            Some(name)
+        });
+    match first {
+        Some(first) if member.as_str() != Some(first.as_str()) && member.as_u64() != Some(0) => {
+            Err(SpecError::new(format!(
+                "loading.format.member is not supported: '{}' would load '{first}', not {member}; \
+                 extract the file first",
+                path.display()
+            )))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Gather every input referenced by `spec` (sources + variations) into named

@@ -37,10 +37,9 @@ fn an_option_the_text_reader_does_not_apply_is_refused() {
     for (input, option, value) in [
         ("two.zip", "member", json!("b.csv")),
         ("b.csv", "usecols", json!(["d"])),
+        ("b.csv", "usecols", json!([1, 0, 2])),
         ("b.csv", "columns", json!(["d"])),
         ("b.csv", "skiprows", json!(1)),
-        ("b.csv", "key", json!("X")),
-        ("b.csv", "variable", json!("X")),
     ] {
         let error = load(input, json!({ option: value })).expect_err(option);
         assert!(error.contains(option), "{option}: {error}");
@@ -49,11 +48,19 @@ fn an_option_the_text_reader_does_not_apply_is_refused() {
 }
 
 #[test]
-fn an_empty_option_and_a_sheet_name_for_other_files_change_nothing() {
+fn an_option_that_changes_nothing_is_accepted() {
     for format in [
         json!({"usecols": null, "member": null}),
-        json!({"sheet_name": 0}),
+        json!({"sheet_name": 0, "key": "X", "variable": "X"}),
+        json!({"skiprows": 0}),
+        json!({"usecols": ["c", "d", "e"]}),
+        json!({"columns": [0, 1, 2]}),
+        json!({"member": "b.csv"}),
     ] {
         assert_eq!(load("b.csv", format).unwrap(), ["c", "d", "e"]);
     }
+    assert_eq!(
+        load("two.zip", json!({"member": "a.csv"})).unwrap(),
+        ["a", "b"]
+    );
 }

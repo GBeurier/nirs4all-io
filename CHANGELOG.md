@@ -10,9 +10,10 @@
 - Refuse binary files such as `.npy`, `.npz` and `.mat` in the tabular reader.
   They were read as delimited text, which gave one feature with missing values
   and no error. Decode them first and supply arrays or decoded records.
-- Refuse `member`, `usecols`, `columns`, `skiprows`, `key` and `variable` in
-  `params.format` for delimited text. They were ignored: `member` always read
-  the first file of a ZIP archive, and `usecols` loaded every column.
+- Refuse `member`, `usecols`, `columns` and `skiprows` in `params.format` for
+  delimited text when they ask for another table than the one that is read. They
+  were ignored: `member` always read the first file of a ZIP archive, and
+  `usecols` loaded every column.
 - Hand text classes to DAG-ML when the train and test files meet them in another
   order. Such datasets were refused with "target layout differs", although every
   partition carries its own class list.

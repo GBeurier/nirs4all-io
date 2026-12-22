@@ -964,13 +964,17 @@ pub fn undeclared_delimiter(bytes: &[u8]) -> DelimiterVerdict {
     }
 }
 
-/// Leading bytes inspected for a NUL, which delimited text never contains.
+/// Leading bytes inspected for binary content.
 const BINARY_SAMPLE_BYTES: usize = 8 * 1024;
 
 /// Refuse a binary container (NumPy, NPZ, MATLAB, HDF5, vendor spectra, UTF-16)
 /// that the delimited reader would otherwise turn into a table without data.
+/// A NUL inside a cell of a text file is not enough to call the file binary.
 fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
-    if bytes[..bytes.len().min(BINARY_SAMPLE_BYTES)].contains(&0) {
+    let sample = &bytes[..bytes.len().min(BINARY_SAMPLE_BYTES)];
+    let header = sample.split(|b| *b == b'\n').next().unwrap_or_default();
+    let control = |b: &u8| *b < 0x20 && !matches!(*b, 0 | b'\t' | b'\n' | b'\r');
+    if header.contains(&0) || (sample.contains(&0) && sample.iter().any(control)) {
         return Err(SpecError::new(
             "binary content is not a delimited table; decode the file first and \
              supply its arrays or decoded records (UTF-16 text must be saved as UTF-8)",
@@ -979,25 +983,33 @@ fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// Refuse a declared option that the delimited reader does not apply: ignoring
-/// it would load other columns or another archive member than requested.
-fn refuse_unapplied_options(params: &LoadingParams) -> Result<(), SpecError> {
-    for option in [
-        "usecols", "columns", "skiprows", "member", "key", "variable",
-    ] {
-        if params
-            .format
-            .values
-            .get(option)
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(SpecError::new(format!(
-                "loading.format.{option} is not supported for delimited text; \
-                 select columns with the source `columns` selectors and extract archive members first"
-            )));
-        }
+/// Refuse a declared option that the delimited reader does not apply when the
+/// table would differ from the requested one. `columns` are the file's columns.
+fn refuse_unapplied_options(params: &LoadingParams, columns: &[Column]) -> Result<(), SpecError> {
+    let option = |name: &str| params.format.values.get(name).filter(|v| !v.is_null());
+    let every_column = |value: &Value| {
+        value.as_array().is_some_and(|selected| {
+            selected.len() == columns.len()
+                && selected.iter().zip(columns).enumerate().all(|(i, (s, c))| {
+                    s.as_u64() == Some(i as u64) || s.as_str() == Some(c.name.as_str())
+                })
+        })
+    };
+    let refused = ["usecols", "columns"]
+        .into_iter()
+        .find(|name| option(name).is_some_and(|value| !every_column(value)))
+        .or_else(|| {
+            option("skiprows")
+                .filter(|v| v.as_u64() != Some(0) && v.as_array().is_none_or(|a| !a.is_empty()))
+                .map(|_| "skiprows")
+        });
+    match refused {
+        Some(name) => Err(SpecError::new(format!(
+            "loading.format.{name} is not supported for delimited text; \
+             select columns with the source `columns` selectors"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Assembly-only guard; raw read/inspection callers keep their own contracts.
@@ -1196,7 +1208,6 @@ pub(crate) fn read_table_bytes_for_keys(
     keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     refuse_binary_bytes(bytes)?;
-    refuse_unapplied_options(params)?;
     let delimiter = params
         .delimiter
         .as_deref()
@@ -1295,6 +1306,7 @@ pub(crate) fn read_table_bytes_for_keys(
             column
         })
         .collect();
+    refuse_unapplied_options(params, &columns)?;
     apply_na_policy(
         &Frame {
             columns,
