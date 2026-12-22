@@ -89,6 +89,22 @@ fn selects_worksheets_per_source_and_keeps_typed_cells() {
     assert_eq!(column("site")[1], Cell::Na);
 }
 
+/// The SDK writes `sheet_name` beside the other parameters.
+#[test]
+fn the_short_sheet_name_selects_the_worksheet() {
+    let columns = |params| {
+        let params = LoadingParams::from_value(Some(&params)).unwrap();
+        read_table(&fixture("spectra_refs.xlsx"), &params)
+            .map(|frame| frame.column_names())
+            .map_err(|error| error.message)
+    };
+    let nested = columns(json!({"format": {"sheet_name": "refs"}, "na": "ignore"})).unwrap();
+    let short = columns(json!({"sheet_name": "refs", "na": "ignore"})).unwrap();
+    assert_eq!(short, nested);
+    assert!(short.contains(&"target".into()));
+    assert!(columns(json!({"sheet_name": "missing"})).is_err());
+}
+
 #[test]
 fn reads_without_a_header_row() {
     let params = LoadingParams {

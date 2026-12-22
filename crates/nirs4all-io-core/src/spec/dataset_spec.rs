@@ -209,11 +209,16 @@ pub struct FormatParams {
 }
 
 impl FormatParams {
-    fn from_value(d: Option<&Value>) -> Self {
-        match d {
-            Some(Value::Object(m)) => Self { values: m.clone() },
-            _ => Self::default(),
+    /// Read `format`; the SDK names the worksheet with `sheet_name` beside it.
+    fn from_params(params: &Map<String, Value>) -> Self {
+        let mut values = match params.get("format") {
+            Some(Value::Object(m)) => m.clone(),
+            _ => Map::new(),
+        };
+        if let Some(sheet) = params.get("sheet_name").filter(|v| !v.is_null()) {
+            values.entry("sheet_name").or_insert_with(|| sheet.clone());
         }
+        Self { values }
     }
     fn to_value(&self) -> Value {
         Value::Object(self.values.clone())
@@ -285,7 +290,7 @@ impl LoadingParams {
             categorical: coerce_opt(d, "categorical", |v| {
                 CategoricalMode::coerce(v, "params.categorical")
             })?,
-            format: FormatParams::from_value(d.get("format")),
+            format: FormatParams::from_params(d),
         })
     }
 

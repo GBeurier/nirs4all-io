@@ -28,6 +28,8 @@
   they were dropped. A metadata source is still left out, now with a warning.
 - Read `na_policy` and `na_fill_config` in loading parameters, and
   `na: <policy>`. They were ignored.
+- Read `sheet_name` beside the other loading parameters, as the Python SDK
+  writes it. It was ignored and the first worksheet was loaded.
 - Refuse to load a folder that holds both validation and test files, as the
   Python SDK does. They were read as two sources of the same samples. `infer`
   leaves them unassigned, with a warning.

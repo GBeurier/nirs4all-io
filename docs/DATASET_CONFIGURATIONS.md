@@ -655,7 +655,7 @@ Accepted alias families (verbatim from nirs4all's normalizer) — partition × r
 |---|---|---|---|
 | Delimited text | `.csv`, `.tsv`, `.txt`; gzip or ZIP containers | ✅ | Native table loader |
 | Parquet | `.parquet`, `.pq` | ✅ | Native table loader |
-| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `sheet_name`. Legacy `.xls` and `usecols` or `skiprows` are refused. |
+| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `format.sheet_name`, or `sheet_name` beside it. Legacy `.xls` and `usecols` or `skiprows` are refused. |
 | NumPy arrays | In-memory values | ✅ | Python binding. Decode an array file before passing its values to IO. |
 | Vendor spectroscopy records | Supported Formats extensions | 🟡 | Decode with Formats, then use the [named-record API](API.md#rust-named-spectral-records). |
 

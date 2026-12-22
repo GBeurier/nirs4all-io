@@ -110,8 +110,12 @@ class FormatParams:
     values: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_dict(cls, d: dict | None) -> FormatParams:
-        return cls(values=dict(d or {}))
+    def from_params(cls, params: dict) -> FormatParams:
+        """Read ``format``; the SDK names the worksheet with ``sheet_name`` beside it."""
+        values = dict(params.get("format") or {})
+        if params.get("sheet_name") is not None:
+            values.setdefault("sheet_name", params["sheet_name"])
+        return cls(values=values)
 
     def to_dict(self) -> dict:
         return dict(self.values)
@@ -162,7 +166,7 @@ class LoadingParams:
             na_values=_missing_value_tokens(d.get("na_values")),
             keep_default_na=_optional_bool(d.get("keep_default_na"), "params.keep_default_na"),
             categorical=CategoricalMode.coerce(d["categorical"], field="params.categorical") if d.get("categorical") is not None else None,
-            format=FormatParams.from_dict(d.get("format")),
+            format=FormatParams.from_params(d),
         )
 
     def to_dict(self) -> dict:
