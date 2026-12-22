@@ -67,6 +67,42 @@ fn every_source_belongs_to_a_partition_when_one_declares_it() {
         {"id": "y", "role": "targets", "input": "X.csv"}]);
     let error = load(config).unwrap_err();
     assert!(error.contains("'y' declares no partition"), "{error}");
+
+    // X and y are complete without this metadata: a warning is enough.
+    let mut config = spec();
+    config["sources"] = json!([
+        {"id": "x", "role": "features", "input": "X.csv", "partition": "train"},
+        {"id": "m", "role": "metadata", "input": "X.csv"}]);
+    let data = load(config).unwrap();
+    assert_eq!(data.blocks["train"].n_samples, 4);
+    assert!(data.warnings[0].contains("'m' declares no partition"));
+}
+
+#[test]
+fn a_split_that_selects_no_row_changes_nothing() {
+    for (key, value) in [
+        ("partition", json!(null)),
+        ("partitions", json!({})),
+        ("partitions", json!({"by": "files"})),
+    ] {
+        let mut config = spec();
+        config["sources"][0]["partition"] = json!("train");
+        config[key] = value;
+        assert_eq!(load(config).unwrap().blocks["train"].n_samples, 4, "{key}");
+    }
+}
+
+#[test]
+fn a_folder_with_validation_and_test_files_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["Xcal.csv", "Xval.csv", "Xtest.csv"] {
+        std::fs::write(dir.path().join(name), "1000;1100\n1;2\n3;4\n").unwrap();
+    }
+    let path = dir.path().to_str().unwrap().to_string();
+    let error = load_assembled(&Input::Path(path), None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Xval.csv, Xtest.csv"), "{error}");
 }
 
 #[test]

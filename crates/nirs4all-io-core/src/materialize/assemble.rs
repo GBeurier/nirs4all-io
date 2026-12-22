@@ -1461,14 +1461,27 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     if !partitions.is_empty() {
         // The in-memory route assembles a specification that nobody validated.
         crate::spec::validate::refuse_split_of_assigned_sources(spec)?;
-        if let Some(table) = tables
+        for table in tables
             .values()
-            .find(|t| t.partition.is_none() && t.kind != SourceKind::Lookup.value())
+            .filter(|t| t.partition.is_none() && t.kind != SourceKind::Lookup.value())
         {
-            return Err(SpecError::new(format!(
-                "source '{}' declares no partition while other sources do: its rows would be dropped",
+            let message = format!(
+                "source '{}' declares no partition while other sources do",
                 table.source_id
-            )));
+            );
+            // Without its metadata, X and y are still complete.
+            if table
+                .roles
+                .iter()
+                .any(|(_, role)| matches!(role.as_str(), "features" | "targets" | "weights"))
+            {
+                return Err(SpecError::new(format!(
+                    "{message}: its rows would be dropped"
+                )));
+            }
+            assembled
+                .warnings
+                .push(format!("{message}: its columns are not loaded"));
         }
         for part in &partitions {
             let part_tables: IndexMap<&String, &SourceTable> = tables

@@ -642,7 +642,7 @@ class DatasetSpec:
     def from_dict(cls, d: dict) -> DatasetSpec:
         if not isinstance(d, dict):
             raise SpecError(f"DatasetSpec must be a mapping, got {type(d).__name__}")
-        if "partition" in d:
+        if d.get("partition") is not None:
             raise SpecError("unknown key 'partition': declare the split of a dataset with 'partitions'; a random split belongs to the pipeline")
         return cls(
             schema_version=int(d.get("schema_version", SCHEMA_VERSION)),

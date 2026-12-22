@@ -91,6 +91,8 @@ def to_spec(
         # (files may live in different directories / share basenames)
         iset = resolve(list(inp))
         result = match_items(list(dict.fromkeys(iset.names)), resolve_profiles(conventions or _DEFAULT_CONVENTIONS))
+        if result.held_out_conflict:
+            raise SpecError(result.held_out_conflict)
         spec_dict = assignments_to_spec_dict(result, name=name or "dataset")
         refs = _file_reference_table(iset, spec_dict)
         _propose_source_delimiters(spec_dict, refs)
@@ -154,6 +156,8 @@ def _propose_source_delimiters(spec: dict, refs: dict) -> None:
 def _spec_from_directory(path: Path, conventions: list[str], name: str) -> DatasetSpec:
     iset = resolve(path)
     result = match_items(iset.names, resolve_profiles(conventions))
+    if result.held_out_conflict:
+        raise SpecError(result.held_out_conflict)
     spec_dict = assignments_to_spec_dict(result, name=name)
     refs = _file_reference_table(iset, spec_dict)
     _propose_source_delimiters(spec_dict, refs)

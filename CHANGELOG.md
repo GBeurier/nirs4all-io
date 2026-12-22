@@ -22,13 +22,14 @@
 - Name the keys without a match when a join is refused.
 - Refuse a split that cannot be applied. `partitions` beside `train_x` keys or a
   source `partition`, and the key `partition` on the dataset, were ignored:
-  rows declared as test rows were loaded as training rows. A source without a
-  `partition` beside sources that declare one is refused too; it was dropped.
+  rows declared as test rows were loaded as training rows. Spectra, targets or
+  weights without a `partition` beside sources that declare one are refused too;
+  they were dropped. A metadata source is still left out, now with a warning.
 - Read `na_policy` and `na_fill_config` in loading parameters, and
   `na: <policy>`. They were ignored.
-- Leave the held-out files of a folder unassigned, with a warning, when it holds
-  both validation and test files. They were proposed as two sources of the same
-  samples.
+- Refuse to load a folder that holds both validation and test files, as the
+  Python SDK does. They were read as two sources of the same samples. `infer`
+  leaves them unassigned, with a warning.
 - Propose a classification task for a target column of text labels. It was
   proposed as a regression.
 - Pass repeated origins on with declared groups or experimental units. Sample

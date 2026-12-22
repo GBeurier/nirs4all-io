@@ -171,9 +171,13 @@ fn all_same_role(src: &SourceSpec) -> bool {
 /// `partitions` splits the assembled rows; a source that declares its own
 /// partition has none left to split.
 pub(crate) fn refuse_split_of_assigned_sources(spec: &DatasetSpec) -> Result<(), SpecError> {
+    let selects_rows = spec
+        .partitions
+        .as_ref()
+        .is_some_and(|p| !matches!(p.by, None | Some(PartitionBy::Files)));
     let assigned = spec.sources.iter().find(|s| s.partition.is_some());
     match assigned {
-        Some(source) if spec.partitions.is_some() => Err(SpecError::new(format!(
+        Some(source) if selects_rows => Err(SpecError::new(format!(
             "partitions cannot be applied: source '{}' already declares its partition",
             source.id
         ))),

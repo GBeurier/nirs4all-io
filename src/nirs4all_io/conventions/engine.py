@@ -84,6 +84,7 @@ class ConventionResult:
     fold_files: list[str] = field(default_factory=list)
     unmatched: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    held_out_conflict: str | None = None  # validation and test files that compete for the held-out partition
     vendor: VendorCorpusResult | None = None
 
 
@@ -171,7 +172,8 @@ def match_items(
         role, partition = mapped
         # validation and test files hold different samples: they are not two sources of one partition
         if len(matched) > 1 and len(cohorts) > 1:
-            result.warnings.append(f"{role_key}: validation and test files found ({', '.join(matched)}), none is used; declare the held-out files")
+            result.held_out_conflict = f"{role_key}: validation and test files found ({', '.join(matched)}), none is used; declare the held-out files"
+            result.warnings.append(result.held_out_conflict)
             continue
         if len(matched) > 1:
             result.warnings.append(f"{role_key}: {len(matched)} files matched -> multi-source")

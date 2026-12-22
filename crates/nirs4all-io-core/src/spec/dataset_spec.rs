@@ -1061,7 +1061,7 @@ impl DatasetSpec {
         let m = d.as_object().ok_or_else(|| {
             SpecError::new(format!("DatasetSpec must be a mapping, got {}", py_type(d)))
         })?;
-        if m.contains_key("partition") {
+        if m.get("partition").is_some_and(|v| !v.is_null()) {
             return Err(SpecError::new(
                 "unknown key 'partition': declare the split of a dataset with 'partitions'; \
                  a random split belongs to the pipeline",

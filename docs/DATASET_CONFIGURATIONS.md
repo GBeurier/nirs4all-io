@@ -546,7 +546,9 @@ cross-validation rows, and legacy `val_*` input aliases still map to test.
 
 > Train/test/val/predict as **separate files** is expressed by putting `partition:`
 > on each source (or by folder conventions), not by `partitions.by`. The two
-> forms are refused together, and so is a `partition` key on the dataset.
+> forms are refused together, and so is a `partition` key on the dataset. When some
+sources declare a partition, the others must do so too; a metadata source without
+one is left out, with a warning.
 
 ---
 

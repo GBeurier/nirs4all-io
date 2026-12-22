@@ -711,6 +711,9 @@ fn spec_from_directory(
     let conv_ref: Vec<&str> = conv.iter().map(String::as_str).collect();
     let profiles = resolve_profiles(&conv_ref)?;
     let result = match_items(&iset.names(), &profiles, None, None);
+    if let Some(conflict) = &result.held_out_conflict {
+        return Err(SpecError::new(conflict.clone()));
+    }
     let mut spec_dict = assignments_to_spec_dict(&result, name);
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
     let samples = discovery_samples(&spec_dict, &refs, limits)?;
@@ -755,6 +758,9 @@ fn to_spec_paths(
     names.sort();
     names.dedup();
     let result = match_items(&names, &profiles, None, None);
+    if let Some(conflict) = &result.held_out_conflict {
+        return Err(SpecError::new(conflict.clone()));
+    }
     let mut spec_dict = assignments_to_spec_dict(&result, name.unwrap_or("dataset"));
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
     let samples = discovery_samples(&spec_dict, &refs, limits)?;

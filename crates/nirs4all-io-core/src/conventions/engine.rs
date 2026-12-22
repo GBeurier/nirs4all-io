@@ -113,6 +113,8 @@ pub struct ConventionResult {
     pub fold_files: Vec<String>,
     pub unmatched: Vec<String>,
     pub warnings: Vec<String>,
+    /// Validation and test files that compete for the held-out partition.
+    pub held_out_conflict: Option<String>,
     pub vendor: Option<VendorCorpusResult>,
 }
 
@@ -252,10 +254,12 @@ pub fn match_items(
         // Validation and test files hold different samples: they are not two
         // sources of one partition.
         if matched.len() > 1 && cohorts.len() > 1 {
-            result.warnings.push(format!(
+            let conflict = format!(
                 "{role_key}: validation and test files found ({}), none is used; declare the held-out files",
                 matched.join(", ")
-            ));
+            );
+            result.warnings.push(conflict.clone());
+            result.held_out_conflict = Some(conflict);
             continue;
         }
         if matched.len() > 1 {
