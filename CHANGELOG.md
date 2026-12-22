@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Refuse binary files such as `.npy`, `.npz` and `.mat` in the tabular reader.
+  They were read as delimited text, which gave one feature with missing values
+  and no error. Decode them first and supply arrays or decoded records.
+- Refuse `member`, `usecols`, `columns`, `skiprows`, `key` and `variable` in
+  `params.format` for delimited text. They were ignored: `member` always read
+  the first file of a ZIP archive, and `usecols` loaded every column.
+- Pass repeated origins on with declared groups or experimental units. Sample
+  relations kept only the groups, so two rows of one origin could be placed in
+  training and validation. They now also carry `io.origin_id`, and DAG-ML keeps
+  such rows together. Other records keep their relations and fingerprints.
+- Infer cm-1 for an axis that reaches beyond 3000 without a written unit. Mid
+  infrared axes such as 400 to 4000, and near infrared axes beside a target
+  column, were proposed in nm. An axis with decimal commas and a short written
+  unit such as `700cm-1` now also get their unit. A declared unit still wins.
+- R: read `integer64` spectra, wavelengths and targets exactly, with or without
+  the `bit64` package, and refuse values of 2^53 or more. They were read as
+  numbers near zero.
+- R: send declared numbers to IO with all their digits. A fill value of
+  0.123456 was sent as 0.1235.
+
 ## 0.8.0
 
 - Preserve declared sample, observation, group and repetition roles when

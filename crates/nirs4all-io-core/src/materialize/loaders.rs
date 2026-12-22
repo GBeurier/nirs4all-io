@@ -882,6 +882,42 @@ pub fn undeclared_delimiter(bytes: &[u8]) -> DelimiterVerdict {
     }
 }
 
+/// Leading bytes inspected for a NUL, which delimited text never contains.
+const BINARY_SAMPLE_BYTES: usize = 8 * 1024;
+
+/// Refuse a binary container (NumPy, NPZ, MATLAB, HDF5, vendor spectra, UTF-16)
+/// that the delimited reader would otherwise turn into a table without data.
+fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
+    if bytes[..bytes.len().min(BINARY_SAMPLE_BYTES)].contains(&0) {
+        return Err(SpecError::new(
+            "binary content is not a delimited table; decode the file first and \
+             supply its arrays or decoded records (UTF-16 text must be saved as UTF-8)",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a declared option that the delimited reader does not apply: ignoring
+/// it would load other columns or another archive member than requested.
+fn refuse_unapplied_options(params: &LoadingParams) -> Result<(), SpecError> {
+    for option in [
+        "usecols", "columns", "skiprows", "member", "key", "variable",
+    ] {
+        if params
+            .format
+            .values
+            .get(option)
+            .is_some_and(|value| !value.is_null())
+        {
+            return Err(SpecError::new(format!(
+                "loading.format.{option} is not supported for delimited text; \
+                 select columns with the source `columns` selectors and extract archive members first"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Assembly-only guard; raw read/inspection callers keep their own contracts.
 pub fn refuse_undeclared_delimiter(
     bytes: &[u8],
@@ -889,6 +925,12 @@ pub fn refuse_undeclared_delimiter(
     source_id: &str,
     name: &str,
 ) -> Result<(), SpecError> {
+    refuse_binary_bytes(bytes).map_err(|error| {
+        SpecError::new(format!(
+            "source '{source_id}': file '{name}': {}",
+            error.message
+        ))
+    })?;
     if params.delimiter.as_deref().is_some_and(|d| !d.is_empty()) {
         return Ok(());
     }
@@ -1071,6 +1113,8 @@ pub(crate) fn read_table_bytes_for_keys(
     limits: Option<TabularReadLimits>,
     keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
+    refuse_binary_bytes(bytes)?;
+    refuse_unapplied_options(params)?;
     let delimiter = params
         .delimiter
         .as_deref()

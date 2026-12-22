@@ -337,6 +337,18 @@ params:
     member: null               # archive member
 ```
 
+Declare `header_unit` whenever you know it. `load` never adds a unit to a header
+without one. `infer` proposes a unit for a numeric axis: the written suffix (`nm`
+or `cm-1`) if there is one, cm-1 if the axis reaches beyond 3000, and nm
+otherwise. It cannot recognize a short wavenumber axis: 700 to 1700 cm-1 is
+proposed in nm.
+
+The native loader reads delimited text (also in `.gz`, or as the first file of a
+`.zip`), `.xlsx`, `.xlsm` and Parquet. It refuses binary files such as `.npy`,
+`.npz` and `.mat`: decode them first and supply the arrays. It also refuses
+`usecols`, `columns`, `member`, `key` and `variable` for delimited text; use the
+source `columns` selectors instead.
+
 Native IO refuses explicit `mean` and `median` fill methods at spec admission,
 including under inactive `ignore` or drop policies and without missing data.
 Statistics across samples belong in fitted preprocessing within the training
