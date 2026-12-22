@@ -421,6 +421,25 @@ mod tests {
     }
 
     #[test]
+    fn several_training_files_are_sources_in_name_order() {
+        let profs = resolve_profiles(&["nirs4all-classic"]).unwrap();
+        let files = ["Xcal_MIR.csv", "Ycal.csv", "Xcal_NIR.csv"];
+        let r = match_items(&names(&files), &profs, None, None);
+        let sources: Vec<_> = r
+            .assignments
+            .iter()
+            .filter(|a| a.role == Role::Features)
+            .map(|a| (a.name.as_str(), a.partition, a.source_index))
+            .collect();
+        let train = Some(Partition::Train);
+        assert_eq!(
+            sources,
+            [("Xcal_MIR.csv", train, 0), ("Xcal_NIR.csv", train, 1)]
+        );
+        assert!(r.warnings.iter().any(|w| w.contains("multi-source")));
+    }
+
+    #[test]
     fn validation_and_test_files_are_never_two_sources_of_one_partition() {
         let files = ["Xcal.csv", "Ycal.csv", "Xval.csv", "Xtest.csv", "Yval.csv"];
         let profs = resolve_profiles(&["nirs4all-classic"]).unwrap();
