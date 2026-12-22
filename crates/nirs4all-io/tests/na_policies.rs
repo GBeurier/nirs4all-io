@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+//! Every missing-value policy, with results worked out by hand.
+
+use nirs4all_io::core::materialize::AssembledDataset;
+use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
+use nirs4all_io::materialize::assemble;
+use serde_json::{json, Value};
+
+/// Assemble a classic configuration over the given files.
+fn load(files: &[(&str, &str)], config: Value) -> Result<AssembledDataset, String> {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    DatasetSpec::from_value(&normalize_to_spec_dict(&config))
+        .and_then(|spec| assemble(&spec, dir.path()))
+        .map_err(|error| error.to_string())
+}
+
+/// `f1` misses row 1 and `f2` misses row 2.
+const X: &str = "f1;f2;f3\n1;10;100\n;20;200\n3;;300\n4;40;400\n5;50;500\n";
+
+fn features(na: Value) -> Result<(Vec<String>, Vec<f64>), String> {
+    load(
+        &[("X.csv", X)],
+        json!({"train_x": "X.csv", "global_params": {"delimiter": ";", "na": na}}),
+    )
+    .map(|data| {
+        let block = &data.blocks["train"];
+        (block.feature_headers[0].clone(), block.x[0].data.clone())
+    })
+}
+
+#[track_caller]
+fn assert_same(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        assert!(a == e || (a.is_nan() && e.is_nan()), "{actual:?}");
+    }
+}
+
+#[test]
+fn abort_names_the_first_missing_cell_and_is_the_default() {
+    for na in [
+        json!({"policy": "abort"}),
+        json!({"policy": "auto"}),
+        json!({}),
+    ] {
+        let error = features(na).unwrap_err();
+        assert!(
+            error.contains("NA values detected") && error.contains("'f1' (row: 1)"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn removal_and_ignore_keep_exactly_the_complete_part() {
+    let (names, x) = features(json!({"policy": "remove_sample"})).unwrap();
+    assert_eq!(names, ["f1", "f2", "f3"]);
+    assert_eq!(x, [1., 10., 100., 4., 40., 400., 5., 50., 500.]);
+
+    let (names, x) = features(json!({"policy": "remove_feature"})).unwrap();
+    assert_eq!(names, ["f3"]);
+    assert_eq!(x, [100., 200., 300., 400., 500.]);
+
+    let nan = f64::NAN;
+    let (_, x) = features(json!({"policy": "ignore"})).unwrap();
+    assert_same(
+        &x,
+        &[
+            1., 10., 100., nan, 20., 200., 3., nan, 300., 4., 40., 400., 5., 50., 500.,
+        ],
+    );
+}
+
+#[test]
+fn a_replacement_uses_the_declared_value_or_a_neighbour_in_the_same_sample() {
+    let nan = f64::NAN;
+    // (fill, row 1, row 2). Row 1 has no value before its gap.
+    for (fill, row1, row2) in [
+        (json!({}), [0., 20., 200.], [3., 0., 300.]),
+        (
+            json!({"method": "value", "fill_value": -1.5}),
+            [-1.5, 20., 200.],
+            [3., -1.5, 300.],
+        ),
+        (
+            json!({"method": "forward_fill"}),
+            [nan, 20., 200.],
+            [3., 3., 300.],
+        ),
+        (
+            json!({"method": "backward_fill"}),
+            [20., 20., 200.],
+            [3., 300., 300.],
+        ),
+    ] {
+        let (_, x) = features(json!({"policy": "replace", "fill": fill})).unwrap();
+        assert_same(&x[3..6], &row1);
+        assert_same(&x[6..9], &row2);
+        assert_eq!(x[..3], [1., 10., 100.]);
+    }
+}
+
+#[test]
+fn complete_data_is_unchanged_by_every_policy() {
+    for policy in [
+        "auto",
+        "abort",
+        "remove_sample",
+        "remove_feature",
+        "replace",
+        "ignore",
+    ] {
+        let data = load(
+            &[("X.csv", "a;b\n1.5;2\n3;4.25\n")],
+            json!({"train_x": "X.csv", "global_params": {"delimiter": ";", "na": {"policy": policy}}}),
+        )
+        .unwrap();
+        assert_eq!(data.blocks["train"].x[0].data, [1.5, 2., 3., 4.25]);
+    }
+}
+
+#[test]
+fn an_unknown_policy_is_refused() {
+    for policy in ["unknown_policy", "remove", "drop", "keep", "fill_mean"] {
+        let error = features(json!({ "policy": policy })).unwrap_err();
+        assert!(
+            error.contains("policy") && error.contains(policy),
+            "{error}"
+        );
+    }
+}
+
+/// Two feature files, the targets and the metadata each miss another row.
+#[test]
+fn a_sample_missing_anywhere_is_removed_everywhere() {
+    let data = load(
+        &[
+            ("X1.csv", "a;b\n0;1\n;3\n4;5\n6;7\n8;9\n10;11\n"),
+            ("X2.csv", "c\n100\n101\nNA\n103\n104\n105\n"),
+            ("Y.csv", "y\n0.1\n1.1\n2.1\nNA\n4.1\n5.1\n"),
+            ("M.csv", "id\ns0\ns1\ns2\ns3\nNA\ns5\n"),
+        ],
+        json!({"train_x": ["X1.csv", "X2.csv"], "train_y": "Y.csv", "train_group": "M.csv",
+               "global_params": {"delimiter": ";", "na": {"policy": "remove_sample"}}}),
+    )
+    .unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.n_samples, 2);
+    assert_eq!(block.x[0].data, [0., 1., 10., 11.]);
+    assert_eq!(block.x[1].data, [100., 105.]);
+    assert_eq!(block.y.as_ref().unwrap().data, [0.1, 5.1]);
+    let ids = &block.metadata.as_ref().unwrap().columns[0].values;
+    assert_eq!(format!("{ids:?}"), r#"[Str("s0"), Str("s5")]"#);
+}
+
+#[test]
+fn a_removal_never_hides_files_of_different_lengths() {
+    let error = load(
+        &[("X.csv", "a\n1\nNA\n3\n"), ("Y.csv", "y\n0.1\n1.1\n")],
+        json!({"train_x": "X.csv", "train_y": "Y.csv",
+               "global_params": {"delimiter": ";", "na": {"policy": "remove_sample"}}}),
+    )
+    .unwrap_err();
+    assert!(error.contains("row"), "{error}");
+}
+
+/// A target is kept as missing unless the policy removes or refuses it.
+#[test]
+fn a_missing_target_is_never_filled_or_encoded_as_a_class() {
+    let files = [
+        ("X.csv", "a;b\n0;1\n2;3\n4;5\n6;7\n"),
+        ("Y.csv", "y\n0.1\nNA\n2.1\n3.1\n"),
+        ("C.csv", "class\nwheat\nNA\nbarley\nwheat\n"),
+    ];
+    let targets = |file: &str, policy: &str| {
+        load(
+            &files,
+            json!({"train_x": "X.csv", "train_y": file,
+                   "global_params": {"delimiter": ";", "na": {"policy": policy}}}),
+        )
+        .map(|data| {
+            let block = &data.blocks["train"];
+            let classes = block.y_categorical.values().next().cloned();
+            (block.y.as_ref().unwrap().data.clone(), classes)
+        })
+    };
+    for policy in ["auto", "ignore", "replace", "remove_feature"] {
+        assert_same(
+            &targets("Y.csv", policy).unwrap().0,
+            &[0.1, f64::NAN, 2.1, 3.1],
+        );
+        // Classes are coded by first appearance.
+        let (y, classes) = targets("C.csv", policy).unwrap();
+        assert_same(&y, &[0., f64::NAN, 1., 0.]);
+        assert_eq!(classes.unwrap()["categories"], json!(["wheat", "barley"]));
+    }
+    assert_eq!(
+        targets("Y.csv", "remove_sample").unwrap().0,
+        [0.1, 2.1, 3.1]
+    );
+    assert_eq!(targets("C.csv", "remove_sample").unwrap().0, [0., 1., 0.]);
+    for file in ["Y.csv", "C.csv"] {
+        assert!(targets(file, "abort").unwrap_err().contains("NA values"));
+    }
+}
