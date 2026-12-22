@@ -95,11 +95,37 @@ def test_identity_hook_retains_roles_join_names_and_partition_order(declared_sou
     np.testing.assert_array_equal(projected.targets.ravel(), [2.25, 3.25, 1.25, 4.25])
 
 
-def test_older_consumer_warns_once_and_preserves_metadata(declared_sources):
+class _NonCallableIdentityConsumer(_Consumer):
+    set_identity_columns = False
+
+
+@pytest.mark.parametrize("required_role", ["group_id", "observation_id"])
+@pytest.mark.parametrize("consumer", [_Consumer, _NonCallableIdentityConsumer])
+def test_older_consumer_refuses_unbound_grouping_constraints(declared_sources, required_role, consumer):
+    identity = {"by": "id", "key": "sid"}
+    if required_role == "group_id":
+        identity.update(key="obs", observation_id="obs", group_id="batch__lab")
+    else:
+        identity["observation_id"] = "obs"
+    declared_sources["sample_index"] = identity
+
+    package = nio.load(declared_sources, target="dataset_package")
+    assert package.identity[required_role] == identity[required_role]
+    with pytest.raises(ValueError, match="callable set_identity_columns"):
+        nio.load(package, target="spectrodataset", spectro_dataset_cls=consumer)
+
+
+@pytest.mark.parametrize("same_observation_column", [False, True])
+def test_older_consumer_warns_once_and_preserves_unique_sample_metadata(declared_sources, same_observation_column):
+    identity = {"by": "id", "key": "obs"}
+    if same_observation_column:
+        identity["observation_id"] = "obs"
+    declared_sources["sample_index"] = identity
     with pytest.warns(RuntimeWarning, match="does not support set_identity_columns") as warnings_seen:
         projected = nio.load(declared_sources, target="spectrodataset", spectro_dataset_cls=_Consumer)
     assert len(warnings_seen) == 1
     assert projected.metadata["sid"].tolist() == ["st", "sh", "sv", "sv"]
+    assert projected.metadata["obs"].tolist() == ["t-9", "h-1", "v-10", "v-2"]
 
 
 @pytest.mark.parametrize("consumer", [_Consumer, _IdentityConsumer])

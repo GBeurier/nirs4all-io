@@ -393,6 +393,15 @@ def project_spectrodataset(
         setter = getattr(ds, "set_identity_columns", None)
         if callable(setter):
             setter(**identity_columns)
+        elif "group_id" in identity_columns or (
+            "sample_id" in identity_columns
+            and "observation_id" in identity_columns
+            and identity_columns["sample_id"] != identity_columns["observation_id"]
+        ):
+            raise ValueError(
+                "SpectroDataset consumer requires a callable set_identity_columns to preserve declared groups or "
+                "distinct specimen and observation identities. Upgrade the consumer or load target='dataset_package'."
+            )
         else:
             warnings.warn(
                 "SpectroDataset consumer does not support set_identity_columns; declared identity roles "
