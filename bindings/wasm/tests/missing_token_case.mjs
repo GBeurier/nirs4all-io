@@ -8,11 +8,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const wasm = require(process.argv[2] ?? '../pkg/nirs4all_io_wasm.js');
 
-const MISSING = [
-  '', 'NA', 'na', 'Na', 'nA', 'N/A', 'n/a', 'N/a', 'NaN', 'nan', 'Nan', 'NAN', 'naN', 'nAn', 'null', 'NULL', 'Null',
-  'None', 'none', 'NONE', '#N/A', '#n/a', '#NA', '#na', '<NA>', '<na>', '-NaN', '-nan', '-NAN',
-];
-const TEXT = [' ', '-', '?', '.', 'missing', ' NA'];
+// One spelling per family; the complete table is tested in Rust (missing_token_case.rs).
+const MISSING = ['', 'nA', 'n/A', 'NULL', '<na>'];
+const TEXT = ['-', 'missing'];
 const ROW = 3;
 
 const files = (role, token) => {

@@ -27,10 +27,7 @@ def _spec(path, na):
     }
 
 
-@pytest.mark.parametrize("method", ["mean", "median", " Median ", "MEAN"])
-@pytest.mark.parametrize("policy", ["replace", "ignore", "remove_sample", "remove_feature"])
-@pytest.mark.parametrize("per_column", [True, False])
-@pytest.mark.parametrize("source_override", [True, False])
+@pytest.mark.parametrize(("method", "policy", "per_column", "source_override"), [("mean", "replace", True, False), (" Median ", "ignore", False, True)])
 def test_native_statistical_na_refusal(tmp_path, method, policy, per_column, source_override):
     path = tmp_path / "literal.csv"
     path.write_text(A, encoding="utf-8")

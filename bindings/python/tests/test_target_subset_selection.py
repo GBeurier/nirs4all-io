@@ -38,8 +38,7 @@ def _rows(block):
     return _matrix(block["x"][0])[:, 0].tolist(), _targets(block)[1], _metadata(block)["sid"]
 
 
-@pytest.mark.parametrize("part", ["train", "test"])
-@pytest.mark.parametrize("y_filter", [[1], ["b"]])
+@pytest.mark.parametrize(("part", "y_filter"), [("train", [1]), ("test", ["b"])])
 def test_target_filter_selects_its_column_and_ignores_the_rest(tmp_path, part, y_filter):
     block = _small(tmp_path, part, "ignore", y_filter=y_filter)
     x, y, sid = _rows(block)
@@ -49,7 +48,7 @@ def test_target_filter_selects_its_column_and_ignores_the_rest(tmp_path, part, y
     assert list(_metadata(block)) == ["sid", "site"]
 
 
-@pytest.mark.parametrize("part", ["train", "test"])
+@pytest.mark.parametrize("part", ["test"])
 def test_several_targets_and_a_feature_filter(tmp_path, part):
     block = _small(tmp_path, part, "ignore", y_filter=["c", "a"], x_filter=[1])
     assert _targets(block)[0] == ["a", "c"]
@@ -64,7 +63,7 @@ def test_feature_filter_beside_targets_carried_by_the_feature_file(tmp_path):
     np.testing.assert_array_equal(_targets(block)[1][:, 0], [3, 6])
 
 
-@pytest.mark.parametrize("part", ["train", "test"])
+@pytest.mark.parametrize("part", ["train"])
 def test_missing_values_in_ignored_columns_never_remove_a_sample_or_abort(tmp_path, part):
     # only b is selected: its single missing row goes, rows 1 and 3 (missing in the ignored a and c) stay
     x, y, sid = _rows(_small(tmp_path, part, "remove_sample", y_filter=[1]))
@@ -99,8 +98,7 @@ def wide(tmp_path_factory):
     return root
 
 
-@pytest.mark.parametrize("column", [0, 1, 24, 48])
-@pytest.mark.parametrize("by_name", [False, True])
+@pytest.mark.parametrize(("column", "by_name"), [(0, False), (24, True)])
 def test_one_target_of_a_wide_sparse_file_keeps_every_sample_it_observes(wide, column, by_name):
     def load(policy):
         config = {

@@ -26,19 +26,17 @@ const spec = na => ({
   },
 });
 const refusal = /na\.fill\.method: .* is refused: .*fitted preprocessing/;
-for (const method of ['mean', 'median', ' Median ', 'MEAN']) {
-  for (const policy of ['replace', 'ignore', 'remove_sample', 'remove_feature']) {
-    for (const per_column of [true, false]) {
-      for (const sourceOverride of [false, true]) {
-        const na = { policy, fill: { method, per_column } };
-        const value = spec(sourceOverride ? { policy: 'ignore' } : na);
-        if (sourceOverride) value.sources[0].params.na = na;
-        const text = JSON.stringify(value);
-        assert.throws(() => wasm.validate(text), refusal);
-        assert.throws(() => wasm.assembleDataset(files(A), [], text), refusal);
-      }
-    }
-  }
+// One global and one source request; every combination is tested in Rust.
+for (const [method, policy, per_column, sourceOverride] of [
+  ['mean', 'replace', true, false],
+  [' Median ', 'ignore', false, true],
+]) {
+  const na = { policy, fill: { method, per_column } };
+  const value = spec(sourceOverride ? { policy: 'ignore' } : na);
+  if (sourceOverride) value.sources[0].params.na = na;
+  const text = JSON.stringify(value);
+  assert.throws(() => wasm.validate(text), refusal);
+  assert.throws(() => wasm.assembleDataset(files(A), [], text), refusal);
 }
 
 const ignored = JSON.stringify(spec({ policy: 'ignore' }));

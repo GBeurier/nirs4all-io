@@ -51,4 +51,9 @@ for (const part of ['train', 'test']) {
   assert.deepEqual(both.sid, ['s0', 's2', 's4', 's5']);
   assert.throws(() => load(part, 'abort', [1]), /column 'b'/);
 }
+// A split that these files cannot follow is refused, never ignored.
+const refused = JSON.stringify({
+  train_x: 'X.csv', delimiter: ';', partitions: { by: 'index', train: [0, 1], test: [2, 3, 4, 5] },
+});
+assert.throws(() => wasm.assembleDataset(files, [], wasm.to_spec(refused)), /partitions cannot be applied/);
 console.log('Column filters ignore unselected columns; their missing cells never remove a sample or abort.');

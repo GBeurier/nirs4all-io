@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""Missing-value tokens match without regard to ASCII case, in every role."""
+"""Missing-value tokens match without regard to ASCII case: one witness per role.
+
+The complete token table is tested in Rust (missing_token_case.rs).
+"""
 import pytest
 
 import nirs4all_io as nio
 
-MISSING = [
-    "", "NA", "na", "Na", "nA", "N/A", "n/a", "N/a", "NaN", "nan", "Nan", "NAN", "naN", "nAn", "null", "NULL", "Null",
-    "None", "none", "NONE", "#N/A", "#n/a", "#NA", "#na", "<NA>", "<na>", "-NaN", "-nan", "-NAN",
-]
-TEXT = [" ", "-", "?", ".", "missing", " NA"]
 ROW = 3
 
 
@@ -38,7 +36,7 @@ def _inferred_role(tmp_path, column):
     return next(entry["role"] for entry in plan["resolved_spec"]["sources"][0]["columns"] if column in entry["select"])
 
 
-@pytest.mark.parametrize("token", MISSING)
+@pytest.mark.parametrize("token", ["nA"])
 def test_target_token_is_missing_and_the_column_stays_numeric(tmp_path, token):
     column = _train(tmp_path, "target", token)["y"]["columns"][0]
     assert column["kind"] == "numeric"
@@ -46,21 +44,21 @@ def test_target_token_is_missing_and_the_column_stays_numeric(tmp_path, token):
     assert _inferred_role(tmp_path, "y") == "targets"
 
 
-@pytest.mark.parametrize("token", MISSING)
+@pytest.mark.parametrize("token", ["<na>"])
 def test_spectral_token_is_missing(tmp_path, token):
     validity = _train(tmp_path, "spectral", token)["x"][0]["validity"]
     assert validity == [index != ROW * 3 + 1 for index in range(24)]
     assert _inferred_role(tmp_path, "x2") == "features"
 
 
-@pytest.mark.parametrize("token", MISSING)
+@pytest.mark.parametrize("token", ["NULL"])
 def test_metadata_token_is_missing_and_the_column_stays_numeric(tmp_path, token):
     columns = _train(tmp_path, "metadata", token)["metadata"]["columns"]
     values = next(column["values"] for column in columns if column["name"] == "batch")
     assert values == [None if row == ROW else float(row % 3 + 1) for row in range(8)]
 
 
-@pytest.mark.parametrize("token", TEXT)
+@pytest.mark.parametrize("token", ["missing"])
 def test_spelling_outside_the_vocabulary_stays_text(tmp_path, token):
     assert _train(tmp_path, "target", token)["y"]["columns"][0]["kind"] == "classification_string"
     assert _inferred_role(tmp_path, "y") == "metadata"
@@ -68,7 +66,7 @@ def test_spelling_outside_the_vocabulary_stays_text(tmp_path, token):
     assert next(column["values"] for column in columns if column["name"] == "batch")[ROW] == token
 
 
-@pytest.mark.parametrize("token", ["na", "Nan", "NONE"])
+@pytest.mark.parametrize("token", ["Nan"])
 def test_text_column_keeps_its_labels_and_only_the_token_cell_is_missing(tmp_path, token):
     path = tmp_path / "labels.csv"
     path.write_text(f"id,x1,site,y\ns0,1,north,low\ns1,2,{token},high\ns2,3,south,{token}\ns3,4,north,low\n", encoding="utf-8")
