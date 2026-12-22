@@ -114,23 +114,24 @@ impl Default for NaConfig {
 
 impl NaConfig {
     /// Read `na`, its short form `na: <policy>`, or `na_policy` with
-    /// `na_fill_config`.
+    /// `na_fill_config`. The short forms are SDK names: a value that IO does not
+    /// apply (`mean`) leaves the default policy, which refuses a missing cell.
     fn from_params(params: &Map<String, Value>) -> Result<Self, SpecError> {
+        let mut na = Map::new();
         match params.get("na").filter(|v| !v.is_null()) {
             Some(policy @ Value::String(_)) => {
-                Self::from_value(Some(&serde_json::json!({ "policy": policy })))
+                na.insert("policy".into(), policy.clone());
             }
-            Some(na) => Self::from_value(Some(na)),
+            Some(na) => return Self::from_value(Some(na)),
             None => {
-                let mut na = Map::new();
                 for (name, key) in [("policy", "na_policy"), ("fill", "na_fill_config")] {
                     if let Some(value) = params.get(key).filter(|v| !v.is_null()) {
                         na.insert(name.into(), value.clone());
                     }
                 }
-                Self::from_value(Some(&Value::Object(na)))
             }
         }
+        Ok(Self::from_value(Some(&Value::Object(na))).unwrap_or_default())
     }
 
     fn from_value(d: Option<&Value>) -> Result<Self, SpecError> {

@@ -81,14 +81,19 @@ class NaConfig:
 
     @classmethod
     def from_params(cls, params: dict) -> NaConfig:
-        """Read ``na``, its short form ``na: <policy>``, or ``na_policy`` with ``na_fill_config``."""
+        """Read ``na``, its short form ``na: <policy>``, or ``na_policy`` with ``na_fill_config``.
+
+        The short forms are SDK names: a value that IO does not apply (``mean``)
+        leaves the default policy, which refuses a missing cell.
+        """
         na = params.get("na")
-        if isinstance(na, str):
-            return cls.from_dict({"policy": na})
-        if na is not None:
+        if na is not None and not isinstance(na, str):
             return cls.from_dict(na)
-        short = {"policy": params.get("na_policy"), "fill": params.get("na_fill_config")}
-        return cls.from_dict({name: value for name, value in short.items() if value is not None})
+        short = {"policy": na} if na is not None else {"policy": params.get("na_policy"), "fill": params.get("na_fill_config")}
+        try:
+            return cls.from_dict({name: value for name, value in short.items() if value is not None})
+        except SpecError:
+            return cls()
 
     def to_dict(self) -> dict:
         out: dict = {"policy": self.policy.value}

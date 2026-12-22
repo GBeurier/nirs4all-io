@@ -136,10 +136,11 @@ fn the_short_policy_names_are_read() {
         rows(fill(json!({"method": "value", "fill_value": 9}))).unwrap(),
         [1., 2., 3., 9., 5., 6., 7., 8.]
     );
-    assert!(rows(fill(json!({"method": "mean"})))
-        .unwrap_err()
-        .contains("is refused"));
-    assert!(rows(json!({"na_policy": "drop"}))
-        .unwrap_err()
-        .contains("drop"));
+    // A value that IO does not apply never hides a missing cell.
+    for other in [
+        fill(json!({"method": "mean"})),
+        json!({"na_policy": "drop"}),
+    ] {
+        assert!(rows(other).unwrap_err().contains("NA values detected"));
+    }
 }
