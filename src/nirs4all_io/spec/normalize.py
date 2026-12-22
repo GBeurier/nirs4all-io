@@ -30,7 +30,7 @@ _TARGET_ROLES = ["y", "target", "targets", "label", "labels", "response", "respo
 _METADATA_ROLES = ["group", "groups", "meta", "metadata", "m", "samplemeta", "samplemetadata"]
 
 # Root-level loading-param keys accepted as a shorthand (A.12/75), folded into params.
-_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "categorical", "categorical_mode", "encoding", "signal_type"}
+_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "categorical", "encoding", "signal_type"}
 
 
 def normalize_key(key: Any) -> str:

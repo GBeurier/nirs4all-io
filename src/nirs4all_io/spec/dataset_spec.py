@@ -136,7 +136,7 @@ class LoadingParams:
             signal_type=SignalType.coerce(d["signal_type"], field="params.signal_type") if d.get("signal_type") is not None else None,
             encoding=d.get("encoding"),
             na=NaConfig.from_params(d),
-            categorical=CategoricalMode.coerce(categorical, field="params.categorical") if (categorical := _get(d, "categorical", "categorical_mode")) is not None else None,
+            categorical=CategoricalMode.coerce(d["categorical"], field="params.categorical") if d.get("categorical") is not None else None,
             format=FormatParams.from_dict(d.get("format")),
         )
 

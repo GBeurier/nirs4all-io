@@ -255,10 +255,9 @@ impl LoadingParams {
             })?,
             encoding: opt_string(d.get("encoding")),
             na: NaConfig::from_params(d)?,
-            categorical: get_first(d, &["categorical", "categorical_mode"])
-                .filter(|v| !v.is_null())
-                .map(|v| CategoricalMode::coerce(v, "params.categorical"))
-                .transpose()?,
+            categorical: coerce_opt(d, "categorical", |v| {
+                CategoricalMode::coerce(v, "params.categorical")
+            })?,
             format: FormatParams::from_value(d.get("format")),
         })
     }

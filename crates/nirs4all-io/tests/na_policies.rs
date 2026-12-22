@@ -206,3 +206,16 @@ fn a_missing_target_is_never_filled_or_encoded_as_a_class() {
         assert!(targets(file, "abort").unwrap_err().contains("NA values"));
     }
 }
+
+#[test]
+fn text_classes_do_not_depend_on_the_sdk_option_categorical_mode() {
+    // `preserve` in this SDK option means: keep the text. It must not blank it.
+    let data = load(
+        &[("X.csv", "a\n1\n2\n3\n"), ("Y.csv", "y\nred\nblue\nred\n")],
+        json!({"train_x": "X.csv", "train_y": "Y.csv", "global_params":
+            {"delimiter": ";", "categorical_mode": "preserve"}}),
+    )
+    .unwrap();
+    let y = data.blocks["train"].y.as_ref().unwrap();
+    assert_same(&y.data, &[0., 1., 0.]);
+}
