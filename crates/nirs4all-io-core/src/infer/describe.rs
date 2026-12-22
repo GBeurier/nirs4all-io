@@ -33,11 +33,11 @@ static HEADER_PATTERNS: LazyLock<HeaderPatterns> = LazyLock::new(|| {
     // Python matches these with re.IGNORECASE.
     let c = |p: &str| RegexBuilder::new(p).case_insensitive(true).build().unwrap();
     HeaderPatterns {
-        nm: vec![c(r"^\d{3,4}(?:\.\d+)?$"), c(r"^\d{3,4}(?:\.\d+)?nm$")],
+        nm: vec![c(r"^\d{3,4}(?:\.\d+)?$"), c(r"^\d+(?:\.\d+)?nm$")],
         cm1: vec![
             c(r"^\d{4,5}(?:\.\d+)?$"),
-            c(r"^\d{4,5}(?:\.\d+)?cm-1$"),
-            c(r"^\d{4,5}(?:\.\d+)?wavenumber$"),
+            c(r"^\d+(?:\.\d+)?cm-1$"),
+            c(r"^\d+(?:\.\d+)?wavenumber$"),
         ],
         text: vec![c(r"^[a-zA-Z]"), c(r"^feature_\d+$"), c(r"^[xX]_?\d+$")],
         index: vec![c(r"^\d{1,3}$")],
@@ -318,6 +318,9 @@ pub fn detect_wavelength_header(
     (true, 0.85)
 }
 
+/// Largest coordinate that an axis without a written unit can have in nm.
+const MAX_WAVELENGTH_NM: f64 = 3000.0;
+
 /// Detect the header unit (`nm`/`cm-1`/`text`/`index`) with a confidence.
 pub fn detect_header_unit(header_row: &[String]) -> (String, f64) {
     let units = ["nm", "cm-1", "text", "index"];
@@ -355,21 +358,27 @@ pub fn detect_header_unit(header_row: &[String]) -> (String, f64) {
         )
         .0;
     if best == "nm" || best == "cm-1" {
-        let vals: Result<Vec<f64>, _> = header_row
+        let filled = header_row.iter().filter(|c| !c.trim().is_empty()).count();
+        let vals: Vec<f64> = header_row
             .iter()
-            .filter(|c| !c.trim().is_empty())
-            .map(|c| c.trim().parse::<f64>())
+            .filter_map(|c| c.trim().parse::<f64>().ok())
             .collect();
-        if let Ok(vals) = vals {
-            if !vals.is_empty() {
-                let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
-                let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                if (350.0..=2500.0).contains(&lo) && hi <= 2500.0 {
-                    return ("nm".to_string(), 0.8);
-                }
-                if (400.0..=12500.0).contains(&lo) && hi <= 12500.0 && lo > 2500.0 {
-                    return ("cm-1".to_string(), 0.8);
-                }
+        if !vals.is_empty() {
+            let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let pure = vals.len() == filled;
+            if pure && (350.0..=2500.0).contains(&lo) && hi <= 2500.0 {
+                return ("nm".to_string(), 0.8);
+            }
+            // The digit patterns count a four-digit wavenumber as a wavelength.
+            // Near infrared ends at 2500 nm, so a larger axis is in cm-1.
+            if hi > MAX_WAVELENGTH_NM && hi <= 15000.0 {
+                let confidence = if pure {
+                    0.8
+                } else {
+                    vals.len() as f64 / filled as f64
+                };
+                return ("cm-1".to_string(), confidence);
             }
         }
     }
@@ -425,7 +434,8 @@ pub fn describe_text(text: &str, sample_lines: usize) -> FileDescription {
             (false, 0.0)
         };
         desc.is_wavelength_header = is_wl;
-        let (header_unit, uconf) = detect_header_unit(&rows[0]);
+        let header: Vec<String> = rows[0].iter().map(|c| c.replace(decimal, ".")).collect();
+        let (header_unit, uconf) = detect_header_unit(&header);
         desc.header_unit = header_unit;
         if is_wl {
             let vals: Result<Vec<f64>, _> = rows[0]

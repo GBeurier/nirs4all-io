@@ -27,11 +27,14 @@ from ..spec.dataset_spec import LoadingParams
 DELIMITERS = [",", ";", "\t", "|", " "]
 
 HEADER_PATTERNS: dict[str, list[str]] = {
-    "nm": [r"^\d{3,4}(?:\.\d+)?$", r"^\d{3,4}(?:\.\d+)?nm$"],
-    "cm-1": [r"^\d{4,5}(?:\.\d+)?$", r"^\d{4,5}(?:\.\d+)?cm-1$", r"^\d{4,5}(?:\.\d+)?wavenumber$"],
+    "nm": [r"^\d{3,4}(?:\.\d+)?$", r"^\d+(?:\.\d+)?nm$"],
+    "cm-1": [r"^\d{4,5}(?:\.\d+)?$", r"^\d+(?:\.\d+)?cm-1$", r"^\d+(?:\.\d+)?wavenumber$"],
     "text": [r"^[a-zA-Z]", r"^feature_\d+$", r"^[xX]_?\d+$"],
     "index": [r"^\d{1,3}$"],
 }
+
+# Largest coordinate that an axis without a written unit can have in nm.
+MAX_WAVELENGTH_NM = 3000
 
 
 @dataclass
@@ -170,6 +173,13 @@ def detect_wavelength_header(first_row: list[str], data_rows: list[list[str]], d
     return True, 0.85
 
 
+def _as_float(cell: str) -> float | None:
+    try:
+        return float(cell)
+    except ValueError:
+        return None
+
+
 def detect_header_unit(header_row: list[str]) -> tuple[str, float]:
     scores = {unit: 0 for unit in HEADER_PATTERNS}
     for cell in header_row:
@@ -185,15 +195,17 @@ def detect_header_unit(header_row: list[str]) -> tuple[str, float]:
         return "text", 0.5
     best = max(scores, key=lambda k: scores[k])
     if best in ("nm", "cm-1"):
-        try:
-            vals = [float(c.strip()) for c in header_row if c.strip()]
+        filled = [c.strip() for c in header_row if c.strip()]
+        vals = [value for c in filled if (value := _as_float(c)) is not None]
+        if vals:
             lo, hi = min(vals), max(vals)
-            if 350 <= lo <= 2500 and hi <= 2500:
+            pure = len(vals) == len(filled)
+            if pure and 350 <= lo <= 2500 and hi <= 2500:
                 return "nm", 0.8
-            if 400 <= lo <= 12500 and hi <= 12500 and lo > 2500:
-                return "cm-1", 0.8
-        except ValueError:
-            pass
+            # The digit patterns count a four-digit wavenumber as a wavelength.
+            # Near infrared ends at 2500 nm, so a larger axis is in cm-1.
+            if MAX_WAVELENGTH_NM < hi <= 15000:
+                return "cm-1", 0.8 if pure else len(vals) / len(filled)
     return best, scores[best] / total
 
 
@@ -218,7 +230,7 @@ def describe(source: str | Path, *, sample_lines: int = 50) -> FileDescription:
         desc.column_names = [c.strip() for c in rows[0]]
         is_wl, _ = detect_wavelength_header(rows[0], rows[1:6], desc.decimal_separator) if len(rows[0]) >= 10 else (False, 0.0)
         desc.is_wavelength_header = is_wl
-        desc.header_unit, uconf = detect_header_unit(rows[0])
+        desc.header_unit, uconf = detect_header_unit([c.replace(desc.decimal_separator, ".") for c in rows[0]])
         if is_wl:
             try:
                 vals = [float(c.strip().replace(desc.decimal_separator, ".")) for c in rows[0]]
