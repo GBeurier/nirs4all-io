@@ -996,17 +996,22 @@ fn normalize_dataset_record(
     }
     Ok(out)
 }
-/// Whether origins repeat while `group_id` carries another relation (groups or
-/// units). Such origins still forbid separating their samples, so projections
-/// pass them on as `io.origin_id`, which DAG-ML joins with the group.
+/// Whether an origin spans several values of `group_id`, which carries the
+/// groups or units. Such an origin still forbids separating its samples, so
+/// projections pass it on as `io.origin_id`, which DAG-ML joins with the group.
 pub fn group_hides_origins(normalized: &Value) -> bool {
     let raw = &normalized["dataset"];
-    let grouped = !raw["groups"].is_null() || raw["independent_unit_ids"].is_array();
-    grouped
-        && normalized["origin_ids"].as_array().is_some_and(|origins| {
-            let distinct = origins.iter().map(Value::as_str).collect::<BTreeSet<_>>();
-            distinct.len() != origins.len()
-        })
+    let groups = raw["groups"]["values"]
+        .as_array()
+        .or(raw["independent_unit_ids"].as_array());
+    let (Some(groups), Some(origins)) = (groups, normalized["origin_ids"].as_array()) else {
+        return false;
+    };
+    let mut first = BTreeMap::new();
+    origins
+        .iter()
+        .zip(groups)
+        .any(|(origin, group)| *first.entry(origin.as_str()).or_insert(group) != group)
 }
 fn mask_true(shape: &[usize]) -> Value {
     if shape.is_empty() {

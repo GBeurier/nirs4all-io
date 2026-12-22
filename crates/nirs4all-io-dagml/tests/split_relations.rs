@@ -68,6 +68,10 @@ fn repeated_origins_travel_with_declared_groups_or_units() {
     assert_eq!(labels(&rows, "io.origin_id"), [None; 4]);
     let rows = dense(groups, Some(units), json!(["s1", "s2", "s3", "s4"]));
     assert_eq!(labels(&rows, "io.origin_id"), [None; 4]);
+    // Nor when every origin stays inside one group.
+    let whole = json!({"dtype": "<U2", "shape": [4], "values": ["g1", "g1", "g1", "g1"]});
+    let rows = dense(whole, None, json!(ORIGINS));
+    assert_eq!(labels(&rows, "io.origin_id"), [None; 4]);
 }
 
 #[test]
