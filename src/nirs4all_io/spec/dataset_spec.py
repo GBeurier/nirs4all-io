@@ -79,6 +79,17 @@ class NaConfig:
             fill_per_column=bool(fill.get("per_column", True)),
         )
 
+    @classmethod
+    def from_params(cls, params: dict) -> NaConfig:
+        """Read ``na``, its short form ``na: <policy>``, or ``na_policy`` with ``na_fill_config``."""
+        na = params.get("na")
+        if isinstance(na, str):
+            return cls.from_dict({"policy": na})
+        if na is not None:
+            return cls.from_dict(na)
+        short = {"policy": params.get("na_policy"), "fill": params.get("na_fill_config")}
+        return cls.from_dict({name: value for name, value in short.items() if value is not None})
+
     def to_dict(self) -> dict:
         out: dict = {"policy": self.policy.value}
         fill = _drop_none({"method": self.fill_method.value if self.fill_method else None, "fill_value": self.fill_value, "per_column": self.fill_per_column or None})
@@ -124,8 +135,8 @@ class LoadingParams:
             header_unit=HeaderUnit.coerce(d["header_unit"], field="params.header_unit") if d.get("header_unit") is not None else None,
             signal_type=SignalType.coerce(d["signal_type"], field="params.signal_type") if d.get("signal_type") is not None else None,
             encoding=d.get("encoding"),
-            na=NaConfig.from_dict(d.get("na")),
-            categorical=CategoricalMode.coerce(d["categorical"], field="params.categorical") if d.get("categorical") is not None else None,
+            na=NaConfig.from_params(d),
+            categorical=CategoricalMode.coerce(categorical, field="params.categorical") if (categorical := _get(d, "categorical", "categorical_mode")) is not None else None,
             format=FormatParams.from_dict(d.get("format")),
         )
 
@@ -607,6 +618,8 @@ class DatasetSpec:
     def from_dict(cls, d: dict) -> DatasetSpec:
         if not isinstance(d, dict):
             raise SpecError(f"DatasetSpec must be a mapping, got {type(d).__name__}")
+        if "partition" in d:
+            raise SpecError("unknown key 'partition': declare the split of a dataset with 'partitions'; a random split belongs to the pipeline")
         return cls(
             schema_version=int(d.get("schema_version", SCHEMA_VERSION)),
             name=d.get("name"),

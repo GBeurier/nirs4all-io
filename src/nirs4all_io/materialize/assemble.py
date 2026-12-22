@@ -917,6 +917,11 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
     combined_df: pd.DataFrame | None = None
     train_rows: list[int] | None = None
     if partitions:
+        if spec.partitions is not None:
+            raise SpecError("partitions cannot be applied: the sources already declare their partition")
+        unassigned = next((t.source_id for t in tables.values() if t.partition is None and t.kind != SourceKind.LOOKUP.value), None)
+        if unassigned is not None:
+            raise SpecError(f"source '{unassigned}' declares no partition while other sources do: its rows would be dropped")
         for part in partitions:
             part_tables = {sid: t for sid, t in tables.items() if t.partition == part or t.kind == SourceKind.LOOKUP.value}
             assembled.blocks[part], _ = _assemble_block(part_tables, spec, audits, assembled.warnings, options)

@@ -1455,6 +1455,17 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     let mut combined_df: Option<Frame> = None;
     let mut train_rows: Option<Vec<usize>> = None;
     if !partitions.is_empty() {
+        // The in-memory route assembles a specification that nobody validated.
+        crate::spec::validate::refuse_split_of_assigned_sources(spec)?;
+        if let Some(table) = tables
+            .values()
+            .find(|t| t.partition.is_none() && t.kind != SourceKind::Lookup.value())
+        {
+            return Err(SpecError::new(format!(
+                "source '{}' declares no partition while other sources do: its rows would be dropped",
+                table.source_id
+            )));
+        }
         for part in &partitions {
             let part_tables: IndexMap<&String, &SourceTable> = tables
                 .iter()

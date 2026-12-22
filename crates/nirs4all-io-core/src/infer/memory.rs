@@ -17,7 +17,9 @@ use crate::infer::describe::{
     describe_text, record_description, select_description_params, warn_inferred_header,
     FileDescription,
 };
-use crate::infer::detectors::{detect_signal_type, detect_task_type};
+use crate::infer::detectors::{
+    detect_signal_type, detect_target_task, detect_task_type, TargetCell,
+};
 use crate::infer::identity::{configure_generated_keys, detect_sample_id, repetition_profile};
 use crate::infer::plan::{DatasetPlan, Decision};
 use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
@@ -1885,7 +1887,7 @@ fn infer_signal_and_task(
         spec_dict.get("params"),
     ) {
         if !values.is_empty() {
-            let (task, tscore) = detect_task_type(&values, 0.05);
+            let (task, tscore) = detect_target_task(&values);
             plan.task_type = Some(Decision::new(
                 task,
                 tscore,
@@ -1901,11 +1903,11 @@ fn first_target_values(
     feature_table: &MemTable,
     by_name: &HashMap<String, &NamedBytes>,
     global: Option<&Value>,
-) -> Option<(Vec<f64>, String)> {
+) -> Option<(Vec<TargetCell>, String)> {
     let in_feature = resolve_role_columns(feature_src, feature_table, "targets");
     if let Some(col) = in_feature.first() {
         if feature_table.has_column(col) {
-            return Some((feature_table.numeric_column_f64(col), format!("'{col}'")));
+            return Some((feature_table.target_cells(col), format!("'{col}'")));
         }
     }
     let feature_id = feature_src.get("id").and_then(|v| v.as_str());
@@ -1941,7 +1943,7 @@ fn first_target_values(
         if let Some(col) = col {
             if tdf.has_column(&col) {
                 let id = src.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                return Some((tdf.numeric_column_f64(&col), format!("source '{id}'")));
+                return Some((tdf.target_cells(&col), format!("source '{id}'")));
             }
         }
     }
@@ -2079,10 +2081,17 @@ impl MemTable {
         }
     }
 
-    fn numeric_column_f64(&self, name: &str) -> Vec<f64> {
-        self.column(name)
-            .map(|c| c.values.iter().map(Cell::to_numeric).collect())
+    fn target_cells(&self, name: &str) -> Vec<TargetCell> {
+        let cells = self.column(name).map(|c| c.values.as_slice());
+        cells
             .unwrap_or_default()
+            .iter()
+            .map(|cell| {
+                let missing =
+                    matches!(cell, Cell::Na) || matches!(cell, Cell::Float(f) if f.is_nan());
+                (cell.to_numeric(), (!missing).then(|| cell.to_str_scalar()))
+            })
+            .collect()
     }
 
     fn feature_matrix_f32(&self, cols: &[String]) -> (Vec<f64>, usize) {
@@ -2491,11 +2500,11 @@ mod tests {
         let without_header = json!({"has_header": false});
         let table = cache.read(&file, &source, Some(&without_header)).unwrap();
         assert_eq!(table.n_rows, 20);
-        assert_eq!(table.numeric_column_f64("0")[0], 0.0465041);
+        assert_eq!(table.target_cells("0")[0].0, 0.0465041);
         let with_header = json!({"has_header": true});
         let table = cache.read(&file, &source, Some(&with_header)).unwrap();
         assert_eq!(table.n_rows, 19);
-        assert_eq!(table.numeric_column_f64("0.0465041")[0], 0.0475041);
+        assert_eq!(table.target_cells("0.0465041")[0].0, 0.0475041);
     }
 
     fn named(name: &str, text: &str) -> NamedBytes {

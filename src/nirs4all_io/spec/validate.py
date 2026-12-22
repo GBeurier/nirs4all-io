@@ -104,6 +104,9 @@ def _validate_partitions(spec: DatasetSpec, errors: list[str]) -> None:
     p = spec.partitions
     if p is None:
         return
+    assigned = next((source.id for source in spec.sources if source.partition is not None), None)
+    if assigned is not None:
+        errors.append(f"partitions cannot be applied: source '{assigned}' already declares its partition")
     from .enums import PartitionBy
 
     if p.by == PartitionBy.COLUMN and not p.column:

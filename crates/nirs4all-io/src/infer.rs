@@ -15,7 +15,7 @@ use nirs4all_io_core::infer::describe::{
     describe_text, record_description, select_description_params, warn_inferred_header,
     FileDescription,
 };
-use nirs4all_io_core::infer::detectors::{detect_signal_type, detect_task_type};
+use nirs4all_io_core::infer::detectors::{detect_signal_type, detect_target_task, TargetCell};
 use nirs4all_io_core::infer::identity::{
     configure_generated_keys, detect_sample_id, repetition_profile,
 };
@@ -470,7 +470,7 @@ fn infer_signal_and_task(spec_dict: &mut Value, refs: &FileReferences, plan: &mu
         first_target_values(&sources, feature_src, &table, refs, spec_dict.get("params"))
     {
         if !values.is_empty() {
-            let (task, tscore) = detect_task_type(&values, 0.05);
+            let (task, tscore) = detect_target_task(&values);
             plan.task_type = Some(Decision::new(
                 task,
                 tscore,
@@ -486,11 +486,11 @@ fn first_target_values(
     feature_table: &LoadedTable,
     refs: &FileReferences,
     global: Option<&Value>,
-) -> Option<(Vec<f64>, String)> {
+) -> Option<(Vec<TargetCell>, String)> {
     let in_feature = resolve_role_columns(feature_src, feature_table, "targets");
     if let Some(col) = in_feature.first() {
         if feature_table.has_column(col) {
-            return Some((feature_table.numeric_column_f64(col), format!("'{col}'")));
+            return Some((feature_table.target_cells(col), format!("'{col}'")));
         }
     }
     let feature_id = feature_src.get("id").and_then(|v| v.as_str());
@@ -527,7 +527,7 @@ fn first_target_values(
         if let Some(col) = col {
             if tdf.has_column(&col) {
                 let id = src.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                return Some((tdf.numeric_column_f64(&col), format!("source '{id}'")));
+                return Some((tdf.target_cells(&col), format!("source '{id}'")));
             }
         }
     }

@@ -7,6 +7,8 @@
 //! live in io, not the file layer). The reason string embeds `:.3f`/`:.0%`
 //! formatted values — reproduced via `pyfmt`.
 
+use std::collections::BTreeSet;
+
 use crate::pyfmt::{nanmax, nanmean, nanmin, nanstd, py_fmt_f3, py_pct0};
 
 const WATER_BANDS_NM: [f64; 3] = [1450.0, 1940.0, 2500.0];
@@ -43,6 +45,29 @@ pub fn detect_task_type(y: &[f64], threshold: f64) -> (&'static str, f64) {
         }
     }
     ("regression", 0.8)
+}
+
+/// Number (NaN when it is not one) and text (`None` when missing) of a cell.
+pub type TargetCell = (f64, Option<String>);
+
+/// Task of a target column. Text labels are classes, as they are once loaded.
+/// A number with a decimal comma is not a label: its separator is undeclared.
+pub fn detect_target_task(cells: &[TargetCell]) -> (&'static str, f64) {
+    let is_label = |(number, text): &TargetCell| {
+        let text = text.as_deref().map(|text| text.trim().replace(',', "."));
+        number.is_nan() && text.is_some_and(|text| text.parse::<f64>().is_err())
+    };
+    if !cells.iter().any(is_label) {
+        let numbers: Vec<f64> = cells.iter().map(|(number, _)| *number).collect();
+        return detect_task_type(&numbers, 0.05);
+    }
+    let labels: BTreeSet<_> = cells.iter().filter_map(|(_, text)| text.as_ref()).collect();
+    let task = if labels.len() == 2 {
+        "binary"
+    } else {
+        "multiclass"
+    };
+    (task, 0.9)
 }
 
 fn unique_sorted(xs: &[f64]) -> Vec<f64> {

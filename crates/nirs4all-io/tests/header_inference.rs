@@ -166,3 +166,41 @@ fn headerless_convention_inference_keeps_all_twenty_rows() {
     assert!(assembled.identity.sample_id.is_none());
     assert!(block.y.is_none());
 }
+
+#[test]
+fn a_file_of_class_labels_keeps_every_sample() {
+    let load = |targets: String, declared: serde_json::Value| {
+        let directory = tempfile::tempdir().unwrap();
+        let spectra = "1000;1100\n1;2\n3;4\n5;6\n7;8\n";
+        std::fs::write(directory.path().join("Xcal.csv"), spectra).unwrap();
+        std::fs::write(directory.path().join("Ycal.csv"), targets).unwrap();
+        let mut spec = json!({"params": {"delimiter": ";"}, "sources": [
+            {"id": "x", "role": "features", "input": "Xcal.csv"},
+            {"id": "y", "role": "targets", "input": "Ycal.csv"}]});
+        if declared.is_null() {
+            let options = InferOptions::default();
+            let plan = infer_path(directory.path().to_str().unwrap(), &options).unwrap();
+            spec = plan.resolved_spec.unwrap().to_value();
+        } else {
+            spec["sources"][1]["params"] = json!({"has_header": declared});
+        }
+        assemble(&DatasetSpec::from_value(&spec).unwrap(), directory.path())
+    };
+    let labels = "Tauro\nTauro\nRenzo\nTorino\n";
+    for (targets, declared) in [
+        (format!("CoffeeType\n{labels}"), json!(null)),
+        (format!("class\n{labels}"), json!(null)),
+        (labels.to_string(), json!(false)),
+    ] {
+        let assembled = load(targets, declared).unwrap();
+        let block = &assembled.blocks["train"];
+        assert_eq!(block.n_samples, 4);
+        assert_eq!(block.y.as_ref().unwrap().data, [0., 0., 1., 2.]);
+        let classes = &block.y_categorical[&block.y_headers[0]]["categories"];
+        assert_eq!(classes, &json!(["Tauro", "Renzo", "Torino"]));
+    }
+    // Without a declaration the first label is read as a header: the files then
+    // have different lengths and nothing is loaded.
+    let error = load(labels.to_string(), json!(null)).unwrap_err();
+    assert!(error.to_string().contains("3 rows"), "{error}");
+}

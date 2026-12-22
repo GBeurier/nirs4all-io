@@ -113,6 +113,26 @@ impl Default for NaConfig {
 }
 
 impl NaConfig {
+    /// Read `na`, its short form `na: <policy>`, or `na_policy` with
+    /// `na_fill_config`.
+    fn from_params(params: &Map<String, Value>) -> Result<Self, SpecError> {
+        match params.get("na").filter(|v| !v.is_null()) {
+            Some(policy @ Value::String(_)) => {
+                Self::from_value(Some(&serde_json::json!({ "policy": policy })))
+            }
+            Some(na) => Self::from_value(Some(na)),
+            None => {
+                let mut na = Map::new();
+                for (name, key) in [("policy", "na_policy"), ("fill", "na_fill_config")] {
+                    if let Some(value) = params.get(key).filter(|v| !v.is_null()) {
+                        na.insert(name.into(), value.clone());
+                    }
+                }
+                Self::from_value(Some(&Value::Object(na)))
+            }
+        }
+    }
+
     fn from_value(d: Option<&Value>) -> Result<Self, SpecError> {
         let Some(Value::Object(d)) = d else {
             return Ok(Self::default());
@@ -234,10 +254,11 @@ impl LoadingParams {
                 SignalType::coerce(v, "params.signal_type")
             })?,
             encoding: opt_string(d.get("encoding")),
-            na: NaConfig::from_value(d.get("na"))?,
-            categorical: coerce_opt(d, "categorical", |v| {
-                CategoricalMode::coerce(v, "params.categorical")
-            })?,
+            na: NaConfig::from_params(d)?,
+            categorical: get_first(d, &["categorical", "categorical_mode"])
+                .filter(|v| !v.is_null())
+                .map(|v| CategoricalMode::coerce(v, "params.categorical"))
+                .transpose()?,
             format: FormatParams::from_value(d.get("format")),
         })
     }
@@ -1009,6 +1030,12 @@ impl DatasetSpec {
         let m = d.as_object().ok_or_else(|| {
             SpecError::new(format!("DatasetSpec must be a mapping, got {}", py_type(d)))
         })?;
+        if m.contains_key("partition") {
+            return Err(SpecError::new(
+                "unknown key 'partition': declare the split of a dataset with 'partitions'; \
+                 a random split belongs to the pipeline",
+            ));
+        }
         let sources = match m.get("sources") {
             Some(Value::Array(arr)) => arr
                 .iter()

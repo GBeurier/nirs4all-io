@@ -151,11 +151,14 @@ def match_items(
     # Pass 1: pattern matching per role bucket (multi-match => multi-source).
     for role_key, patterns in roles.items():
         matched: list[str] = []
+        cohorts: set[str] = set()
         for pattern in patterns:
             pat = pattern.lower()
             for name in candidates:
-                if pattern_matches(name.lower(), pat, word_boundary=word_boundary) and name not in matched:
-                    matched.append(name)
+                if pattern_matches(name.lower(), pat, word_boundary=word_boundary):
+                    cohorts.update(cohort for cohort in ("val", "test") if cohort in pat)
+                    if name not in matched:
+                        matched.append(name)
         if not matched:
             continue
         if role_key == FOLDS_ROLE_KEY:
@@ -166,6 +169,10 @@ def match_items(
         if mapped is None:
             continue
         role, partition = mapped
+        # validation and test files hold different samples: they are not two sources of one partition
+        if len(matched) > 1 and len(cohorts) > 1:
+            result.warnings.append(f"{role_key}: validation and test files found ({', '.join(matched)}), none is used; declare the held-out files")
+            continue
         if len(matched) > 1:
             result.warnings.append(f"{role_key}: {len(matched)} files matched -> multi-source")
         for idx, name in enumerate(matched):

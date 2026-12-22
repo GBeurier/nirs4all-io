@@ -15,6 +15,17 @@
   key, and refuse a name that is in no source. Without the column, a host cannot
   keep the repeated measurements of a sample on one side of a split.
 - Name the keys without a match when a join is refused.
+- Refuse a split that cannot be applied. `partitions` beside `train_x` keys or a
+  source `partition`, and the key `partition` on the dataset, were ignored:
+  rows declared as test rows were loaded as training rows. A source without a
+  `partition` beside sources that declare one is refused too; it was dropped.
+- Read `na_policy`, `na_fill_config` and `categorical_mode` in loading
+  parameters, and `na: <policy>`. They were ignored.
+- Leave the held-out files of a folder unassigned, with a warning, when it holds
+  both validation and test files. They were proposed as two sources of the same
+  samples.
+- Propose a classification task for a target column of text labels. It was
+  proposed as a regression.
 - Pass repeated origins on with declared groups or experimental units. Sample
   relations kept only the groups, so two rows of one origin could be placed in
   training and validation. They now also carry `io.origin_id`, and DAG-ML keeps

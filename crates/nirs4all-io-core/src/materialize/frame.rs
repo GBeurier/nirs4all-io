@@ -685,11 +685,25 @@ impl Frame {
         }
     }
 
-    /// `to_numeric(errors="coerce")` of a column as f64 (for task detection).
+    /// `to_numeric(errors="coerce")` of a column as f64.
     pub fn numeric_column_f64(&self, name: &str) -> Vec<f64> {
         self.column(name)
             .map(|c| c.values.iter().map(Cell::to_numeric).collect())
             .unwrap_or_default()
+    }
+
+    /// Number and text of each cell of a column (for task detection).
+    pub fn target_cells(&self, name: &str) -> Vec<crate::infer::detectors::TargetCell> {
+        let cells = self.column(name).map(|c| c.values.as_slice());
+        cells
+            .unwrap_or_default()
+            .iter()
+            .map(|cell| {
+                let missing =
+                    matches!(cell, Cell::Na) || matches!(cell, Cell::Float(f) if f.is_nan());
+                (cell.to_numeric(), (!missing).then(|| cell.to_str_scalar()))
+            })
+            .collect()
     }
 
     /// `py_str_scalar` rendering of a column (for ids / coverage).

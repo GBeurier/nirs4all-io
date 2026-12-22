@@ -168,10 +168,26 @@ fn all_same_role(src: &SourceSpec) -> bool {
     roles.len() <= 1
 }
 
+/// `partitions` splits the assembled rows; a source that declares its own
+/// partition has none left to split.
+pub(crate) fn refuse_split_of_assigned_sources(spec: &DatasetSpec) -> Result<(), SpecError> {
+    let assigned = spec.sources.iter().find(|s| s.partition.is_some());
+    match assigned {
+        Some(source) if spec.partitions.is_some() => Err(SpecError::new(format!(
+            "partitions cannot be applied: source '{}' already declares its partition",
+            source.id
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn validate_partitions(spec: &DatasetSpec, errors: &mut Vec<String>) {
     let Some(p) = &spec.partitions else {
         return;
     };
+    if let Err(error) = refuse_split_of_assigned_sources(spec) {
+        errors.push(error.message);
+    }
     if p.by == Some(PartitionBy::Column) && p.column.as_deref().filter(|s| !s.is_empty()).is_none()
     {
         errors.push("partitions.by='column' requires 'column'".into());

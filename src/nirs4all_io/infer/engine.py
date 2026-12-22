@@ -238,15 +238,27 @@ def _infer_signal_and_task(spec_dict: dict, plan: DatasetPlan, refs: dict[str, I
     # task type: from a target column in the feature source, OR a separate targets file
     values, where = _first_target_values(spec_dict, feature_src, df, refs)
     if values is not None and values.size:
-        task, tscore = detect_task_type(values)
+        task, tscore = _detect_target_task(values)
         plan.task_type = Decision(task, tscore, [f"target {where} value distribution"])
+
+
+def _detect_target_task(values: pd.Series) -> tuple[str, float]:
+    """Task of a target column. Text labels are classes, as they are once loaded.
+
+    A number with a decimal comma is not a label: its separator is undeclared.
+    """
+    numeric = pd.to_numeric(values, errors="coerce")
+    unread = values[numeric.isna() & values.notna()].astype(str).str.replace(",", ".")
+    if pd.to_numeric(unread, errors="coerce").isna().any():
+        return ("binary" if values.astype(str)[values.notna()].nunique() == 2 else "multiclass"), 0.9
+    return detect_task_type(numeric.to_numpy())
 
 
 def _first_target_values(spec_dict: dict, feature_src: dict, feature_df: pd.DataFrame, refs: dict[str, InputItem]):
     """Find a target column's values: inside the feature source, else a separate targets source."""
     in_feature = _resolve_role_columns(feature_src, feature_df, "targets")
     if in_feature and in_feature[0] in feature_df.columns:
-        return pd.to_numeric(feature_df[in_feature[0]], errors="coerce").to_numpy(), f"'{in_feature[0]}'"
+        return feature_df[in_feature[0]], f"'{in_feature[0]}'"
     for src in spec_dict.get("sources", []):
         if src.get("id") == feature_src.get("id"):
             continue
@@ -267,7 +279,7 @@ def _first_target_values(spec_dict: dict, feature_src: dict, feature_df: pd.Data
         cols = _resolve_role_columns(src, tdf, "targets")
         col = cols[0] if cols else (str(tdf.columns[0]) if len(tdf.columns) else None)
         if col and col in tdf.columns:
-            return pd.to_numeric(tdf[col], errors="coerce").to_numpy(), f"source '{src.get('id')}'"
+            return tdf[col], f"source '{src.get('id')}'"
     return None, ""
 
 

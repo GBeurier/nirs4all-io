@@ -58,6 +58,7 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "header_unit",
     "na",
     "na_policy",
+    "na_fill_config",
     "categorical",
     "categorical_mode",
     "encoding",
@@ -418,6 +419,12 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     }
     if let Some(v) = present("task_type") {
         spec.insert("task_type".into(), v.clone());
+    }
+    // Kept so that the spec refuses a split that these files cannot follow.
+    for key in ["partition", "partitions"] {
+        if let Some(v) = present(key) {
+            spec.insert(key.into(), v.clone());
+        }
     }
     // root-level params folded into global params; explicit global_params wins.
     let mut root_params = Map::new();

@@ -6,7 +6,7 @@
 //! second pass — over declarative [`Profile`]s. Pure: operates on filename
 //! strings the facade resolver supplies.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -226,13 +226,15 @@ pub fn match_items(
     // Pass 1: pattern matching per role bucket.
     for (role_key, patterns) in &roles {
         let mut matched: Vec<String> = Vec::new();
+        let mut cohorts: BTreeSet<&str> = BTreeSet::new();
         for pattern in patterns {
             let pat = pattern.to_lowercase();
             for name in &candidates {
-                if pattern_matches(&name.to_lowercase(), &pat, word_boundary)
-                    && !matched.contains(name)
-                {
-                    matched.push(name.clone());
+                if pattern_matches(&name.to_lowercase(), &pat, word_boundary) {
+                    cohorts.extend(["val", "test"].iter().filter(|c| pat.contains(**c)));
+                    if !matched.contains(name) {
+                        matched.push(name.clone());
+                    }
                 }
             }
         }
@@ -247,6 +249,15 @@ pub fn match_items(
         let Some((role, partition)) = role_key_map(role_key) else {
             continue;
         };
+        // Validation and test files hold different samples: they are not two
+        // sources of one partition.
+        if matched.len() > 1 && cohorts.len() > 1 {
+            result.warnings.push(format!(
+                "{role_key}: validation and test files found ({}), none is used; declare the held-out files",
+                matched.join(", ")
+            ));
+            continue;
+        }
         if matched.len() > 1 {
             result.warnings.push(format!(
                 "{role_key}: {} files matched -> multi-source",
@@ -407,6 +418,17 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn validation_and_test_files_are_never_two_sources_of_one_partition() {
+        let files = ["Xcal.csv", "Ycal.csv", "Xval.csv", "Xtest.csv", "Yval.csv"];
+        let profs = resolve_profiles(&["nirs4all-classic"]).unwrap();
+        let r = match_items(&names(&files), &profs, None, None);
+        let used: Vec<&str> = r.assignments.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(used, ["Xcal.csv", "Ycal.csv", "Yval.csv"]);
+        assert_eq!(r.unmatched, ["Xval.csv", "Xtest.csv"]);
+        assert!(r.warnings.iter().any(|w| w.contains("Xtest.csv")));
     }
 
     #[test]

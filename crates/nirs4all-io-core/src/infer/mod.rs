@@ -16,7 +16,7 @@ pub mod propose;
 pub mod table;
 
 pub use describe::{describe_text, FileDescription};
-pub use detectors::{detect_signal_type, detect_task_type};
+pub use detectors::{detect_signal_type, detect_target_task, detect_task_type};
 pub use options::InferOptions;
 pub use plan::{DatasetPlan, Decision};
 pub use propose::{propose_browser_dataset, ConfirmedLock, Proposal, ProposalResult};

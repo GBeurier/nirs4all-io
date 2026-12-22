@@ -540,7 +540,8 @@ Same-list duplicates remain valid. `folds.val` still selects within-train
 cross-validation rows, and legacy `val_*` input aliases still map to test.
 
 > Train/test/val/predict as **separate files** is expressed by putting `partition:`
-> on each source (or by folder conventions), not by `partitions.by`.
+> on each source (or by folder conventions), not by `partitions.by`. The two
+> forms are refused together, and so is a `partition` key on the dataset.
 
 ---
 
