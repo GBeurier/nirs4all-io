@@ -32,6 +32,34 @@ fn task(targets: &str) -> String {
     on_disk
 }
 
+/// The sample names of a target file are not its labels.
+#[test]
+fn the_key_column_is_not_the_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spectra = "sample_id;1000;1100;1200\n".to_string();
+    let mut targets = "sample_id;protein\n".to_string();
+    for row in 0..30 {
+        spectra += &format!("s{row};0.{row};1.{row};2.{row}\n");
+        targets += &format!("s{row};{}.37\n", 10 + row);
+    }
+    let files = [("Xcal.csv", spectra), ("Ycal.csv", targets)];
+    for (name, text) in &files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let options = InferOptions::default();
+    let on_disk = infer_path(dir.path().to_str().unwrap(), &options).unwrap();
+    let named = files.map(|(name, text)| NamedBytes {
+        name: name.into(),
+        bytes: text.into(),
+    });
+    let in_memory = infer_named_bytes(&named, &options).unwrap();
+    for plan in [on_disk, in_memory] {
+        assert_eq!(plan.task_type.unwrap().value, "regression");
+        let spec = plan.resolved_spec.unwrap().to_value();
+        assert_eq!(spec["sources"][1]["key"], "sample_id");
+    }
+}
+
 #[test]
 fn text_labels_are_classes() {
     assert_eq!(task("variety\nTauro\nRenzo\nTauro\nTauro\n"), "binary");

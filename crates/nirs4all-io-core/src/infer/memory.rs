@@ -1936,10 +1936,15 @@ fn first_target_values(
             continue;
         };
         let cols = resolve_role_columns(src, &tdf, "targets");
-        let col = cols
-            .first()
-            .cloned()
-            .or_else(|| tdf.column_names().first().cloned());
+        let col = cols.first().cloned().or_else(|| {
+            // The key names the samples: it is not a target.
+            let key = src.get("key").unwrap_or(&Value::Null);
+            let is_key = |name: &String| match key {
+                Value::Array(names) => names.iter().any(|k| k.as_str() == Some(name.as_str())),
+                other => other.as_str() == Some(name.as_str()),
+            };
+            tdf.column_names().into_iter().find(|name| !is_key(name))
+        });
         if let Some(col) = col {
             if tdf.has_column(&col) {
                 let id = src.get("id").and_then(|v| v.as_str()).unwrap_or("");

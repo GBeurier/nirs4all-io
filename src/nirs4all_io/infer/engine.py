@@ -277,7 +277,9 @@ def _first_target_values(spec_dict: dict, feature_src: dict, feature_df: pd.Data
         except Exception:  # noqa: BLE001 - best-effort
             continue
         cols = _resolve_role_columns(src, tdf, "targets")
-        col = cols[0] if cols else (str(tdf.columns[0]) if len(tdf.columns) else None)
+        key = src.get("key")
+        keys = key if isinstance(key, list) else [key]
+        col = cols[0] if cols else next((str(name) for name in tdf.columns if str(name) not in keys), None)  # the key is not a target
         if col and col in tdf.columns:
             return tdf[col], f"source '{src.get('id')}'"
     return None, ""

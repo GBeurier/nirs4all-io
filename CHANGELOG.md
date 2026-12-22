@@ -32,7 +32,8 @@
   Python SDK does. They were read as two sources of the same samples. `infer`
   leaves them unassigned, with a warning.
 - Propose a classification task for a target column of text labels. It was
-  proposed as a regression.
+  proposed as a regression. The proposal looks at the first target, no longer at
+  the sample names of the target file.
 - Pass repeated origins on with declared groups or experimental units. Sample
   relations kept only the groups, so two rows of one origin could be placed in
   training and validation. They now also carry `io.origin_id`, and DAG-ML keeps
