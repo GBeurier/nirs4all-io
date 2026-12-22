@@ -11,6 +11,10 @@
 - Hand text classes to DAG-ML when the train and test files meet them in another
   order. Such datasets were refused with "target layout differs", although every
   partition carries its own class list.
+- Keep the column named by `repetition` in the metadata when it is also the join
+  key, and refuse a name that is in no source. Without the column, a host cannot
+  keep the repeated measurements of a sample on one side of a split.
+- Name the keys without a match when a join is refused.
 - Pass repeated origins on with declared groups or experimental units. Sample
   relations kept only the groups, so two rows of one origin could be placed in
   training and validation. They now also carry `io.origin_id`, and DAG-ML keeps

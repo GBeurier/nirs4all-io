@@ -199,9 +199,9 @@ def join_tables(
 
     if missing and coverage is Coverage.COMPLETE:
         preview = [diagnostics[key] for key in missing_unique[:10]]
-        raise JoinError(f"coverage 'complete': {len(missing_unique)} key(s) in '{left_name}' have no match in '{right_name}': {preview}{' ...' if len(missing_unique) > 10 else ''}")
+        raise JoinError(f"coverage 'complete': {len(missing_unique)} key(s) have no match in '{right_name}': {preview}{' ...' if len(missing_unique) > 10 else ''}")
     if missing and coverage is Coverage.ERROR:
-        raise JoinError(f"coverage 'error': key {diagnostics[missing[0]]!r} from '{left_name}' not found in '{right_name}'")
+        raise JoinError(f"coverage 'error': key {diagnostics[missing[0]]!r} was not found in '{right_name}'")
 
     how = "inner" if coverage is Coverage.DROP else "left"
     name = "__nio_join_code__"

@@ -1143,6 +1143,7 @@ fn build_source_table(
         si.observation_id.as_deref(),
         si.repetition_id.as_deref(),
         si.group_id.as_deref(),
+        spec.repetition.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -1500,6 +1501,19 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         combined_df = Some(combined);
     }
 
+    if let Some(column) = &assembled.repetition {
+        let known = |block: &PartitionBlock| {
+            block
+                .metadata
+                .as_ref()
+                .is_some_and(|m| m.has_column(column))
+        };
+        if !assembled.blocks.values().any(known) {
+            return Err(SpecError::new(format!(
+                "repetition column '{column}' is not in any source"
+            )));
+        }
+    }
     assembled.audits = audits;
     attach_folds(
         spec,

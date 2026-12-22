@@ -542,7 +542,7 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
         derived = df[si.derive_from].astype(str)
         df[si.key] = derived.str.replace(si.derive_pattern, "", regex=True) if si.derive_pattern else derived
     roles = _split_roles(source, df, infer_dtypes(df))
-    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id):
+    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id, spec.repetition):
         if isinstance(identity_column, str):
             roles.pop(identity_column, None)
             if identity_column in df.columns:
@@ -933,6 +933,8 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
                     train_rows = np.flatnonzero(mask).tolist()
 
     assembled.audits = audits
+    if spec.repetition is not None and not any(block.metadata is not None and spec.repetition in block.metadata.columns for block in assembled.blocks.values()):
+        raise SpecError(f"repetition column '{spec.repetition}' is not in any source")
     _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
     return assembled
 

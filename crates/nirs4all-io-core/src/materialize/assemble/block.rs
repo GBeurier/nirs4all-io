@@ -146,6 +146,7 @@ pub(super) fn assemble_block(
                 spec.sample_index.observation_id.as_deref(),
                 spec.sample_index.repetition_id.as_deref(),
                 spec.sample_index.group_id.as_deref(),
+                spec.repetition.as_deref(),
             ]
             .into_iter()
             .flatten()
@@ -443,6 +444,7 @@ pub(super) fn assemble_block(
         spec.sample_index.observation_id.as_deref(),
         spec.sample_index.repetition_id.as_deref(),
         spec.sample_index.group_id.as_deref(),
+        spec.repetition.as_deref(),
     ]
     .into_iter()
     .flatten()

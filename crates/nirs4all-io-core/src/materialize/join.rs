@@ -352,31 +352,45 @@ pub fn join_tables_with_limits(
         }
     }
 
-    let missing_unique: Vec<&Option<Vec<JoinKey>>> = {
-        let mut seen: HashSet<&Option<Vec<JoinKey>>> = HashSet::new();
-        let mut out = Vec::new();
-        for t in &left_tuples {
-            let matched = t.as_ref().is_some_and(|k| right_map.contains_key(k));
-            if !matched && seen.insert(t) {
-                out.push(t);
+    // The first left row of every distinct key without a match.
+    let mut missing_unique: Vec<usize> = Vec::new();
+    let mut n_missing = 0;
+    let mut seen: HashSet<&Option<Vec<JoinKey>>> = HashSet::new();
+    for (row, tuple) in left_tuples.iter().enumerate() {
+        if !tuple.as_ref().is_some_and(|k| right_map.contains_key(k)) {
+            n_missing += 1;
+            if seen.insert(tuple) {
+                missing_unique.push(row);
             }
         }
-        out
+    }
+    let shown_key = |row: usize| -> String {
+        let cells = left.columns.iter().filter(|c| lkeys.contains(&c.name));
+        let values: Vec<String> = cells.map(|c| c.values[row].to_str_scalar()).collect();
+        format!("'{}'", values.join("', '"))
     };
-    let n_missing: usize = left_tuples
-        .iter()
-        .filter(|t| !t.as_ref().is_some_and(|k| right_map.contains_key(k)))
-        .count();
 
     if n_missing > 0 && coverage == Coverage::Complete {
+        let shown: Vec<String> = missing_unique
+            .iter()
+            .take(10)
+            .map(|&r| shown_key(r))
+            .collect();
+        let more = if missing_unique.len() > 10 {
+            ", ..."
+        } else {
+            ""
+        };
         return Err(SpecError::new(format!(
-            "coverage 'complete': {} key(s) in '{left_name}' have no match in '{right_name}'",
-            missing_unique.len()
+            "coverage 'complete': {} key(s) have no match in '{right_name}': {}{more}",
+            missing_unique.len(),
+            shown.join(", ")
         )));
     }
     if n_missing > 0 && coverage == Coverage::Error {
         return Err(SpecError::new(format!(
-            "coverage 'error': a key from '{left_name}' was not found in '{right_name}'"
+            "coverage 'error': key {} was not found in '{right_name}'",
+            shown_key(missing_unique[0])
         )));
     }
 
