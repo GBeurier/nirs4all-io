@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Apply or refuse the options of a table written beside the loading parameters.
+  `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
+  file was loaded. `columns` selects the columns of a Parquet file in both places;
+  the others are refused with their name and the supported form, also at the root
+  of a legacy dict, and so is a `header` row other than the first. A misspelt or
+  unknown loading parameter is refused as well. An option that changes nothing,
+  such as `skiprows: 0`, is accepted.
 - Read `has_header: 0`, `1` and the texts `"false"`, `"true"`, `"no"`, `"yes"`,
   `"off"` and `"on"` as they are written, and refuse any other value. They were
   ignored: with `has_header: 0`, the first sample became the header.

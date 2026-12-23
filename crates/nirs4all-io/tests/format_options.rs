@@ -81,6 +81,48 @@ fn an_option_that_changes_nothing_is_accepted() {
     );
 }
 
+/// The options of a table act beside the parameters as they do in `format`.
+#[test]
+fn an_option_beside_the_parameters_is_never_left_out() {
+    let beside = |input: &str, option: &str, value: &Value| {
+        load_params(input, json!({"delimiter": ";", option: value}))
+    };
+    for (option, value) in [
+        ("usecols", json!(["d"])),
+        ("columns", json!(["d"])),
+        ("skiprows", json!(1)),
+        ("nrows", json!(1)),
+        ("header", json!(1)),
+        ("na_filter", json!(false)),
+        ("delimitre", json!(",")),
+    ] {
+        let error = beside("b.csv", option, &value).expect_err(option);
+        assert!(
+            error.contains(option) && error.contains("support"),
+            "{error}"
+        );
+        if !["na_filter", "delimitre"].contains(&option) {
+            let error = load("b.csv", json!({ option: value })).expect_err(option);
+            assert!(
+                error.contains(option) && error.contains("support"),
+                "{error}"
+            );
+        }
+    }
+    for (option, value) in [
+        ("usecols", json!(["c", "d", "e"])),
+        ("skiprows", json!(0)),
+        ("nrows", json!(null)),
+        ("header", json!(0)),
+        ("na_filter", json!(true)),
+        ("categorical_mode", json!("auto")),
+        ("sheet_name", json!(0)),
+    ] {
+        let read = beside("b.csv", option, &value);
+        assert_eq!(read.unwrap(), ["c", "d", "e"], "{option}");
+    }
+}
+
 #[test]
 fn the_header_flag_is_never_read_as_its_opposite() {
     let headers = |params: Value| {

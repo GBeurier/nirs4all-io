@@ -51,7 +51,8 @@ use super::join::{
 };
 use super::loaders::{
     apply_na_policy, effective_params, read_sheet, read_table_bytes_for_keys,
-    refuse_undeclared_delimiter, MissingMarkers, Sheet, TabularReadLimits,
+    refuse_unapplied_options, refuse_undeclared_delimiter, MissingMarkers, Sheet,
+    TabularReadLimits,
 };
 use super::numeric::NumericStorageOptions;
 
@@ -679,6 +680,7 @@ fn frame_from_source(
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
         SourcePayload::Records(records) => {
             let mut frame = records_to_frame(records, params, tabular_limits)?;
+            refuse_unapplied_options(params, &frame.columns, "decoded records")?;
             MissingMarkers::declared(params).apply(&mut frame);
             Ok(frame)
         }
@@ -722,6 +724,7 @@ fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, Spe
     } else {
         frame.clone()
     };
+    refuse_unapplied_options(params, &out.columns, "decoded tables")?;
     if let Some(unit) = params.header_unit {
         out.header_unit = unit.value().to_string();
     }

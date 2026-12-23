@@ -103,6 +103,23 @@ class NaConfig:
         return out
 
 
+# Options that choose a part of a file: read in ``format`` and beside it.
+_TABLE_KEYS = "sheet_name member usecols columns skiprows key variable allow_pickle"
+_LOADING_KEYS = "delimiter decimal_separator decimal has_header header header_unit signal_type encoding na na_policy na_fill_config na_values keep_default_na categorical format"
+# Accepted without effect: an SDK option (classes are always encoded), what the inference of decoded records notes, and what the shared ingestion vectors keep.
+_INERT_KEYS = "categorical_mode"
+_INERT_FORMAT_KEYS = "decoded_records decoded_formats format na_values keep_default_na na_filter"
+
+
+def _refuse_unknown_keys(scope: str, params: dict, known: str, inert: str) -> None:
+    """Refuse a parameter that no reader knows, instead of leaving it out."""
+    known = f"{known} {_TABLE_KEYS}"
+    for key, value in params.items():
+        # every reader looks for missing values, as ``na_filter: true`` asks
+        if value is not None and key not in f"{known} {inert}".split() and not (key == "na_filter" and value is True):
+            raise SpecError(f"{scope}.{key} is not a supported loading parameter; supported: {known}")
+
+
 def _header_flag(field: str, value: Any) -> bool | None:
     """Read whether the first row is a header: true or false, 1 or 0, or a YAML word.
 
@@ -126,9 +143,9 @@ class FormatParams:
 
     @classmethod
     def from_params(cls, params: dict) -> FormatParams:
-        """Read ``format``; the SDK names the worksheet (``sheet_name``) or the archive member (``member``) beside it."""
+        """Read ``format``; the SDK writes the same options beside it."""
         values = dict(params.get("format") or {})
-        for name in ("sheet_name", "member"):
+        for name in _TABLE_KEYS.split():
             if params.get(name) is not None:
                 values.setdefault(name, params[name])
         return cls(values=values)
@@ -173,7 +190,10 @@ class LoadingParams:
             return cls()
         if isinstance(d, list):
             raise SpecError("params must be a mapping, or a list with one mapping for each feature file")
-        flags = [_header_flag(f"params.{key}", d.get(key)) for key in ("has_header", "header")]
+        _refuse_unknown_keys("params", d, _LOADING_KEYS, _INERT_KEYS)
+        fmt = FormatParams.from_params(d)
+        _refuse_unknown_keys("params.format", fmt.values, "header signal", _INERT_FORMAT_KEYS)
+        flags = [_header_flag(field, block.get(field.split(".")[-1])) for field, block in (("params.has_header", d), ("params.header", d), ("params.format.header", fmt.values))]
         return cls(
             delimiter=d.get("delimiter"),
             decimal_separator=_get(d, "decimal_separator", "decimal"),
@@ -185,7 +205,7 @@ class LoadingParams:
             na_values=_missing_value_tokens(d.get("na_values")),
             keep_default_na=_optional_bool(d.get("keep_default_na"), "params.keep_default_na"),
             categorical=CategoricalMode.coerce(d["categorical"], field="params.categorical") if d.get("categorical") is not None else None,
-            format=FormatParams.from_params(d),
+            format=fmt,
         )
 
     def to_dict(self) -> dict:

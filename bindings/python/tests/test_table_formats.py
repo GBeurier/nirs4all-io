@@ -87,6 +87,24 @@ def test_decimal_commas_of_a_declared_axis_are_numbers(tmp_path, unit):
     assert block.X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
 
 
+@pytest.mark.parametrize("suffix", ["csv", "xlsx", "parquet"])
+@pytest.mark.parametrize("option", [{"usecols": ["1000.5"]}, {"skiprows": 1}, {"nrows": 2}, {"header": 1}])
+@pytest.mark.parametrize("scope", ["beside", "format", "root"])
+def test_an_option_of_a_table_is_refused_when_it_does_not_act(tmp_path, suffix, option, scope):
+    path = str(_write(SPECTRA, tmp_path / f"X.{suffix}"))
+    config = {"root": option, "beside": {"train_x_params": option}, "format": {"train_x_params": {"format": option}}}[scope]
+
+    with pytest.raises(ValueError, match=rf"{next(iter(option))}.* support"):
+        _blocks({"train_x": path, **config})
+
+
+@pytest.mark.parametrize("params", [{"columns": ["1000.5"]}, {"format": {"columns": ["1000.5"]}}])
+def test_the_columns_of_a_parquet_file_are_selected_beside_the_parameters_too(tmp_path, params):
+    path = str(_write(SPECTRA, tmp_path / "X.parquet"))
+
+    assert _blocks({"train_x": path, "train_x_params": params})["train"].feature_headers == [["1000.5"]]
+
+
 @pytest.mark.parametrize("suffix", ["csv", "xlsx"])
 @pytest.mark.parametrize(("flag", "rows"), [(0, 3), ("false", 3), ("No", 3), (1, 2), ("true", 2), ("yes", 2)])
 def test_a_header_flag_is_not_read_as_its_opposite(tmp_path, suffix, flag, rows):

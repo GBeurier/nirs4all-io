@@ -32,7 +32,7 @@ _TARGET_ROLES = ["y", "target", "targets", "label", "labels", "response", "respo
 _METADATA_ROLES = ["group", "groups", "meta", "metadata", "m", "samplemeta", "samplemetadata"]
 
 # Root-level loading-param keys accepted as a shorthand (A.12/75), folded into params.
-_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "na_values", "keep_default_na", "categorical", "encoding", "signal_type"}
+_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "na_values", "keep_default_na", "na_filter", "categorical", "encoding", "signal_type", "usecols", "skiprows", "nrows"}
 
 # Root keys that name data. ``sources`` is a complete form of its own; the other keys are read only without it.
 _DATA_KEYS = ("sources", "train_x", "test_x", "train_y", "test_y", "train_group", "test_group", "files", "variations", "targets", "metadata")

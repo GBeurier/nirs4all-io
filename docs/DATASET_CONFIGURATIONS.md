@@ -349,7 +349,9 @@ The native loader reads delimited text (also in `.gz`), `.xlsx`, `.xlsm`, Parque
 and one of these files in a `.zip`. It refuses binary files such as `.npy`,
 `.npz` and `.mat`: decode them first and supply the arrays. It does not apply
 `usecols`, `columns` and `skiprows` to delimited text, and refuses a request that
-would need them; use the source `columns` selectors instead.
+would need them; use the source `columns` selectors instead. `nrows` and a `header`
+row other than the first are refused too. These options have the same effect in
+`format` and beside the other parameters, and an unknown parameter is refused.
 
 `member` names the file to read in a `.zip`: its full name in the archive, or its
 position from 0. It can stand in `format` or beside the other parameters, so a

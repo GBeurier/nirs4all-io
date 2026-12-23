@@ -26,7 +26,8 @@ use nirs4all_formats::{
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
 use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
 use nirs4all_io_core::materialize::loaders::{
-    apply_na_policy, read_sheet, read_table_bytes_with_limits, Sheet, SheetCell,
+    apply_na_policy, read_sheet, read_table_bytes_with_limits, refuse_unapplied_options, Sheet,
+    SheetCell,
 };
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
 use nirs4all_io_core::spec::SpecError;
@@ -690,6 +691,7 @@ fn decode_parquet(
     if let Some(columns) = requested {
         frame = frame.select(&columns);
     }
+    refuse_unapplied_options(params, &frame.columns, "Parquet files")?;
     budget.charge_decoded(actual_bytes.max(decoded))?;
     Ok(frame)
 }

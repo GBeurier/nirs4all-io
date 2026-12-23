@@ -828,22 +828,28 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
     ext = _ext(path)
     _refuse_envi_cube_as_table(path, ext)
     raw: pd.DataFrame | None = None
+    applied: set[str] = set()
     if ext in _CSV_EXTS or ext in _CSV_COMPOUND or (ext == ".gz" and ".csv" in path.name.lower()):
         df, unit, raw = _read_csv(path, params)
+        applied = {"usecols"}
     elif ext in {".npy", ".npz"}:
         df, unit = _read_numpy(path, params)
     elif ext in {".parquet", ".pq"}:
         df, unit = _read_parquet(path, params)
+        applied = {"columns"}
     elif ext in {".xlsx", ".xls", ".xlsm"}:
         df, unit, raw = _read_excel(path, params)
+        applied = {"usecols", "skiprows"}
     elif ext in _VENDOR_HINT_EXTS:
         df, unit = _read_vendor(path, params)
     else:
         # unknown extension: try CSV (nirs4all fallback), then vendor formats.
         try:
             df, unit, raw = _read_csv(path, params)
+            applied = {"usecols"}
         except Exception:
             df, unit = _read_vendor(path, params)
+    _refuse_unapplied_options(params, applied, list(df.columns), path)
     source_dtypes = _declared_dtypes(path, ext, df)
     if raw is None:
         df = _blank_declared(df, params, np.nan)
@@ -860,6 +866,19 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
         decimal="." if ext in {".xlsx", ".xls", ".xlsm"} else params.decimal_separator or ".",
         text_tokens=raw is not None and ext not in {".xlsx", ".xls", ".xlsm"},
     )
+
+
+def _refuse_unapplied_options(params: LoadingParams, applied: set[str], columns: list[str], path: Path) -> None:
+    """Refuse a declared option that the reader does not apply when the table would differ from the requested one."""
+    for name in sorted({"usecols", "columns", "skiprows"} - applied):
+        value = params.format.values.get(name)
+        if value is None or (name == "skiprows" and value in (0, [])):
+            continue
+        selected = value if isinstance(value, list) else [value]
+        if name != "skiprows" and len(selected) == len(columns) and all(s in (i, c) for i, (s, c) in enumerate(zip(selected, columns, strict=True))):
+            continue
+        advice = "remove these rows from the file" if name == "skiprows" else "select columns with the source `columns` selectors"
+        raise LoaderError(f"loading.format.{name} is not supported for {path.name}; {advice}")
 
 
 def _read_zip_member(path: Path, params: LoadingParams) -> LoadedTable:

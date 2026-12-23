@@ -12,6 +12,7 @@
 //! in-memory paths.
 
 use std::collections::{HashMap, HashSet};
+use std::slice;
 use std::sync::LazyLock;
 
 use crate::infer::table::{ColDtype, NumericKind};
@@ -692,25 +693,11 @@ fn sheet_cell_bytes(cell: &SheetCell) -> u64 {
 /// `"1000"`, a blank one `"Unnamed: <j>"`). Typed cells keep their type, a text
 /// cell holding an NA token is missing, and a column of boolean words is
 /// boolean.
-/// `usecols` and `skiprows` are refused rather than ignored: select columns
-/// with source column selectors instead.
 pub fn read_sheet<C: Clone + Into<SheetCell>>(
     sheets: &[Sheet<C>],
     params: &LoadingParams,
     limits: Option<TabularReadLimits>,
 ) -> Result<Frame, SpecError> {
-    for option in ["usecols", "skiprows"] {
-        if params
-            .format
-            .values
-            .get(option)
-            .is_some_and(|value| !value.is_null())
-        {
-            return Err(SpecError::new(format!(
-                "loading.format.{option} is not supported for spreadsheets; select columns with the source `columns` selectors"
-            )));
-        }
-    }
     let sheet = match params.format.values.get("sheet_name") {
         None | Some(Value::Null) => sheets.first(),
         Some(Value::Number(index)) => index
@@ -775,7 +762,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
     } else {
         (0..ncols).map(|j| j.to_string()).collect()
     };
-    let columns = mangle_dupes(&header, ncols)
+    let columns: Vec<Column> = mangle_dupes(&header, ncols)
         .iter()
         .enumerate()
         .map(|(j, name)| {
@@ -830,6 +817,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
             column
         })
         .collect();
+    refuse_unapplied_options(params, &columns, "spreadsheets")?;
     apply_na_policy(
         &Frame {
             columns,
@@ -986,17 +974,22 @@ fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// Refuse a declared option that the delimited reader does not apply when the
+/// Refuse a declared option that the reader of a `table` does not apply when the
 /// table would differ from the requested one. `columns` are the file's columns.
-fn refuse_unapplied_options(params: &LoadingParams, columns: &[Column]) -> Result<(), SpecError> {
+pub fn refuse_unapplied_options(
+    params: &LoadingParams,
+    columns: &[Column],
+    table: &str,
+) -> Result<(), SpecError> {
     let option = |name: &str| params.format.values.get(name).filter(|v| !v.is_null());
     let every_column = |value: &Value| {
-        value.as_array().is_some_and(|selected| {
-            selected.len() == columns.len()
-                && selected.iter().zip(columns).enumerate().all(|(i, (s, c))| {
-                    s.as_u64() == Some(i as u64) || s.as_str() == Some(c.name.as_str())
-                })
-        })
+        let selected = value
+            .as_array()
+            .map_or(slice::from_ref(value), Vec::as_slice);
+        selected.len() == columns.len()
+            && selected.iter().zip(columns).enumerate().all(|(i, (s, c))| {
+                s.as_u64() == Some(i as u64) || s.as_str() == Some(c.name.as_str())
+            })
     };
     let refused = ["usecols", "columns"]
         .into_iter()
@@ -1007,8 +1000,11 @@ fn refuse_unapplied_options(params: &LoadingParams, columns: &[Column]) -> Resul
                 .map(|_| "skiprows")
         });
     match refused {
+        Some("skiprows") => Err(SpecError::new(format!(
+            "loading.format.skiprows is not supported for {table}; remove these rows from the file"
+        ))),
         Some(name) => Err(SpecError::new(format!(
-            "loading.format.{name} is not supported for delimited text; \
+            "loading.format.{name} is not supported for {table}; \
              select columns with the source `columns` selectors"
         ))),
         None => Ok(()),
@@ -1310,7 +1306,7 @@ pub(crate) fn read_table_bytes_for_keys(
             column
         })
         .collect();
-    refuse_unapplied_options(params, &columns)?;
+    refuse_unapplied_options(params, &columns, "delimited text")?;
     apply_na_policy(
         &Frame {
             columns,

@@ -63,9 +63,13 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "na_fill_config",
     "na_values",
     "keep_default_na",
+    "na_filter",
     "categorical",
     "encoding",
     "signal_type",
+    "usecols",
+    "skiprows",
+    "nrows",
 ];
 
 /// Root keys that name data. `sources` is a complete form of its own; the other

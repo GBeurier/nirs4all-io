@@ -208,6 +208,36 @@ pub struct FormatParams {
     pub values: Map<String, Value>,
 }
 
+/// Options that choose a part of a file: read in `format` and beside it.
+const TABLE_KEYS: &str = "sheet_name member usecols columns skiprows key variable allow_pickle";
+const LOADING_KEYS: &str = "delimiter decimal_separator decimal has_header header header_unit \
+    signal_type encoding na na_policy na_fill_config na_values keep_default_na categorical format";
+/// Accepted without effect: an SDK option (classes are always encoded), what the
+/// inference of decoded records notes, and what the shared ingestion vectors keep.
+const INERT_KEYS: &str = "categorical_mode";
+const INERT_FORMAT_KEYS: &str =
+    "decoded_records decoded_formats format na_values keep_default_na na_filter";
+
+/// Refuse a parameter that no reader knows, instead of leaving it out.
+fn refuse_unknown_keys(
+    scope: &str,
+    params: &Map<String, Value>,
+    known: &str,
+    inert: &str,
+) -> Result<(), SpecError> {
+    let known = format!("{known} {TABLE_KEYS}");
+    for (key, value) in params {
+        // Every reader looks for missing values, as `na_filter: true` asks.
+        let applied = value.is_null() || (key == "na_filter" && value == true);
+        if !applied && !known.split(' ').chain(inert.split(' ')).any(|k| k == key) {
+            return Err(SpecError::new(format!(
+                "{scope}.{key} is not a supported loading parameter; supported: {known}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Read whether the first row is a header: true or false, 1 or 0, or a YAML word.
 /// A number in `header` is the row of the header, as in pandas: 0 is the first row.
 fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
@@ -228,14 +258,13 @@ fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
 }
 
 impl FormatParams {
-    /// Read `format`; the SDK names the worksheet (`sheet_name`) or the archive
-    /// member (`member`) beside it.
+    /// Read `format`; the SDK writes the same options beside it.
     fn from_params(params: &Map<String, Value>) -> Self {
         let mut values = match params.get("format") {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
         };
-        for name in ["sheet_name", "member"] {
+        for name in TABLE_KEYS.split(' ') {
             if let Some(value) = params.get(name).filter(|v| !v.is_null()) {
                 values.entry(name).or_insert_with(|| value.clone());
             }
@@ -295,10 +324,19 @@ impl LoadingParams {
         if d.is_empty() {
             return Ok(Self::default());
         }
+        refuse_unknown_keys("params", d, LOADING_KEYS, INERT_KEYS)?;
+        let format = FormatParams::from_params(d);
+        refuse_unknown_keys(
+            "params.format",
+            &format.values,
+            "header signal",
+            INERT_FORMAT_KEYS,
+        )?;
         let mut has_header = None;
         for (field, value) in [
             ("params.has_header", d.get("has_header")),
             ("params.header", d.get("header")),
+            ("params.format.header", format.values.get("header")),
         ] {
             has_header = has_header.or(header_flag(field, value.unwrap_or(&Value::Null))?);
         }
@@ -322,7 +360,7 @@ impl LoadingParams {
             categorical: coerce_opt(d, "categorical", |v| {
                 CategoricalMode::coerce(v, "params.categorical")
             })?,
-            format: FormatParams::from_params(d),
+            format,
         })
     }
 
