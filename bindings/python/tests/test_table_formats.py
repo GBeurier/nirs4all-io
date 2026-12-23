@@ -145,6 +145,96 @@ def test_selected_columns_equal_the_pandas_selection(tmp_path, suffix, select):
     assert block.feature_headers == [["1000.5", "1002.25"]]
 
 
+# The end of the name gives the format, in capitals too.
+@pytest.mark.parametrize("suffix", ["CSV", "CSV.GZ", "XLSX", "PARQUET", "pq"])
+def test_the_other_spellings_of_an_extension_are_read(tmp_path, suffix):
+    path = tmp_path / f"X.{suffix}"
+    if suffix.startswith("CSV"):
+        SPECTRA.to_csv(path, sep=";", index=False, compression="gzip" if suffix.endswith("GZ") else None)
+    elif suffix == "XLSX":
+        SPECTRA.to_excel(path, index=False, engine=pytest.importorskip("openpyxl").__name__)
+    else:
+        SPECTRA.to_parquet(path, index=False, engine=pytest.importorskip("pyarrow").__name__)
+
+    block = _blocks({"train_x": str(path)})["train"]
+
+    np.testing.assert_allclose(block.X[0], SPECTRA, rtol=0 if suffix != "XLSX" else 1e-15)
+    assert block.feature_headers == [list(SPECTRA.columns)]
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx", "parquet"])
+def test_an_absent_file_is_named(tmp_path, suffix):
+    with pytest.raises(ValueError, match=rf"not found.*absent\.{suffix}"):
+        _blocks({"train_x": str(tmp_path / f"absent.{suffix}")})
+
+
+@pytest.mark.parametrize(
+    ("names", "unit"),
+    [
+        (["780", "800", "850"], "nm"),
+        (["4000", "5000", "6000"], "cm-1"),
+        (["feature_A", "feature_B", "feature_C"], "text"),
+        (["0", "1", "2"], "index"),
+    ],
+)
+def test_a_declared_unit_keeps_the_written_names(tmp_path, names, unit):
+    path = tmp_path / "X.csv"
+    path.write_text(";".join(names) + "\n1.1;1.2;1.3\n2.1;2.2;2.3\n")
+
+    block = _blocks({"train_x": str(path), "train_x_params": {"header_unit": unit}})["train"]
+
+    assert block.header_units == [unit]
+    assert block.feature_headers == [names]
+    assert block.X[0].tolist() == [[1.1, 1.2, 1.3], [2.1, 2.2, 2.3]]
+
+
+def test_columns_without_names_are_numbered(tmp_path):
+    path = tmp_path / "X.csv"
+    path.write_text("1.1;1.2;1.3\n2.1;2.2;2.3\n")
+
+    block = _blocks({"train_x": str(path), "global_params": {"has_header": False, "header_unit": "none"}})["train"]
+
+    assert block.header_units == ["none"]
+    assert block.feature_headers == [["0", "1", "2"]]
+    assert block.X[0].tolist() == [[1.1, 1.2, 1.3], [2.1, 2.2, 2.3]]
+
+
+def test_each_source_and_partition_has_its_own_unit(tmp_path):
+    texts = {"a": "1000;1100\n1;2\n3;4\n", "b": "780;850\n5;6\n7;8\n", "c": "10000;9090.909\n9;10\n", "d": "780;850\n11;12\n"}
+    for name, text in texts.items():
+        (tmp_path / f"{name}.csv").write_text(text)
+    path = {name: str(tmp_path / f"{name}.csv") for name in texts}
+    blocks = _blocks(
+        {
+            "train_x": [path["a"], path["b"]],
+            "train_x_params": [{"header_unit": "cm-1"}, {"header_unit": "nm"}],
+            "test_x": [path["c"], path["d"]],
+            "test_x_params": [{"header_unit": "nm"}, {"header_unit": "nm"}],
+        }
+    )
+
+    assert blocks["train"].header_units == ["cm-1", "nm"]
+    assert blocks["test"].header_units == ["nm", "nm"]
+    assert [x.tolist() for x in blocks["train"].X] == [[[1, 2], [3, 4]], [[5, 6], [7, 8]]]
+    assert [x.tolist() for x in blocks["test"].X] == [[[9, 10]], [[11, 12]]]
+
+
+@pytest.mark.parametrize("sheet", ["Second", 1])
+@pytest.mark.parametrize("nested", [False, True])
+def test_the_second_sheet_is_read_by_name_and_by_position(tmp_path, sheet, nested):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "X.xlsx"
+    with pd.ExcelWriter(path) as book:
+        pd.DataFrame({"a": [1.5, 2.5]}).to_excel(book, sheet_name="First", index=False)
+        pd.DataFrame({"b": [3.5, 4.5]}).to_excel(book, sheet_name="Second", index=False)
+    params = {"format": {"sheet_name": sheet}} if nested else {"sheet_name": sheet}
+
+    block = _blocks({"train_x": str(path), "train_x_params": params})["train"]
+
+    assert block.feature_headers == [["b"]]
+    assert block.X[0].tolist() == [[3.5], [4.5]]
+
+
 @pytest.mark.parametrize("suffix", ["csv", "xlsx"])
 def test_a_table_without_header_keeps_its_first_sample(tmp_path, suffix):
     path = _write(SPECTRA, tmp_path / f"X.{suffix}", header=False)
