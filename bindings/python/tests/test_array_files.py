@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""NumPy files are never read as text; the arrays that the caller takes out of them load exactly."""
+"""NumPy and MATLAB files are never read as text; the arrays that the caller takes out of them load exactly."""
 
 import numpy as np
 import pytest
@@ -67,3 +67,40 @@ def test_a_one_dimensional_array_is_a_target_and_never_spectra(tmp_path):
             nio.load(source)
     block = _block((values.reshape(-1, 1), values), "train")
     assert block.X[0].tolist() == block.y.tolist() == [[1], [2], [3], [4], [5]]
+
+
+def _write_matlab(path, **variables):
+    pytest.importorskip("scipy.io").savemat(path, variables)
+
+
+@pytest.mark.parametrize("params", [{}, {"variable": "Y"}, {"variable": "absent"}])
+def test_a_matlab_file_is_refused_by_name(tmp_path, params):
+    path = tmp_path / "both.mat"
+    _write_matlab(path, X=SPECTRA, Y=OTHER)
+
+    for source in ({"train_x": str(path), "global_params": params}, str(path)):
+        with pytest.raises(ValueError, match="both.mat.*binary content.*supply its arrays"):
+            nio.load(source)
+
+
+def test_the_chosen_variable_of_a_matlab_file_keeps_its_values_and_gaps(tmp_path):
+    spectra = SPECTRA.copy()
+    spectra[1, 2] = np.nan
+    _write_matlab(tmp_path / "both.mat", X=spectra, Y=OTHER, c=CONCENTRATION.reshape(-1, 1))
+    variables = pytest.importorskip("scipy.io").loadmat(tmp_path / "both.mat")
+
+    for name, expected in (("X", spectra), ("Y", OTHER)):
+        block = _block({"X": variables[name], "y": variables["c"]}, "train")
+        np.testing.assert_array_equal(block.X[0], expected)
+        np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)
+
+
+# SciPy writes a 1-D array as a MATLAB row: one row of four columns, not four samples.
+def test_a_matlab_row_is_not_turned_into_samples(tmp_path):
+    _write_matlab(tmp_path / "row.mat", c=CONCENTRATION)
+    row = pytest.importorskip("scipy.io").loadmat(tmp_path / "row.mat")["c"]
+
+    with pytest.raises(ValueError, match="targets must have the same number of rows as X"):
+        nio.load((SPECTRA, row))
+    block = _block((SPECTRA, row.T), "train")
+    np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)

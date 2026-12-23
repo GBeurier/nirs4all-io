@@ -135,3 +135,45 @@ fn decoded_records_have_input_reports_before_role_handling() {
     );
     assert_eq!(assembled.blocks["train"].x[0].validity, [true, false]);
 }
+
+/// Two spectra as a vendor or MATLAB decoder returns them, the first with a gap.
+#[test]
+fn a_gap_in_decoded_records_follows_the_missing_value_policy() {
+    let load = |na: Value| {
+        let records = [json!([1.0, null]), json!([3.0, 4.0])]
+            .map(|values| {
+                json!({"signals":{"absorbance":{"values":values,"axis":{"unit":"nm","values":[1000.0,1010.0]}}}})
+            })
+            .to_vec();
+        let spec =
+            json!({"sources":[{"id":"x","input":"records","role":"features"}],"params":{"na":na}});
+        assemble_in_memory(
+            &DatasetSpec::from_value(&spec).unwrap(),
+            &[InMemorySource {
+                name: "records".into(),
+                payload: SourcePayload::Records(records),
+            }],
+            &Default::default(),
+            None,
+        )
+    };
+    let values = |na: Value| {
+        let x = load(na).unwrap().blocks["train"].x[0].clone();
+        (x.data, x.validity)
+    };
+    let error = load(json!({"policy":"abort"})).unwrap_err().to_string();
+    assert!(error.contains("row: 0"), "{error}");
+    assert_eq!(
+        values(json!({"policy":"remove_sample"})),
+        (vec![3.0, 4.0], vec![true, true])
+    );
+    assert_eq!(
+        values(json!({"policy":"remove_feature"})),
+        (vec![1.0, 3.0], vec![true, true])
+    );
+    let replaced = json!({"policy":"replace","fill":{"method":"value","fill_value":-1.0}});
+    assert_eq!(values(replaced), (vec![1.0, -1.0, 3.0, 4.0], vec![true; 4]));
+    let (data, validity) = values(json!({"policy":"ignore"}));
+    assert!(data[1].is_nan() && data[2..] == [3.0, 4.0]);
+    assert_eq!(validity, [true, false, true, true]);
+}
