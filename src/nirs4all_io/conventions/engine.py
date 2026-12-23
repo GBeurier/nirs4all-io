@@ -10,6 +10,7 @@ formats-registry-driven extension set and a vendor-corpus path.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -36,7 +37,8 @@ def pattern_matches(filename: str, pattern: str, *, word_boundary: bool = True) 
                 if end >= len(filename) or filename[end] in _DELIMITERS:
                     return True
         return False
-    return pattern in filename
+    # `X_values` is not a validation file
+    return pattern in (filename.replace("value", "") if "val" in pattern else filename)
 
 
 def get_stem(filename: str) -> str:
@@ -48,6 +50,15 @@ def get_stem(filename: str) -> str:
         return filename[: -len(".csv.zip")]
     idx = filename.rfind(".")
     return filename[:idx] if idx > 0 else filename
+
+
+def is_metadata_name(filename: str, roles: dict[str, list[str]], *, word_boundary: bool = True) -> bool:
+    """``Xcal_metadata`` is a metadata file: a word of its name ends with ``meta`` or ``metadata`` (not ``Xcal_metabolites``)."""
+    low = filename.lower()
+    words = re.split(r"[._\- ]", get_stem(low))
+    return any(word.endswith(("meta", "metadata")) for word in words) and any(
+        pattern_matches(low, pattern.lower(), word_boundary=word_boundary) for key, patterns in roles.items() if key.endswith("_group") for pattern in patterns
+    )
 
 
 def has_supported_extension(name: str, extensions: set[str]) -> bool:
@@ -147,19 +158,25 @@ def match_items(
     roles, bare, word_boundary = _merge_roles(role_profiles)
     profile_name = "+".join(p.name for p in role_profiles)
     candidates = sorted([n for n in names if has_supported_extension(n, exts)], key=lambda n: n.lower())
+    metadata_names = {n for n in candidates if is_metadata_name(n, roles, word_boundary=word_boundary)}
     assigned: set[str] = set()
 
     # Pass 1: pattern matching per role bucket (multi-match => multi-source).
     for role_key, patterns in roles.items():
         matched: list[str] = []
         cohorts: set[str] = set()
+        matching = [n for n in candidates if any(pattern_matches(n.lower(), p.lower(), word_boundary=word_boundary) for p in patterns)]
+        if role_key.endswith(("_x", "_y")):  # beside `Xcal`, `Xcal_metadata` is not a second spectral source
+            matching = [n for n in matching if n not in metadata_names] or matching
         for pattern in patterns:
             pat = pattern.lower()
-            for name in candidates:
+            for name in matching:
                 if pattern_matches(name.lower(), pat, word_boundary=word_boundary):
                     cohorts.update(cohort for cohort in ("val", "test") if cohort in pat)
                     if name not in matched:
                         matched.append(name)
+        if role_key.endswith("_group"):  # `Xcal_MIR` contains `cal_m`: spectra and targets are not metadata too
+            matched = [name for name in matched if name not in assigned or name in metadata_names]
         if not matched:
             continue
         if role_key == FOLDS_ROLE_KEY:

@@ -41,6 +41,10 @@ pub fn pattern_matches(filename: &str, pattern: &str, word_boundary: bool) -> bo
         }
         return false;
     }
+    // `X_values` is not a validation file.
+    if pattern.contains("val") {
+        return filename.replace("value", "").contains(pattern);
+    }
     filename.contains(pattern)
 }
 
@@ -64,6 +68,26 @@ pub fn get_stem(filename: &str) -> String {
         Some(idx) if idx > 0 => filename[..idx].to_string(),
         _ => filename.to_string(),
     }
+}
+
+/// True if one of the patterns is in the name of the file.
+fn matches_any(name: &str, patterns: &[String], word_boundary: bool) -> bool {
+    let name = name.to_lowercase();
+    patterns
+        .iter()
+        .any(|pattern| pattern_matches(&name, &pattern.to_lowercase(), word_boundary))
+}
+
+/// `Xcal_metadata` is a metadata file: a word of its name ends with `meta` or
+/// `metadata` (not `Xcal_metabolites`).
+fn is_metadata_name(name: &str, roles: &RoleMap, word_boundary: bool) -> bool {
+    get_stem(name)
+        .to_lowercase()
+        .split(['.', '_', '-', ' '])
+        .any(|word| word.ends_with("meta") || word.ends_with("metadata"))
+        && roles.iter().any(|(role, patterns)| {
+            role.ends_with("_group") && matches_any(name, patterns, word_boundary)
+        })
 }
 
 /// Whether `name` has a supported extension (CSV-family aware).
@@ -223,15 +247,30 @@ pub fn match_items(
         .collect();
     candidates.sort_by_key(|n| n.to_lowercase());
 
+    let metadata_names: HashSet<String> = candidates
+        .iter()
+        .filter(|name| is_metadata_name(name, &roles, word_boundary))
+        .cloned()
+        .collect();
     let mut assigned: HashSet<String> = HashSet::new();
 
     // Pass 1: pattern matching per role bucket.
     for (role_key, patterns) in &roles {
         let mut matched: Vec<String> = Vec::new();
         let mut cohorts: BTreeSet<&str> = BTreeSet::new();
+        let mut matching: Vec<&String> = candidates
+            .iter()
+            .filter(|name| matches_any(name, patterns, word_boundary))
+            .collect();
+        // Beside `Xcal`, `Xcal_metadata` is not a second spectral source.
+        if (role_key.ends_with("_x") || role_key.ends_with("_y"))
+            && matching.iter().any(|name| !metadata_names.contains(*name))
+        {
+            matching.retain(|name| !metadata_names.contains(*name));
+        }
         for pattern in patterns {
             let pat = pattern.to_lowercase();
-            for name in &candidates {
+            for name in matching.iter().copied() {
                 if pattern_matches(&name.to_lowercase(), &pat, word_boundary) {
                     cohorts.extend(["val", "test"].iter().filter(|c| pat.contains(**c)));
                     if !matched.contains(name) {
@@ -239,6 +278,10 @@ pub fn match_items(
                     }
                 }
             }
+        }
+        // `Xcal_MIR` contains `cal_m`: spectra and targets are not metadata too.
+        if role_key.ends_with("_group") {
+            matched.retain(|name| !assigned.contains(name) || metadata_names.contains(name));
         }
         if matched.is_empty() {
             continue;
