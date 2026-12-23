@@ -21,7 +21,6 @@
   hidden files, documentation and descriptions such as `metadata.json` are not data
   files, so an archive with a README and one table now loads the table. Archives
   with one entry load as before.
-- Say what to do with a tar archive when it is refused.
 - Rust: `SourcePayload` has a new variant, `Members`, for several members of one
   archive. An exhaustive `match` outside this repository needs an arm for it.
 - Refuse a configuration that names the same data in two ways, and name both keys.

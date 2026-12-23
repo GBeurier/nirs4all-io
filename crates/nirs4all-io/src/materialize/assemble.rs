@@ -29,9 +29,8 @@ use super::archive::is_zip;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    decode_parquet, decode_workbook, is_parquet_path, is_spreadsheet_path,
-    read_parquet_frame_with_budget, read_tabular_source_bytes, read_workbook_with_budget,
-    read_zip_member,
+    decode_parquet_columns, decode_workbook, is_parquet_path, is_spreadsheet_path,
+    read_source_bytes, read_zip_member,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -234,7 +233,8 @@ fn gather_sources(
             let parquet_columns = parquet_projections
                 .get(&path_key(&path))
                 .and_then(|columns| columns.as_deref());
-            source_payload(&path, parquet_columns, budget)?
+            let bytes = read_source_bytes(&path, budget)?;
+            decode_payload(&path, bytes, parquet_columns, budget)?
         };
         out.push(InMemorySource { name, payload });
     }
@@ -260,15 +260,7 @@ fn archive_payload(
     let mut payloads = Vec::with_capacity(members.len());
     for member in members {
         let (entry, bytes) = read_zip_member(path, &raw, member.as_ref(), budget)?;
-        let payload = if is_spreadsheet_path(&entry) {
-            SourcePayload::Sheets(decode_workbook(&entry, &bytes, budget)?)
-        } else if is_parquet_path(&entry) {
-            let every_column = LoadingParams::default();
-            SourcePayload::Frame(decode_parquet(&entry, bytes, &every_column, budget)?)
-        } else {
-            SourcePayload::Bytes(bytes)
-        };
-        payloads.push((member, payload));
+        payloads.push((member, decode_payload(&entry, bytes, None, budget)?));
     }
     if payloads.len() == 1 {
         return Ok(payloads.swap_remove(0).1);
@@ -276,26 +268,24 @@ fn archive_payload(
     Ok(SourcePayload::Members(payloads))
 }
 
-fn source_payload(
+fn decode_payload(
     path: &Path,
+    bytes: Vec<u8>,
     parquet_columns: Option<&[String]>,
     budget: &mut ReadBudget,
 ) -> Result<SourcePayload, SpecError> {
-    if is_spreadsheet_path(path) {
-        return Ok(SourcePayload::Sheets(read_workbook_with_budget(
-            path, budget,
-        )?));
-    }
-    if is_parquet_path(path) {
-        return Ok(SourcePayload::Frame(read_parquet_frame_with_budget(
+    Ok(if is_spreadsheet_path(path) {
+        SourcePayload::Sheets(decode_workbook(path, &bytes, budget)?)
+    } else if is_parquet_path(path) {
+        SourcePayload::Frame(decode_parquet_columns(
             path,
+            bytes,
             parquet_columns,
             budget,
-        )?));
-    }
-    Ok(SourcePayload::Bytes(read_tabular_source_bytes(
-        path, budget,
-    )?))
+        )?)
+    } else {
+        SourcePayload::Bytes(bytes)
+    })
 }
 
 /// Read `partitions.index_file` lists referenced by `spec` into `index_lists`.

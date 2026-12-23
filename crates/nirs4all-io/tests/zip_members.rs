@@ -123,15 +123,21 @@ fn a_workbook_member_is_read_as_the_workbook_itself() {
 }
 
 #[test]
-fn tar_archives_are_refused_with_what_to_do() {
+fn tar_archives_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    for name in ["x.tar", "x.tar.gz", "x.TGZ"] {
-        std::fs::write(dir.path().join(name), b"a;b\n1;2\n").unwrap();
+    let mut tar = b"x.csv".to_vec();
+    tar.resize(512, 0);
+    tar.extend(b"a;b\n1;2\n");
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(&tar).unwrap();
+    let gzip = gzip.finish().unwrap();
+    for (name, content) in [("x.tar", &tar), ("x.tar.gz", &gzip), ("x.tgz", &gzip)] {
+        std::fs::write(dir.path().join(name), content).unwrap();
         let error = assemble(&features(&json!({}), &[json!({"input": name})]), dir.path())
             .unwrap_err()
             .message;
         assert!(
-            error.starts_with("tar archives are not supported: extract the data file from"),
+            error.contains("binary content is not a delimited table"),
             "{error}"
         );
     }

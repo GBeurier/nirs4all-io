@@ -279,12 +279,9 @@ impl ReadBudget {
             .map_err(|e| SpecError::new(format!("zip open failed for {}: {e}", path.display())))?;
         let mut names: Vec<String> = archive
             .file_names()
-            .zip(archive.file_names_raw())
-            .map(|(name, raw)| match name {
-                Ok(name) => name.into_owned(),
-                Err(_) => String::from_utf8_lossy(raw).into_owned(),
-            })
-            .collect();
+            .map(|name| name.map(Into::into))
+            .collect::<Result<_, _>>()
+            .map_err(|e| SpecError::new(format!("zip open failed for {}: {e}", path.display())))?;
         let index = select_entry(path, &names, member)?;
         let entry = archive.by_index(index).map_err(|e| {
             SpecError::new(format!("zip entry read failed for {}: {e}", path.display()))

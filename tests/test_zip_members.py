@@ -77,5 +77,5 @@ def test_tar_archives_are_refused(tmp_path, name):
         entry = tarfile.TarInfo("x.csv")
         entry.size = 8
         archive.addfile(entry, io.BytesIO(b"a;b\n1;2\n"))
-    with pytest.raises(SpecError, match="tar archives are not supported: extract the data file"):
+    with pytest.raises(SpecError, match="tar archives are not supported"):
         _assemble(tmp_path, {"input": name})

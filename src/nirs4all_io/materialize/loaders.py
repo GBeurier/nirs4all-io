@@ -31,7 +31,7 @@ import pandas as pd
 from ..spec.dataset_spec import LoadingParams, NaConfig
 from ..spec.enums import FillMethod, NaPolicy, SpecError
 from ..strict_json import NumberDomainError, check_integer, decimal_float
-from .archive import refuse_tar, select_entry
+from .archive import select_entry
 from .numeric import NumericContractError, to_ir_f64
 
 _Decimals = str | tuple[str, ...] | list[str]
@@ -821,7 +821,8 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
     params = params or LoadingParams()
     if not path.exists():
         raise LoaderError(f"file not found: {path}")
-    refuse_tar(path)
+    if re.search(r"\.(tar(\.(gz|bz2|xz))?|t[gx]z|tbz2)$", path.name, re.IGNORECASE):  # pandas would open some of them
+        raise LoaderError(f"tar archives are not supported: {path}")
     if path.suffix.lower() == ".zip":
         return _read_zip_member(path, params)
     ext = _ext(path)

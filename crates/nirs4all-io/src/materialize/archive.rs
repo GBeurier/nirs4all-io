@@ -24,48 +24,20 @@ const DATA_EXTENSIONS: &str = "\
 
 /// Texts, pictures and descriptions that accompany the data. A few spectral
 /// formats use `.json` or `.xml`; IO reads neither as a table.
-const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "doc", "docx", "gif", "htm", "html", "ini", "jpeg", "jpg", "json", "md", "odt", "pdf", "png",
-    "rst", "rtf", "svg", "toml", "xml", "yaml", "yml",
-];
+const DOCUMENT_EXTENSIONS: &str = "\
+    doc docx gif htm html ini jpeg jpg json md odt pdf png rst rtf svg toml xml yaml yml";
 
 /// Documentation files that are often written without an extension or in `.txt`.
-const DOCUMENT_NAMES: &[&str] = &[
-    "authors",
-    "changelog",
-    "citation",
-    "contributors",
-    "copying",
-    "licence",
-    "license",
-    "notice",
-];
+const DOCUMENT_NAMES: &str =
+    "authors changelog citation contributors copying licence license notice";
 
-/// Tar archives are not read. Without this message, they are refused as binary
-/// content, which does not say what to do.
-pub(crate) fn refuse_tar(path: &Path) -> Result<(), SpecError> {
-    let name = path.to_string_lossy().to_ascii_lowercase();
-    let is_tar = [
-        ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
-    ]
-    .iter()
-    .any(|suffix| name.ends_with(suffix));
-    if is_tar {
-        return Err(SpecError::new(format!(
-            "tar archives are not supported: extract the data file from '{}', or put it in a .zip archive",
-            path.display()
-        )));
-    }
-    Ok(())
+fn contains(list: &str, word: &str) -> bool {
+    list.split(' ').any(|known| known == word)
 }
 
 pub(crate) fn is_zip(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-}
-
-fn is_directory(name: &str) -> bool {
-    name.ends_with(['/', '\\'])
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -86,34 +58,31 @@ fn is_documentation(name: &str) -> bool {
     let stem = file.split('.').next().unwrap_or(file).to_ascii_lowercase();
     let words: String = stem.chars().filter(char::is_ascii_alphanumeric).collect();
     words.starts_with("readme")
-        || DOCUMENT_NAMES.contains(&words.as_str())
-        || DOCUMENT_EXTENSIONS.contains(&extension(name).as_str())
+        || contains(DOCUMENT_NAMES, &words)
+        || contains(DOCUMENT_EXTENSIONS, &extension(name))
 }
 
 fn is_data(name: &str) -> bool {
     let extension = extension(name);
-    DATA_EXTENSIONS.split(' ').any(|known| known == extension)
+    contains(DATA_EXTENSIONS, &extension)
         || (!extension.is_empty() && extension.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// The entries that can be the data, by position in the archive.
+/// The `files` that can be the data, by position in the archive.
 ///
 /// The first file that is no documentation always counts: earlier versions read
 /// the first entry whatever its extension, so another one must not replace it
 /// without a message. The exception is a spectral file in `.json` or `.xml`,
 /// whose name does not tell it from a description: the table beside it is read.
 /// An archive that holds only documentation keeps its files.
-fn candidates(names: &[String]) -> Vec<usize> {
-    let files: Vec<usize> = (0..names.len())
-        .filter(|&index| !is_directory(&names[index]))
-        .collect();
+fn candidates(names: &[String], files: &[usize]) -> Vec<usize> {
     let mut data: Vec<usize> = files
         .iter()
         .copied()
         .filter(|&index| !is_hidden(&names[index]) && !is_documentation(&names[index]))
         .collect();
     let Some(&first) = data.first() else {
-        return files;
+        return files.to_vec();
     };
     data.retain(|&index| index == first || is_data(&names[index]));
     data
@@ -141,37 +110,34 @@ pub(crate) fn select_entry(
     member: Option<&Value>,
 ) -> Result<usize, SpecError> {
     let archive = path.display();
-    let found = match member {
-        None | Some(Value::Null) => {
-            let entries = candidates(names);
-            return match entries.as_slice() {
-                [only] => Ok(*only),
-                [] => Err(SpecError::new(format!("'{archive}' holds no file"))),
-                _ => Err(SpecError::new(format!(
-                    "'{archive}' holds {} files that can be the data: {}; name the one to read \
-                     with the loading parameter 'member', for example {{\"member\": \"{}\"}}",
-                    entries.len(),
-                    listed(names, &entries),
-                    names[entries[0]]
-                ))),
-            };
-        }
-        Some(Value::String(name)) => names.iter().position(|entry| entry == name),
-        Some(Value::Number(position)) => position
-            .as_u64()
-            .and_then(|position| usize::try_from(position).ok()),
-        _ => None,
+    let files: Vec<usize> = (0..names.len())
+        .filter(|&index| !names[index].ends_with(['/', '\\']))
+        .collect();
+    let Some(member) = member.filter(|member| !member.is_null()) else {
+        let entries = candidates(names, &files);
+        return match entries.as_slice() {
+            [only] => Ok(*only),
+            [] => Err(SpecError::new(format!("'{archive}' holds no file"))),
+            _ => Err(SpecError::new(format!(
+                "'{archive}' holds {} files that can be the data: {}; name the one to read \
+                 with the loading parameter 'member', for example {{\"member\": \"{}\"}}",
+                entries.len(),
+                listed(names, &entries),
+                names[entries[0]]
+            ))),
+        };
     };
-    found
-        .filter(|&index| names.get(index).is_some_and(|name| !is_directory(name)))
-        .ok_or_else(|| {
-            let files: Vec<usize> = (0..names.len())
-                .filter(|&index| !is_directory(&names[index]))
-                .collect();
-            SpecError::new(format!(
-                "'{archive}' has no member {}; it holds {}",
-                py_repr(member.unwrap_or(&Value::Null)),
-                listed(names, &files)
-            ))
-        })
+    let index = match member {
+        Value::String(name) => names.iter().position(|entry| entry == name),
+        _ => member
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok()),
+    };
+    index.filter(|index| files.contains(index)).ok_or_else(|| {
+        SpecError::new(format!(
+            "'{archive}' has no member {}; it holds {}",
+            py_repr(member),
+            listed(names, &files)
+        ))
+    })
 }

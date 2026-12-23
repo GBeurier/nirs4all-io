@@ -32,22 +32,11 @@ _DATA_EXTENSIONS = frozenset(
 _DOCUMENT_EXTENSIONS = frozenset("doc docx gif htm html ini jpeg jpg json md odt pdf png rst rtf svg toml xml yaml yml".split())
 # Documentation files that are often written without an extension or in ``.txt``.
 _DOCUMENT_NAMES = frozenset("authors changelog citation contributors copying licence license notice".split())
-_TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 _SHOWN = 20
-
-
-def refuse_tar(path: Path) -> None:
-    """Tar archives are not read; say what to do instead."""
-    if str(path).lower().endswith(_TAR_SUFFIXES):
-        raise SpecError(f"tar archives are not supported: extract the data file from '{path}', or put it in a .zip archive")
 
 
 def _parts(name: str) -> list[str]:
     return re.split(r"[/\\]", name)
-
-
-def _is_directory(name: str) -> bool:
-    return name.endswith(("/", "\\"))
 
 
 def _is_hidden(name: str) -> bool:
@@ -69,15 +58,14 @@ def _is_data(name: str) -> bool:
     return extension in _DATA_EXTENSIONS or re.fullmatch(r"[0-9]+", extension) is not None
 
 
-def _candidates(names: list[str]) -> list[int]:
-    """The entries that can be the data, by position in the archive.
+def _candidates(names: list[str], files: list[int]) -> list[int]:
+    """The ``files`` that can be the data, by position in the archive.
 
     The first file that is no documentation always counts: earlier versions read the first entry whatever its
     extension, so another one must not replace it without a message. The exception is a spectral file in ``.json`` or
     ``.xml``, whose name does not tell it from a description: the table beside it is read. An archive that holds only
     documentation keeps its files.
     """
-    files = [index for index, name in enumerate(names) if not _is_directory(name)]
     data = [index for index in files if not _is_hidden(names[index]) and not _is_documentation(names[index])]
     if not data:
         return files
@@ -95,8 +83,9 @@ def select_entry(path: Path, names: list[str], member: Any = None) -> int:
     It is the one that ``member`` names, by its full name in the archive or by its position, or else the only one that
     can be the data.
     """
+    files = [index for index, name in enumerate(names) if not name.endswith(("/", "\\"))]
     if member is None:
-        entries = _candidates(names)
+        entries = _candidates(names, files)
         if not entries:
             raise SpecError(f"'{path}' holds no file")
         if len(entries) > 1:
@@ -105,12 +94,7 @@ def select_entry(path: Path, names: list[str], member: Any = None) -> int:
                 f"with the loading parameter 'member', for example {{\"member\": \"{names[entries[0]]}\"}}"
             )
         return entries[0]
-    index = -1
-    if isinstance(member, str) and member in names:
-        index = names.index(member)
-    elif isinstance(member, int) and not isinstance(member, bool):
-        index = member
-    if not 0 <= index < len(names) or _is_directory(names[index]):
-        files = [index for index, name in enumerate(names) if not _is_directory(name)]
+    index = names.index(member) if member in names else member
+    if type(index) is not int or index not in files:
         raise SpecError(f"'{path}' has no member {member!r}; it holds {_listed(names, files)}")
     return index

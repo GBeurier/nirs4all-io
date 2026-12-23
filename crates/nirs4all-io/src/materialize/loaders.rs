@@ -34,7 +34,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ProjectionMask;
 use serde_json::Value;
 
-use super::archive::{is_zip, refuse_tar};
+use super::archive::is_zip;
 use super::frame::{Cell, Column, Frame};
 use super::limits::{limit_error, LoadLimits, ReadBudget};
 
@@ -50,13 +50,21 @@ fn check_envi_header(path: &Path, header: &Path, bytes: &[u8]) -> Result<(), Spe
     Ok(())
 }
 
-/// Read a tabular candidate, consulting the Formats registry for ENVI headers
-/// before a binary payload can fall through to the delimited reader.
-pub(crate) fn read_tabular_source_bytes(
+/// Content of a file that is no ZIP archive, for the decoder of its extension.
+pub(crate) fn read_source_bytes(
     path: &Path,
     budget: &mut ReadBudget,
 ) -> Result<Vec<u8>, SpecError> {
-    refuse_tar(path)?;
+    refuse_xls(path)?;
+    if is_spreadsheet_path(path) || is_parquet_path(path) {
+        return budget.read_raw(path);
+    }
+    read_tabular_source_bytes(path, budget)
+}
+
+/// Read a tabular candidate, consulting the Formats registry for ENVI headers
+/// before a binary payload can fall through to the delimited reader.
+fn read_tabular_source_bytes(path: &Path, budget: &mut ReadBudget) -> Result<Vec<u8>, SpecError> {
     let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("dat") || ext.eq_ignore_ascii_case("img") {
         for extension in ["hdr", "HDR"] {
@@ -115,6 +123,7 @@ pub(crate) fn read_zip_member(
 ) -> Result<(PathBuf, Vec<u8>), SpecError> {
     let (name, bytes) = budget.zip_member(path, raw, member)?;
     let entry = path.join(name);
+    refuse_xls(&entry)?;
     check_tabular_bytes(&entry, &bytes)?;
     Ok((entry, bytes))
 }
@@ -154,22 +163,12 @@ fn refuse_xls(path: &Path) -> Result<(), SpecError> {
     Ok(())
 }
 
-pub(crate) fn read_workbook_with_budget(
-    path: &Path,
-    budget: &mut ReadBudget,
-) -> Result<Vec<Sheet<SheetCell>>, SpecError> {
-    refuse_xls(path)?;
-    let raw = budget.read_raw(path)?;
-    decode_workbook(path, &raw, budget)
-}
-
 /// Decode physical cells through Formats, retaining IO's sparse-grid guard.
 pub(crate) fn decode_workbook(
     path: &Path,
     raw: &[u8],
     budget: &mut ReadBudget,
 ) -> Result<Vec<Sheet<SheetCell>>, SpecError> {
-    refuse_xls(path)?;
     let workbook =
         decode_xlsx_cells(raw, &path.to_string_lossy(), budget.xlsx_limits()).map_err(|error| {
             match error {
@@ -314,13 +313,14 @@ mod xlsx_profile_tests {
             max_decoded_total_bytes: 2 * decoded,
             ..LoadLimits::default()
         };
+        let read = |budget: &mut ReadBudget| {
+            let raw = budget.read_raw(&path)?;
+            decode_workbook(&path, &raw, budget)
+        };
         let mut budget = ReadBudget::new(limits).unwrap();
-        read_workbook_with_budget(&path, &mut budget).unwrap();
-        read_workbook_with_budget(&path, &mut budget).unwrap();
-        assert!(read_workbook_with_budget(&path, &mut budget)
-            .unwrap_err()
-            .message
-            .contains("max_files"));
+        read(&mut budget).unwrap();
+        read(&mut budget).unwrap();
+        assert!(read(&mut budget).unwrap_err().message.contains("max_files"));
         for constrained in [
             LoadLimits {
                 max_total_bytes: 2 * bytes.len() as u64 - 1,
@@ -332,8 +332,8 @@ mod xlsx_profile_tests {
             },
         ] {
             let mut budget = ReadBudget::new(constrained).unwrap();
-            read_workbook_with_budget(&path, &mut budget).unwrap();
-            assert!(read_workbook_with_budget(&path, &mut budget).is_err());
+            read(&mut budget).unwrap();
+            assert!(read(&mut budget).is_err());
         }
     }
 }
@@ -562,16 +562,7 @@ fn column_from_parquet_cells(
     Ok(column)
 }
 
-fn read_parquet_raw_with_budget(
-    path: &Path,
-    params: &LoadingParams,
-    budget: &mut ReadBudget,
-) -> Result<Frame, SpecError> {
-    let raw = budget.read_raw(path)?;
-    decode_parquet(path, raw, params, budget)
-}
-
-pub(crate) fn decode_parquet(
+fn decode_parquet(
     path: &Path,
     raw: Vec<u8>,
     params: &LoadingParams,
@@ -703,8 +694,9 @@ pub(crate) fn decode_parquet(
     Ok(frame)
 }
 
-pub(crate) fn read_parquet_frame_with_budget(
+pub(crate) fn decode_parquet_columns(
     path: &Path,
+    raw: Vec<u8>,
     columns: Option<&[String]>,
     budget: &mut ReadBudget,
 ) -> Result<Frame, SpecError> {
@@ -715,7 +707,7 @@ pub(crate) fn read_parquet_frame_with_budget(
             Value::Array(columns.iter().cloned().map(Value::from).collect()),
         );
     }
-    read_parquet_raw_with_budget(path, &params, budget)
+    decode_parquet(path, raw, &params, budget)
 }
 
 /// Read a tabular file into a [`Frame`]: a spreadsheet worksheet, a Parquet
@@ -733,35 +725,21 @@ pub fn read_table_with_limits(
     limits: LoadLimits,
 ) -> Result<Frame, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
-    if is_zip(path) {
+    let (path, bytes) = if is_zip(path) {
         let raw = budget.read_raw(path)?;
         let member = params.format.values.get("member");
-        let (entry, bytes) = read_zip_member(path, &raw, member, &mut budget)?;
-        if is_spreadsheet_path(&entry) {
-            let sheets = decode_workbook(&entry, &bytes, &mut budget)?;
-            return read_sheet(&sheets, params, Some(limits.tabular()));
-        }
-        if is_parquet_path(&entry) {
-            let frame = decode_parquet(&entry, bytes, params, &mut budget)?;
-            return apply_na_policy(&frame, &params.na);
-        }
-        return read_table_bytes_with_limits(&bytes, params, limits.tabular())
-            .map_err(|e| SpecError::new(format!("{} in {}", e.message, entry.display())));
+        read_zip_member(path, &raw, member, &mut budget)?
+    } else {
+        (path.to_path_buf(), read_source_bytes(path, &mut budget)?)
+    };
+    if is_spreadsheet_path(&path) {
+        let sheets = decode_workbook(&path, &bytes, &mut budget)?;
+        return read_sheet(&sheets, params, Some(limits.tabular()));
     }
-    if is_spreadsheet_path(path) {
-        return read_sheet(
-            &read_workbook_with_budget(path, &mut budget)?,
-            params,
-            Some(limits.tabular()),
-        );
+    if is_parquet_path(&path) {
+        let frame = decode_parquet(&path, bytes, params, &mut budget)?;
+        return apply_na_policy(&frame, &params.na);
     }
-    if is_parquet_path(path) {
-        return apply_na_policy(
-            &read_parquet_raw_with_budget(path, params, &mut budget)?,
-            &params.na,
-        );
-    }
-    let bytes = read_tabular_source_bytes(path, &mut budget)?;
     read_table_bytes_with_limits(&bytes, params, limits.tabular())
         .map_err(|e| SpecError::new(format!("{} in {}", e.message, path.display())))
 }
