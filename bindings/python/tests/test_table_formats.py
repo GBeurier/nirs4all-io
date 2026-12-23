@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+"""One table gives the same values in every file format; pandas gives the expected values."""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import nirs4all_io as nio
+
+SPECTRA = pd.DataFrame(np.random.default_rng(7).normal(size=(6, 4)), columns=["1000.5", "1001", "1002.25", "1003"])
+FORMATS = ["csv", "csv.gz", "csv.zip", "parquet", "xlsx"]
+
+
+def _write(frame, path, **options):
+    if path.name.endswith("xlsx"):
+        pytest.importorskip("openpyxl")
+        frame.to_excel(path, index=False, **options)
+    elif path.name.endswith("parquet"):
+        pytest.importorskip("pyarrow")
+        frame.to_parquet(path, index=False)
+    else:
+        frame.to_csv(path, sep=";", index=False, **options)
+    return str(path)
+
+
+def _blocks(config):
+    return nio.load(config, target="dataset_package").to_assembled().blocks
+
+
+def _expected(frame, path, **options):
+    # openpyxl writes 16 digits, so the file itself gives the values of a workbook.
+    return pd.read_excel(path, **options) if path.endswith("xlsx") else frame
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_values_and_names_equal_the_written_table(tmp_path, suffix):
+    path = _write(SPECTRA, tmp_path / f"X.{suffix}")
+
+    block = _blocks({"train_x": path})["train"]
+
+    np.testing.assert_array_equal(block.X[0], _expected(SPECTRA, path).to_numpy())
+    assert block.feature_headers == [list(SPECTRA.columns)]
+
+
+@pytest.mark.parametrize(
+    ("options", "params"),
+    [
+        ({"sep": "\t"}, {"delimiter": "\t"}),
+        ({"sep": ","}, {"delimiter": ","}),
+        ({"sep": ";", "decimal": ","}, {"delimiter": ";", "decimal_separator": ","}),
+    ],
+)
+def test_declared_separators_keep_every_digit(tmp_path, options, params):
+    path = tmp_path / "X.csv"
+    SPECTRA.to_csv(path, index=False, **options)
+
+    block = _blocks({"train_x": str(path), "global_params": params})["train"]
+
+    np.testing.assert_array_equal(block.X[0], SPECTRA.to_numpy())
+    assert block.feature_headers == [list(SPECTRA.columns)]
+
+
+def test_decimal_commas_of_text_headers_stay(tmp_path):
+    path = tmp_path / "X.csv"
+    path.write_text("1000,5;1100,5\n1,5;2,5\n3,5;4,5\n")
+    params = {"decimal_separator": ",", "header_unit": "text"}
+
+    block = _blocks({"train_x": str(path), "global_params": params})["train"]
+
+    assert block.feature_headers == [["1000,5", "1100,5"]]
+    assert block.X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
+
+
+def test_text_options_do_not_reach_a_parquet_file(tmp_path):
+    path = _write(SPECTRA, tmp_path / "X.parquet")
+    params = {"encoding": "utf-8", "delimiter": ";"}
+
+    block = _blocks({"train_x": path, "global_params": params})["train"]
+
+    np.testing.assert_array_equal(block.X[0], SPECTRA.to_numpy())
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+def test_missing_cells_follow_the_policy_in_every_format(tmp_path, suffix):
+    frame = SPECTRA.copy()
+    frame.iloc[2, 1] = frame.iloc[4, 3] = np.nan
+    path = _write(frame, tmp_path / f"X.{suffix}")
+    frame = _expected(frame, path)
+
+    with pytest.raises(ValueError, match=r"column '1001' \(row: 2\)"):
+        _blocks({"train_x": path})
+    for policy, expected in (
+        ("remove_sample", frame.dropna()),
+        ("remove_feature", frame.dropna(axis=1)),
+        ("ignore", frame),
+    ):
+        config = {"train_x": path, "global_params": {"na": {"policy": policy}}}
+        block = _blocks(config)["train"]
+        np.testing.assert_array_equal(block.X[0], expected.to_numpy())
+        assert block.feature_headers == [list(expected.columns)]
+
+
+@pytest.mark.parametrize("policy", ["auto", "abort", "remove_sample", "remove_feature", "replace", "ignore"])
+def test_a_complete_table_is_unchanged_by_every_policy(tmp_path, policy):
+    path = _write(SPECTRA, tmp_path / "X.csv")
+
+    block = _blocks({"train_x": path, "global_params": {"na": {"policy": policy}}})["train"]
+
+    np.testing.assert_array_equal(block.X[0], SPECTRA.to_numpy())
+    assert block.feature_headers == [list(SPECTRA.columns)]
+
+
+# In a file with one column, an empty cell is an empty line: it is still a sample.
+@pytest.mark.parametrize("missing", ["NA", ""])
+def test_a_missing_label_keeps_or_removes_its_own_spectrum(tmp_path, missing):
+    labels = tmp_path / "Y.csv"
+    labels.write_text(f"variety\nwheat\nbarley\n{missing}\nwheat\n")
+    config = {"train_x": _write(SPECTRA.iloc[:4], tmp_path / "X.csv"), "train_y": str(labels)}
+
+    with pytest.raises(ValueError, match=r"column 'variety' \(row: 2\)"):
+        _blocks({**config, "global_params": {"na_policy": "abort"}})
+    for policy, rows, names in (
+        ("remove_sample", [0, 1, 3], ["wheat", "barley", "wheat"]),
+        ("ignore", [0, 1, 2, 3], ["wheat", "barley", None, "wheat"]),
+    ):
+        block = _blocks({**config, "global_params": {"na_policy": policy}})["train"]
+        np.testing.assert_array_equal(block.X[0], SPECTRA.iloc[rows].to_numpy())
+        assert [None if pd.isna(name) else name for name in block.y.ravel()] == names
+        assert block.y_categorical == {"variety": {"categories": ["wheat", "barley"]}}
+
+
+@pytest.mark.parametrize("suffix", FORMATS)
+@pytest.mark.parametrize("select", [["1000.5", "1002.25"], [0, 2]])
+def test_selected_columns_equal_the_pandas_selection(tmp_path, suffix, select):
+    columns = [{"role": "features", "select": select}, {"role": "ignore", "select": "rest"}]
+    path = _write(SPECTRA, tmp_path / f"X.{suffix}")
+
+    block = _blocks({"sources": [{"id": "x", "role": "mixed", "input": path, "columns": columns}]})["train"]
+
+    expected = _expected(SPECTRA, path)[["1000.5", "1002.25"]]
+    np.testing.assert_array_equal(block.X[0], expected.to_numpy())
+    assert block.feature_headers == [["1000.5", "1002.25"]]
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+def test_a_table_without_header_keeps_its_first_sample(tmp_path, suffix):
+    path = _write(SPECTRA, tmp_path / f"X.{suffix}", header=False)
+
+    block = _blocks({"train_x": path, "global_params": {"has_header": False}})["train"]
+
+    expected = _expected(SPECTRA, path, header=None)
+    np.testing.assert_array_equal(block.X[0], expected.to_numpy())
+
+
+def test_a_text_and_a_number_target_keep_their_values_in_each_partition(tmp_path):
+    train = pd.DataFrame({"species": ["wheat", "barley", "wheat"], "protein": [1.2, 2.5, 3.7]})
+    test = pd.DataFrame({"species": ["barley", "rye"], "protein": [4.8, 0.1]})
+    blocks = _blocks(
+        {
+            "train_x": _write(SPECTRA.iloc[:3], tmp_path / "a.csv"),
+            "train_y": _write(train, tmp_path / "b.csv"),
+            "test_x": _write(SPECTRA.iloc[3:5], tmp_path / "c.csv"),
+            "test_y": _write(test, tmp_path / "d.csv"),
+        }
+    )
+
+    # Each partition has its own class list: barley is class 1 in train and class 0 in test.
+    for partition, expected in (("train", train), ("test", test)):
+        block = blocks[partition]
+        assert block.y_headers == ["species", "protein"]
+        assert block.y.tolist() == expected.to_numpy(object).tolist()
+        assert block.y_categorical == {"species": {"categories": list(expected["species"].unique())}}
+
+
+def test_targets_and_metadata_stay_in_the_partition_that_has_them(tmp_path):
+    blocks = _blocks(
+        {
+            "train_x": _write(SPECTRA.iloc[:4], tmp_path / "a.csv"),
+            "train_y": _write(pd.DataFrame({"y": [1.5, 2.5, 3.5, 4.5]}), tmp_path / "b.csv"),
+            "test_x": _write(SPECTRA.iloc[4:], tmp_path / "c.csv"),
+            "test_group": _write(pd.DataFrame({"lot": ["p", "q"]}), tmp_path / "d.csv"),
+        }
+    )
+
+    assert blocks["train"].y.ravel().tolist() == [1.5, 2.5, 3.5, 4.5]
+    assert blocks["train"].metadata is None
+    assert blocks["test"].y is None
+    assert list(blocks["test"].metadata["lot"]) == ["p", "q"]
+    np.testing.assert_array_equal(blocks["test"].X[0], SPECTRA.iloc[4:].to_numpy())
+
+
+@pytest.mark.parametrize("role", ["train_y", "train_group"])
+def test_a_shorter_target_or_metadata_file_is_refused(tmp_path, role):
+    config = {
+        "train_x": _write(SPECTRA, tmp_path / "X.csv"),
+        role: _write(pd.DataFrame({"v": [1.5, 2.5]}), tmp_path / "v.csv"),
+    }
+
+    with pytest.raises(ValueError, match="not row-aligned"):
+        _blocks(config)
+
+
+@pytest.mark.parametrize("suffix", ["json", "txt", "csv"])
+def test_fold_files_give_the_declared_rows(tmp_path, suffix):
+    text = {
+        "json": json.dumps([{"train": [1, 2], "val": [0]}, {"train": [0], "val": [1, 2]}]),
+        "txt": "1,2\n0\n0\n1,2\n",
+        "csv": "sample_id,fold\n0,0\n1,1\n2,1\n",
+    }[suffix]
+    folds = tmp_path / f"folds.{suffix}"
+    folds.write_text(text)
+    path = _write(SPECTRA.iloc[:3], tmp_path / "X.csv")
+
+    package = nio.load({"train_x": path, "folds": {"file": str(folds)}}, target="dataset_package")
+
+    pairs = [(list(train), list(held_out)) for train, held_out in package.to_assembled().folds]
+    assert pairs == [([1, 2], [0]), ([0], [1, 2])]
