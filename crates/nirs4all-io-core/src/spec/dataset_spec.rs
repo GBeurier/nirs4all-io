@@ -208,6 +208,25 @@ pub struct FormatParams {
     pub values: Map<String, Value>,
 }
 
+/// Read whether the first row is a header: true or false, 1 or 0, or a YAML word.
+/// A number in `header` is the row of the header, as in pandas: 0 is the first row.
+fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
+    let word = value.as_str().map(str::to_lowercase);
+    match (value, value.as_u64(), word.as_deref()) {
+        (Value::Null, ..) => Ok(None),
+        (Value::Bool(flag), ..) => Ok(Some(*flag)),
+        (_, _, Some("true" | "yes" | "on")) => Ok(Some(true)),
+        (_, _, Some("false" | "no" | "off")) => Ok(Some(false)),
+        (_, Some(0), _) => Ok(Some(field != "params.has_header")),
+        (_, Some(1), _) if field == "params.has_header" => Ok(Some(true)),
+        _ => Err(SpecError::new(format!(
+            "{field}: {} is not supported; declare params.has_header as true (the first row is \
+             the header) or false",
+            py_repr(value)
+        ))),
+    }
+}
+
 impl FormatParams {
     /// Read `format`; the SDK names the worksheet (`sheet_name`) or the archive
     /// member (`member`) beside it.
@@ -276,13 +295,17 @@ impl LoadingParams {
         if d.is_empty() {
             return Ok(Self::default());
         }
+        let mut has_header = None;
+        for (field, value) in [
+            ("params.has_header", d.get("has_header")),
+            ("params.header", d.get("header")),
+        ] {
+            has_header = has_header.or(header_flag(field, value.unwrap_or(&Value::Null))?);
+        }
         Ok(Self {
             delimiter: opt_string(d.get("delimiter")),
             decimal_separator: opt_string(get_first(d, &["decimal_separator", "decimal"])),
-            has_header: match get_first(d, &["has_header", "header"]) {
-                Some(Value::Bool(b)) => Some(*b),
-                _ => None,
-            },
+            has_header,
             header_unit: coerce_opt(d, "header_unit", |v| {
                 HeaderUnit::coerce(v, "params.header_unit")
             })?,

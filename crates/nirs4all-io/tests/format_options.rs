@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+use nirs4all_io::core::spec::dataset_spec::LoadingParams;
 use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::materialize::assemble;
 use serde_json::{json, Value};
@@ -32,7 +33,8 @@ fn load_params(input: &str, params: Value) -> Result<Vec<String>, String> {
         "sources": [{"id": "x", "role": "features", "input": input, "params": params}],
     }))
     .unwrap();
-    assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
+    let spec = DatasetSpec::from_value(&spec).map_err(|error| error.to_string())?;
+    assemble(&spec, dir.path())
         .map(|data| data.blocks["train"].feature_headers[0].clone())
         .map_err(|error| error.to_string())
 }
@@ -77,4 +79,34 @@ fn an_option_that_changes_nothing_is_accepted() {
         load("two.zip", json!({"member": "a.csv"})).unwrap(),
         ["a", "b"]
     );
+}
+
+#[test]
+fn the_header_flag_is_never_read_as_its_opposite() {
+    let headers = |params: Value| {
+        let mut params = params;
+        params["delimiter"] = json!(";");
+        load_params("b.csv", params)
+    };
+    for key in ["has_header", "header"] {
+        for flag in [json!(true), json!("true"), json!("Yes"), json!("on")] {
+            assert_eq!(headers(json!({ key: flag })).unwrap(), ["c", "d", "e"]);
+        }
+        for flag in [json!("maybe"), json!(2), json!(0.0), json!("0"), json!([])] {
+            let error = headers(json!({ key: flag })).unwrap_err();
+            assert!(error.contains(&format!("params.{key}")), "{error}");
+        }
+        for flag in [json!(false), json!("False"), json!("no"), json!("off")] {
+            // The names of the columns are the first sample, which is not a number.
+            let read = headers(json!({ key: flag }));
+            assert_ne!(
+                read,
+                Ok(vec!["c".into(), "d".into(), "e".into()]),
+                "{read:?}"
+            );
+        }
+    }
+    let zero = LoadingParams::from_value(Some(&json!({"has_header": 0}))).unwrap();
+    let one = LoadingParams::from_value(Some(&json!({"has_header": 1}))).unwrap();
+    assert_eq!((zero.has_header, one.has_header), (Some(false), Some(true)));
 }

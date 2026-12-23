@@ -87,6 +87,18 @@ def test_decimal_commas_of_a_declared_axis_are_numbers(tmp_path, unit):
     assert block.X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
 
 
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+@pytest.mark.parametrize(("flag", "rows"), [(0, 3), ("false", 3), ("No", 3), (1, 2), ("true", 2), ("yes", 2)])
+def test_a_header_flag_is_not_read_as_its_opposite(tmp_path, suffix, flag, rows):
+    frame = pd.DataFrame([[1.5, 2.5], [3.5, 4.5], [5.5, 6.5]])
+    path = tmp_path / f"X.{suffix}"
+    frame.to_csv(path, sep=";", header=False, index=False) if suffix == "csv" else frame.to_excel(path, header=False, index=False)
+
+    block = _blocks({"train_x": str(path), "global_params": {"has_header": flag}})["train"]
+
+    assert block.X[0].tolist() == frame.to_numpy()[3 - rows :].tolist()
+
+
 def test_text_options_do_not_reach_a_parquet_file(tmp_path):
     path = _write(SPECTRA, tmp_path / "X.parquet")
     params = {"encoding": "utf-8", "delimiter": ";"}

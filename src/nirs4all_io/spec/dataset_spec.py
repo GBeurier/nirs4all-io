@@ -103,6 +103,21 @@ class NaConfig:
         return out
 
 
+def _header_flag(field: str, value: Any) -> bool | None:
+    """Read whether the first row is a header: true or false, 1 or 0, or a YAML word.
+
+    A number in ``header`` is the row of the header, as in pandas: 0 is the first row.
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    flags: dict[Any, bool] = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
+    numbers = {0: False, 1: True} if field == "params.has_header" else {0: True}
+    flag = numbers.get(value) if isinstance(value, int) else flags.get(value.lower()) if isinstance(value, str) else None
+    if flag is None:
+        raise SpecError(f"{field}: {value!r} is not supported; declare params.has_header as true (the first row is the header) or false")
+    return flag
+
+
 @dataclass
 class FormatParams:
     """Format-specific knobs (sheet, usecols, npz key, archive member, ...)."""
@@ -158,10 +173,11 @@ class LoadingParams:
             return cls()
         if isinstance(d, list):
             raise SpecError("params must be a mapping, or a list with one mapping for each feature file")
+        flags = [_header_flag(f"params.{key}", d.get(key)) for key in ("has_header", "header")]
         return cls(
             delimiter=d.get("delimiter"),
             decimal_separator=_get(d, "decimal_separator", "decimal"),
-            has_header=_get(d, "has_header", "header"),
+            has_header=next((flag for flag in flags if flag is not None), None),
             header_unit=HeaderUnit.coerce(d["header_unit"], field="params.header_unit") if d.get("header_unit") is not None else None,
             signal_type=SignalType.coerce(d["signal_type"], field="params.signal_type") if d.get("signal_type") is not None else None,
             encoding=d.get("encoding"),
