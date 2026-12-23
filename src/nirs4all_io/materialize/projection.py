@@ -107,7 +107,7 @@ class ExecutedProjection:
 
 def _identifier(value: str) -> str:
     if not _IDENTIFIER.fullmatch(value):
-        raise NumericContractError(f"Invalid primary identity {value!r}")
+        raise NumericContractError(f"Invalid primary identity {value!r}: use 1 to 128 ASCII letters, digits, `_`, `-` or `.`")
     return value
 
 

@@ -477,7 +477,8 @@ fn execute_fixture(text: &str) {
                 Err(error)
                     if expectation.is_some_and(|e| {
                         e["outcome"] == "refuse" && e["category"] == "invalid_primary_identity"
-                    }) && error == "Invalid primary identity \"1.8014398509481984e+16\"" => {}
+                    }) && error
+                        .starts_with("Invalid primary identity \"1.8014398509481984e+16\":") => {}
                 Err(error)
                     if expectation.is_some_and(|e| {
                         e["outcome"] == "refuse" && e["category"] == "unstable_identity"

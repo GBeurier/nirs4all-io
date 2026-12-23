@@ -150,7 +150,9 @@ fn identifier(value: &str) -> Result<(), String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     {
-        return Err(format!("Invalid primary identity {value:?}"));
+        return Err(format!(
+            "Invalid primary identity {value:?}: use 1 to 128 ASCII letters, digits, `_`, `-` or `.`"
+        ));
     }
     Ok(())
 }
