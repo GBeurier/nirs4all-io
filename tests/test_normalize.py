@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from nirs4all_io.spec import (
@@ -51,6 +52,19 @@ def test_apply_key_aliases_canonical_wins():
     out = apply_key_aliases(cfg)
     assert out["train_x"] == "canonical.csv"
     assert "Xtrain" not in out
+
+
+@pytest.mark.parametrize(
+    "config",
+    [{"test_x": None, "X_test": "xt.csv"}, {"Xval": None, "Xtest": "xt.csv"}, {"test_x": "xt.csv", "X_test": None}],
+)
+def test_an_empty_key_does_not_hide_its_alias(config):
+    assert apply_key_aliases(config) == {"test_x": "xt.csv"}
+
+
+def test_a_configuration_can_hold_arrays():
+    x = np.ones((2, 3))
+    assert normalize_to_spec_dict({"train_x": x})["sources"][0]["input"] is x
 
 
 def test_legacy_classic_four_files_to_spec():

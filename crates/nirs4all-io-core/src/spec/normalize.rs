@@ -387,7 +387,7 @@ pub fn alias_map() -> &'static HashMap<String, String> {
     })
 }
 
-/// Rewrite accepted alias keys to canonical legacy keys (canonical wins).
+/// Rewrite accepted alias keys to canonical legacy keys (canonical wins, unless empty).
 pub fn apply_key_aliases(config: &Map<String, Value>) -> Map<String, Value> {
     let amap = alias_map();
     let mut normalized = config.clone();
@@ -398,7 +398,10 @@ pub fn apply_key_aliases(config: &Map<String, Value>) -> Map<String, Value> {
         if key == mapped {
             continue;
         }
-        if !normalized.contains_key(mapped) {
+        if normalized
+            .get(mapped)
+            .is_none_or(|known| is_empty(known) && !is_empty(value))
+        {
             normalized.insert(mapped.clone(), value.clone());
         }
         normalized.remove(key);
@@ -443,18 +446,19 @@ fn read_entry<'a>(
         .copied()
 }
 
-fn named_twice(owner: &str, key: &str, others: &[&str]) -> SpecError {
+fn named_twice(owner: &str, key: &str, others: &[&str], note: &str) -> SpecError {
     let others: Vec<String> = others.iter().map(|other| format!("'{other}'")).collect();
     SpecError::new(format!(
-        "{owner} names its data in two ways: '{key}' beside {}; \
+        "{owner} names its data in two ways: '{key}' beside {}{note}; \
          keep one of them, because the other would be left out",
         others.join(", ")
     ))
 }
 
-/// Refuse a configuration that names the same data in two forms: only one of them
-/// is read. A key that adds to another one (parameters, a filter, folds, targets
-/// beside spectra) is no second form. A canonical key still wins over its alias.
+/// Refuse a configuration that names the same data in two forms, or by a key and
+/// its alias: only one of them is read. A key that adds to another one (parameters,
+/// a filter, folds, names of targets beside spectra) is no second form. Targets in
+/// a file are not read beside spectra, so they are refused too.
 fn refuse_data_named_twice(config: &Map<String, Value>) -> Result<(), SpecError> {
     const OWNER: &str = "the configuration";
     let amap = alias_map();
@@ -481,21 +485,28 @@ fn refuse_data_named_twice(config: &Map<String, Value>) -> Result<(), SpecError>
             .map(|(other, _)| other)
             .collect();
         if !others.is_empty() {
-            return Err(named_twice(OWNER, spelling, &others));
+            return Err(named_twice(OWNER, spelling, &others, ""));
         }
     }
+    let spectra = read_entry(&named, "train_x").or_else(|| read_entry(&named, "test_x"));
+    if let (Some((targets, _)), Some((spectra, _))) = (read_entry(&named, "targets"), spectra) {
+        return Err(SpecError::new(format!(
+            "{OWNER} names a file in '{targets}', which is not read beside '{spectra}'; \
+             name it in 'train_y' or 'test_y'"
+        )));
+    }
     for key in DATA_KEYS {
-        let Some(entries) = named.get(key) else {
+        let Some((spelling, value)) = read_entry(&named, key) else {
             continue;
         };
-        let (spelling, value) = entries[0];
-        let others: Vec<&str> = entries
+        let others: Vec<&str> = named[key]
             .iter()
             .filter(|(_, other)| *other != value)
             .map(|(other, _)| *other)
             .collect();
-        if !config.contains_key(*key) && !others.is_empty() {
-            return Err(named_twice(OWNER, spelling, &others));
+        if !others.is_empty() {
+            let note = format!(", read as the same key '{key}'");
+            return Err(named_twice(OWNER, spelling, &others, &note));
         }
     }
     let sources = read_entry(&named, "sources").and_then(|(_, value)| value.as_array());
@@ -511,7 +522,7 @@ fn refuse_data_named_twice(config: &Map<String, Value>) -> Result<(), SpecError>
                 Some(id) => format!("source '{id}'"),
                 None => format!("source {index}"),
             };
-            return Err(named_twice(&owner, "input", &others));
+            return Err(named_twice(&owner, "input", &others, ""));
         }
     }
     Ok(())
@@ -814,6 +825,18 @@ mod tests {
         assert_eq!(m.get("xtrain").map(String::as_str), Some("train_x"));
         assert_eq!(m.get("ycal").map(String::as_str), Some("train_y"));
         assert_eq!(m.get("cv").map(String::as_str), Some("folds"));
+    }
+
+    #[test]
+    fn an_empty_key_does_not_hide_its_alias() {
+        for config in [
+            json!({"test_x": null, "X_test": "xt.csv"}),
+            json!({"Xval": null, "Xtest": "xt.csv"}),
+            json!({"test_x": "xt.csv", "X_test": null}),
+        ] {
+            let aliased = apply_key_aliases(config.as_object().unwrap());
+            assert_eq!(Value::Object(aliased), json!({"test_x": "xt.csv"}));
+        }
     }
 
     #[test]

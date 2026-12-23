@@ -65,10 +65,9 @@ def test_alias_keys_carry_the_same_data_and_parameters(files):
     assert (train.header_units, test.header_units) == (["nm"], ["cm-1"])
 
 
-def test_the_canonical_key_wins_over_its_alias(files):
-    data = _load({"train_x": files["x"], "test_x": files["xt"], "X_test": files["x"]})
-
-    assert data.blocks["test"].X[0].tolist() == [[10, 11, 12]]
+def test_a_key_and_its_alias_with_another_file_are_refused(files):
+    with pytest.raises(ValueError, match="names its data in two ways: 'test_x' beside 'X_test'"):
+        _load({"train_x": files["x"], "test_x": files["xt"], "X_test": files["x"]})
 
 
 def test_data_named_in_two_ways_is_refused(files):

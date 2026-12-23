@@ -17,15 +17,16 @@ use serde_json::Value;
 /// Names that end in digits only (`.0`, `.001`) are Bruker OPUS files.
 const DATA_EXTENSIONS: &str = "\
     00d abs abs8 adf animl asc asd cal cdf cn csv da dat dpt drk dx eqa fsm h5 hdf5 hdr ill \
-    img irr irr8 jaz jazirrad jcamp jcm jdx json jws l6m l6s lan lev10 lev15 lev20 mat msa \
+    img irr irr8 jaz jazirrad jcamp jcm jdx jws l6m l6s lan lev10 lev15 lev20 mat msa \
     mzml mzmlb nc nir npy npz out parquet pq pri pro procspec raw raw8 rda rdata rds ref \
     rfl8 rir8 rmd8 rmn8 rod roh rwd8 sam sed sig sli sp spa spc spg spt spu srs srsx sur tat \
-    tit transmission trm trm8 trt tsv ttt tvf txt wdf wid wip xls xlsm xlsx xml";
+    tit transmission trm trm8 trt tsv ttt tvf txt wdf wid wip xls xlsm xlsx";
 
-/// Texts and pictures that accompany the data.
+/// Texts, pictures and descriptions that accompany the data. A few spectral
+/// formats use `.json` or `.xml`; IO reads neither as a table.
 const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "doc", "docx", "gif", "htm", "html", "jpeg", "jpg", "md", "odt", "pdf", "png", "rst", "rtf",
-    "svg",
+    "doc", "docx", "gif", "htm", "html", "ini", "jpeg", "jpg", "json", "md", "odt", "pdf", "png",
+    "rst", "rtf", "svg", "toml", "xml", "yaml", "yml",
 ];
 
 /// Documentation files that are often written without an extension or in `.txt`.
@@ -99,7 +100,9 @@ fn is_data(name: &str) -> bool {
 ///
 /// The first file that is no documentation always counts: earlier versions read
 /// the first entry whatever its extension, so another one must not replace it
-/// without a message. An archive that holds only documentation keeps its files.
+/// without a message. The exception is a spectral file in `.json` or `.xml`,
+/// whose name does not tell it from a description: the table beside it is read.
+/// An archive that holds only documentation keeps its files.
 fn candidates(names: &[String]) -> Vec<usize> {
     let files: Vec<usize> = (0..names.len())
         .filter(|&index| !is_directory(&names[index]))

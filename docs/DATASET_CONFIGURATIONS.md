@@ -362,8 +362,9 @@ legacy dict names it in its `*_params`:
 
 Without `member`, a `.zip` is read only when one of its files can be the data.
 Files that cannot are folders, hidden files, documentation (`README*`, `LICENSE`,
-`CHANGELOG` and similar names, `.md`, `.pdf`, `.html`, images) and files after the
-first one whose extension belongs to no format of the
+`CHANGELOG` and similar names, `.md`, `.pdf`, `.html`, images), descriptions in
+`.json`, `.xml`, `.yaml`, `.toml` or `.ini`, and files after the first one whose
+extension belongs to no format of the
 [nirs4all-formats catalogue](https://github.com/GBeurier/nirs4all-formats/blob/main/docs/SUPPORTED_FORMATS.md).
 An archive with several data files is refused, and the message lists them. For
 other files, `member` has no effect. Tar archives are not read.
@@ -672,15 +673,18 @@ with both keys in the message, because only one of them would be read:
 |---|---|
 | `sources` | `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group`, `files`, `variations`, and `targets` or `metadata` with the `path` of a file |
 | `files`, `variations` | `train_x`, `test_x` |
-| `targets` with a `path` | `train_y`, `test_y` |
+| `targets` with a `path` | `train_x`, `test_x`, `train_y`, `test_y` |
 | `metadata` with a `path` | `train_group`, `test_group` |
-| an alias, such as `Xval` | another alias of the same key, such as `Xtest`, with another value |
+| a key or an alias, such as `test_x`, `Xval` or `val_x` | another spelling of the same key, with another value |
 | `input` of a source | `files`, `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group` in the same source |
 
 A key that adds to the data stays accepted: parameters, filters, `folds`,
 `partitions`, `variations` in a source, `targets` with names of targets, and
-free notes in `metadata`. Empty keys name nothing. When a key such as `test_x` and
-its alias are both given, `test_x` is read.
+free notes in `metadata`. Empty keys name nothing.
+
+Beside `sources`, write parameters in `params` or in the source, and filters in its
+`columns`: `global_params`, root keys such as `has_header` or `delimiter`,
+`*_params` and `*_filter` are not read there.
 
 ---
 

@@ -120,7 +120,7 @@ def alias_map() -> dict[str, str]:
 
 
 def apply_key_aliases(config: dict[str, Any]) -> dict[str, Any]:
-    """Rewrite accepted alias keys to canonical legacy keys (canonical wins)."""
+    """Rewrite accepted alias keys to canonical legacy keys (canonical wins, unless empty)."""
     if not isinstance(config, dict):
         return config
     amap = alias_map()
@@ -129,7 +129,7 @@ def apply_key_aliases(config: dict[str, Any]) -> dict[str, Any]:
         mapped = amap.get(normalize_key(key))
         if mapped is None or key == mapped:
             continue
-        if mapped not in normalized:
+        if mapped not in normalized or (_is_empty(normalized[mapped]) and not _is_empty(value)):
             normalized[mapped] = value
         normalized.pop(key, None)
     return normalized
@@ -304,16 +304,16 @@ def _names_data(key: str, value: Any) -> bool:
     return not _is_empty(value)
 
 
-def _named_twice(owner: str, key: Any, others: list[Any]) -> SpecError:
+def _named_twice(owner: str, key: Any, others: list[Any], note: str = "") -> SpecError:
     listed = ", ".join(f"'{other}'" for other in others)
-    return SpecError(f"{owner} names its data in two ways: '{key}' beside {listed}; keep one of them, because the other would be left out")
+    return SpecError(f"{owner} names its data in two ways: '{key}' beside {listed}{note}; keep one of them, because the other would be left out")
 
 
 def _refuse_data_named_twice(config: dict[str, Any]) -> None:
-    """Refuse a configuration that names the same data in two forms: only one of them is read.
+    """Refuse a configuration that names the same data in two forms, or by a key and its alias: only one of them is read.
 
-    A key that adds to another one (parameters, a filter, folds, targets beside spectra) is no second form. A canonical
-    key still wins over its alias.
+    A key that adds to another one (parameters, a filter, folds, names of targets beside spectra) is no second form.
+    Targets in a file are not read beside spectra, so they are refused too.
     """
     owner = "the configuration"
     amap = alias_map()
@@ -328,11 +328,14 @@ def _refuse_data_named_twice(config: dict[str, Any]) -> None:
         others = [read[other] for other in forms if other in read]
         if key in read and others:
             raise _named_twice(owner, read[key], others)
+    spectra = read.get("train_x", read.get("test_x"))
+    if "targets" in read and spectra is not None:
+        raise SpecError(f"{owner} names a file in '{read['targets']}', which is not read beside '{spectra}'; name it in 'train_y' or 'test_y'")
     for key in _DATA_KEYS:
         entries = named.get(key, {})
-        others = [other for other, value in entries.items() if value != entries[read[key]]]
-        if key not in config and others:
-            raise _named_twice(owner, read[key], others)
+        others = [other for other, value in entries.items() if other != read[key] and value != entries[read[key]]]
+        if others:
+            raise _named_twice(owner, read[key], others, f", read as the same key '{key}'")
     for index, source in enumerate(named["sources"][read["sources"]] if "sources" in read else ()):
         if not isinstance(source, dict) or _is_empty(source.get("input")):
             continue

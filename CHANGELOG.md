@@ -18,17 +18,19 @@
 - Refuse a ZIP archive that holds several data files when no `member` is named,
   and list them. The first entry was read, whatever it was: a table in a
   `README.txt` placed before the spectra was loaded as the spectra. Folders,
-  hidden files and documentation are not data files, so an archive with a README
-  and one table now loads the table. Archives with one entry load as before.
+  hidden files, documentation and descriptions such as `metadata.json` are not data
+  files, so an archive with a README and one table now loads the table. Archives
+  with one entry load as before.
 - Say what to do with a tar archive when it is refused.
 - Rust: `SourcePayload` has a new variant, `Members`, for several members of one
   archive. An exhaustive `match` outside this repository needs an arm for it.
 - Refuse a configuration that names the same data in two ways, and name both keys.
   One of them was left out without a message: with `train_x` beside `files` or
   `variations`, only `train_x` was read, and `sources` beside `train_y`, `test_x`
-  and `test_y` lost the targets and the test set. Two aliases of one key with
-  different files, such as `Xval` and `Xtest`, are refused too. The dataset
-  configuration guide lists the pairs.
+  and `test_y` lost the targets and the test set. Two spellings of one key with
+  different files, such as `test_x` and `val_x`, are refused too, and so is
+  `targets` with a `path` beside `train_x`, which was not read. An empty key no
+  longer hides its alias. The dataset configuration guide lists the pairs.
 - Rust: `normalize_to_spec_dict` returns a `Result`.
 - Refuse `usecols`, `columns` and `skiprows` in `params.format` for delimited text
   when they ask for another table than the one that is read. They were ignored:
