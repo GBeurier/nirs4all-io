@@ -1196,9 +1196,19 @@ def _collect_roles(combined: pd.DataFrame, merge_steps: list[tuple[SourceTable, 
 
 
 def _source_feature_columns(combined: pd.DataFrame, role_cols: dict[str, tuple[str, str]], native_cols: dict[str, str], source: SourceTable) -> tuple[list[str], list[str]]:
-    """Return actual combined columns and their collected source-native names."""
+    """Return actual combined columns and the names of their features."""
     cols = [col for col in combined.columns if role_cols.get(col) == ("features", source.source_id)]
-    return cols, [native_cols[col] for col in cols]
+    return cols, [_axis_header(native_cols[col], source) for col in cols]
+
+
+def _axis_header(name: str, source: SourceTable) -> str:
+    """A column name of ``source``: on an axis in nm or cm-1 it is a number, with the decimal separator of the cells."""
+    if source.header_unit in {"nm", "cm-1"}:
+        entry = _scope_entry(source.numeric_scope, name)
+        number = name.replace(entry if isinstance(entry, str) else next(iter(entry), "."), ".")
+        if _DECIMAL.fullmatch(number):
+            return number
+    return name
 
 
 def _slice_block(block: PartitionBlock, mask: np.ndarray) -> PartitionBlock:

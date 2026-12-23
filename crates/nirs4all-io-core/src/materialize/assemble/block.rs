@@ -8,7 +8,7 @@ use crate::spec::SpecError;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
-use super::super::frame::{Cell, Column, Frame, Matrix};
+use super::super::frame::{numeric_view, Cell, Column, Frame, Matrix};
 use super::super::loaders::{effective_params, is_comma_pair, TabularReadLimits};
 use super::super::numeric::{self, NumericStorageOptions, PrecisionRecord};
 use super::super::package;
@@ -54,6 +54,18 @@ fn collect_roles(
         }
     }
     (role_cols, native_cols)
+}
+
+/// A column name of `source`. On an axis in nm or cm-1 it is a number, with the
+/// decimal separator of the cells.
+fn axis_header(name: &str, source: &SourceTable) -> String {
+    if matches!(source.header_unit.as_str(), "nm" | "cm-1") {
+        let view = numeric_view(name, source.numeric_scope.decimal(name, 0));
+        if view.parse::<f64>().is_ok_and(f64::is_finite) {
+            return view.into_owned();
+        }
+    }
+    name.to_string()
 }
 
 pub(super) fn assemble_block(
@@ -194,7 +206,10 @@ pub(super) fn assemble_block(
             continue;
         }
         block.source_ids.push(ft.source_id.clone());
-        let headers: Vec<String> = cols.iter().map(|c| native_cols[c].clone()).collect();
+        let headers: Vec<String> = cols
+            .iter()
+            .map(|c| axis_header(&native_cols[c], ft))
+            .collect();
         block.x.push(
             combined
                 .coerce_numeric_with_decimal(

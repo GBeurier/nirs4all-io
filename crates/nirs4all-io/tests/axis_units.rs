@@ -96,7 +96,8 @@ fn a_decimal_comma_axis_keeps_its_unit() {
         let (proposed, axis, assembled, headers) = infer(&header, ',');
         assert_eq!(proposed, json!(unit));
         assert_eq!(assembled, unit);
-        assert_eq!(headers, header);
+        let numbers: Vec<String> = header.iter().map(|h| h.replace(',', ".")).collect();
+        assert_eq!(headers, numbers);
         assert_eq!(axis.unwrap()["unit"], json!(unit));
     }
 }

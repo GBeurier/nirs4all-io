@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Read the decimal commas of an axis declared in nm or cm-1, as in the cells. The
+  feature kept the name `1000,5`, without a coordinate. It is `1000.5` now;
+  selectors still use the name written in the file.
 - Read `na_values` and `keep_default_na` in loading parameters. They were
   ignored: with `na_values: [-999]`, the value -999 was loaded as a measurement.
   `na_values` lists the texts or numbers that mark a missing value, besides the

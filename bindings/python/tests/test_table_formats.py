@@ -74,6 +74,19 @@ def test_decimal_commas_of_text_headers_stay(tmp_path):
     assert block.X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
 
 
+@pytest.mark.parametrize("unit", ["nm", "cm-1"])
+def test_decimal_commas_of_a_declared_axis_are_numbers(tmp_path, unit):
+    path = tmp_path / "X.csv"
+    path.write_text("1000,5;1100;band\n1,5;2,5;1\n3,5;4,5;2\n")
+    params = {"decimal_separator": ",", "header_unit": unit}
+    columns = [{"role": "features", "select": ["1000,5", "1100"]}, {"role": "ignore", "select": "rest"}]
+
+    block = _blocks({"sources": [{"id": "x", "role": "mixed", "input": str(path), "params": params, "columns": columns}]})["train"]
+
+    assert block.feature_headers == [["1000.5", "1100"]]
+    assert block.X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
+
+
 def test_text_options_do_not_reach_a_parquet_file(tmp_path):
     path = _write(SPECTRA, tmp_path / "X.parquet")
     params = {"encoding": "utf-8", "delimiter": ";"}
