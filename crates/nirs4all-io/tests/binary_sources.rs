@@ -70,6 +70,30 @@ fn numpy_and_matlab_files_are_refused_instead_of_read_as_text() {
     }
 }
 
+/// `key` and `variable` name an array for a host that decodes the file. IO does
+/// not look the name up, so a right and a wrong name give the same refusal.
+#[test]
+fn naming_an_array_does_not_open_a_binary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in [("X.npy", npy()), ("X.npz", npz()), ("X.mat", mat())] {
+        std::fs::write(dir.path().join(name), bytes).unwrap();
+        for option in ["key", "variable"] {
+            for array in ["X", "absent"] {
+                let spec = normalize_to_spec_dict(&json!({
+                    "train_x": name, "global_params": {option: array},
+                }));
+                let error = assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
+                    .expect_err(name)
+                    .to_string();
+                assert!(
+                    error.contains("binary") && error.contains(name),
+                    "{name}, {option}={array}: {error}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_nul_inside_a_text_cell_does_not_make_the_file_binary() {
     let dir = tempfile::tempdir().unwrap();
