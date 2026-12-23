@@ -13,7 +13,8 @@
 - Refuse `member`, `usecols`, `columns` and `skiprows` in `params.format` for
   delimited text when they ask for another table than the one that is read. They
   were ignored: `member` always read the first file of a ZIP archive, and
-  `usecols` loaded every column.
+  `usecols` loaded every column. `member` beside the other parameters is read
+  like `format.member`: with `member: b.csv`, the spectra of `a.csv` were loaded.
 - Hand text classes to DAG-ML when the train and test files meet them in another
   order. Such datasets were refused with "target layout differs", although every
   partition carries its own class list.
@@ -30,6 +31,25 @@
   `na: <policy>`. They were ignored.
 - Read `sheet_name` beside the other loading parameters, as the Python SDK
   writes it. It was ignored and the first worksheet was loaded.
+- Refuse to pair files by position when both have a name column, such as `id`,
+  that holds the same names in other rows. Targets were given to other spectra:
+  with `train_x` and `train_y` keys, and in a folder with numeric names such as
+  1.10 and 1.1 that cannot be told apart. Declare the column as the key. A
+  confirmed `row_order` pairing is still accepted.
+- Do not load `Xcal_MIR.csv` or `Ycal_max.csv` as metadata too. Their names
+  contain `cal_m`, and the target became a metadata column. A file such as
+  `Xcal_metadata.csv` beside `Xcal.csv` is metadata only. It was also loaded as a
+  second spectral source.
+- Do not take `X_values.csv` for a validation file. Its name contains `x_val`, and
+  its rows were loaded as test rows. The file is now left out, as in the Python
+  SDK, and a folder with only such files is refused.
+- Apply a list in `train_x_params` or `test_x_params`, one mapping for each file,
+  as the Python SDK does. It was ignored: a second file with decimal commas was
+  read as missing values, and `has_header: false` lost the first sample. A list of
+  another length is refused, and so is a list in `params` of a source. An empty
+  list still takes the defaults: R writes an empty `list()` that way.
+- Python: emit the messages of the loader as `UserWarning` for the targets
+  `spectrodataset` and `dataset_package`. They were dropped.
 - Refuse to load a folder that holds both validation and test files, as the
   Python SDK does. They were read as two sources of the same samples. `infer`
   leaves them unassigned, with a warning.

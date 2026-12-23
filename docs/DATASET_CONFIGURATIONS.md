@@ -547,8 +547,8 @@ cross-validation rows, and legacy `val_*` input aliases still map to test.
 > Train/test/val/predict as **separate files** is expressed by putting `partition:`
 > on each source (or by folder conventions), not by `partitions.by`. The two
 > forms are refused together, and so is a `partition` key on the dataset. When some
-sources declare a partition, the others must do so too; a metadata source without
-one is left out, with a warning.
+> sources declare a partition, the others must do so too; a metadata source without
+> one is left out, with a warning.
 
 ---
 
@@ -642,7 +642,8 @@ Accepted alias families (verbatim from nirs4all's normalizer) — partition × r
 - **metadata** ← `group(s)`, `meta`, `metadata`, `m`, `samplemeta(data)`
 
 …combined every way (`xtrain`, `X_cal`, `calibration_features`, …) plus
-`*_filter` (column selection) and `*_params` variants, and `folds`/`cv`,
+`*_filter` (column selection) and `*_params` variants (`*_x_params` may be a list
+with one mapping for each file), and `folds`/`cv`,
 `folder`/`dir`/`path`, `task_type`/`problem_type`, `aggregate*`, `repetition`.
 `*_x_filter`/`*_y_filter`/`*_group_filter` ✅; `Y`-from-`X`-columns via
 `train_y_filter` without `train_y` ✅.
@@ -710,7 +711,8 @@ sources:
   - { id: m, role: metadata, input: M.csv, join: { to: x, how: '1:1' } }
 ```
 ```yaml
-# L.5 — X.csv + Y.csv aligned by an id column (not row order)
+# L.5 — X.csv + Y.csv aligned by an id column (not row order).
+#        Without the key, files that list the same ids in other rows are refused.
 sample_index: { by: id, key: Sample_ID }
 sources:
   - { id: x, role: features, input: X.csv, key: Sample_ID }
