@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import glob
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -329,6 +330,13 @@ def validate(spec: Any) -> None:
     _native_validate(spec)
 
 
+def _warn_loading(full: dict) -> dict:
+    """Emit the messages of the native loader (``coverage: warn``, sources left out)."""
+    for message in full.get("warnings") or []:
+        warnings.warn(message, UserWarning, stacklevel=3)
+    return full
+
+
 def load(
     input: Any,
     *,
@@ -390,10 +398,10 @@ def load(
         require_assembled_dataset(summary)
         return summary
     if target in {"dataset_package", "package"}:
-        return DatasetPackage(assembled_full(native_input, conventions, name, **load_options))
+        return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
     if target == "spectrodataset":
         full = assembled_full(native_input, conventions, name, storage={"consumer": "SpectroDataset"}, **load_options)
-        return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls)
+        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls)
     if target in {"dag-ml-data", "dag_ml_data"}:
         raise NotImplementedError(
             "target 'dag-ml-data' is not exposed by the Python pyo3 binding; use the Rust bridge crate "
