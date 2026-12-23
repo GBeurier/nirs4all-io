@@ -4,6 +4,7 @@
 import gzip
 import json
 import zipfile
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -153,6 +154,97 @@ def test_a_configuration_file_gives_its_values_and_its_name(tmp_path, files, suf
     assert (data.name, data.task_type, data.aggregate["by"]) == ("wheat", "regression", "id")
     assert data.blocks["train"].X[0].tolist() == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
     assert data.blocks["train"].y.ravel().tolist() == [1.5, 2.5, 3.5]
+
+
+@pytest.mark.parametrize("exclude_outliers", [False, True])
+@pytest.mark.parametrize("form", ["dict", "json", "yaml"])
+def test_every_setting_of_the_dataset_is_kept(tmp_path, files, form, exclude_outliers):
+    config = {
+        "name": "wheat",
+        "task_type": "regression",
+        "train_x": files["x"],
+        "train_y": files["y"],
+        "train_group": files["m"],
+        "repetition": "id",
+        "aggregate": "id",
+        "aggregate_method": "median",
+        "aggregate_exclude_outliers": exclude_outliers,
+        "signal_type": "absorbance",
+        "folds": [{"train": [0, 2], "val": [1]}],
+    }
+    if form != "dict":
+        path = tmp_path / f"other.{form}"
+        path.write_text(json.dumps(config) if form == "json" else yaml.safe_dump(config))
+        config = str(path)
+
+    data = _load(config)
+
+    assert (data.name, data.task_type, data.repetition) == ("wheat", "regression", "id")
+    assert (data.aggregate["by"], data.aggregate["method"]) == ("id", "median")
+    assert data.aggregate["exclude_outliers"] is exclude_outliers
+    assert data.blocks["train"].signal_types == ["absorbance"]
+    assert [(list(train), list(held_out)) for train, held_out in data.folds] == [([0, 2], [1])]
+
+
+def test_files_may_be_given_as_path_objects(files):
+    paths = {name: Path(path) for name, path in files.items()}
+    train = _load({"train_x": [paths["x"], paths["y"]], "train_y": paths["y"]}).blocks["train"]
+
+    assert [x.tolist() for x in train.X] == [[[1, 2, 3], [4, 5, 6], [7, 8, 9]], [[1.5], [2.5], [3.5]]]
+    assert train.y.ravel().tolist() == [1.5, 2.5, 3.5]
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_the_parameters_of_one_source_stay_with_it(files, position):
+    params = [{}, {}, {}]
+    params[position] = {"header_unit": "nm", "signal_type": "reflectance"}
+    data = _load(
+        {
+            "train_x": [files["x"]] * 3,
+            "test_x": [files["xt"]] * 3,
+            "train_x_params": params,
+            "test_x_params": params,
+        }
+    )
+
+    for block in data.blocks.values():
+        assert block.header_units == ["nm" if i == position else "text" for i in range(3)]
+        assert block.signal_types == ["reflectance" if i == position else None for i in range(3)]
+
+
+def test_the_parameters_of_every_scope_add_up(tmp_path):
+    path = tmp_path / "bare.csv"
+    path.write_text("1,5|2,5\n3,5|4,5\n")
+    config = {
+        "train_x": str(path),
+        "global_params": {"delimiter": "|", "decimal_separator": "."},
+        "train_params": {"decimal_separator": ","},
+        "train_x_params": {"has_header": False},
+    }
+
+    # Without any one of the three scopes, the values are different.
+    assert _load(config).blocks["train"].X[0].tolist() == [[1.5, 2.5], [3.5, 4.5]]
+
+
+@pytest.mark.parametrize("form", ["dict", "json"])
+@pytest.mark.parametrize(
+    ("layout", "message"),
+    [
+        ({"files": [{"path": "x.csv", "partition": "train"}]}, "at least one source"),
+        ({"variations": [{"name": "raw", "train_x": "x.csv"}]}, "at least one source"),
+        ({"folder": "."}, "at least one source"),
+        ({"sources": [{"name": "NIR", "train_x": "x.csv"}]}, "needs an 'id'"),
+        ({"sources": [{}]}, "needs an 'id'"),
+    ],
+)
+def test_a_layout_of_the_sdk_is_refused(tmp_path, files, layout, message, form):
+    if form == "json":
+        path = tmp_path / "layout.json"
+        path.write_text(json.dumps(layout))
+        layout = str(path)
+
+    with pytest.raises(ValueError, match=message):
+        _load(layout)
 
 
 def test_a_written_name_wins_over_the_file_name(tmp_path, files):
