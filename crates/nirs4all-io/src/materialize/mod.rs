@@ -9,6 +9,7 @@
 //! the shared fs-free core. The moved types are re-exported here so downstream
 //! (`nirs4all-io-dagml`, capi, cli, python binding) compiles unchanged.
 
+mod archive;
 pub mod assemble;
 pub mod envi;
 pub mod folds;

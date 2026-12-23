@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
 use nirs4all_io_core::materialize::loaders::effective_params;
 use nirs4all_io_core::materialize::{
     assemble_in_memory_with_tabular_limits, InMemorySource, SourcePayload,
@@ -24,11 +25,13 @@ use nirs4all_io_core::spec::enums::PartitionBy;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 
+use super::archive::is_zip;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    is_spreadsheet_path, read_parquet_frame_with_budget, read_tabular_source_bytes,
-    read_workbook_with_budget,
+    decode_parquet, decode_workbook, is_parquet_path, is_spreadsheet_path,
+    read_parquet_frame_with_budget, read_tabular_source_bytes, read_workbook_with_budget,
+    read_zip_member,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -182,50 +185,16 @@ fn gather_parquet_projections(
     for source in &spec.sources {
         let source_params = effective_params(&spec.params, &source.params);
         for (_, path) in resolve_named(&source.input, base_dir)? {
-            refuse_other_member(&path, &source_params)?;
             update_projection(&mut projections, &path, &source_params)?;
         }
         for variation in &source.variations {
-            let mut params = source_params.clone();
-            if !variation.params.is_empty_value() {
-                params = effective_params(&params, &variation.params);
-            }
+            let params = variation_params(&source_params, &variation.params);
             for (_, path) in resolve_named(&variation.input, base_dir)? {
-                refuse_other_member(&path, &params)?;
                 update_projection(&mut projections, &path, &params)?;
             }
         }
     }
     Ok(projections)
-}
-
-/// The first file of a ZIP archive is loaded: refuse a request for another one.
-fn refuse_other_member(path: &Path, params: &LoadingParams) -> Result<(), SpecError> {
-    let member = params.format.values.get("member").filter(|v| !v.is_null());
-    let is_zip = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-    let (Some(member), true) = (member, is_zip) else {
-        return Ok(());
-    };
-    let first = std::fs::File::open(path)
-        .ok()
-        .and_then(|file| zip::ZipArchive::new(file).ok())
-        .and_then(|mut archive| {
-            let entry = archive.by_index(0).ok()?;
-            let name = entry.name().ok()?.into_owned();
-            Some(name)
-        });
-    match first {
-        Some(first) if member.as_str() != Some(first.as_str()) && member.as_u64() != Some(0) => {
-            Err(SpecError::new(format!(
-                "loading.format.member is not supported: '{}' would load '{first}', not {member}; \
-                 extract the file first",
-                path.display()
-            )))
-        }
-        _ => Ok(()),
-    }
 }
 
 /// Gather every input referenced by `spec` (sources + variations) into named
@@ -236,38 +205,75 @@ fn gather_sources(
     budget: &mut ReadBudget,
 ) -> Result<Vec<InMemorySource>, SpecError> {
     let parquet_projections = gather_parquet_projections(spec, base_dir)?;
-    let mut seen: HashMap<String, ()> = HashMap::new();
-    let mut out: Vec<InMemorySource> = Vec::new();
-    let mut add_input = |input: &Value| -> Result<(), SpecError> {
+    // Each input with the archive members that its sources read: `None` is a
+    // source that names no member.
+    let mut inputs: IndexMap<String, (PathBuf, Vec<Option<Value>>)> = IndexMap::new();
+    let mut add_input = |input: &Value, params: &LoadingParams| -> Result<(), SpecError> {
+        let member = params.format.values.get("member").filter(|v| !v.is_null());
         for (name, path) in resolve_named(input, base_dir)? {
-            if seen.insert(name.clone(), ()).is_some() {
-                continue;
+            let (_, members) = inputs.entry(name).or_insert_with(|| (path, Vec::new()));
+            if !members.iter().any(|known| known.as_ref() == member) {
+                members.push(member.cloned());
             }
-            let parquet_columns = parquet_projections
-                .get(&path_key(&path))
-                .and_then(|columns| columns.as_deref());
-            let payload = source_payload(&path, parquet_columns, budget)?;
-            out.push(InMemorySource { name, payload });
         }
         Ok(())
     };
     for source in &spec.sources {
-        add_input(&source.input)?;
+        let source_params = effective_params(&spec.params, &source.params);
+        add_input(&source.input, &source_params)?;
         for variation in &source.variations {
-            add_input(&variation.input)?;
+            let params = variation_params(&source_params, &variation.params);
+            add_input(&variation.input, &params)?;
         }
+    }
+    let mut out: Vec<InMemorySource> = Vec::with_capacity(inputs.len());
+    for (name, (path, members)) in inputs {
+        let payload = if is_zip(&path) {
+            archive_payload(&path, members, budget)?
+        } else {
+            let parquet_columns = parquet_projections
+                .get(&path_key(&path))
+                .and_then(|columns| columns.as_deref());
+            source_payload(&path, parquet_columns, budget)?
+        };
+        out.push(InMemorySource { name, payload });
     }
     Ok(out)
 }
 
-fn is_parquet_path(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("parquet" | "pq")
-    )
+fn variation_params(source: &LoadingParams, variation: &LoadingParams) -> LoadingParams {
+    if variation.is_empty_value() {
+        source.clone()
+    } else {
+        effective_params(source, variation)
+    }
+}
+
+/// The members of a ZIP archive that its sources read, each decoded by its own
+/// extension. The archive is read once.
+fn archive_payload(
+    path: &Path,
+    members: Vec<Option<Value>>,
+    budget: &mut ReadBudget,
+) -> Result<SourcePayload, SpecError> {
+    let raw = budget.read_raw(path)?;
+    let mut payloads = Vec::with_capacity(members.len());
+    for member in members {
+        let (entry, bytes) = read_zip_member(path, &raw, member.as_ref(), budget)?;
+        let payload = if is_spreadsheet_path(&entry) {
+            SourcePayload::Sheets(decode_workbook(&entry, &bytes, budget)?)
+        } else if is_parquet_path(&entry) {
+            let every_column = LoadingParams::default();
+            SourcePayload::Frame(decode_parquet(&entry, bytes, &every_column, budget)?)
+        } else {
+            SourcePayload::Bytes(bytes)
+        };
+        payloads.push((member, payload));
+    }
+    if payloads.len() == 1 {
+        return Ok(payloads.swap_remove(0).1);
+    }
+    Ok(SourcePayload::Members(payloads))
 }
 
 fn source_payload(
@@ -527,6 +533,37 @@ mod tests {
         assert_eq!(block.feature_headers, vec![vec!["a"], vec!["b"]]);
         assert_eq!(block.x[0].data, vec![1.0, 2.0]);
         assert_eq!(block.x[1].data, vec![10.0, 20.0]);
+    }
+
+    #[test]
+    fn a_parquet_member_applies_the_columns_of_each_source() {
+        use std::io::Write;
+
+        let tmp = tempfile::tempdir().unwrap();
+        write_parquet(&tmp.path().join("data.parquet"));
+        let content = std::fs::read(tmp.path().join("data.parquet")).unwrap();
+        let file = std::fs::File::create(tmp.path().join("data.zip")).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        archive
+            .start_file("data.parquet", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(&content).unwrap();
+        archive.finish().unwrap();
+        let source = |id: &str, column: &str| {
+            json!({
+                "id": id,
+                "role": "features",
+                "input": "data.zip",
+                "params": {"format": {"columns": [column]}}
+            })
+        };
+        let spec =
+            DatasetSpec::from_value(&json!({"sources": [source("l", "b"), source("r", "a")]}))
+                .unwrap();
+        let assembled = assemble(&spec, tmp.path()).unwrap();
+        let block = assembled.blocks.get("train").unwrap();
+        assert_eq!(block.x[0].data, vec![10.0, 20.0]);
+        assert_eq!(block.x[1].data, vec![1.0, 2.0]);
     }
 }
 

@@ -7,6 +7,9 @@ use std::path::Path;
 use nirs4all_io_core::materialize::TabularReadLimits;
 use nirs4all_io_core::spec::SpecError;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::archive::select_entry;
 
 /// Compatibility-oriented ceilings, not a promise that the host has enough RAM.
 /// Application hosts should tighten them; trusted batch hosts may raise each
@@ -238,7 +241,11 @@ impl ReadBudget {
 
     pub fn read(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
         let lower = path.to_string_lossy().to_ascii_lowercase();
-        let compressed = lower.ends_with(".gz") || lower.ends_with(".zip");
+        if lower.ends_with(".zip") {
+            let raw = self.read_raw(path)?;
+            return Ok(self.zip_member(path, &raw, None)?.1);
+        }
+        let compressed = lower.ends_with(".gz");
         let raw = self.read_raw_with_allowance(
             path,
             if compressed {
@@ -253,28 +260,41 @@ impl ReadBudget {
                 self.decoded_allowance(),
                 "gzip decoded bytes",
             )?
-        } else if lower.ends_with(".zip") {
-            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(raw)).map_err(|e| {
-                SpecError::new(format!("zip open failed for {}: {e}", path.display()))
-            })?;
-            if archive.is_empty() {
-                return Err(SpecError::new(format!(
-                    "empty zip archive: {}",
-                    path.display()
-                )));
-            }
-            let entry = archive.by_index(0).map_err(|e| {
-                SpecError::new(format!("zip entry read failed for {}: {e}", path.display()))
-            })?;
-            if entry.size() > self.decoded_allowance() {
-                return Err(limit_error("zip decoded bytes", self.decoded_allowance()));
-            }
-            read_bounded(entry, self.decoded_allowance(), "zip decoded bytes")?
         } else {
             raw
         };
         self.charge_decoded(bytes.len() as u64)?;
         Ok(bytes)
+    }
+
+    /// Name and content of the entry of a ZIP archive that `member` names, or of
+    /// the only one that can be the data. `raw` is the archive, read from `path`.
+    pub fn zip_member(
+        &mut self,
+        path: &Path,
+        raw: &[u8],
+        member: Option<&Value>,
+    ) -> Result<(String, Vec<u8>), SpecError> {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(raw))
+            .map_err(|e| SpecError::new(format!("zip open failed for {}: {e}", path.display())))?;
+        let mut names: Vec<String> = archive
+            .file_names()
+            .zip(archive.file_names_raw())
+            .map(|(name, raw)| match name {
+                Ok(name) => name.into_owned(),
+                Err(_) => String::from_utf8_lossy(raw).into_owned(),
+            })
+            .collect();
+        let index = select_entry(path, &names, member)?;
+        let entry = archive.by_index(index).map_err(|e| {
+            SpecError::new(format!("zip entry read failed for {}: {e}", path.display()))
+        })?;
+        if entry.size() > self.decoded_allowance() {
+            return Err(limit_error("zip decoded bytes", self.decoded_allowance()));
+        }
+        let bytes = read_bounded(entry, self.decoded_allowance(), "zip decoded bytes")?;
+        self.charge_decoded(bytes.len() as u64)?;
+        Ok((names.swap_remove(index), bytes))
     }
 }
 

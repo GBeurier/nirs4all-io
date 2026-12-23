@@ -39,7 +39,6 @@ fn load_params(input: &str, params: Value) -> Result<Vec<String>, String> {
 #[test]
 fn an_option_the_text_reader_does_not_apply_is_refused() {
     for (input, option, value) in [
-        ("two.zip", "member", json!("b.csv")),
         ("b.csv", "usecols", json!(["d"])),
         ("b.csv", "usecols", json!([1, 0, 2])),
         ("b.csv", "columns", json!(["d"])),
@@ -53,15 +52,12 @@ fn an_option_the_text_reader_does_not_apply_is_refused() {
 
 /// The SDK writes `member` beside the other parameters.
 #[test]
-fn a_member_named_beside_the_parameters_is_not_ignored() {
-    for member in ["b.csv", "misspelt.csv"] {
-        let error =
-            load_params("two.zip", json!({"delimiter": ";", "member": member})).expect_err(member);
-        assert!(error.contains(member), "{error}");
-        assert!(error.contains("not supported"), "{error}");
-    }
-    let first = load_params("two.zip", json!({"delimiter": ";", "member": "a.csv"}));
-    assert_eq!(first.unwrap(), ["a", "b"]);
+fn a_member_named_beside_the_parameters_is_read() {
+    let named = |member: &str| load_params("two.zip", json!({"delimiter": ";", "member": member}));
+    assert_eq!(named("a.csv").unwrap(), ["a", "b"]);
+    assert_eq!(named("b.csv").unwrap(), ["c", "d", "e"]);
+    let error = named("misspelt.csv").unwrap_err();
+    assert!(error.contains("has no member 'misspelt.csv'"), "{error}");
 }
 
 #[test]

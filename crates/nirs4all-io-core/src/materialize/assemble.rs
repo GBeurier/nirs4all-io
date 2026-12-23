@@ -57,8 +57,8 @@ use super::numeric::NumericStorageOptions;
 
 /// A source payload supplied in-memory instead of a file path.
 ///
-/// Adding `Rows` is a breaking Rust source API change for external exhaustive
-/// matches. It changes no C ABI, JSON transport or artifact schema.
+/// Adding `Rows` or `Members` is a breaking Rust source API change for external
+/// exhaustive matches. It changes no C ABI, JSON transport or artifact schema.
 pub enum SourcePayload {
     /// Raw CSV/tabular bytes the formats layer won't decode (y/metadata tables).
     Bytes(Vec<u8>),
@@ -75,6 +75,9 @@ pub enum SourcePayload {
     /// Pre-decoded nirs4all-formats records (signals[].values=X, targets{}, metadata{}).
     /// Plain row objects and malformed sections are refused, never reinterpreted.
     Records(Vec<Value>),
+    /// Several members of one archive. A source reads the payload whose first
+    /// field equals its `format.member`; `None` serves a source that names none.
+    Members(Vec<(Option<Value>, SourcePayload)>),
 }
 
 /// A named in-memory source. `name` matches a `source.input` string / list /
@@ -146,10 +149,33 @@ impl NumericScope {
     }
 }
 
+/// The payload that a source reads: the member it names when several members of
+/// one archive were supplied.
+fn read_payload<'a>(
+    source: &'a InMemorySource,
+    params: &LoadingParams,
+) -> Result<&'a SourcePayload, SpecError> {
+    let SourcePayload::Members(members) = &source.payload else {
+        return Ok(&source.payload);
+    };
+    let wanted = params.format.values.get("member").filter(|v| !v.is_null());
+    members
+        .iter()
+        .find(|(member, _)| member.as_ref() == wanted)
+        .map(|(_, payload)| payload)
+        .ok_or_else(|| {
+            SpecError::new(format!(
+                "input '{}': the archive member {} was not supplied",
+                source.name,
+                crate::pyfmt::py_repr(wanted.unwrap_or(&Value::Null))
+            ))
+        })
+}
+
 fn input_decimal(source: &InMemorySource, params: &LoadingParams) -> char {
     if matches!(
-        &source.payload,
-        SourcePayload::Bytes(_) | SourcePayload::Rows(_)
+        read_payload(source, params),
+        Ok(SourcePayload::Bytes(_) | SourcePayload::Rows(_))
     ) {
         params
             .decimal_separator
@@ -638,7 +664,7 @@ fn frame_from_source(
     tabular_limits: Option<TabularReadLimits>,
     lexical_keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
-    match &src.payload {
+    match read_payload(src, params)? {
         SourcePayload::Bytes(bytes) => {
             refuse_undeclared_delimiter(bytes, params, source_id, &src.name)?;
             read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys)
@@ -656,6 +682,10 @@ fn frame_from_source(
             MissingMarkers::declared(params).apply(&mut frame);
             Ok(frame)
         }
+        SourcePayload::Members(_) => Err(SpecError::new(format!(
+            "input '{}': an archive member cannot hold the members of another archive",
+            src.name
+        ))),
     }
 }
 
@@ -730,7 +760,7 @@ fn load_source_frame_mem(
     }
     let mut raw_axes: Option<Value> = None;
     for input in &matched {
-        if let SourcePayload::Records(records) = &input.payload {
+        if let SourcePayload::Records(records) = read_payload(input, &params)? {
             for record in records {
                 if let Some((_, signal)) = record
                     .get("signals")

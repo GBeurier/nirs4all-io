@@ -2,6 +2,7 @@
 """One table gives the same values in every file format; pandas gives the expected values."""
 
 import json
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -217,3 +218,27 @@ def test_fold_files_give_the_declared_rows(tmp_path, suffix):
 
     pairs = [(list(train), list(held_out)) for train, held_out in package.to_assembled().folds]
     assert pairs == [([1, 2], [0]), ([0], [1, 2])]
+
+
+def _zip(path, **members):
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, text in members.items():
+            archive.writestr(name.replace("_", "."), text)
+    return str(path)
+
+
+def test_a_readme_of_an_archive_is_not_loaded_as_the_spectra(tmp_path):
+    table = SPECTRA.to_csv(sep=";", index=False)
+    other = (SPECTRA + 100).to_csv(sep=";", index=False)
+    archive = _zip(tmp_path / "x.zip", README_txt=other, x_csv=table)
+    np.testing.assert_allclose(_blocks({"train_x": archive})["train"].X[0], SPECTRA)
+
+
+def test_the_keys_of_a_configuration_name_members_of_one_archive(tmp_path):
+    archive = _zip(tmp_path / "data.zip", x_csv=SPECTRA.to_csv(sep=";", index=False), y_csv="y\n1\n2\n3\n4\n5\n6\n")
+    config = {"train_x": archive, "train_x_params": {"member": "x.csv"}, "train_y": archive}
+    block = _blocks({**config, "train_y_params": {"member": "y.csv"}})["train"]
+    np.testing.assert_allclose(block.X[0], SPECTRA)
+    assert np.asarray(block.y).ravel().tolist() == [1, 2, 3, 4, 5, 6]
+    with pytest.raises(ValueError, match=r"holds 2 files that can be the data: 'x.csv', 'y.csv'; name the one to read"):
+        _blocks(config)

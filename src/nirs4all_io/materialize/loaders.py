@@ -18,8 +18,9 @@ import io
 import itertools
 import re
 import struct
+import tempfile
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -30,6 +31,7 @@ import pandas as pd
 from ..spec.dataset_spec import LoadingParams, NaConfig
 from ..spec.enums import FillMethod, NaPolicy, SpecError
 from ..strict_json import NumberDomainError, check_integer, decimal_float
+from .archive import refuse_tar, select_entry
 from .numeric import NumericContractError, to_ir_f64
 
 _Decimals = str | tuple[str, ...] | list[str]
@@ -280,7 +282,7 @@ def _undeclared_delimiter(text: str, *, truncated: bool = False) -> tuple[str, t
 
 
 def _delimiter_sample(path: Path, params: LoadingParams) -> tuple[str, bool]:
-    """Read at most 8 MiB of decoded CSV payload, including gzip/single-file ZIP."""
+    """Read at most 8 MiB of decoded CSV payload, including gzip and the ZIP member that is read."""
     def prefix(stream: Any) -> bytes:
         return stream.read(_DIALECT_SAMPLE_BYTES)
 
@@ -290,10 +292,8 @@ def _delimiter_sample(path: Path, params: LoadingParams) -> tuple[str, bool]:
             data = prefix(stream)
     elif lower.endswith(".zip"):
         with zipfile.ZipFile(path) as archive:
-            names = archive.namelist()
-            if len(names) != 1:
-                raise LoaderError(f"delimiter sample requires one ZIP member: {path}")
-            with archive.open(names[0]) as member:
+            entry = select_entry(path, archive.namelist(), params.format.values.get("member"))
+            with archive.open(archive.infolist()[entry]) as member:
                 data = prefix(member)
     else:
         with path.open("rb") as plain:
@@ -401,9 +401,8 @@ def _read_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.
     encoding = params.encoding or "utf-8"
     fmt = params.format.values
     kwargs = _csv_options(params)
-    compression = "gzip" if path.name.lower().endswith(".gz") else "zip" if path.name.lower().endswith(".zip") else None
-    if compression:
-        kwargs["compression"] = compression
+    if path.name.lower().endswith(".gz"):
+        kwargs["compression"] = "gzip"
     guarded_width = None
     try:
         guarded_width = _guard_csv_width(path, encoding, kwargs)
@@ -822,10 +821,13 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
     params = params or LoadingParams()
     if not path.exists():
         raise LoaderError(f"file not found: {path}")
+    refuse_tar(path)
+    if path.suffix.lower() == ".zip":
+        return _read_zip_member(path, params)
     ext = _ext(path)
     _refuse_envi_cube_as_table(path, ext)
     raw: pd.DataFrame | None = None
-    if ext in _CSV_EXTS or ext in _CSV_COMPOUND or (ext in {".gz", ".zip"} and ".csv" in path.name.lower()):
+    if ext in _CSV_EXTS or ext in _CSV_COMPOUND or (ext == ".gz" and ".csv" in path.name.lower()):
         df, unit, raw = _read_csv(path, params)
     elif ext in {".npy", ".npz"}:
         df, unit = _read_numpy(path, params)
@@ -857,6 +859,20 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
         decimal="." if ext in {".xlsx", ".xls", ".xlsm"} else params.decimal_separator or ".",
         text_tokens=raw is not None and ext not in {".xlsx", ".xls", ".xlsm"},
     )
+
+
+def _read_zip_member(path: Path, params: LoadingParams) -> LoadedTable:
+    """Read one member of an archive as the same file outside of it would be read."""
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        entry = select_entry(path, names, params.format.values.get("member"))
+        name = re.split(r"[/\\]", names[entry])[-1]
+        if name.lower().endswith((".gz", ".zip", ".bz2", ".xz", ".zst")):
+            raise LoaderError(f"'{path}' holds the compressed file '{names[entry]}'; extract it first")
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / name
+            file.write_bytes(archive.read(archive.infolist()[entry]))
+            return replace(read_table(file, params), source=str(path))
 
 
 def _arrow_dtype(arrow_type: Any) -> str:

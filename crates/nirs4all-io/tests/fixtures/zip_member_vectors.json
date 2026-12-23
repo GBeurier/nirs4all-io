@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "rows": [
+    {"id": "one-entry", "entries": [["x.csv", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "one-entry-without-extension", "entries": [["spectra", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "one-entry-of-documentation-name", "entries": [["readme.txt", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "text-readme-before-the-data", "entries": [["README.txt", "Spectra measured in 2024.\n"], ["x.csv", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "readme-table-of-the-same-shape-before-the-data", "entries": [["README.txt", "a;b\n90;91\n92;93\n"], ["x.csv", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "documentation-after-the-data", "entries": [["x.csv", "a;b\n1;2\n3;4\n"], ["LICENSE", "Spectra measured in 2024.\n"], ["plate.png", "Spectra measured in 2024.\n"], ["run.log", "Spectra measured in 2024.\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "hidden-entries", "entries": [["__MACOSX/._x.csv", "Spectra measured in 2024.\n"], [".DS_Store", "Spectra measured in 2024.\n"], ["x.csv", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "nested-folders", "entries": [["data/", ""], ["data/docs/", ""], ["data/docs/method.md", "Spectra measured in 2024.\n"], ["data/spectra.csv", "a;b\n1;2\n3;4\n"]], "params": {}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "named-in-nested-folders", "entries": [["data/", ""], ["data/docs/", ""], ["data/docs/method.md", "Spectra measured in 2024.\n"], ["data/spectra.csv", "a;b\n1;2\n3;4\n"]], "params": {"member": "data/spectra.csv"}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "nested-member-needs-its-full-name", "entries": [["data/", ""], ["data/docs/", ""], ["data/docs/method.md", "Spectra measured in 2024.\n"], ["data/spectra.csv", "a;b\n1;2\n3;4\n"]], "params": {"member": "spectra.csv"}, "error": "'{zip}' has no member 'spectra.csv'; it holds 'data/docs/method.md', 'data/spectra.csv'"},
+    {"id": "two-tables-without-a-name", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {}, "error": "'{zip}' holds 2 files that can be the data: 'a.csv', 'b.csv'; name the one to read with the loading parameter 'member', for example {\"member\": \"a.csv\"}"},
+    {"id": "first-of-two-named", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": "a.csv"}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "second-of-two-named", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": "b.csv"}, "headers": ["c", "d", "e"], "x": [5.0, 6.0, 7.0, 8.0, 9.0, 10.0]},
+    {"id": "second-of-two-named-in-format", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"format": {"member": "b.csv"}}, "headers": ["c", "d", "e"], "x": [5.0, 6.0, 7.0, 8.0, 9.0, 10.0]},
+    {"id": "first-of-two-by-position", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": 0}, "headers": ["a", "b"], "x": [1.0, 2.0, 3.0, 4.0]},
+    {"id": "second-of-two-by-position", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": 1}, "headers": ["c", "d", "e"], "x": [5.0, 6.0, 7.0, 8.0, 9.0, 10.0]},
+    {"id": "absent-name", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": "c.csv"}, "error": "'{zip}' has no member 'c.csv'; it holds 'a.csv', 'b.csv'"},
+    {"id": "absent-position", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": 2}, "error": "'{zip}' has no member 2; it holds 'a.csv', 'b.csv'"},
+    {"id": "negative-position", "entries": [["a.csv", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {"member": -1}, "error": "'{zip}' has no member -1; it holds 'a.csv', 'b.csv'"},
+    {"id": "a-folder-is-no-member", "entries": [["data/", ""], ["data/docs/", ""], ["data/docs/method.md", "Spectra measured in 2024.\n"], ["data/spectra.csv", "a;b\n1;2\n3;4\n"]], "params": {"member": "data/"}, "error": "'{zip}' has no member 'data/'; it holds 'data/docs/method.md', 'data/spectra.csv'"},
+    {"id": "a-first-file-of-unknown-type-is-not-skipped", "entries": [["spectra.log", "a;b\n1;2\n3;4\n"], ["b.csv", "c;d;e\n5;6;7\n8;9;10\n"]], "params": {}, "error": "'{zip}' holds 2 files that can be the data: 'spectra.log', 'b.csv'; name the one to read with the loading parameter 'member', for example {\"member\": \"spectra.log\"}"},
+    {"id": "an-opus-file-is-data", "entries": [["x.csv", "a;b\n1;2\n3;4\n"], ["sample.0", "Spectra measured in 2024.\n"]], "params": {}, "error": "'{zip}' holds 2 files that can be the data: 'x.csv', 'sample.0'; name the one to read with the loading parameter 'member', for example {\"member\": \"x.csv\"}"},
+    {"id": "folders-only", "entries": [["data/", ""]], "params": {}, "error": "'{zip}' holds no file"}
+  ]
+}

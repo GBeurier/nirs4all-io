@@ -10,11 +10,22 @@
 - Refuse binary files such as `.npy`, `.npz` and `.mat` in the tabular reader.
   They were read as delimited text, which gave one feature with missing values
   and no error. Decode them first and supply arrays or decoded records.
-- Refuse `member`, `usecols`, `columns` and `skiprows` in `params.format` for
-  delimited text when they ask for another table than the one that is read. They
-  were ignored: `member` always read the first file of a ZIP archive, and
-  `usecols` loaded every column. `member` beside the other parameters is read
-  like `format.member`: with `member: b.csv`, the spectra of `a.csv` were loaded.
+- Read the member of a ZIP archive that the loading parameter `member` names, by
+  its full name in the archive or its position. It was ignored: with
+  `member: b.csv`, the spectra of `a.csv` were loaded. `format.member` is the same
+  parameter. Sources can read different members of one archive, and a Parquet or
+  `.xlsx` member is decoded as such.
+- Refuse a ZIP archive that holds several data files when no `member` is named,
+  and list them. The first entry was read, whatever it was: a table in a
+  `README.txt` placed before the spectra was loaded as the spectra. Folders,
+  hidden files and documentation are not data files, so an archive with a README
+  and one table now loads the table. Archives with one entry load as before.
+- Say what to do with a tar archive when it is refused.
+- Rust: `SourcePayload` has a new variant, `Members`, for several members of one
+  archive. An exhaustive `match` outside this repository needs an arm for it.
+- Refuse `usecols`, `columns` and `skiprows` in `params.format` for delimited text
+  when they ask for another table than the one that is read. They were ignored:
+  `usecols` loaded every column.
 - Hand text classes to DAG-ML when the train and test files meet them in another
   order. Such datasets were refused with "target layout differs", although every
   partition carries its own class list.

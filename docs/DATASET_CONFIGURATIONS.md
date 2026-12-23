@@ -336,7 +336,7 @@ params:
     columns: null              # Parquet
     variable: null             # MATLAB/.npz
     key: null                  # .npz
-    member: null               # archive member
+    member: null               # .zip: name of the file to read, such as data/x.csv
 ```
 
 Declare `header_unit` whenever you know it. `load` never adds a unit to a header
@@ -345,11 +345,28 @@ or `cm-1`) if there is one, cm-1 if the axis reaches beyond 3000, and nm
 otherwise. It cannot recognize a short wavenumber axis: 700 to 1700 cm-1 is
 proposed in nm.
 
-The native loader reads delimited text (also in `.gz`, or as the first file of a
-`.zip`), `.xlsx`, `.xlsm` and Parquet. It refuses binary files such as `.npy`,
+The native loader reads delimited text (also in `.gz`), `.xlsx`, `.xlsm`, Parquet,
+and one of these files in a `.zip`. It refuses binary files such as `.npy`,
 `.npz` and `.mat`: decode them first and supply the arrays. It does not apply
-`usecols`, `columns`, `skiprows` and `member` to delimited text, and refuses a
-request that would need them; use the source `columns` selectors instead.
+`usecols`, `columns` and `skiprows` to delimited text, and refuses a request that
+would need them; use the source `columns` selectors instead.
+
+`member` names the file to read in a `.zip`: its full name in the archive, or its
+position from 0. It can stand in `format` or beside the other parameters, so a
+legacy dict names it in its `*_params`:
+
+```yaml
+{ train_x: data.zip, train_x_params: { member: spectra/cal.csv },
+  train_y: data.zip, train_y_params: { member: targets/cal.csv } }
+```
+
+Without `member`, a `.zip` is read only when one of its files can be the data.
+Files that cannot are folders, hidden files, documentation (`README*`, `LICENSE`,
+`CHANGELOG` and similar names, `.md`, `.pdf`, `.html`, images) and files after the
+first one whose extension belongs to no format of the
+[nirs4all-formats catalogue](https://github.com/GBeurier/nirs4all-formats/blob/main/docs/SUPPORTED_FORMATS.md).
+An archive with several data files is refused, and the message lists them. For
+other files, `member` has no effect. Tar archives are not read.
 
 Native IO refuses explicit `mean` and `median` fill methods at spec admission,
 including under inactive `ignore` or drop policies and without missing data.
