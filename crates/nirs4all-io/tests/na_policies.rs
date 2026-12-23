@@ -119,7 +119,71 @@ fn complete_data_is_unchanged_by_every_policy() {
         )
         .unwrap();
         assert_eq!(data.blocks["train"].x[0].data, [1.5, 2., 3., 4.25]);
+        assert!(data.audits.is_empty(), "{policy}: {:?}", data.audits);
     }
+}
+
+/// The gaps are counted before the policy changes the table.
+#[test]
+fn missing_cells_are_counted_under_every_policy() {
+    for (policy, removed) in [
+        ("remove_sample", Some(2)),
+        ("remove_feature", None),
+        ("replace", None),
+        ("ignore", None),
+    ] {
+        let data = load(
+            &[("X.csv", X)],
+            json!({"train_x": "X.csv", "global_params": {"delimiter": ";", "na": {"policy": policy}}}),
+        )
+        .unwrap();
+        let report = &data.audits[0]["na"];
+        for count in ["na_count", "na_samples", "na_features"] {
+            assert_eq!(report[count], json!(2), "{policy}, {count}");
+        }
+        let rows = data
+            .audits
+            .iter()
+            .find_map(|audit| audit["removed"].as_i64());
+        assert_eq!(rows, removed, "{policy}");
+    }
+}
+
+/// Only the test file has a gap: the training rows never change.
+#[test]
+fn a_gap_in_the_test_file_does_not_touch_the_training_data() {
+    let test = |policy: &str| {
+        load(
+            &[
+                ("Xtrain.csv", "a;b\n1;2\n3;4\n"),
+                ("Ytrain.csv", "y\n1.5\n2.5\n"),
+                ("Xtest.csv", "a;b\n5;\n7;8\n"),
+                ("Ytest.csv", "y\n3.5\n4.5\n"),
+            ],
+            json!({"train_x": "Xtrain.csv", "train_y": "Ytrain.csv",
+                   "test_x": "Xtest.csv", "test_y": "Ytest.csv",
+                   "global_params": {"delimiter": ";", "na": {"policy": policy}}}),
+        )
+        .map(|data| {
+            let values = |partition: &str| {
+                let block = &data.blocks[partition];
+                let y = block.y.as_ref().unwrap().data.clone();
+                (block.x[0].data.clone(), y)
+            };
+            assert_eq!(values("train"), (vec![1., 2., 3., 4.], vec![1.5, 2.5]));
+            values("test")
+        })
+    };
+    for policy in ["auto", "abort"] {
+        let error = test(policy).unwrap_err();
+        assert!(error.contains("'b' (row: 0)"), "{policy}: {error}");
+    }
+    assert_eq!(test("remove_sample").unwrap(), (vec![7., 8.], vec![4.5]));
+    let filled = (vec![5., 0., 7., 8.], vec![3.5, 4.5]);
+    assert_eq!(test("replace").unwrap(), filled);
+    let (x, y) = test("ignore").unwrap();
+    assert_same(&x, &[5., f64::NAN, 7., 8.]);
+    assert_eq!(y, [3.5, 4.5]);
 }
 
 #[test]
