@@ -71,6 +71,14 @@ def test_the_canonical_key_wins_over_its_alias(files):
     assert data.blocks["test"].X[0].tolist() == [[10, 11, 12]]
 
 
+def test_data_named_in_two_ways_is_refused(files):
+    source = {"id": "x", "role": "features", "input": files["x"]}
+    with pytest.raises(ValueError, match="names its data in two ways: 'files' beside 'train_x'"):
+        _load({"train_x": files["x"], "files": [files["xt"]]})
+    with pytest.raises(ValueError, match="names its data in two ways: 'sources' beside 'test_x', 'train_y'"):
+        _load({"sources": [source], "train_y": files["y"], "test_x": files["xt"]})
+
+
 @pytest.mark.parametrize(
     ("levels", "unit"),
     [

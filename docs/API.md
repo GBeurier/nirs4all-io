@@ -133,6 +133,9 @@ nio.load(input, *, target="assembled", conventions=None, name=None,
   `emit-dagml` binary. Selecting `target="dag-ml-data"` in Python raises
   `NotImplementedError`.
 
+`load` returns what the files hold: training and test spectra of different widths
+stay different, and `DatasetConfigs.from_io` of the Python SDK checks the alignment.
+
 ### Reference Dataset Adapter
 
 Catalog/reference dataset objects can be handed to IO without creating a package

@@ -12,7 +12,8 @@ fn load(files: &[(&str, &str)], config: Value) -> Result<AssembledDataset, Strin
     for (name, text) in files {
         std::fs::write(dir.path().join(name), text).unwrap();
     }
-    DatasetSpec::from_value(&normalize_to_spec_dict(&config))
+    normalize_to_spec_dict(&config)
+        .and_then(|spec| DatasetSpec::from_value(&spec))
         .and_then(|spec| assemble(&spec, dir.path()))
         .map_err(|error| error.to_string())
 }

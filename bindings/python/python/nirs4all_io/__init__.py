@@ -349,6 +349,9 @@ def load(
 ) -> Any:
     """Materialize ``input``.
 
+    It returns what the files hold: training and test spectra of different widths
+    stay different. ``DatasetConfigs.from_io`` of the Python SDK checks the alignment.
+
     Args:
         input: A path (``str`` or :class:`~pathlib.Path`), a list of files, or a
             config ``dict``, or a NumPy input. For ``(X, y, split)``, supply one

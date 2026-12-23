@@ -665,6 +665,23 @@ with one mapping for each file), and `folds`/`cv`,
 `*_x_filter`/`*_y_filter`/`*_group_filter` ✅; `Y`-from-`X`-columns via
 `train_y_filter` without `train_y` ✅.
 
+Name the data in one way only. A configuration that names it in two is refused,
+with both keys in the message, because only one of them would be read:
+
+| Key | Not together with |
+|---|---|
+| `sources` | `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group`, `files`, `variations`, and `targets` or `metadata` with the `path` of a file |
+| `files`, `variations` | `train_x`, `test_x` |
+| `targets` with a `path` | `train_y`, `test_y` |
+| `metadata` with a `path` | `train_group`, `test_group` |
+| an alias, such as `Xval` | another alias of the same key, such as `Xtest`, with another value |
+| `input` of a source | `files`, `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group` in the same source |
+
+A key that adds to the data stays accepted: parameters, filters, `folds`,
+`partitions`, `variations` in a source, `targets` with names of targets, and
+free notes in `metadata`. Empty keys name nothing. When a key such as `test_x` and
+its alias are both given, `test_x` is read.
+
 ---
 
 ## 13. Supported file formats

@@ -1128,7 +1128,7 @@ pub fn role_tagged_config_to_spec(config: &Value) -> Result<DatasetSpec, SpecErr
         &folds,
         effective_task.as_deref(),
     )?;
-    let mut canonical = normalize_to_spec_dict(&legacy);
+    let mut canonical = normalize_to_spec_dict(&legacy)?;
     patch_canonical_spec(&mut canonical, &files, &parsing, &folds, selection.as_ref())?;
     let spec = DatasetSpec::from_value(&canonical)?;
     validate_spec(&spec)?;

@@ -298,6 +298,9 @@ def load(
 ) -> Any:
     """Materialize ``inp`` into a dataset (default target: a nirs4all SpectroDataset).
 
+    It returns what the files hold: training and test spectra of different widths
+    stay different. ``DatasetConfigs.from_io`` of the Python SDK checks the alignment.
+
     ``features`` / ``targets`` / ``weights`` are optional per-role numeric storage
     requests (``"float32"`` / ``"float64"``); ``consumer`` names a consumer boundary
     for packages. The SpectroDataset target applies its own F32 consumer policy and

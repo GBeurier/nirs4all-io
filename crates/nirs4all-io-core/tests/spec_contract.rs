@@ -41,7 +41,7 @@ fn to_spec_cases_match_goldens() {
         let input = &case["input"];
 
         let produced = if let Some(spec_input) = input.get("spec") {
-            emit(&normalize_to_spec_dict(spec_input))
+            emit(&normalize_to_spec_dict(spec_input).unwrap())
         } else if let Some(dir_rel) = input.get("dir").and_then(|v| v.as_str()) {
             // directory to_spec: conventions match over basenames, name = dir base.
             let case_dir = dir.join(dir_rel);

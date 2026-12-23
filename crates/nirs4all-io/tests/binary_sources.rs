@@ -60,7 +60,8 @@ fn numpy_and_matlab_files_are_refused_instead_of_read_as_text() {
         for params in [json!({}), json!({"delimiter": ","})] {
             let spec = normalize_to_spec_dict(&json!({
                 "sources": [{"id": "x", "role": "features", "input": name, "params": params}],
-            }));
+            }))
+            .unwrap();
             let error = assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
                 .expect_err(name)
                 .to_string();
@@ -81,7 +82,8 @@ fn naming_an_array_does_not_open_a_binary_file() {
             for array in ["X", "absent"] {
                 let spec = normalize_to_spec_dict(&json!({
                     "train_x": name, "global_params": {option: array},
-                }));
+                }))
+                .unwrap();
                 let error = assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
                     .expect_err(name)
                     .to_string();

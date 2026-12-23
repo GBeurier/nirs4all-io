@@ -22,6 +22,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+from .enums import SpecError
+
 # Canonical "role" buckets keyed by partition. Copied from nirs4all normalizer.py.
 _TRAIN_PARTITIONS = ["train", "trn", "cal", "calibration", "fit"]
 _TEST_PARTITIONS = ["test", "tst", "val", "validation", "eval", "holdout", "predict", "inference"]
@@ -31,6 +33,19 @@ _METADATA_ROLES = ["group", "groups", "meta", "metadata", "m", "samplemeta", "sa
 
 # Root-level loading-param keys accepted as a shorthand (A.12/75), folded into params.
 _ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "na_values", "keep_default_na", "categorical", "encoding", "signal_type"}
+
+# Root keys that name data. ``sources`` is a complete form of its own; the other keys are read only without it.
+_DATA_KEYS = ("sources", "train_x", "test_x", "train_y", "test_y", "train_group", "test_group", "files", "variations", "targets", "metadata")
+# Keys of the other forms, with the partition keys that name the same data.
+_FORMS = (
+    ("sources", _DATA_KEYS[1:]),
+    ("files", ("train_x", "test_x")),
+    ("variations", ("train_x", "test_x")),
+    ("targets", ("train_y", "test_y")),
+    ("metadata", ("train_group", "test_group")),
+)
+# Keys that name data in a source of the Python SDK; ``input`` does it here.
+_SDK_SOURCE_KEYS = ("files", "train_x", "test_x", "train_y", "test_y", "train_group", "test_group")
 
 
 def normalize_key(key: Any) -> str:
@@ -272,14 +287,72 @@ def _aggregate_block(config: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _is_empty(value: Any) -> bool:
+    return value is None or (isinstance(value, (str, list, tuple, dict)) and not value)
+
+
+def _names_data(key: str, value: Any) -> bool:
+    """Whether a root key names data.
+
+    ``targets`` and ``metadata`` do so only with the ``path`` of a file: they also hold names of targets and free notes.
+    ``sources`` of the Python SDK, without ``input``, are left to the spec, which refuses them.
+    """
+    if key == "sources":
+        return isinstance(value, (list, tuple)) and any(isinstance(item, dict) and not _is_empty(item.get("input")) for item in value)
+    if key in ("targets", "metadata"):
+        return any(isinstance(item, dict) and not _is_empty(item.get("path")) for item in _as_list(value))
+    return not _is_empty(value)
+
+
+def _named_twice(owner: str, key: Any, others: list[Any]) -> SpecError:
+    listed = ", ".join(f"'{other}'" for other in others)
+    return SpecError(f"{owner} names its data in two ways: '{key}' beside {listed}; keep one of them, because the other would be left out")
+
+
+def _refuse_data_named_twice(config: dict[str, Any]) -> None:
+    """Refuse a configuration that names the same data in two forms: only one of them is read.
+
+    A key that adds to another one (parameters, a filter, folds, targets beside spectra) is no second form. A canonical
+    key still wins over its alias.
+    """
+    owner = "the configuration"
+    amap = alias_map()
+    named: dict[Any, dict[Any, Any]] = {}
+    for key, value in config.items():
+        canonical = amap.get(normalize_key(key), key)
+        if _names_data(canonical, value):
+            named.setdefault(canonical, {})[key] = value
+    # the spelling that is read for each canonical key
+    read = {canonical: canonical if canonical in entries else next(iter(entries)) for canonical, entries in named.items()}
+    for key, forms in _FORMS:
+        others = [read[other] for other in forms if other in read]
+        if key in read and others:
+            raise _named_twice(owner, read[key], others)
+    for key in _DATA_KEYS:
+        entries = named.get(key, {})
+        others = [other for other, value in entries.items() if value != entries[read[key]]]
+        if key not in config and others:
+            raise _named_twice(owner, read[key], others)
+    for index, source in enumerate(named["sources"][read["sources"]] if "sources" in read else ()):
+        if not isinstance(source, dict) or _is_empty(source.get("input")):
+            continue
+        others = [key for key in _SDK_SOURCE_KEYS if not _is_empty(source.get(key))]
+        if others:
+            label = f"'{source['id']}'" if isinstance(source.get("id"), str) else index
+            raise _named_twice(f"source {label}", "input", others)
+
+
 def normalize_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
     """Normalize any dict config to a canonical DatasetSpec dict.
 
+    - refuses a config that names the same data in two forms;
     - applies the alias map;
     - if the result already declares ``sources``, it is treated as a (mostly)
       canonical spec and returned as-is;
     - otherwise the legacy x/y/group/folds keys are wired into ``sources`` + ``folds``.
     """
+    if isinstance(config, dict):
+        _refuse_data_named_twice(config)
     aliased = apply_key_aliases(config)
     if "sources" in aliased:
         return aliased

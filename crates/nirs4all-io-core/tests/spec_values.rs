@@ -6,7 +6,7 @@ use nirs4all_io_core::spec::{normalize_to_spec_dict, validate_spec, DatasetSpec,
 use serde_json::{json, Value};
 
 fn read(config: Value) -> Result<DatasetSpec, SpecError> {
-    let spec = DatasetSpec::from_value(&normalize_to_spec_dict(&config))?;
+    let spec = DatasetSpec::from_value(&normalize_to_spec_dict(&config)?)?;
     validate_spec(&spec)?;
     Ok(spec)
 }

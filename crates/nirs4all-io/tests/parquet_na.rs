@@ -11,7 +11,7 @@ use parquet::arrow::arrow_writer::ArrowWriter;
 use serde_json::{json, Value};
 
 fn build_spec(spec_json: &Value) -> DatasetSpec {
-    DatasetSpec::from_value(&normalize_to_spec_dict(spec_json)).expect("spec parses")
+    DatasetSpec::from_value(&normalize_to_spec_dict(spec_json).unwrap()).expect("spec parses")
 }
 
 fn write_parquet(path: &std::path::Path, batch: RecordBatch) {

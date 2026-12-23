@@ -215,7 +215,7 @@ fn to_spec_with_budget(
     admit_automatic_input(input, budget.limits)?;
     match input {
         Input::Spec(v) => {
-            let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(v))?;
+            let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(v)?)?;
             if let Some(n) = name {
                 spec.name = Some(n.to_string());
             }
@@ -555,7 +555,7 @@ fn to_spec_path(
                 "YAML config support lands with the PyYAML-1.1 shim; use JSON for now",
             ));
         };
-        let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(&raw))?;
+        let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(&raw)?)?;
         let stem = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())

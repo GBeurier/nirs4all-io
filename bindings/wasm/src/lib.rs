@@ -147,7 +147,8 @@ fn to_js(value: &Value) -> Result<JsValue, JsError> {
 pub fn to_spec(spec_json: &str) -> Result<String, JsError> {
     let value: Value = canonical_json::parse_json_value(spec_json)
         .map_err(|e| JsError::new(&format!("input JSON: {e}")))?;
-    let spec = DatasetSpec::from_value(&normalize_to_spec_dict(&value))
+    let spec = normalize_to_spec_dict(&value)
+        .and_then(|spec| DatasetSpec::from_value(&spec))
         .map_err(|e| JsError::new(&e.message))?;
     canonical_json(&spec.to_value()).map_err(|e| JsError::new(&e.to_string()))
 }

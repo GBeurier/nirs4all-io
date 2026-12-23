@@ -51,7 +51,7 @@ fn keeps_the_sheet_layout_as_pandas_reads_it() {
 
 #[test]
 fn selects_worksheets_per_source_and_keeps_typed_cells() {
-    let spec = DatasetSpec::from_value(&normalize_to_spec_dict(&json!({
+    let spec = normalize_to_spec_dict(&json!({
         "sources": [
             {"id": "x", "role": "features", "input": "spectra_refs.xlsx",
              "params": {"format": {"sheet_name": 0}}},
@@ -62,7 +62,8 @@ fn selects_worksheets_per_source_and_keeps_typed_cells() {
                 {"select": ["measured", "site"], "role": "metadata"}
              ]}
         ]
-    })))
+    }))
+    .and_then(|spec| DatasetSpec::from_value(&spec))
     .unwrap();
     let assembled = assemble(&spec, &fixture("")).unwrap();
     let block = &assembled.blocks["train"];

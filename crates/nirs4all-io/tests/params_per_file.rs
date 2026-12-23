@@ -16,7 +16,8 @@ fn load(config: Value) -> Result<AssembledDataset, String> {
     ] {
         std::fs::write(dir.path().join(name), text).unwrap();
     }
-    let spec = DatasetSpec::from_value(&normalize_to_spec_dict(&config))
+    let spec = normalize_to_spec_dict(&config)
+        .and_then(|spec| DatasetSpec::from_value(&spec))
         .map_err(|error| error.to_string())?;
     assemble(&spec, dir.path()).map_err(|error| error.to_string())
 }

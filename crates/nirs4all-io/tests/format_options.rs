@@ -30,7 +30,8 @@ fn load_params(input: &str, params: Value) -> Result<Vec<String>, String> {
     archive.finish().unwrap();
     let spec = normalize_to_spec_dict(&json!({
         "sources": [{"id": "x", "role": "features", "input": input, "params": params}],
-    }));
+    }))
+    .unwrap();
     assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
         .map(|data| data.blocks["train"].feature_headers[0].clone())
         .map_err(|error| error.to_string())

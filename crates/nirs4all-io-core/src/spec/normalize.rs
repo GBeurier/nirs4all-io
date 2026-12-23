@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
+use super::enums::SpecError;
+
 const TRAIN_PARTITIONS: &[&str] = &["train", "trn", "cal", "calibration", "fit"];
 const TEST_PARTITIONS: &[&str] = &[
     "test",
@@ -64,6 +66,41 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "categorical",
     "encoding",
     "signal_type",
+];
+
+/// Root keys that name data. `sources` is a complete form of its own; the other
+/// keys are read only without it.
+const DATA_KEYS: &[&str] = &[
+    "sources",
+    "train_x",
+    "test_x",
+    "train_y",
+    "test_y",
+    "train_group",
+    "test_group",
+    "files",
+    "variations",
+    "targets",
+    "metadata",
+];
+
+/// Keys of the other forms, with the partition keys that name the same data.
+const OTHER_FORMS: &[(&str, &[&str])] = &[
+    ("files", &["train_x", "test_x"]),
+    ("variations", &["train_x", "test_x"]),
+    ("targets", &["train_y", "test_y"]),
+    ("metadata", &["train_group", "test_group"]),
+];
+
+/// Keys that name data in a source of the Python SDK; `input` does it here.
+const SDK_SOURCE_KEYS: &[&str] = &[
+    "files",
+    "train_x",
+    "test_x",
+    "train_y",
+    "test_y",
+    "train_group",
+    "test_group",
 ];
 
 /// `normalize_key`: keep alphanumerics, lowercase (case/separator-insensitive).
@@ -369,6 +406,117 @@ pub fn apply_key_aliases(config: &Map<String, Value>) -> Map<String, Value> {
     normalized
 }
 
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(entries) => entries.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether a root key names data. `targets` and `metadata` do so only with the
+/// `path` of a file: they also hold names of targets and free notes. `sources` of
+/// the Python SDK, without `input`, are left to the spec, which refuses them.
+fn names_data(key: &str, value: &Value) -> bool {
+    let names_file = |item: &Value| item.get("path").is_some_and(|path| !is_empty(path));
+    let has_input = |item: &Value| item.get("input").is_some_and(|input| !is_empty(input));
+    match (key, value) {
+        ("sources", _) => value.as_array().is_some_and(|s| s.iter().any(has_input)),
+        ("targets" | "metadata", Value::Array(items)) => items.iter().any(names_file),
+        ("targets" | "metadata", _) => names_file(value),
+        _ => !is_empty(value),
+    }
+}
+
+/// The spelling and the value that are read for a canonical key.
+fn read_entry<'a>(
+    named: &HashMap<&'a str, Vec<(&'a str, &'a Value)>>,
+    key: &str,
+) -> Option<(&'a str, &'a Value)> {
+    let entries = named.get(key)?;
+    entries
+        .iter()
+        .find(|(spelling, _)| *spelling == key)
+        .or(entries.first())
+        .copied()
+}
+
+fn named_twice(owner: &str, key: &str, others: &[&str]) -> SpecError {
+    let others: Vec<String> = others.iter().map(|other| format!("'{other}'")).collect();
+    SpecError::new(format!(
+        "{owner} names its data in two ways: '{key}' beside {}; \
+         keep one of them, because the other would be left out",
+        others.join(", ")
+    ))
+}
+
+/// Refuse a configuration that names the same data in two forms: only one of them
+/// is read. A key that adds to another one (parameters, a filter, folds, targets
+/// beside spectra) is no second form. A canonical key still wins over its alias.
+fn refuse_data_named_twice(config: &Map<String, Value>) -> Result<(), SpecError> {
+    const OWNER: &str = "the configuration";
+    let amap = alias_map();
+    let mut named: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
+    for (key, value) in config {
+        let canonical = amap
+            .get(&normalize_key(key))
+            .map_or(key.as_str(), String::as_str);
+        if names_data(canonical, value) {
+            named
+                .entry(canonical)
+                .or_default()
+                .push((key.as_str(), value));
+        }
+    }
+    let forms = std::iter::once(("sources", &DATA_KEYS[1..])).chain(OTHER_FORMS.iter().copied());
+    for (key, others) in forms {
+        let Some((spelling, _)) = read_entry(&named, key) else {
+            continue;
+        };
+        let others: Vec<&str> = others
+            .iter()
+            .filter_map(|other| read_entry(&named, other))
+            .map(|(other, _)| other)
+            .collect();
+        if !others.is_empty() {
+            return Err(named_twice(OWNER, spelling, &others));
+        }
+    }
+    for key in DATA_KEYS {
+        let Some(entries) = named.get(key) else {
+            continue;
+        };
+        let (spelling, value) = entries[0];
+        let others: Vec<&str> = entries
+            .iter()
+            .filter(|(_, other)| *other != value)
+            .map(|(other, _)| *other)
+            .collect();
+        if !config.contains_key(*key) && !others.is_empty() {
+            return Err(named_twice(OWNER, spelling, &others));
+        }
+    }
+    let sources = read_entry(&named, "sources").and_then(|(_, value)| value.as_array());
+    for (index, source) in sources.into_iter().flatten().enumerate() {
+        let names = |key: &str| source.get(key).is_some_and(|value| !is_empty(value));
+        let others: Vec<&str> = SDK_SOURCE_KEYS
+            .iter()
+            .copied()
+            .filter(|key| names(key))
+            .collect();
+        if names("input") && !others.is_empty() {
+            let owner = match source.get("id").and_then(Value::as_str) {
+                Some(id) => format!("source '{id}'"),
+                None => format!("source {index}"),
+            };
+            return Err(named_twice(&owner, "input", &others));
+        }
+    }
+    Ok(())
+}
+
 fn as_list(value: &Value) -> Vec<Value> {
     match value {
         Value::Array(a) => a.clone(),
@@ -619,14 +767,16 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     Value::Object(spec)
 }
 
-/// Normalize any dict config to a canonical DatasetSpec dict.
-pub fn normalize_to_spec_dict(config: &Value) -> Value {
+/// Normalize any dict config to a canonical DatasetSpec dict. A config that names
+/// the same data in two forms is refused.
+pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
     let Value::Object(map) = config else {
-        return config.clone();
+        return Ok(config.clone());
     };
+    refuse_data_named_twice(map)?;
     let aliased = apply_key_aliases(map);
     if aliased.contains_key("sources") {
-        return Value::Object(aliased);
+        return Ok(Value::Object(aliased));
     }
     const LEGACY: &[&str] = &[
         "train_x",
@@ -638,9 +788,9 @@ pub fn normalize_to_spec_dict(config: &Value) -> Value {
         "folds",
     ];
     if LEGACY.iter().any(|k| aliased.contains_key(*k)) {
-        legacy_to_spec_dict(&aliased)
+        Ok(legacy_to_spec_dict(&aliased))
     } else {
-        Value::Object(aliased)
+        Ok(Value::Object(aliased))
     }
 }
 
@@ -669,7 +819,7 @@ mod tests {
     #[test]
     fn legacy_xy_to_sources() {
         let cfg = json!({"Xcal": "X.csv", "Ycal": "Y.csv"});
-        let spec = normalize_to_spec_dict(&cfg);
+        let spec = normalize_to_spec_dict(&cfg).unwrap();
         let sources = spec["sources"].as_array().unwrap();
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0]["id"], "train_x");
@@ -681,7 +831,7 @@ mod tests {
     #[test]
     fn passthrough_when_sources_present() {
         let cfg = json!({"sources": [{"id": "x", "role": "features", "input": "X.csv"}]});
-        let spec = normalize_to_spec_dict(&cfg);
+        let spec = normalize_to_spec_dict(&cfg).unwrap();
         assert_eq!(spec, cfg);
     }
 
@@ -698,7 +848,8 @@ mod tests {
             "train_group_params":{"has_header":true},
             "test_y_params":{"has_header":false},
             "test_group_params":{"has_header":false}
-        }));
+        }))
+        .unwrap();
         let typed = DatasetSpec::from_value(&spec).unwrap();
         for source in &typed.sources {
             let params = effective_params(&typed.params, &source.params);
