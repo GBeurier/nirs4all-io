@@ -111,10 +111,11 @@ class FormatParams:
 
     @classmethod
     def from_params(cls, params: dict) -> FormatParams:
-        """Read ``format``; the SDK names the worksheet with ``sheet_name`` beside it."""
+        """Read ``format``; the SDK names the worksheet (``sheet_name``) or the archive member (``member``) beside it."""
         values = dict(params.get("format") or {})
-        if params.get("sheet_name") is not None:
-            values.setdefault("sheet_name", params["sheet_name"])
+        for name in ("sheet_name", "member"):
+            if params.get(name) is not None:
+                values.setdefault(name, params[name])
         return cls(values=values)
 
     def to_dict(self) -> dict:
@@ -153,8 +154,10 @@ class LoadingParams:
 
     @classmethod
     def from_dict(cls, d: dict | None) -> LoadingParams:
-        if not d:
+        if not d:  # also ``[]``: R writes an empty ``list()`` that way
             return cls()
+        if isinstance(d, list):
+            raise SpecError("params must be a mapping, or a list with one mapping for each feature file")
         return cls(
             delimiter=d.get("delimiter"),
             decimal_separator=_get(d, "decimal_separator", "decimal"),

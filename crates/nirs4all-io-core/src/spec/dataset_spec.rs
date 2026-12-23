@@ -209,14 +209,17 @@ pub struct FormatParams {
 }
 
 impl FormatParams {
-    /// Read `format`; the SDK names the worksheet with `sheet_name` beside it.
+    /// Read `format`; the SDK names the worksheet (`sheet_name`) or the archive
+    /// member (`member`) beside it.
     fn from_params(params: &Map<String, Value>) -> Self {
         let mut values = match params.get("format") {
             Some(Value::Object(m)) => m.clone(),
             _ => Map::new(),
         };
-        if let Some(sheet) = params.get("sheet_name").filter(|v| !v.is_null()) {
-            values.entry("sheet_name").or_insert_with(|| sheet.clone());
+        for name in ["sheet_name", "member"] {
+            if let Some(value) = params.get(name).filter(|v| !v.is_null()) {
+                values.entry(name).or_insert_with(|| value.clone());
+            }
         }
         Self { values }
     }
@@ -261,6 +264,12 @@ pub struct LoadingParams {
 
 impl LoadingParams {
     pub fn from_value(d: Option<&Value>) -> Result<Self, SpecError> {
+        // R writes an empty `list()` as `[]`: it takes the defaults, like `{}`.
+        if d.and_then(Value::as_array).is_some_and(|d| !d.is_empty()) {
+            return Err(SpecError::new(
+                "params must be a mapping, or a list with one mapping for each feature file",
+            ));
+        }
         let Some(Value::Object(d)) = d else {
             return Ok(Self::default());
         };

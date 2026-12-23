@@ -388,6 +388,30 @@ fn merge_params(blocks: &[Option<&Value>]) -> Map<String, Value> {
     merged
 }
 
+/// The parameters of file `index` of `count`: the partition's, then the file's
+/// own. `own` may be a list with one mapping for each file. Another list is kept
+/// as it is, so that the spec refuses it.
+fn source_params(
+    shared: Option<&Value>,
+    own: Option<&Value>,
+    index: usize,
+    count: usize,
+) -> Option<Value> {
+    let own = match own {
+        Some(Value::Array(list)) if list.len() == count => list.get(index),
+        other => other,
+    };
+    if let Some(list) = [shared, own]
+        .into_iter()
+        .flatten()
+        .find(|v| v.as_array().is_some_and(|list| !list.is_empty()))
+    {
+        return Some(list.clone());
+    }
+    let merged = merge_params(&[shared, own]);
+    (!merged.is_empty()).then_some(Value::Object(merged))
+}
+
 fn aggregate_block(config: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
     if let Some(v) = config.get("aggregate").filter(|v| !v.is_null()) {
@@ -465,10 +489,8 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             .get(&format!("{partition}_x_filter"))
             .filter(|v| !v.is_null())
             .cloned();
-        let x_params = merge_params(&[
-            config.get(&format!("{partition}_params")),
-            config.get(&format!("{partition}_x_params")),
-        ]);
+        let shared_params = config.get(&format!("{partition}_params"));
+        let x_params = config.get(&format!("{partition}_x_params"));
         let y_val = present(&format!("{partition}_y")).cloned();
         let y_filter = config
             .get(&format!("{partition}_y_filter"))
@@ -493,8 +515,8 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
                 src.insert("role".into(), Value::from("features"));
                 src.insert("input".into(), inp.clone());
                 src.insert("partition".into(), Value::from(partition));
-                if !x_params.is_empty() {
-                    src.insert("params".into(), Value::Object(x_params.clone()));
+                if let Some(params) = source_params(shared_params, x_params, i, x_inputs.len()) {
+                    src.insert("params".into(), params);
                 }
                 if y_val.is_none() && y_filter.is_some() {
                     src.insert("role".into(), Value::from("mixed"));
@@ -533,12 +555,9 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             ysrc.insert("role".into(), Value::from("targets"));
             ysrc.insert("input".into(), y_val.clone());
             ysrc.insert("partition".into(), Value::from(partition));
-            let params = merge_params(&[
-                config.get(&format!("{partition}_params")),
-                config.get(&format!("{partition}_y_params")),
-            ]);
-            if !params.is_empty() {
-                ysrc.insert("params".into(), Value::Object(params));
+            let y_params = config.get(&format!("{partition}_y_params"));
+            if let Some(params) = source_params(shared_params, y_params, 0, 1) {
+                ysrc.insert("params".into(), params);
             }
             if let Some(yf) = &y_filter {
                 ysrc.insert(
@@ -561,12 +580,9 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             gsrc.insert("role".into(), Value::from("metadata"));
             gsrc.insert("input".into(), g_val.clone());
             gsrc.insert("partition".into(), Value::from(partition));
-            let params = merge_params(&[
-                config.get(&format!("{partition}_params")),
-                config.get(&format!("{partition}_group_params")),
-            ]);
-            if !params.is_empty() {
-                gsrc.insert("params".into(), Value::Object(params));
+            let g_params = config.get(&format!("{partition}_group_params"));
+            if let Some(params) = source_params(shared_params, g_params, 0, 1) {
+                gsrc.insert("params".into(), params);
             }
             if let Some(gf) = &g_filter {
                 gsrc.insert(

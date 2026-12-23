@@ -8,6 +8,7 @@ import pytest
 from nirs4all_io.spec import (
     Cardinality,
     DatasetSpec,
+    LoadingParams,
     MergeMode,
     Role,
     SpecError,
@@ -190,6 +191,14 @@ def test_flagship_join_semantics():
 # --------------------------------------------------------------------------- #
 # Codex foundation-review fixes                                               #
 # --------------------------------------------------------------------------- #
+def test_empty_params_take_the_defaults():
+    # R writes an empty ``list()`` as ``[]``.
+    for params in ([], {}, None):
+        assert LoadingParams.from_dict(params) == LoadingParams()
+    with pytest.raises(SpecError, match="params must be a mapping"):
+        LoadingParams.from_dict([{"delimiter": ";"}])
+
+
 def test_column_role_mixed_rejected():
     with pytest.raises(SpecError, match="source-level role"):
         DatasetSpec.from_dict({"sources": [{"id": "x", "role": "mixed", "input": "x.csv", "columns": [{"role": "mixed", "select": "rest"}]}]})

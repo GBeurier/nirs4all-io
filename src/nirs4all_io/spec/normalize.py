@@ -171,7 +171,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
     for partition in ("train", "test"):
         x_val = config.get(f"{partition}_x")
         x_filter = config.get(f"{partition}_x_filter")
-        x_params = _merge_params(config.get(f"{partition}_params"), config.get(f"{partition}_x_params"))
+        shared_params = config.get(f"{partition}_params")
         y_val = config.get(f"{partition}_y")
         y_filter = config.get(f"{partition}_y_filter")
         g_val = config.get(f"{partition}_group")
@@ -182,6 +182,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
             for i, inp in enumerate(x_inputs):
                 sid = f"{partition}_x" if len(x_inputs) == 1 else f"{partition}_x_{i}"
                 src: dict[str, Any] = {"id": sid, "role": "features", "input": inp, "partition": partition}
+                x_params = _source_params(shared_params, config.get(f"{partition}_x_params"), i, len(x_inputs))
                 if x_params:
                     src["params"] = x_params
                 # Y carried inside X columns (no separate y file)
@@ -203,7 +204,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
         anchor = first_feature_id_by_partition.get(partition)
         if y_val is not None:
             ysrc: dict[str, Any] = {"id": f"{partition}_y", "role": "targets", "input": y_val, "partition": partition}
-            params = _merge_params(config.get(f"{partition}_params"), config.get(f"{partition}_y_params"))
+            params = _source_params(shared_params, config.get(f"{partition}_y_params"), 0, 1)
             if params:
                 ysrc["params"] = params
             if y_filter is not None:
@@ -214,7 +215,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
             sources.append(ysrc)
         if g_val is not None:
             gsrc: dict[str, Any] = {"id": f"{partition}_m", "role": "metadata", "input": g_val, "partition": partition}
-            params = _merge_params(config.get(f"{partition}_params"), config.get(f"{partition}_group_params"))
+            params = _source_params(shared_params, config.get(f"{partition}_group_params"), 0, 1)
             if params:
                 gsrc["params"] = params
             if g_filter is not None:
@@ -245,6 +246,19 @@ def _merge_params(*blocks: Any) -> dict[str, Any]:
         if isinstance(block, dict):
             merged.update(block)
     return merged
+
+
+def _source_params(shared: Any, own: Any, index: int, count: int) -> Any:
+    """Parameters of file ``index`` of ``count``: the partition's, then the file's own.
+
+    ``own`` may be a list with one mapping for each file. Another list is kept as it is, so that the spec refuses it.
+    """
+    if isinstance(own, list) and len(own) == count:
+        own = own[index]
+    for block in (shared, own):
+        if isinstance(block, list) and block:
+            return block
+    return _merge_params(shared, own)
 
 
 def _aggregate_block(config: dict[str, Any]) -> dict[str, Any]:

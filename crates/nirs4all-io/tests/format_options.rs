@@ -9,6 +9,11 @@ use serde_json::{json, Value};
 
 /// Assemble one text or ZIP source with the given `params.format`.
 fn load(input: &str, format: Value) -> Result<Vec<String>, String> {
+    load_params(input, json!({"delimiter": ";", "format": format}))
+}
+
+/// Assemble one text or ZIP source with the given `params`.
+fn load_params(input: &str, params: Value) -> Result<Vec<String>, String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("b.csv"), "c;d;e\n5;6;7\n8;9;10\n").unwrap();
     let mut archive =
@@ -24,8 +29,7 @@ fn load(input: &str, format: Value) -> Result<Vec<String>, String> {
     }
     archive.finish().unwrap();
     let spec = normalize_to_spec_dict(&json!({
-        "sources": [{"id": "x", "role": "features", "input": input,
-                     "params": {"delimiter": ";", "format": format}}],
+        "sources": [{"id": "x", "role": "features", "input": input, "params": params}],
     }));
     assemble(&DatasetSpec::from_value(&spec).unwrap(), dir.path())
         .map(|data| data.blocks["train"].feature_headers[0].clone())
@@ -45,6 +49,19 @@ fn an_option_the_text_reader_does_not_apply_is_refused() {
         assert!(error.contains(option), "{option}: {error}");
         assert!(error.contains("not supported"), "{option}: {error}");
     }
+}
+
+/// The SDK writes `member` beside the other parameters.
+#[test]
+fn a_member_named_beside_the_parameters_is_not_ignored() {
+    for member in ["b.csv", "misspelt.csv"] {
+        let error =
+            load_params("two.zip", json!({"delimiter": ";", "member": member})).expect_err(member);
+        assert!(error.contains(member), "{error}");
+        assert!(error.contains("not supported"), "{error}");
+    }
+    let first = load_params("two.zip", json!({"delimiter": ";", "member": "a.csv"}));
+    assert_eq!(first.unwrap(), ["a", "b"]);
 }
 
 #[test]
