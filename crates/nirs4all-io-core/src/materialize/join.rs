@@ -111,6 +111,7 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
                     numeric_kind: crate::infer::table::NumericKind::NonNumeric,
                     values: cells,
                     numeric_text: vec![],
+                    names: vec![],
                 }
             } else {
                 Column::from_cells(name, cells)

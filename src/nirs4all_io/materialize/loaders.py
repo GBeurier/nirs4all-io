@@ -434,7 +434,21 @@ def _read_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.
     if raw is not None:
         raw = _blank_declared(raw, params, "", decimal)
         df = _exact_decimal_columns(_restore_csv_text(_restore_na_tokens(df, raw, _vocabulary(params)), raw, decimal), raw, decimal)
+        df.attrs["names"] = _ambiguous_names(df, raw)
     return df, header_unit, raw
+
+
+def _ambiguous_names(df: pd.DataFrame, raw: pd.DataFrame) -> dict[str, list[str]]:
+    """Texts of each sample name column in which two texts are one number, such as 1.10 and 1.1."""
+    from ..infer.identity import is_id_like_name
+
+    names = {}
+    for column in df.columns:
+        if is_id_like_name(column) and pd.api.types.is_numeric_dtype(df[column]):
+            texts = [text.strip() for text in raw[column]]
+            if len(set(texts)) > df[column].nunique(dropna=False):
+                names[column] = texts
+    return names
 
 
 

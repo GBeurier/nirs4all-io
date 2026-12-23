@@ -1112,6 +1112,18 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
     return block, combined.reset_index(drop=True)
 
 
+def _refuse_moved_names(combined: pd.DataFrame, t: SourceTable, primary: SourceTable) -> None:
+    """Refuse to pair by position two files that name the same samples in other rows."""
+    from ..infer.identity import is_id_like_name
+
+    for column in t.df.columns:
+        if column in combined.columns and is_id_like_name(str(column)):
+            names = [frame.attrs.get("names", {}).get(column) for frame in (primary.df, t.df)]  # 1.10 and 1.1 are one number
+            left, right = names if all(names) else (combined[column].tolist(), t.df[column].tolist())
+            if left != right and set(left) == set(right):
+                raise SpecError(f"source '{t.source_id}': its column '{column}' names the same samples as '{primary.source_id}', but in other rows; declare it as the join key")
+
+
 def _row_align(combined: pd.DataFrame, t: SourceTable, primary: SourceTable) -> pd.DataFrame:
     if len(t.df) != len(combined):
         raise SpecError(f"source '{t.source_id}' ({len(t.df)} rows) is not row-aligned with '{primary.source_id}' ({len(combined)} rows); supply a join key")
@@ -1141,6 +1153,7 @@ def _join_onto(combined: pd.DataFrame, primary: SourceTable, t: SourceTable, aud
             warnings.extend(audit.warnings)
             return out, right_on
         if j.cardinality is Cardinality.ONE_TO_ONE:
+            _refuse_moved_names(combined, t, primary)
             return _row_align(combined, t, primary), None  # 1:1 with no declared keys -> row order
         raise SpecError(f"source '{t.source_id}': {j.cardinality.value} join needs explicit left_on/right_on")
     # no join spec: align by a shared key (1:1) if both declare one, else row order
@@ -1149,6 +1162,9 @@ def _join_onto(combined: pd.DataFrame, primary: SourceTable, t: SourceTable, aud
         out, audit = join_tables(combined, t.df, left_on=lkeys, right_on=rkeys, cardinality=Cardinality.ONE_TO_ONE, coverage=Coverage.COMPLETE, left_name=primary.source_id, right_name=t.source_id)
         warnings.extend(audit.warnings)
         return out, rkeys
+    # a key on the first source only declares row order for this source: a confirmed `row_order` pairing removes its key and its join
+    if not lkeys:
+        _refuse_moved_names(combined, t, primary)
     return _row_align(combined, t, primary), None
 
 

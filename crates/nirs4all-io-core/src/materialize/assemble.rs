@@ -1551,6 +1551,39 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     Ok(assembled)
 }
 
+fn same_names_moved<T: Eq + std::hash::Hash>(left: &[T], right: &[T]) -> bool {
+    left != right && left.iter().collect::<HashSet<_>>() == right.iter().collect::<HashSet<_>>()
+}
+
+/// Refuse to pair by position two files that name the same samples in other rows.
+fn refuse_moved_names(
+    combined: &Frame,
+    t: &SourceTable,
+    primary_id: &str,
+) -> Result<(), SpecError> {
+    for column in &t.df.columns {
+        let Some(other) = combined.columns.iter().find(|c| c.name == column.name) else {
+            continue;
+        };
+        if !crate::infer::identity::is_id_like_name(&column.name) {
+            continue;
+        }
+        let key = [column.name.clone()];
+        let moved = if other.names.is_empty() || column.names.is_empty() {
+            same_names_moved(&combined.join_key_tuples(&key), &t.df.join_key_tuples(&key))
+        } else {
+            same_names_moved(&other.names, &column.names)
+        };
+        if moved {
+            return Err(SpecError::new(format!(
+                "source '{}': its column '{}' names the same samples as '{primary_id}', but in other rows; declare it as the join key",
+                t.source_id, column.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn row_align(
     combined: &Frame,
     t: &SourceTable,
@@ -1610,6 +1643,7 @@ fn join_onto(
             return Ok((out, Some(right_on.clone())));
         }
         if j.cardinality == Cardinality::OneToOne {
+            refuse_moved_names(combined, t, &primary.source_id)?;
             return row_align(combined, t, &primary.source_id, limits).map(|frame| (frame, None));
         }
         return Err(SpecError::new(format!(
@@ -1636,6 +1670,11 @@ fn join_onto(
             warnings.extend(audit.warnings);
             return Ok((out, Some(rkeys.clone())));
         }
+    }
+    // A key on the first source only declares row order for this source: a
+    // confirmed `row_order` pairing removes its key and its join.
+    if primary.key.is_none() {
+        refuse_moved_names(combined, t, &primary.source_id)?;
     }
     row_align(combined, t, &primary.source_id, limits).map(|frame| (frame, None))
 }

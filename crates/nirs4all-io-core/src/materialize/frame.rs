@@ -368,6 +368,9 @@ pub struct Column {
     // Original numeric-column authority for retained text, aligned with rows.
     // Not part of the assembled or package wire representation.
     pub(crate) numeric_text: Vec<bool>,
+    /// The text of each cell of a sample name column in which two texts are one
+    /// number, such as 1.10 and 1.1. Empty for every other column.
+    pub(crate) names: Vec<String>,
 }
 
 pub(crate) fn metadata_cell_value(column: &Column, row: usize, cell: &Cell) -> Value {
@@ -507,6 +510,7 @@ impl Column {
         if any_str {
             Column {
                 numeric_text: vec![],
+                names: vec![],
                 source_dtype: None,
                 name: name.into(),
                 dtype: ColDtype::String,
@@ -516,6 +520,7 @@ impl Column {
         } else if any_bool && all_bool {
             Column {
                 numeric_text: vec![],
+                names: vec![],
                 source_dtype: None,
                 name: name.into(),
                 dtype: if any_na {
@@ -533,6 +538,7 @@ impl Column {
         } else if all_int && !any_na {
             Column {
                 numeric_text: vec![],
+                names: vec![],
                 source_dtype: None,
                 name: name.into(),
                 dtype: ColDtype::Numeric,
@@ -558,6 +564,7 @@ impl Column {
                 .collect();
             Column {
                 numeric_text: vec![],
+                names: vec![],
                 source_dtype: None,
                 name: name.into(),
                 dtype: ColDtype::Numeric,
@@ -804,6 +811,7 @@ impl Frame {
     pub fn add_int_column(&mut self, name: &str, values: Vec<i64>) {
         self.columns.push(Column {
             numeric_text: vec![],
+            names: vec![],
             source_dtype: None,
             name: name.into(),
             dtype: ColDtype::Numeric,
@@ -816,6 +824,7 @@ impl Frame {
     pub fn add_str_column(&mut self, name: &str, values: Vec<String>) {
         self.columns.push(Column {
             numeric_text: vec![],
+            names: vec![],
             source_dtype: None,
             name: name.into(),
             dtype: ColDtype::String,
@@ -849,6 +858,13 @@ impl Frame {
                     .zip(mask)
                     .filter(|(_, keep)| **keep)
                     .map(|(numeric, _)| *numeric)
+                    .collect(),
+                names: c
+                    .names
+                    .iter()
+                    .zip(mask)
+                    .filter(|(_, keep)| **keep)
+                    .map(|(name, _)| name.clone())
                     .collect(),
                 source_dtype: c.source_dtype.clone(),
                 name: c.name.clone(),

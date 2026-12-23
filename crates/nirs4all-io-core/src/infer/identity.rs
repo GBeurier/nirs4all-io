@@ -24,6 +24,11 @@ static ID_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// Whether a column name says that the column identifies samples.
+pub fn is_id_like_name(name: &str) -> bool {
+    ID_NAME_RE.is_match(name)
+}
+
 static WL_RE: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(r"^\d+(\.\d+)?(nm|cm-1)?$")
         .case_insensitive(true)
@@ -90,7 +95,7 @@ pub fn detect_sample_id(table: &TableProfile) -> Option<SampleIdGuess> {
         let unique = col.is_unique;
         let mut score = 0.0;
         let mut ev: Vec<String> = vec![];
-        if ID_NAME_RE.is_match(&col.name) {
+        if is_id_like_name(&col.name) {
             score += 0.5;
             ev.push(format!("id-like name '{}'", col.name));
         }

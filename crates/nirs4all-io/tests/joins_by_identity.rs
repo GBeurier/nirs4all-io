@@ -170,6 +170,167 @@ fn a_repetition_column_keeps_its_declared_role() {
     assert_eq!(block.y.as_ref().unwrap().data, [1., 1., 2.]);
 }
 
+/// Without a declared key, files are paired row by row. When both name the same
+/// samples in other rows, the targets would belong to other spectra.
+#[test]
+fn files_that_name_other_rows_are_not_paired_by_position() {
+    let pair = |targets: &str| {
+        load(
+            &[
+                ("X.csv", "id;1000;1100\n3;30;31\n1;10;11\n2;20;21\n"),
+                ("y.csv", targets),
+            ],
+            json!({
+                "params": {"delimiter": ";"},
+                "sources": [
+                    {"id": "x", "input": "X.csv", "role": "mixed",
+                     "columns": {"metadata": "id", "features": "rest"}},
+                    {"id": "y", "input": "y.csv", "role": "mixed",
+                     "columns": {"metadata": "id", "targets": "protein"}},
+                ],
+            }),
+        )
+    };
+    // 1 in one file and 1.0 in the other are one name.
+    for targets in [
+        "id;protein\n1;1.5\n2;2.5\n3;3.5\n",
+        "id;protein\n1.0;1.5\n2.0;2.5\n3.0;3.5\n",
+    ] {
+        let error = pair(targets).unwrap_err();
+        assert!(
+            error.contains("'id'") && error.contains("join key"),
+            "{error}"
+        );
+    }
+
+    let same_rows = pair("id;protein\n3;3.5\n1;1.5\n2;2.5\n").unwrap();
+    let y = same_rows.blocks["train"].y.as_ref().unwrap();
+    assert_eq!(y.data, [3.5, 1.5, 2.5]);
+}
+
+/// The names 1.10, 1.1 and 1.100 are one number: they cannot join two files.
+#[test]
+fn a_folder_with_ambiguous_numeric_names_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        (
+            "Xcal.csv",
+            "id;1000;1100\n1.10;1;2\n1.1;3;4\n1.100;5;6\n2;7;8\n",
+        ),
+        (
+            "Ycal.csv",
+            "id;protein\n2;4.5\n1.100;3.5\n1.1;2.5\n1.10;1.5\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let folder = Input::Path(dir.path().to_str().unwrap().into());
+    let error = load_assembled(&folder, None, None).unwrap_err().to_string();
+    assert!(error.contains("'id'"), "{error}");
+}
+
+/// The same when every name of the file is one number: 1.10 and 1.1 are swapped.
+#[test]
+fn names_that_are_one_number_are_not_paired_by_position() {
+    let load = |x: &str, y: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Xcal.csv"), x).unwrap();
+        std::fs::write(dir.path().join("Ycal.csv"), y).unwrap();
+        let folder = Input::Path(dir.path().to_str().unwrap().into());
+        load_assembled(&folder, None, None).map_err(|error| error.to_string())
+    };
+    for (one, two) in [("1.10", "1.1"), ("1e5", "100000")] {
+        let x = format!("id;1000;1100\n{one};1;2\n{two};3;4\n");
+        let error = load(&x, &format!("id;protein\n{two};2.5\n{one};1.5\n"))
+            .expect_err("the two targets are swapped");
+        assert!(error.contains("in other rows"), "{error}");
+        let data = load(&x, &format!("id;protein\n{one};1.5\n{two};2.5\n")).unwrap();
+        let y = data.blocks["train"].y.as_ref().unwrap();
+        assert!(y.data.ends_with(&[2.5]) && y.data.contains(&1.5));
+    }
+}
+
+/// `Xcal_MIR.csv` contains the letters `cal_m`, a name of metadata files.
+#[test]
+fn a_spectral_or_target_file_is_not_metadata_too() {
+    for (x, y) in [("Xcal_MIR.csv", "Ycal.csv"), ("Xcal.csv", "Ycal_max.csv")] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(x), "1000;1100\n1;2\n3;4\n").unwrap();
+        std::fs::write(dir.path().join(y), "protein\n1.5\n2.5\n").unwrap();
+        let folder = Input::Path(dir.path().to_str().unwrap().into());
+        let data = load_assembled(&folder, None, None).unwrap();
+        let block = &data.blocks["train"];
+        assert_eq!(block.x[0].data, [1., 2., 3., 4.]);
+        assert_eq!(block.y.as_ref().unwrap().data, [1.5, 2.5]);
+        assert!(block.metadata.is_none(), "{x} {y}");
+    }
+}
+
+/// `Xcal_metadata.csv` contains `xcal`, a name of spectral files.
+#[test]
+fn a_metadata_file_is_not_a_spectral_source_too() {
+    for (x, metadata) in [
+        ("Xcal.csv", "Xcal_metadata.csv"),
+        ("Xtrain.csv", "Xtrain_meta.csv"),
+        ("Xcal.csv", "XcalMetadata.csv"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(x), "1000;1100\n1;2\n3;4\n").unwrap();
+        std::fs::write(dir.path().join("Ycal.csv"), "protein\n1.5\n2.5\n").unwrap();
+        std::fs::write(dir.path().join(metadata), "site\nn\ns\n").unwrap();
+        let folder = Input::Path(dir.path().to_str().unwrap().into());
+        let data = load_assembled(&folder, None, None).unwrap();
+        let block = &data.blocks["train"];
+        assert_eq!(block.x.len(), 1, "{metadata}");
+        assert_eq!(block.x[0].data, [1., 2., 3., 4.]);
+        let site = &block.metadata.as_ref().expect(metadata).columns[0];
+        assert_eq!(
+            format!("{:?}", site.values),
+            r#"[Str("n"), Str("s")]"#,
+            "{metadata}"
+        );
+    }
+}
+
+/// `X_values.csv` contains `x_val`, a name of validation files.
+#[test]
+fn a_file_of_values_is_not_a_test_file() {
+    let load = |names: &[&str]| {
+        let dir = tempfile::tempdir().unwrap();
+        for name in names {
+            let text = if name.starts_with('Y') {
+                "protein\n1.5\n2.5\n"
+            } else {
+                "1000;1100\n1;2\n3;4\n"
+            };
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let folder = Input::Path(dir.path().to_str().unwrap().into());
+        let data = load_assembled(&folder, None, None).unwrap();
+        let mut partitions: Vec<_> = data.blocks.keys().cloned().collect();
+        partitions.sort();
+        partitions
+    };
+    assert_eq!(load(&["Xcal.csv", "Ycal.csv", "X_values.csv"]), ["train"]);
+    assert_eq!(
+        load(&["Xcal.csv", "Ycal.csv", "Xval_values.csv"]),
+        ["test", "train"]
+    );
+}
+
+/// `metabolites` does not end with `meta`: both files are spectral sources.
+#[test]
+fn a_spectral_file_whose_name_starts_like_metadata_stays_spectral() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Xcal.csv"), "1000;1100\n1;2\n3;4\n").unwrap();
+    std::fs::write(dir.path().join("Xcal_metabolites.csv"), "10;20\n5;6\n7;8\n").unwrap();
+    let folder = Input::Path(dir.path().to_str().unwrap().into());
+    let data = load_assembled(&folder, None, None).unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.x[1].data, [5., 6., 7., 8.]);
+    assert!(block.metadata.is_none());
+}
+
 /// Neighbouring integers above 2^53 are one number in double precision.
 #[test]
 fn integers_and_decimals_keep_every_digit() {

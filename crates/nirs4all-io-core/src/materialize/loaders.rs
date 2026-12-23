@@ -11,7 +11,7 @@
 //! then delegates here, so the same decoder backs both the native (path) and the
 //! in-memory paths.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use crate::infer::table::{ColDtype, NumericKind};
@@ -249,6 +249,7 @@ fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMark
     {
         return Column {
             numeric_text: vec![],
+            names: vec![],
             source_dtype: None,
             name: name.into(),
             dtype: if has_na {
@@ -282,6 +283,7 @@ fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMark
         });
         Column {
             numeric_text: vec![],
+            names: vec![],
             source_dtype: None,
             name: name.into(),
             dtype: ColDtype::Numeric,
@@ -332,6 +334,7 @@ fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMark
     } else {
         Column {
             numeric_text: vec![],
+            names: vec![],
             source_dtype: None,
             name: name.into(),
             dtype: ColDtype::String,
@@ -1286,6 +1289,7 @@ pub(crate) fn read_table_bytes_for_keys(
                 .map(|r| r.get(j).cloned().unwrap_or_default())
                 .collect();
             let mut column = infer_column(name, &raw, decimal, &missing);
+            column.names = ambiguous_names(&column, &raw);
             if keys.contains(name)
                 && column.is_numeric_dtype()
                 && raw.iter().any(|token| is_padded_identifier(token))
@@ -1315,6 +1319,26 @@ pub(crate) fn read_table_bytes_for_keys(
         },
         &params.na,
     )
+}
+
+/// The texts of a sample name column if two of them are one number, such as
+/// 1.10 and 1.1: the numbers cannot tell these samples apart.
+fn ambiguous_names(column: &Column, raw: &[String]) -> Vec<String> {
+    if !column.is_numeric_dtype() || !crate::infer::identity::is_id_like_name(&column.name) {
+        return vec![];
+    }
+    let mut texts: HashMap<String, &str> = HashMap::new();
+    let ambiguous = column.values.iter().zip(raw).any(|(value, text)| {
+        let text = text.trim();
+        texts
+            .insert(format!("{value:?}"), text)
+            .is_some_and(|other| other != text)
+    });
+    if ambiguous {
+        raw.iter().map(|text| text.trim().to_string()).collect()
+    } else {
+        vec![]
+    }
 }
 
 fn is_padded_identifier(token: &str) -> bool {
