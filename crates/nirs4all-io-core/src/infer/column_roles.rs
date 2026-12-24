@@ -25,7 +25,7 @@ static BAND_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
-/// A few names with their own prefix beside a long axis (`C160`, `C180`, `C181`) are not bands.
+/// Fewer than ten names with their own prefix beside a longer axis (`C160`, `yield_2019`) are not bands.
 fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     let mut runs: BTreeMap<String, Vec<(&str, f64)>> = BTreeMap::new();
     for name in headers {
@@ -38,7 +38,7 @@ fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     runs.retain(|_, run| {
         let turn = |w: &&[(&str, f64)]| (w[1].1 - w[0].1) * (w[2].1 - w[1].1) <= 0.0;
         run.len() >= 3
-            && run.len() * 10 >= longest
+            && (run.len() == longest || run.len() >= 10.max(longest.div_ceil(10)))
             && run.windows(3).filter(turn).count() * 10 <= run.len()
             && run.iter().all(|b| (100.0..=15000.0).contains(&b.1))
     });

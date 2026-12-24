@@ -11,7 +11,8 @@
   values. `format.signal` selects another signal, and a name that is not in the file
   is refused with the list of its signals. Inference reads the same default signal.
 - Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
-- `infer` no longer proposes a spectral band as the target. For one table with
+- `infer` no longer proposes a spectral band as the target when the names of the bands
+  hold numbers between 100 and 15000. For one table with
   spectra and a target before them, it proposed the last band as the target and the
   real target as a band: in Parquet and Excel files, with band names such as
   `1100nm`, `X1100`, `wl_1100` or `NIR.1100` (a matrix column written by R), and in CSV
@@ -19,7 +20,9 @@
   Columns named like a spectral axis are now bands, and the other numeric columns
   are targets, also when there are more than three. The row numbers that pandas and
   R write under an empty name are metadata. A warning says when the names do not
-  settle the roles, and when only text columns stand beside the spectra. A target whose
+  settle the roles, and when only text columns stand beside the spectra. For an axis in
+  micrometres, channel numbers from 1 or Raman shifts from 0, the last numeric column is
+  still proposed as the target, with this warning. A target whose
   name is a number between the wavelengths (`2023`) is taken for a band: declare it. **Check
   the target of each model trained on an inferred proposal of one table**: a score
   that is far too good is a sign of this error. Rust: `infer_column_roles` takes the

@@ -105,17 +105,19 @@ def _structure_kind(result) -> tuple[str, float]:
 def _band_names(headers: list[str]) -> set[str]:
     """Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
 
-    A few names with their own prefix beside a long axis (``C160``, ``C180``, ``C181``) are not bands.
+    Fewer than ten names with their own prefix beside a longer axis (``C160``, ``yield_2019``) are not bands.
     """
     runs: dict[str, dict[str, float]] = {}
     for name in headers:
         if match := _BAND_RE.fullmatch(name):
             runs.setdefault(match[1], {})[name] = float(match[2].replace(",", "."))
     bands: set[str] = set()
+    longest = max(map(len, runs.values()), default=0)
     for run in runs.values():
         steps = np.diff(list(run.values()))
         turns = np.count_nonzero(steps[1:] * steps[:-1] <= 0)
-        if len(run) >= 3 and len(run) * 10 >= max(map(len, runs.values())) and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
+        enough = len(run) >= 3 and (len(run) == longest or len(run) >= max(10, longest / 10))
+        if enough and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
             bands.update(run)
     return bands
 
