@@ -73,17 +73,17 @@ def test_column_split_after_join_with_unknown_policy(tmp_path):
 
 def test_features_of_a_lookup_table_are_refused_and_spread_by_a_table(tmp_path):
     _csv(tmp_path / "plots.csv", pd.DataFrame({"plot": ["p1", "p2", "p3"], "env": ["B", "A", "B"], "x1": [1.0, 2.0, 3.0]}))
-    _csv(tmp_path / "env.csv", pd.DataFrame({"env": ["A", "B"], "altitude": [100, 900], "ph": [6.5, 5.5]}))
+    _csv(tmp_path / "env.csv", pd.DataFrame({"env": ["A", "B"], "altitude": [100, 900], "ph": [6.5, 5.5], "clay": [1, 5], "sand": [2, 6], "silt": [3, 7], "om": [4, 8]}))
     env = {"id": "env", "kind": "lookup", "role": "features", "input": "env.csv", "join": {"to": "plots", "on": "env", "how": "m:1"}}
     plots = {"id": "plots", "input": "plots.csv", "columns": [{"role": "features", "select": ["x1"]}, {"role": "metadata", "select": ["plot", "env"]}]}
     spec = {"sources": [plots, env], "partitions": {"by": "column", "column": "plot", "train_values": ["p1", "p2"], "test_values": ["p3"]}}
     with pytest.raises(SpecError) as error:
         nio.load(spec, base_dir=tmp_path, target="assembled")
-    assert str(error.value) == "source 'env': a lookup table cannot supply the features ['altitude', 'ph']; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
+    assert str(error.value) == "source 'env': a lookup table cannot supply features (number of columns: 6, first names: ['altitude', 'ph', 'clay', 'sand', 'silt']); write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
     env["kind"] = "table"
     blocks = nio.load(spec, base_dir=tmp_path, target="assembled").blocks
-    assert blocks["train"].X[1].tolist() == [[900, 5.5], [100, 6.5]]
-    assert blocks["test"].X[1].tolist() == [[900, 5.5]]
+    assert blocks["train"].X[1].tolist() == [[900, 5.5, 5, 6, 7, 8], [100, 6.5, 1, 2, 3, 4]]
+    assert blocks["test"].X[1].tolist() == [[900, 5.5, 5, 6, 7, 8]]
     env.update(kind="lookup", role="metadata")
     assert nio.load(spec, base_dir=tmp_path, target="assembled").blocks["test"].metadata["altitude"].tolist() == [900]
 
@@ -105,17 +105,19 @@ def test_an_identity_name_that_is_no_column_is_refused(tmp_path, name):
         nio.load({**spec, "sample_index": {name: column}}, base_dir=tmp_path, target="assembled")
     with pytest.raises(SpecError) as error:
         nio.load({**spec, "sample_index": {name: "bacth"}}, base_dir=tmp_path, target="assembled")
-    assert str(error.value) == f"sample_index.{name}: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
+    assert str(error.value) == f"sample_index.{name}: 'bacth' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']"
 
 
 def test_an_aggregation_by_a_name_that_is_no_column_is_refused(tmp_path):
     spec = _scans(tmp_path)
-    for column in ["batch", "id", "site", "batch__lab", "y", None, True]:
+    for column in ["batch", "site", "batch__lab", "y", None, True]:
         loaded = nio.load({**spec, "aggregate": {"by": column}}, base_dir=tmp_path, target="assembled")
         assert loaded.aggregate.by == (None if column is True else column)
-    with pytest.raises(SpecError) as error:
-        nio.load({**spec, "aggregate": {"by": "bacth", "method": "mean"}}, base_dir=tmp_path, target="assembled")
-    assert str(error.value) == "aggregate.by: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
+    # `id` is only a key and `w` a feature: the loaded metadata have neither
+    for name in ["bacth", "id", "w"]:
+        with pytest.raises(SpecError) as error:
+            nio.load({**spec, "aggregate": {"by": name, "method": "mean"}}, base_dir=tmp_path, target="assembled")
+        assert str(error.value) == f"aggregate.by: {name!r} is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']"
 
 
 def test_list_of_files_from_mixed_dirs(tmp_path):

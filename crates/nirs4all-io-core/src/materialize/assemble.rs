@@ -38,7 +38,7 @@ use crate::spec::dataset_spec::{
 use crate::spec::enums::{Cardinality, Coverage, MergeMode, NaPolicy, Role, SourceKind};
 use crate::spec::selectors::Selector;
 use crate::spec::SpecError;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
 
 use super::folds::Fold;
@@ -1188,9 +1188,10 @@ fn build_source_table(
         .collect();
     if source.kind == SourceKind::Lookup && !features.is_empty() {
         return Err(SpecError::new(format!(
-            "source '{}': a lookup table cannot supply the features {}; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X",
+            "source '{}': a lookup table cannot supply features (number of columns: {}, first names: {}); write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X",
             source.id,
-            crate::pyfmt::py_repr(&features.into())
+            features.len(),
+            crate::pyfmt::py_repr(&features.into_iter().take(5).collect())
         )));
     }
     let mut na = effective_params(&spec.params, &source.params).na;
@@ -1573,7 +1574,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             ));
         }
     }
-    refuse_unknown_names(spec, &tables, &assembled.blocks)?;
+    refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
     attach_folds(
         spec,
@@ -1585,29 +1586,16 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     Ok(assembled)
 }
 
-/// Refuse a grouping by a name that is no column, neither in a file nor after
-/// the joins, which can rename one.
+/// Refuse a grouping by a name that is no metadata column and no target of the
+/// assembled data.
 fn refuse_unknown_names(
     spec: &DatasetSpec,
-    tables: &IndexMap<String, SourceTable>,
     blocks: &IndexMap<String, PartitionBlock>,
 ) -> Result<(), SpecError> {
-    // `false` for a name that is only a feature: the message leaves it out.
-    let mut known: IndexMap<String, bool> = IndexMap::new();
-    for table in tables.values() {
-        let features: HashSet<&String> = table
-            .roles
-            .iter()
-            .filter(|(_, role)| role == "features")
-            .map(|(column, _)| column)
-            .collect();
-        for column in &table.df.columns {
-            *known.entry(column.name.clone()).or_default() |= !features.contains(&column.name);
-        }
-    }
+    let mut columns: IndexSet<String> = IndexSet::new();
     for block in blocks.values() {
-        let metadata = block.metadata.iter().flat_map(Frame::column_names);
-        known.extend(metadata.chain(block.y_headers.clone()).map(|c| (c, true)));
+        columns.extend(block.metadata.iter().flat_map(Frame::column_names));
+        columns.extend(block.y_headers.iter().cloned());
     }
     let index = &spec.sample_index;
     // An unknown `repetition` gives a warning.
@@ -1621,16 +1609,11 @@ fn refuse_unknown_names(
         ("sample_index.repetition_id", repetition),
         ("aggregate.by", aggregate),
     ] {
-        if let Some(name) = name.filter(|name| !known.contains_key(*name)) {
-            let columns: Value = known
-                .iter()
-                .filter(|(column, listed)| **listed && !column.starts_with("__src_row_idx__"))
-                .map(|(column, _)| column.as_str())
-                .collect();
+        if let Some(name) = name.filter(|name| !columns.contains(*name)) {
             return Err(SpecError::new(format!(
-                "{field}: {} is not a column of the data; columns other than features: {}",
+                "{field}: {} is not a column of the data; metadata columns and targets: {}",
                 crate::pyfmt::py_repr(&name.as_str().into()),
-                crate::pyfmt::py_repr(&columns)
+                crate::pyfmt::py_repr(&columns.into_iter().collect())
             )));
         }
     }

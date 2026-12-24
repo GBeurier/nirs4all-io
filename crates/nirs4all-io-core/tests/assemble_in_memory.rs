@@ -574,7 +574,10 @@ fn features_of_a_lookup_table_are_refused_and_spread_by_a_table() {
         .unwrap();
         let sources = [
             ("plots.csv", "plot,env,x1\np1,B,1\np2,A,2\np3,B,3\n"),
-            ("env.csv", "env,altitude,ph\nA,100,6.5\nB,900,5.5\n"),
+            (
+                "env.csv",
+                "env,altitude,ph,clay,sand,silt,om\nA,100,6.5,1,2,3,4\nB,900,5.5,5,6,7,8\n",
+            ),
         ]
         .map(|(name, text)| InMemorySource {
             name: name.into(),
@@ -584,11 +587,17 @@ fn features_of_a_lookup_table_are_refused_and_spread_by_a_table() {
     };
     assert_eq!(
         load("lookup", "features").unwrap_err().message,
-        "source 'env': a lookup table cannot supply the features ['altitude', 'ph']; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
+        "source 'env': a lookup table cannot supply features (number of columns: 6, first names: ['altitude', 'ph', 'clay', 'sand', 'silt']); write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
     );
     let table = load("table", "features").unwrap();
-    assert_eq!(table.blocks["train"].x[1].data, [900.0, 5.5, 100.0, 6.5]);
-    assert_eq!(table.blocks["test"].x[1].data, [900.0, 5.5]);
+    assert_eq!(
+        table.blocks["train"].x[1].data,
+        [900.0, 5.5, 5.0, 6.0, 7.0, 8.0, 100.0, 6.5, 1.0, 2.0, 3.0, 4.0]
+    );
+    assert_eq!(
+        table.blocks["test"].x[1].data,
+        [900.0, 5.5, 5.0, 6.0, 7.0, 8.0]
+    );
     let metadata = load("lookup", "metadata").unwrap();
     assert_eq!(metadata.blocks["test"].x.len(), 1);
 }
@@ -634,7 +643,7 @@ fn an_identity_name_that_is_no_column_is_refused() {
         }
         assert_eq!(
             load_scans(json!({"sample_index": {name: "bacth"}})).unwrap_err().message,
-            format!("sample_index.{name}: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']")
+            format!("sample_index.{name}: 'bacth' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']")
         );
     }
     let known =
@@ -646,7 +655,6 @@ fn an_identity_name_that_is_no_column_is_refused() {
 fn an_aggregation_by_a_name_that_is_no_column_is_refused() {
     for column in [
         json!("batch"),
-        json!("id"),
         json!("site"),
         json!("batch__lab"),
         json!("y"),
@@ -656,10 +664,13 @@ fn an_aggregation_by_a_name_that_is_no_column_is_refused() {
         let loaded = load_scans(json!({"aggregate": {"by": column}})).unwrap();
         assert_eq!(loaded.aggregate.unwrap().by.as_deref(), column.as_str());
     }
-    assert_eq!(
-        load_scans(json!({"aggregate": {"by": "bacth", "method": "mean"}})).unwrap_err().message,
-        "aggregate.by: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
-    );
+    // `id` is only a key and `w` a feature: the loaded metadata have neither.
+    for name in ["bacth", "id", "w"] {
+        assert_eq!(
+            load_scans(json!({"aggregate": {"by": name, "method": "mean"}})).unwrap_err().message,
+            format!("aggregate.by: '{name}' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']")
+        );
+    }
 }
 
 /// A file with several signals loads its spectrum, not the instrument background

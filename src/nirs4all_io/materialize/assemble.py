@@ -551,7 +551,7 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
                 roles[identity_column] = "metadata"
     features = [column for column, role in roles.items() if role == "features"]
     if source.kind is SourceKind.LOOKUP and features:
-        raise SpecError(f"source '{source.id}': a lookup table cannot supply the features {features}; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X")
+        raise SpecError(f"source '{source.id}': a lookup table cannot supply features (number of columns: {len(features)}, first names: {features[:5]}); write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X")
     na = effective_params(spec.params, source.params).na
     # nirs4all parity: metadata permits missing values and joins sample removal
     # only when that policy is explicitly requested.
@@ -947,28 +947,22 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
     assembled.audits = audits
     if spec.repetition is not None and not any((block.metadata is not None and spec.repetition in block.metadata.columns) or spec.repetition in block.y_headers for block in assembled.blocks.values()):
         assembled.warnings.append(f"repetition column '{spec.repetition}' is not in the metadata: repeated measurements are not grouped")
-    _refuse_unknown_names(spec, tables, assembled.blocks)
+    _refuse_unknown_names(spec, assembled.blocks)
     _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
     return assembled
 
 
-def _refuse_unknown_names(spec: DatasetSpec, tables: dict[str, SourceTable], blocks: dict[str, PartitionBlock]) -> None:
-    """Refuse a grouping by a name that is no column, neither in a file nor after the joins, which can rename one."""
-    known: dict[str, bool] = {}  # False for a name that is only a feature: the message leaves it out
-    for table in tables.values():
-        for column in table.df.columns:
-            known[column] = known.get(column, False) or table.roles.get(column) != "features"
-    for block in blocks.values():
-        known.update(dict.fromkeys([*(block.metadata.columns if block.metadata is not None else []), *block.y_headers], True))
+def _refuse_unknown_names(spec: DatasetSpec, blocks: dict[str, PartitionBlock]) -> None:
+    """Refuse a grouping by a name that is no metadata column and no target of the assembled data."""
+    columns = list(dict.fromkeys(c for block in blocks.values() for c in [*(block.metadata.columns if block.metadata is not None else []), *block.y_headers]))
     names = {"sample_index.group_id": spec.sample_index.group_id}
     if spec.sample_index.repetition_id != spec.repetition:  # an unknown ``repetition`` gives a warning
         names["sample_index.repetition_id"] = spec.sample_index.repetition_id
     if spec.aggregate is not None and spec.aggregate.by != "y":  # "y" is the target value in the Python SDK
         names["aggregate.by"] = spec.aggregate.by
     for field_name, name in names.items():
-        if name is not None and name not in known:
-            columns = [c for c, listed in known.items() if listed and not c.startswith(_ROW_IDX_PREFIX)]
-            raise SpecError(f"{field_name}: {name!r} is not a column of the data; columns other than features: {columns}")
+        if name is not None and name not in columns:
+            raise SpecError(f"{field_name}: {name!r} is not a column of the data; metadata columns and targets: {columns}")
 
 
 def _has_role(table: SourceTable, role: str) -> bool:
