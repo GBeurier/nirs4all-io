@@ -764,6 +764,15 @@ impl SampleIndex {
         if d.is_empty() {
             return Ok(Self::default());
         }
+        // A name that is not text was dropped, and the rows of a group could be separated.
+        for key in ["observation_id", "repetition_id", "group_id"] {
+            if let Some(v) = d.get(key).filter(|v| !v.is_string() && !v.is_null()) {
+                return Err(SpecError::new(format!(
+                    "sample_index.{key} must be the name of a column, got {}",
+                    py_type(v)
+                )));
+            }
+        }
         let empty = Map::new();
         let derive = match d.get("derive") {
             Some(Value::Object(m)) => m,
@@ -1248,6 +1257,17 @@ mod tests {
     use super::*;
     use crate::canonical_json::canonical_json;
     use serde_json::json;
+
+    #[test]
+    fn an_identity_name_must_be_text() {
+        for name in ["observation_id", "repetition_id", "group_id"] {
+            let error = SampleIndex::from_value(Some(&json!({name: 2}))).unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("sample_index.{name} must be the name of a column, got int")
+            );
+        }
+    }
 
     #[test]
     fn default_params_emit_na_block() {
