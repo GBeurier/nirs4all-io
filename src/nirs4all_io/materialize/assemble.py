@@ -947,8 +947,26 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
     assembled.audits = audits
     if spec.repetition is not None and not any((block.metadata is not None and spec.repetition in block.metadata.columns) or spec.repetition in block.y_headers for block in assembled.blocks.values()):
         assembled.warnings.append(f"repetition column '{spec.repetition}' is not in the metadata: repeated measurements are not grouped")
+    _refuse_unknown_names(spec, tables, assembled.blocks)
     _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
     return assembled
+
+
+def _refuse_unknown_names(spec: DatasetSpec, tables: dict[str, SourceTable], blocks: dict[str, PartitionBlock]) -> None:
+    """Refuse a grouping by a name that is no column, neither in a file nor after the joins, which can rename one."""
+    known: dict[str, bool] = {}  # False for a name that is only a feature: the message leaves it out
+    for table in tables.values():
+        for column in table.df.columns:
+            known[column] = known.get(column, False) or table.roles.get(column) != "features"
+    for block in blocks.values():
+        known.update(dict.fromkeys([*(block.metadata.columns if block.metadata is not None else []), *block.y_headers], True))
+    names = {"sample_index.group_id": spec.sample_index.group_id}
+    if spec.sample_index.repetition_id != spec.repetition:  # an unknown ``repetition`` gives a warning
+        names["sample_index.repetition_id"] = spec.sample_index.repetition_id
+    for field_name, name in names.items():
+        if name is not None and name not in known:
+            columns = [c for c, listed in known.items() if listed and not c.startswith(_ROW_IDX_PREFIX)]
+            raise SpecError(f"{field_name}: {name!r} is not a column of the data; columns other than features: {columns}")
 
 
 def _has_role(table: SourceTable, role: str) -> bool:

@@ -88,6 +88,26 @@ def test_features_of_a_lookup_table_are_refused_and_spread_by_a_table(tmp_path):
     assert nio.load(spec, base_dir=tmp_path, target="assembled").blocks["test"].metadata["altitude"].tolist() == [900]
 
 
+def _scans(tmp_path):
+    # `id` is only a key; the join renames the second `batch` to `batch__lab`
+    _csv(tmp_path / "scans.csv", pd.DataFrame({"id": ["a", "b"], "batch": ["x", "y"], "w": [1.0, 2.0], "y": [3.0, 4.0]}))
+    _csv(tmp_path / "lab.csv", pd.DataFrame({"id": ["a", "b"], "batch": ["u", "v"], "site": ["s", "t"]}))
+    columns = [{"role": "features", "select": ["w"]}, {"role": "metadata", "select": ["batch"]}, {"role": "targets", "select": ["y"]}]
+    scans = {"id": "scans", "input": "scans.csv", "key": "id", "columns": columns}
+    lab = {"id": "lab", "role": "metadata", "input": "lab.csv", "key": "id", "join": {"to": "scans", "on": "id", "how": "1:1"}}
+    return {"sources": [scans, lab]}
+
+
+@pytest.mark.parametrize("name", ["group_id", "repetition_id"])
+def test_an_identity_name_that_is_no_column_is_refused(tmp_path, name):
+    spec = _scans(tmp_path)
+    for column in ["batch", "id", "site", "batch__lab", None]:
+        nio.load({**spec, "sample_index": {name: column}}, base_dir=tmp_path, target="assembled")
+    with pytest.raises(SpecError) as error:
+        nio.load({**spec, "sample_index": {name: "bacth"}}, base_dir=tmp_path, target="assembled")
+    assert str(error.value) == f"sample_index.{name}: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
+
+
 def test_list_of_files_from_mixed_dirs(tmp_path):
     d1, d2 = tmp_path / "d1", tmp_path / "d2"
     d1.mkdir()

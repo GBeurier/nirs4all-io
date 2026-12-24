@@ -25,10 +25,10 @@ use nirs4all_io_core::infer::memory::{
 };
 use nirs4all_io_core::infer::InferOptions;
 use nirs4all_io_core::materialize::{
-    assemble_in_memory, Cell, Column, Frame, InMemorySource, SourcePayload,
+    assemble_in_memory, AssembledDataset, Cell, Column, Frame, InMemorySource, SourcePayload,
     ASSEMBLED_DATASET_VERSION,
 };
-use nirs4all_io_core::spec::{validate_spec, DatasetSpec};
+use nirs4all_io_core::spec::{validate_spec, DatasetSpec, SpecError};
 use serde_json::{json, Value};
 
 #[path = "../../../tests/goldens/contract/rust_v1_exception.rs"]
@@ -591,6 +591,55 @@ fn features_of_a_lookup_table_are_refused_and_spread_by_a_table() {
     assert_eq!(table.blocks["test"].x[1].data, [900.0, 5.5]);
     let metadata = load("lookup", "metadata").unwrap();
     assert_eq!(metadata.blocks["test"].x.len(), 1);
+}
+
+/// `id` is only a key; the join renames the second `batch` to `batch__lab`.
+fn load_scans(options: Value) -> Result<AssembledDataset, SpecError> {
+    let mut spec = json!({
+        "params": {"delimiter": ","},
+        "sources": [
+            {"id": "scans", "input": "scans.csv", "key": "id", "columns": [
+                {"role": "features", "select": ["w"]},
+                {"role": "metadata", "select": ["batch"]},
+                {"role": "targets", "select": ["y"]},
+            ]},
+            {"id": "lab", "role": "metadata", "input": "lab.csv", "key": "id",
+             "join": {"to": "scans", "on": "id", "how": "1:1"}},
+        ],
+    });
+    for (key, value) in options.as_object().unwrap() {
+        spec[key] = value.clone();
+    }
+    let sources = [
+        ("scans.csv", "id,batch,w,y\na,x,1,3\nb,y,2,4\n"),
+        ("lab.csv", "id,batch,site\na,u,s\nb,v,t\n"),
+    ]
+    .map(|(name, text)| InMemorySource {
+        name: name.into(),
+        payload: SourcePayload::Bytes(text.into()),
+    });
+    assemble_in_memory(
+        &DatasetSpec::from_value(&spec).unwrap(),
+        &sources,
+        &HashMap::new(),
+        None,
+    )
+}
+
+#[test]
+fn an_identity_name_that_is_no_column_is_refused() {
+    for name in ["group_id", "repetition_id"] {
+        for column in ["batch", "id", "site", "batch__lab"] {
+            load_scans(json!({"sample_index": {name: column}})).unwrap();
+        }
+        assert_eq!(
+            load_scans(json!({"sample_index": {name: "bacth"}})).unwrap_err().message,
+            format!("sample_index.{name}: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']")
+        );
+    }
+    let known =
+        load_scans(json!({"repetition": "reps", "sample_index": {"repetition_id": "reps"}}));
+    assert_eq!(known.unwrap().warnings.len(), 1);
 }
 
 /// A file with several signals loads its spectrum, not the instrument background

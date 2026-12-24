@@ -14,6 +14,10 @@
   out of X without a message. The message names the two forms to write: `kind: table`
   adds the values to X through the same join, and `role: metadata` keeps them as
   metadata.
+- Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no column
+  of the data, and list the columns. A misspelt name was accepted without a message,
+  so a host could believe that the groups were kept together. The root key
+  `repetition` still gives a warning.
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
   file was loaded. `columns` selects the columns of a Parquet file in both places;

@@ -1573,6 +1573,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             ));
         }
     }
+    refuse_unknown_names(spec, &tables, &assembled.blocks)?;
     assembled.audits = audits;
     attach_folds(
         spec,
@@ -1582,6 +1583,54 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         train_rows.as_deref(),
     )?;
     Ok(assembled)
+}
+
+/// Refuse a grouping by a name that is no column, neither in a file nor after
+/// the joins, which can rename one.
+fn refuse_unknown_names(
+    spec: &DatasetSpec,
+    tables: &IndexMap<String, SourceTable>,
+    blocks: &IndexMap<String, PartitionBlock>,
+) -> Result<(), SpecError> {
+    // `false` for a name that is only a feature: the message leaves it out.
+    let mut known: IndexMap<String, bool> = IndexMap::new();
+    for table in tables.values() {
+        let features: HashSet<&String> = table
+            .roles
+            .iter()
+            .filter(|(_, role)| role == "features")
+            .map(|(column, _)| column)
+            .collect();
+        for column in &table.df.columns {
+            *known.entry(column.name.clone()).or_default() |= !features.contains(&column.name);
+        }
+    }
+    for block in blocks.values() {
+        let metadata = block.metadata.iter().flat_map(Frame::column_names);
+        known.extend(metadata.chain(block.y_headers.clone()).map(|c| (c, true)));
+    }
+    let index = &spec.sample_index;
+    // An unknown `repetition` gives a warning.
+    let repetition = index.repetition_id.as_ref();
+    let repetition = repetition.filter(|_| index.repetition_id != spec.repetition);
+    for (field, name) in [
+        ("sample_index.group_id", index.group_id.as_ref()),
+        ("sample_index.repetition_id", repetition),
+    ] {
+        if let Some(name) = name.filter(|name| !known.contains_key(*name)) {
+            let columns: Value = known
+                .iter()
+                .filter(|(column, listed)| **listed && !column.starts_with("__src_row_idx__"))
+                .map(|(column, _)| column.as_str())
+                .collect();
+            return Err(SpecError::new(format!(
+                "{field}: {} is not a column of the data; columns other than features: {}",
+                crate::pyfmt::py_repr(&name.as_str().into()),
+                crate::pyfmt::py_repr(&columns)
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn same_names_moved<T: Eq + std::hash::Hash>(left: &[T], right: &[T]) -> bool {
