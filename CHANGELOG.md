@@ -37,8 +37,7 @@
 - Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no
   metadata column and no target of the loaded data, and list these columns. A
   misspelt name was accepted without a message, so a host could believe that the
-  groups were kept together. A number in place of the name is refused too: it was
-  dropped. The root key `repetition` still gives a warning.
+  groups were kept together. The root key `repetition` still gives a warning.
 - Refuse an `aggregate` by a name that is no metadata column and no target of the
   loaded data, and list these columns. This includes a feature, and a key that is not
   kept as metadata. The scores were left without aggregation. No name, `true` and `y`
