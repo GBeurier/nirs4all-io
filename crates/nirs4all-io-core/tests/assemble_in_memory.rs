@@ -642,6 +642,26 @@ fn an_identity_name_that_is_no_column_is_refused() {
     assert_eq!(known.unwrap().warnings.len(), 1);
 }
 
+#[test]
+fn an_aggregation_by_a_name_that_is_no_column_is_refused() {
+    for column in [
+        json!("batch"),
+        json!("id"),
+        json!("site"),
+        json!("batch__lab"),
+        json!("y"),
+        json!(null),
+        json!(true),
+    ] {
+        let loaded = load_scans(json!({"aggregate": {"by": column}})).unwrap();
+        assert_eq!(loaded.aggregate.unwrap().by.as_deref(), column.as_str());
+    }
+    assert_eq!(
+        load_scans(json!({"aggregate": {"by": "bacth", "method": "mean"}})).unwrap_err().message,
+        "aggregate.by: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
+    );
+}
+
 /// A file with several signals loads its spectrum, not the instrument background
 /// that comes first in the alphabet; a named signal is obeyed or refused.
 #[test]

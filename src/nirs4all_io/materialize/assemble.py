@@ -963,6 +963,8 @@ def _refuse_unknown_names(spec: DatasetSpec, tables: dict[str, SourceTable], blo
     names = {"sample_index.group_id": spec.sample_index.group_id}
     if spec.sample_index.repetition_id != spec.repetition:  # an unknown ``repetition`` gives a warning
         names["sample_index.repetition_id"] = spec.sample_index.repetition_id
+    if spec.aggregate is not None and spec.aggregate.by != "y":  # "y" is the target value in the Python SDK
+        names["aggregate.by"] = spec.aggregate.by
     for field_name, name in names.items():
         if name is not None and name not in known:
             columns = [c for c, listed in known.items() if listed and not c.startswith(_ROW_IDX_PREFIX)]

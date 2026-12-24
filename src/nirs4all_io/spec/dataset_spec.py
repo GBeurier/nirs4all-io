@@ -626,7 +626,7 @@ class AggregateSpec:
         if not isinstance(d, dict):
             raise SpecError("aggregate must be an object")
         return cls(
-            by=str(d["by"]) if d.get("by") is not None else None,
+            by=d["by"] if isinstance(d.get("by"), str) else None,  # none and ``true``: by the target value
             method=AggregateMethod.coerce(d.get("method", "mean"), field="aggregate.method"),
             exclude_outliers=bool(d.get("exclude_outliers", False)),
             outlier_threshold=outlier_threshold_number(d["outlier_threshold"]) if "outlier_threshold" in d else 0.95,

@@ -1613,9 +1613,13 @@ fn refuse_unknown_names(
     // An unknown `repetition` gives a warning.
     let repetition = index.repetition_id.as_ref();
     let repetition = repetition.filter(|_| index.repetition_id != spec.repetition);
+    // "y" is the target value in the Python SDK.
+    let aggregate = spec.aggregate.as_ref().and_then(|a| a.by.as_ref());
+    let aggregate = aggregate.filter(|by| *by != "y");
     for (field, name) in [
         ("sample_index.group_id", index.group_id.as_ref()),
         ("sample_index.repetition_id", repetition),
+        ("aggregate.by", aggregate),
     ] {
         if let Some(name) = name.filter(|name| !known.contains_key(*name)) {
             let columns: Value = known

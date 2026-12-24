@@ -108,6 +108,16 @@ def test_an_identity_name_that_is_no_column_is_refused(tmp_path, name):
     assert str(error.value) == f"sample_index.{name}: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
 
 
+def test_an_aggregation_by_a_name_that_is_no_column_is_refused(tmp_path):
+    spec = _scans(tmp_path)
+    for column in ["batch", "id", "site", "batch__lab", "y", None, True]:
+        loaded = nio.load({**spec, "aggregate": {"by": column}}, base_dir=tmp_path, target="assembled")
+        assert loaded.aggregate.by == (None if column is True else column)
+    with pytest.raises(SpecError) as error:
+        nio.load({**spec, "aggregate": {"by": "bacth", "method": "mean"}}, base_dir=tmp_path, target="assembled")
+    assert str(error.value) == "aggregate.by: 'bacth' is not a column of the data; columns other than features: ['id', 'batch', 'y', 'site', 'batch__lab']"
+
+
 def test_list_of_files_from_mixed_dirs(tmp_path):
     d1, d2 = tmp_path / "d1", tmp_path / "d2"
     d1.mkdir()

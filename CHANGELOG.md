@@ -18,6 +18,9 @@
   of the data, and list the columns. A misspelt name was accepted without a message,
   so a host could believe that the groups were kept together. The root key
   `repetition` still gives a warning.
+- Refuse an `aggregate` by a name that is no column of the data, and list the
+  columns. The scores were left without aggregation. No name, `true` and `y` still
+  mean the target value.
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
   file was loaded. `columns` selects the columns of a Parquet file in both places;
