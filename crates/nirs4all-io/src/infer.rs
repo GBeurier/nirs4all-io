@@ -175,7 +175,12 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
     }
     absolutize_file_references(&mut spec_dict, &refs);
 
-    if !result.unmatched.is_empty() {
+    // The only file is read as one table, whatever its name: it is not left out.
+    let one_table = plan
+        .structure
+        .as_ref()
+        .is_some_and(|structure| structure.value == "single_combined");
+    if !one_table && !result.unmatched.is_empty() {
         let refs = Value::Array(
             result
                 .unmatched

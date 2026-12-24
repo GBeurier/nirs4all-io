@@ -312,7 +312,12 @@ pub fn infer_named_bytes(
         }
     }
 
-    if !result.unmatched.is_empty() {
+    // The only file is read as one table, whatever its name: it is not left out.
+    let one_table = plan
+        .structure
+        .as_ref()
+        .is_some_and(|structure| structure.value == "single_combined");
+    if !one_table && !result.unmatched.is_empty() {
         plan.warnings
             .push(format!("unassigned files: {:?}", result.unmatched));
     }

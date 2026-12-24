@@ -80,7 +80,7 @@ def infer(inp: object, *, conventions: list[str] | None = None, hints: dict | No
         spec_dict["aggregate"]["method"] = "vote"
     _absolutize_file_references(spec_dict, refs)  # so load(plan.accept()) works anywhere
 
-    if result.unmatched:
+    if result.unmatched and plan.structure.value != "single_combined":  # The only file is read as one table.
         plan.warnings.append(f"unassigned files: {result.unmatched}")
     plan.warnings.extend(result.warnings)
     plan.resolved_spec = DatasetSpec.from_dict(spec_dict)

@@ -10,16 +10,20 @@
   the same signal; a record without it has missing values. `format.signal` selects
   another signal, and a name that is not in the file is refused with the list of
   its signals. Inference reads the same default signal.
+- `infer` on one table no longer warns `unassigned files` about the table that it reads.
 - Refuse the features of a source with `kind: lookup`. They were joined, then left
   out of X without a message. The message names the two forms to write: `kind: table`
   adds the values to X through the same join, and `role: metadata` keeps them as
-  metadata.
-- Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no column
-  of the data, and list the columns. A misspelt name was accepted without a message,
+  metadata. A lookup without `role`, used only to filter rows with
+  `coverage: drop`, worked and is refused too, because the default role is
+  `features`: write `role: metadata`.
+- Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no
+  metadata column and no target of the loaded data, and list these columns. A misspelt name was accepted without a message,
   so a host could believe that the groups were kept together. The root key
   `repetition` still gives a warning.
-- Refuse an `aggregate` by a name that is no column of the data, and list the
-  columns. The scores were left without aggregation. No name, `true` and `y` still
+- Refuse an `aggregate` by a name that is no metadata column and no target of the
+  loaded data, and list these columns. This includes a feature, and a key that is not
+  kept as metadata. The scores were left without aggregation. No name, `true` and `y` still
   mean the target value.
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole

@@ -220,7 +220,5 @@
     "score": 0.8,
     "value": "regression"
   },
-  "warnings": [
-    "unassigned files: ['data.csv']"
-  ]
+  "warnings": []
 }
