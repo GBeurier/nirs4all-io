@@ -23,7 +23,9 @@
   settle the roles, and when only text columns stand beside the spectra. For an axis in
   micrometres, channel numbers from 1 or Raman shifts from 0, the last numeric column is
   still proposed as the target, with this warning. A target whose
-  name is a number between the wavelengths (`2023`) is taken for a band: declare it. **Check
+  name is a number between the wavelengths (`2023`) is taken for a band: declare it. Beside
+  a longer axis, three to nine numbered columns such as `yield_2019` are targets: declare a
+  second spectral block that is so short. **Check
   the target of each model trained on an inferred proposal of one table**: a score
   that is far too good is a sign of this error. Rust: `infer_column_roles` takes the
   file name and the list of warnings.
