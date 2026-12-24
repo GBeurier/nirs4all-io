@@ -191,6 +191,14 @@ def test_flagship_join_semantics():
 # --------------------------------------------------------------------------- #
 # Codex foundation-review fixes                                               #
 # --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("name", ["sample_index.observation_id", "sample_index.repetition_id", "sample_index.group_id", "aggregate.by", "repetition"])
+def test_the_name_of_a_column_must_be_text(name):
+    block, _, key = name.rpartition(".")
+    spec = {"sources": [{"id": "x", "role": "features", "input": "X.csv"}], **({block: {key: 2}} if block else {key: 2})}
+    with pytest.raises(SpecError, match=f"^{name} must be the name of a column, got int$"):
+        DatasetSpec.from_dict(spec)
+
+
 def test_empty_params_take_the_defaults():
     # R writes an empty ``list()`` as ``[]``.
     for params in ([], {}, None):

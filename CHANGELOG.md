@@ -29,6 +29,11 @@
   metadata. A lookup without `role`, used only to filter rows with `coverage: drop`,
   worked and is refused too if it has columns besides its key, because the default
   role is `features`: write `role: metadata`.
+- Refuse a column name that is not text in `sample_index.observation_id`,
+  `sample_index.repetition_id`, `sample_index.group_id`, `aggregate.by` and
+  `repetition`, in Rust and Python. `group_id: 2` or `repetition: 2` was dropped
+  without a message, and `aggregate: {by: 2}` averaged the rows by target value.
+  Write `"2"`.
 - Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no
   metadata column and no target of the loaded data, and list these columns. A
   misspelt name was accepted without a message, so a host could believe that the

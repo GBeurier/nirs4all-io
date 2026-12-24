@@ -430,6 +430,12 @@ class SourceSpec:
 # --------------------------------------------------------------------------- #
 # Identity, partitions, folds, aggregation, validation                        #
 # --------------------------------------------------------------------------- #
+def _column_name(value: object, key: str) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    raise SpecError(f"{key} must be the name of a column, got {type(value).__name__}")
+
+
 @dataclass
 class SampleIndex:
     by: SampleIndexBy = SampleIndexBy.ROW
@@ -450,9 +456,9 @@ class SampleIndex:
         return cls(
             by=SampleIndexBy.coerce(d.get("by", "row"), field="sample_index.by"),
             key=d.get("key"),
-            observation_id=d.get("observation_id"),
-            repetition_id=d.get("repetition_id"),
-            group_id=d.get("group_id"),
+            observation_id=_column_name(d.get("observation_id"), "sample_index.observation_id"),
+            repetition_id=_column_name(d.get("repetition_id"), "sample_index.repetition_id"),
+            group_id=_column_name(d.get("group_id"), "sample_index.group_id"),
             derive_from=derive.get("from"),
             derive_pattern=derive.get("strip_suffix"),
         )
@@ -626,7 +632,7 @@ class AggregateSpec:
         if not isinstance(d, dict):
             raise SpecError("aggregate must be an object")
         return cls(
-            by=d["by"] if isinstance(d.get("by"), str) else None,  # none and ``true``: by the target value
+            by=None if isinstance(d.get("by"), bool) else _column_name(d.get("by"), "aggregate.by"),  # ``true``: by the target value
             method=AggregateMethod.coerce(d.get("method", "mean"), field="aggregate.method"),
             exclude_outliers=bool(d.get("exclude_outliers", False)),
             outlier_threshold=outlier_threshold_number(d["outlier_threshold"]) if "outlier_threshold" in d else 0.95,
@@ -706,7 +712,7 @@ class DatasetSpec:
             partitions=PartitionsSpec.from_dict(d.get("partitions")),
             folds=FoldsSpec.from_dict(d.get("folds")),
             aggregate=AggregateSpec.from_dict(d.get("aggregate")),
-            repetition=d.get("repetition"),
+            repetition=_column_name(d.get("repetition"), "repetition"),
             params=LoadingParams.from_dict(d.get("params")),
             validation=ValidationSpec.from_dict(d.get("validation")),
         )

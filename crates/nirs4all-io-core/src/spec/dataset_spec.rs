@@ -73,6 +73,17 @@ fn opt_string(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// The name of a column. One that is not text was dropped, and the rows of a group could be separated.
+fn column_name(v: Option<&Value>, key: &str) -> Result<Option<String>, SpecError> {
+    match v.filter(|v| !v.is_string() && !v.is_null()) {
+        None => Ok(opt_string(v)),
+        Some(v) => Err(SpecError::new(format!(
+            "{key} must be the name of a column, got {}",
+            py_type(v)
+        ))),
+    }
+}
+
 fn bool_default(d: &Map<String, Value>, key: &str, default: bool) -> bool {
     match d.get(key) {
         Some(v) => py_truthy(v),
@@ -764,15 +775,6 @@ impl SampleIndex {
         if d.is_empty() {
             return Ok(Self::default());
         }
-        // A name that is not text was dropped, and the rows of a group could be separated.
-        for key in ["observation_id", "repetition_id", "group_id"] {
-            if let Some(v) = d.get(key).filter(|v| !v.is_string() && !v.is_null()) {
-                return Err(SpecError::new(format!(
-                    "sample_index.{key} must be the name of a column, got {}",
-                    py_type(v)
-                )));
-            }
-        }
         let empty = Map::new();
         let derive = match d.get("derive") {
             Some(Value::Object(m)) => m,
@@ -784,9 +786,9 @@ impl SampleIndex {
                 None => SampleIndexBy::Row,
             },
             key: d.get("key").cloned().unwrap_or(Value::Null),
-            observation_id: opt_string(d.get("observation_id")),
-            repetition_id: opt_string(d.get("repetition_id")),
-            group_id: opt_string(d.get("group_id")),
+            observation_id: column_name(d.get("observation_id"), "sample_index.observation_id")?,
+            repetition_id: column_name(d.get("repetition_id"), "sample_index.repetition_id")?,
+            group_id: column_name(d.get("group_id"), "sample_index.group_id")?,
             derive_from: opt_string(derive.get("from")),
             derive_pattern: opt_string(derive.get("strip_suffix")),
         })
@@ -1049,7 +1051,8 @@ impl AggregateSpec {
         };
         let m = as_object(d, "aggregate")?;
         Ok(Some(Self {
-            by: opt_string(m.get("by")),
+            // `true`: by the target value.
+            by: column_name(m.get("by").filter(|by| !by.is_boolean()), "aggregate.by")?,
             method: match m.get("method") {
                 Some(v) => AggregateMethod::coerce(v, "aggregate.method")?,
                 None => AggregateMethod::Mean,
@@ -1196,7 +1199,7 @@ impl DatasetSpec {
             partitions: PartitionsSpec::from_value(m.get("partitions"))?,
             folds: FoldsSpec::from_value(m.get("folds"))?,
             aggregate: AggregateSpec::from_value(m.get("aggregate"))?,
-            repetition: opt_string(m.get("repetition")),
+            repetition: column_name(m.get("repetition"), "repetition")?,
             params: LoadingParams::from_value(m.get("params"))?,
             validation: ValidationSpec::from_value(m.get("validation"))?,
         })
@@ -1259,12 +1262,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn an_identity_name_must_be_text() {
-        for name in ["observation_id", "repetition_id", "group_id"] {
-            let error = SampleIndex::from_value(Some(&json!({name: 2}))).unwrap_err();
+    fn the_name_of_a_column_must_be_text() {
+        for (key, spec) in [
+            (
+                "sample_index.observation_id",
+                json!({"sample_index": {"observation_id": 2}}),
+            ),
+            (
+                "sample_index.repetition_id",
+                json!({"sample_index": {"repetition_id": 2}}),
+            ),
+            (
+                "sample_index.group_id",
+                json!({"sample_index": {"group_id": 2}}),
+            ),
+            ("aggregate.by", json!({"aggregate": {"by": 2}})),
+            ("repetition", json!({"repetition": 2})),
+        ] {
+            let mut spec = spec;
+            spec["sources"] = json!([{"id": "x", "role": "features", "input": "X.csv"}]);
+            let error = DatasetSpec::from_value(&spec).unwrap_err();
             assert_eq!(
                 error.message,
-                format!("sample_index.{name} must be the name of a column, got int")
+                format!("{key} must be the name of a column, got int")
             );
         }
     }
