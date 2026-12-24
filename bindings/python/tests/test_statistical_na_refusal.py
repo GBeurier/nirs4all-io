@@ -27,14 +27,11 @@ def _spec(path, na):
     }
 
 
-@pytest.mark.parametrize(("method", "policy", "per_column", "source_override"), [("mean", "replace", True, False), (" Median ", "ignore", False, True)])
-def test_native_statistical_na_refusal(tmp_path, method, policy, per_column, source_override):
+def test_native_statistical_na_refusal(tmp_path):
+    # Every method, policy and scope is tested in Rust (statistical_na_refusal.rs).
     path = tmp_path / "literal.csv"
     path.write_text(A, encoding="utf-8")
-    na = {"policy": policy, "fill": {"method": method, "per_column": per_column}}
-    value = _spec(path, {"policy": "ignore"} if source_override else na)
-    if source_override:
-        value["sources"][0]["params"]["na"] = na
+    value = _spec(path, {"policy": "replace", "fill": {"method": "mean", "per_column": True}})
     for operation in (_native.validate, _native.assembled_full):
         with pytest.raises(ValueError, match=r"na\.fill\.method: .* is refused: .*fitted preprocessing"):
             operation(value)

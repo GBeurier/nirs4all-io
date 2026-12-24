@@ -120,6 +120,31 @@ catch err
 end
 assert(unknown_refused, 'unknown file_params ref must be refused');
 
+% A missing number arrives as NaN, never as 0, and a text target keeps its labels.
+gaps = fullfile(tmp, 'gaps.csv');
+fid = fopen(gaps, 'w');
+assert(fid >= 0, 'cannot create the fixture with missing values');
+fprintf(fid, 'id,x1,x2,y,variety\ns0,1,NA,10,wheat\ns1,2,0.25,,barley\ns2,3,0.5,30,wheat\n');
+fclose(fid);
+gap_columns = struct('features', {{'x1', 'x2'}}, 'targets', {{'y', 'variety'}}, 'metadata', 'id');
+gap_spec = struct('sources', struct('id', 't', 'input', gaps, 'columns', gap_columns));
+gap_spec.params = struct('delimiter', ',', 'na', struct('policy', 'ignore'));
+gap_summary = nirs4all_io.load_summary(gap_spec);
+gap_block = gap_summary.blocks.train;
+assert(isequaln(squeeze(gap_block.x), [1, NaN; 2, 0.25; 3, 0.5]));
+assert(isequaln(gap_block.y, [10, 0; NaN, 1; 30, 0]));
+assert(isequal(gap_block.y_categorical.variety.categories(:), {'wheat'; 'barley'}));
+
+% A refusal of IO arrives as an error with the text of IO.
+gap_spec.params.na = struct('policy', 'replace', 'fill', struct('method', 'mean'));
+refusal = '';
+try
+  nirs4all_io.load_summary(gap_spec);
+catch err
+  refusal = err.message;
+end
+assert(~isempty(strfind(refusal, 'na.fill.method: ''mean'' is refused')), refusal); %#ok<STREMP>
+
 % a cellstr file list is accepted natively.
 flist = {fullfile(corpus, 'x_y_separate', 'X.csv'), fullfile(corpus, 'x_y_separate', 'Y.csv')};
 fpl = nirs4all_io.infer(flist);

@@ -27,7 +27,12 @@ fn reads_the_first_worksheet_with_a_numeric_header_row() {
     let frame = read_table(&fixture("spectra_refs.xlsx"), &LoadingParams::default()).unwrap();
     assert_eq!(frame.column_names(), vec!["1000", "1002", "1004"]);
     assert_eq!(frame.n_rows, 3);
-    assert_eq!(frame.columns[1].values[2], Cell::Float(0.8));
+    for (column, expected) in [[0.1, 0.4, 0.7], [0.2, 0.5, 0.8], [0.3, 0.6, 0.9]]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(frame.columns[column].values, expected.map(Cell::Float));
+    }
 }
 
 #[test]

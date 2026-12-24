@@ -127,6 +127,26 @@ expect_error(nio_infer(noheader, params = list(FALSE)), "named list")
 expect_error(nio_infer(noheader, file_params = list(list(has_header = FALSE))), "named list")
 expect_error(nio_infer(noheader, conventions = 1), "character vector")
 
+# A missing number arrives as NULL, never as 0, and a text target keeps its labels.
+gaps <- file.path(tmp, "gaps.csv")
+writeLines(c("id,x1,x2,y,variety", "s0,1,NA,10,wheat", "s1,2,0.25,,barley",
+             "s2,3,0.5,30,wheat"), gaps)
+gap_spec <- function(na) list(
+  params = list(delimiter = ",", na = na),
+  sources = list(list(id = "t", input = gaps, columns = list(
+    features = c("x1", "x2"), targets = c("y", "variety"), metadata = "id")))
+)
+gap_block <- nio_load(gap_spec(list(policy = "ignore")))$blocks$train
+stopifnot(identical(gap_block$x[[1]], list(list(1, NULL), list(2, 0.25), list(3, 0.5))),
+          identical(gap_block$y, list(list(10, 0), list(NULL, 1), list(30, 0))),
+          identical(gap_block$y_categorical$variety$categories, list("wheat", "barley")))
+
+# A refusal of IO arrives as an R error with the text of IO.
+statistics <- gap_spec(list(policy = "replace", fill = list(method = "mean")))
+expect_error(nio_validate(statistics), "na.fill.method: 'mean' is refused")
+expect_error(nio_load(statistics), "na.fill.method: 'mean' is refused")
+expect_error(nio_load(gap_spec(list(policy = "abort"))), "column 'y' (row: 1)")
+
 # --- corpus-backed checks (only when N4IO_CORPUS is set) ----------------------
 
 corpus <- Sys.getenv("N4IO_CORPUS")

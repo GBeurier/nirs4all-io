@@ -272,6 +272,46 @@ fn a_missing_target_is_never_filled_or_encoded_as_a_class() {
     }
 }
 
+/// The policy of the target source alone decides: the spectra of the other rows stay.
+#[test]
+fn a_policy_of_the_target_source_removes_its_samples_in_each_partition() {
+    for partition in ["train", "test"] {
+        for (targets, removed) in [
+            // An empty line of a file with one column is a sample.
+            ("y\n10\n\n30\n40\n", vec![10., 30., 40.]),
+            // Classes are coded by first appearance.
+            ("y\na\nNA\nb\na\n", vec![0., 1., 0.]),
+            (
+                "y;z\n10;100\n20;NA\n30;300\n40;400\n",
+                vec![10., 100., 30., 300., 40., 400.],
+            ),
+        ] {
+            let read = |policy: &str| {
+                load(
+                    &[("X.csv", "w\n1\n2\n3\n4\n"), ("Y.csv", targets)],
+                    json!({"sources": [
+                        {"id": "x", "role": "features", "input": "X.csv", "partition": partition},
+                        {"id": "y", "role": "targets", "input": "Y.csv", "partition": partition,
+                         "params": {"na": {"policy": policy}}}
+                    ]}),
+                )
+                .unwrap()
+            };
+            let data = read("remove_sample");
+            let block = &data.blocks[partition];
+            assert_eq!(block.n_samples, 3, "{partition}/{targets}");
+            assert_eq!(block.x[0].data, [1., 3., 4.], "{partition}/{targets}");
+            assert_eq!(block.y.as_ref().unwrap().data, removed, "{partition}");
+
+            let data = read("auto");
+            let block = &data.blocks[partition];
+            assert_eq!(block.x[0].data, [1., 2., 3., 4.], "{partition}/{targets}");
+            assert_eq!(block.y.as_ref().unwrap().n_rows, 4, "{partition}/{targets}");
+            assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+        }
+    }
+}
+
 /// Row 1 of `b` holds a detection-limit note instead of a number.
 const NOTE: &str = "a;b\n1;2\n3;<LOD\n5;6\n";
 
