@@ -12,6 +12,12 @@ fn read(config: Value) -> Result<DatasetSpec, SpecError> {
 }
 
 #[test]
+fn false_declares_no_repetition() {
+    let spec = read(json!({"train_x": "X.csv", "repetition": false})).unwrap();
+    assert_eq!(spec, read(json!({"train_x": "X.csv"})).unwrap());
+}
+
+#[test]
 fn names_are_read_in_any_case() {
     let spec = read(json!({
         "train_x": "X.csv",

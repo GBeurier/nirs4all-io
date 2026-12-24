@@ -12,6 +12,7 @@ from nirs4all_io.spec import (
     MergeMode,
     Role,
     SpecError,
+    normalize_to_spec_dict,
     parse_selector,
     validate_dict,
 )
@@ -197,6 +198,11 @@ def test_the_name_of_a_column_must_be_text(name):
     spec = {"sources": [{"id": "x", "role": "features", "input": "X.csv"}], **({block: {key: 2}} if block else {key: 2})}
     with pytest.raises(SpecError, match=f"^{name} must be the name of a column, got int$"):
         DatasetSpec.from_dict(spec)
+
+
+def test_false_declares_no_repetition():
+    config = {"train_x": "X.csv"}
+    assert normalize_to_spec_dict({**config, "repetition": False}) == normalize_to_spec_dict(config)
 
 
 def test_empty_params_take_the_defaults():

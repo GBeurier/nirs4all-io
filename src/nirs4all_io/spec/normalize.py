@@ -172,7 +172,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
     merged_params = {**root_params, **global_block}
     if merged_params:
         spec["params"] = merged_params
-    if config.get("repetition") is not None:
+    if config.get("repetition") is not None and config["repetition"] is not False:  # False declares no repetition.
         spec["repetition"] = config["repetition"]
         spec.setdefault("sample_index", {})["repetition_id"] = config["repetition"]
 

@@ -630,7 +630,8 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     if !merged_params.is_empty() {
         spec.insert("params".into(), Value::Object(merged_params));
     }
-    if let Some(v) = present("repetition") {
+    // `false` declares no repetition.
+    if let Some(v) = present("repetition").filter(|v| **v != Value::Bool(false)) {
         spec.insert("repetition".into(), v.clone());
         let si = spec
             .entry("sample_index")

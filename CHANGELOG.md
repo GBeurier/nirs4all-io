@@ -40,7 +40,7 @@
   `sample_index.repetition_id`, `sample_index.group_id`, `aggregate.by` and
   `repetition`, in Rust and Python. `group_id: 2` or `repetition: 2` was dropped
   without a message, and `aggregate: {by: 2}` averaged the rows by target value.
-  Write `"2"`.
+  Write `"2"`. `repetition: false` still declares no repetition.
 - Refuse a `sample_index.group_id` or `sample_index.repetition_id` that is no
   metadata column and no target of the loaded data, and list these columns. A
   misspelt name was accepted without a message, so a host could believe that the
@@ -158,7 +158,7 @@
   distinct specimen and observation identities now requires a consumer with
   `set_identity_columns`. Use a compatible consumer or request
   `target="dataset_package"` to retain the complete declaration.
-- Python `load((X, y, split))` accepts explicit `val` or `validation` labels
+- Python `load((X, y, split))` accepts explicit `val` labels
   as a separate partition. Validation rows remain distinct from test rows.
 
 ## 0.7.1
