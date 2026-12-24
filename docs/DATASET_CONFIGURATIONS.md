@@ -283,8 +283,11 @@ refused: declare the source as a `table` with the same join to add them to X.
 join: { left: measurements, right: sites,
         left_on: site_code, right_on: site_code,   # or composite: [a, b]
         cardinality: m:1, coverage: complete }
-# shorthand: { to: sites, on: site_code, how: m:1 }   # how == cardinality alias
+# shorthand: { to: sites, 'on': site_code, how: m:1 }   # how == cardinality alias
 ```
+
+In YAML, write the key `'on'` in quotes: YAML reads a bare `on` as true, and the
+configuration is refused.
 
 `nirs4all-io` performs every join itself (dag-ml-data does not join).
 
@@ -759,7 +762,7 @@ sample_index: { by: id, key: Sample_ID }
 sources:
   - { id: x, role: features, input: X.csv, key: Sample_ID }
   - { id: y, role: targets,  input: Y.csv, key: Sample_ID,
-      join: { to: x, on: Sample_ID, how: '1:1', coverage: complete } }
+      join: { to: x, 'on': Sample_ID, how: '1:1', coverage: complete } }
 ```
 ```yaml
 # L.6 — many batch CSVs stacked (same schema)
@@ -821,8 +824,8 @@ folds: { file: folds.csv, format: auto }
 sample_index: { by: id, key: id }
 sources:
   - { id: nir,     role: features, modality: spectroscopy, input: nir.csv,     key: id }
-  - { id: markers, role: features, modality: markers,      input: markers.csv, key: id, join: { to: nir, on: id, how: '1:1' } }
-  - { id: y,       role: targets,  input: targets.csv, key: id, join: { to: nir, on: id, how: '1:1', coverage: complete } }
+  - { id: markers, role: features, modality: markers,      input: markers.csv, key: id, join: { to: nir, 'on': id, how: '1:1' } }
+  - { id: y,       role: targets,  input: targets.csv, key: id, join: { to: nir, 'on': id, how: '1:1', coverage: complete } }
 ```
 
 For vendor spectra and a reference table (L.14), decode the spectra with
@@ -835,7 +838,7 @@ sample_index: { by: id, key: sample_id, repetition_id: scan_id }
 sources:
   - { id: scans, role: features, input: scans.csv, key: sample_id }
   - { id: meta,  role: metadata, kind: lookup, input: samples.csv,
-      join: { to: scans, on: sample_id, how: m:1, coverage: complete } }
+      join: { to: scans, 'on': sample_id, how: m:1, coverage: complete } }
 repetition: sample_id
 aggregate: { by: sample_id, method: median }
 ```

@@ -78,13 +78,13 @@ accessors:
   structure/signal_type/task_type decisions, keyed by kind).
 
 ```python
->>> plan = nio.infer("/data/run")
+>>> plan = nio.infer("/data/run")  # holds X.csv and Y.csv
 >>> plan
-DatasetPlan(overall_score=0.883, structure='x_y_separate'(0.85), ...)
+DatasetPlan(overall_score=0.683, structure='x_y_separate'(0.85), signal_type='unknown'(0.4), task_type='regression'(0.8))
 >>> plan.decisions().keys()
 dict_keys(['structure', 'signal_type', 'task_type'])
 >>> plan.resolved_spec
-DatasetSpec(name='data', schema_version=1, sources=[data:mixed])
+DatasetSpec(name='dataset', schema_version=1, sources=[train_x:features, train_y:targets])
 ```
 
 **`load` targets:**
