@@ -17,12 +17,15 @@ use super::table::{ColumnProfile, TableProfile};
 use crate::conventions::ConventionResult;
 use crate::spec::enums::{Partition, Role};
 
-// Mirrors engine.py `_BAND_RE`: `1100`, `1100.5 nm`, `X1100`. A repeated name ends in `.1`.
+// Mirrors engine.py `_BAND_RE`: `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`.
+// A repeated name ends in `.1`.
 static BAND_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^([a-z]?)_?([0-9]+(?:[.,][0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?$").unwrap()
+    Regex::new(r"(?i)^\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*$")
+        .unwrap()
 });
 
 /// Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
+/// A few names with their own prefix beside a long axis (`C160`, `C180`, `C181`) are not bands.
 fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     let mut runs: BTreeMap<String, Vec<(&str, f64)>> = BTreeMap::new();
     for name in headers {
@@ -31,9 +34,11 @@ fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
             runs.entry(c[1].into()).or_default().push((name, number));
         }
     }
+    let longest = runs.values().map(Vec::len).max().unwrap_or(0);
     runs.retain(|_, run| {
         let turn = |w: &&[(&str, f64)]| (w[1].1 - w[0].1) * (w[2].1 - w[1].1) <= 0.0;
         run.len() >= 3
+            && run.len() * 10 >= longest
             && run.windows(3).filter(turn).count() * 10 <= run.len()
             && run.iter().all(|b| (100.0..=15000.0).contains(&b.1))
     });
@@ -91,7 +96,9 @@ pub fn infer_column_roles(
                 guess(h, Role::Metadata, 0.7, "non-numeric / id-like column")
             } else if bands.contains(&h) {
                 guess(h, Role::Features, 0.55, "numeric column")
-            } else if !desc.is_wavelength_header && numeric.last() == Some(&h) && numeric.len() > 1
+            } else if (bands.is_empty() || !desc.is_wavelength_header)
+                && numeric.last() == Some(&h)
+                && numeric.len() > 1
             {
                 guess(h, Role::Targets, 0.6, "last numeric column (likely target)")
             } else if !bands.is_empty() {

@@ -30,8 +30,8 @@ from .identity import classify_metadata_relation, coverage_audit, detect_replica
 from .plan import DatasetPlan, Decision
 
 _WL_RE = re.compile(r"^\d+(\.\d+)?(nm|cm-1)?$", re.IGNORECASE)
-# `1100`, `1100.5 nm`, `X1100`. A repeated name ends in `.1`.
-_BAND_RE = re.compile(r"([a-z]?)_?([0-9]+(?:[.,][0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?", re.IGNORECASE)
+# `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`. A repeated name ends in `.1`.
+_BAND_RE = re.compile(r"\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*", re.IGNORECASE)
 _DEFAULT_CONVENTIONS = ["nirs4all-classic"]
 
 
@@ -103,7 +103,10 @@ def _structure_kind(result) -> tuple[str, float]:
 
 
 def _band_names(headers: list[str]) -> set[str]:
-    """Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often."""
+    """Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
+
+    A few names with their own prefix beside a long axis (``C160``, ``C180``, ``C181``) are not bands.
+    """
     runs: dict[str, dict[str, float]] = {}
     for name in headers:
         if match := _BAND_RE.fullmatch(name):
@@ -112,7 +115,7 @@ def _band_names(headers: list[str]) -> set[str]:
     for run in runs.values():
         steps = np.diff(list(run.values()))
         turns = np.count_nonzero(steps[1:] * steps[:-1] <= 0)
-        if len(run) >= 3 and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
+        if len(run) >= 3 and len(run) * 10 >= max(map(len, runs.values())) and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
             bands.update(run)
     return bands
 
@@ -145,7 +148,7 @@ def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", 
             guesses.append({"col": h, "role": "metadata", "score": 0.7, "evidence": ["non-numeric / id-like column"]})
         elif h in bands:
             guesses.append({"col": h, "role": "features", "score": 0.55, "evidence": ["numeric column"]})
-        elif not desc.is_wavelength_header and h == numeric[-1] and len(numeric) > 1:
+        elif (not bands or not desc.is_wavelength_header) and h == numeric[-1] and len(numeric) > 1:
             guesses.append({"col": h, "role": "targets", "score": 0.6, "evidence": ["last numeric column (likely target)"]})
         elif bands:
             guesses.append({"col": h, "role": "targets", "score": 0.65, "evidence": ["numeric non-wavelength column alongside a spectral block"]})
