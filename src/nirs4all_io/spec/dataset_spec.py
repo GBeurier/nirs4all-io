@@ -193,7 +193,9 @@ class LoadingParams:
         _refuse_unknown_keys("params", d, _LOADING_KEYS, _INERT_KEYS)
         fmt = FormatParams.from_params(d)
         _refuse_unknown_keys("params.format", fmt.values, "header signal", _INERT_FORMAT_KEYS)
-        flags = [_header_flag(field, block.get(field.split(".")[-1])) for field, block in (("params.has_header", d), ("params.header", d), ("params.format.header", fmt.values))]
+        flags = [_header_flag("params.has_header", d.get("has_header"))]
+        # As in pandas, a null ``header`` declares a file without one.
+        flags += [_header_flag(field, block["header"]) or False for field, block in (("params.header", d), ("params.format.header", fmt.values)) if "header" in block]
         return cls(
             delimiter=d.get("delimiter"),
             decimal_separator=_get(d, "decimal_separator", "decimal"),

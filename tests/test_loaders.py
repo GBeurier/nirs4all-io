@@ -256,3 +256,12 @@ def test_encode_categorical_numeric_passthrough():
     codes, mapping = encode_categorical(pd.Series([1.0, 2.0]), "auto")
     assert mapping is None
     assert list(codes) == [1.0, 2.0]
+
+
+def test_a_null_header_declares_a_file_without_one():
+    from nirs4all_io.spec.dataset_spec import LoadingParams
+
+    assert LoadingParams.from_dict({"header": None}).has_header is False
+    assert LoadingParams.from_dict({"format": {"header": None}}).has_header is False
+    assert LoadingParams.from_dict({"has_header": None}).has_header is None
+    assert LoadingParams.from_dict({"has_header": True, "header": None}).has_header is True
