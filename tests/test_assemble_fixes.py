@@ -71,6 +71,23 @@ def test_column_split_after_join_with_unknown_policy(tmp_path):
     assert asm.blocks["test"].X[0].shape[0] == 2
 
 
+def test_features_of_a_lookup_table_are_refused_and_spread_by_a_table(tmp_path):
+    _csv(tmp_path / "plots.csv", pd.DataFrame({"plot": ["p1", "p2", "p3"], "env": ["B", "A", "B"], "x1": [1.0, 2.0, 3.0]}))
+    _csv(tmp_path / "env.csv", pd.DataFrame({"env": ["A", "B"], "altitude": [100, 900], "ph": [6.5, 5.5]}))
+    env = {"id": "env", "kind": "lookup", "role": "features", "input": "env.csv", "join": {"to": "plots", "on": "env", "how": "m:1"}}
+    plots = {"id": "plots", "input": "plots.csv", "columns": [{"role": "features", "select": ["x1"]}, {"role": "metadata", "select": ["plot", "env"]}]}
+    spec = {"sources": [plots, env], "partitions": {"by": "column", "column": "plot", "train_values": ["p1", "p2"], "test_values": ["p3"]}}
+    with pytest.raises(SpecError) as error:
+        nio.load(spec, base_dir=tmp_path, target="assembled")
+    assert str(error.value) == "source 'env': a lookup table cannot supply the features ['altitude', 'ph']; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
+    env["kind"] = "table"
+    blocks = nio.load(spec, base_dir=tmp_path, target="assembled").blocks
+    assert blocks["train"].X[1].tolist() == [[900, 5.5], [100, 6.5]]
+    assert blocks["test"].X[1].tolist() == [[900, 5.5]]
+    env.update(kind="lookup", role="metadata")
+    assert nio.load(spec, base_dir=tmp_path, target="assembled").blocks["test"].metadata["altitude"].tolist() == [900]
+
+
 def test_list_of_files_from_mixed_dirs(tmp_path):
     d1, d2 = tmp_path / "d1", tmp_path / "d2"
     d1.mkdir()

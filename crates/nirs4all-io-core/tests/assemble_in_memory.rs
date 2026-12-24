@@ -555,6 +555,44 @@ fn decoded_mixed_records_assemble_with_targets_and_clean_x() {
     assert!(!block.feature_headers[0].contains(&"sample_id".to_string()));
 }
 
+/// The features of a lookup table were joined, then left out of X.
+#[test]
+fn features_of_a_lookup_table_are_refused_and_spread_by_a_table() {
+    let load = |kind: &str, role: &str| {
+        let spec = DatasetSpec::from_value(&json!({
+            "params": {"delimiter": ","},
+            "sources": [
+                {"id": "plots", "input": "plots.csv", "columns": [
+                    {"role": "features", "select": ["x1"]},
+                    {"role": "metadata", "select": ["plot", "env"]},
+                ]},
+                {"id": "env", "kind": kind, "role": role, "input": "env.csv",
+                 "join": {"to": "plots", "on": "env", "how": "m:1"}},
+            ],
+            "partitions": {"by": "column", "column": "plot", "train_values": ["p1", "p2"], "test_values": ["p3"]},
+        }))
+        .unwrap();
+        let sources = [
+            ("plots.csv", "plot,env,x1\np1,B,1\np2,A,2\np3,B,3\n"),
+            ("env.csv", "env,altitude,ph\nA,100,6.5\nB,900,5.5\n"),
+        ]
+        .map(|(name, text)| InMemorySource {
+            name: name.into(),
+            payload: SourcePayload::Bytes(text.into()),
+        });
+        assemble_in_memory(&spec, &sources, &HashMap::new(), None)
+    };
+    assert_eq!(
+        load("lookup", "features").unwrap_err().message,
+        "source 'env': a lookup table cannot supply the features ['altitude', 'ph']; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X"
+    );
+    let table = load("table", "features").unwrap();
+    assert_eq!(table.blocks["train"].x[1].data, [900.0, 5.5, 100.0, 6.5]);
+    assert_eq!(table.blocks["test"].x[1].data, [900.0, 5.5]);
+    let metadata = load("lookup", "metadata").unwrap();
+    assert_eq!(metadata.blocks["test"].x.len(), 1);
+}
+
 /// A file with several signals loads its spectrum, not the instrument background
 /// that comes first in the alphabet; a named signal is obeyed or refused.
 #[test]

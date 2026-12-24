@@ -10,6 +10,10 @@
   the same signal; a record without it has missing values. `format.signal` selects
   another signal, and a name that is not in the file is refused with the list of
   its signals. Inference reads the same default signal.
+- Refuse the features of a source with `kind: lookup`. They were joined, then left
+  out of X without a message. The message names the two forms to write: `kind: table`
+  adds the values to X through the same join, and `role: metadata` keeps them as
+  metadata.
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
   file was loaded. `columns` selects the columns of a Parquet file in both places;

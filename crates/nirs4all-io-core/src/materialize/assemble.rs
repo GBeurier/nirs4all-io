@@ -1181,6 +1181,18 @@ fn build_source_table(
             roles.push((identity_column.to_string(), "metadata".to_string()));
         }
     }
+    let features: Vec<&str> = roles
+        .iter()
+        .filter(|(_, role)| role == "features")
+        .map(|(column, _)| column.as_str())
+        .collect();
+    if source.kind == SourceKind::Lookup && !features.is_empty() {
+        return Err(SpecError::new(format!(
+            "source '{}': a lookup table cannot supply the features {}; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X",
+            source.id,
+            crate::pyfmt::py_repr(&features.into())
+        )));
+    }
     let mut na = effective_params(&spec.params, &source.params).na;
     // nirs4all parity: metadata permits missing values and joins sample removal
     // only when that policy is explicitly requested.

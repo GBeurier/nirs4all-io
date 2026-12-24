@@ -549,6 +549,9 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
                 # Preserve declared identity as sample-aligned metadata while
                 # preventing it from becoming an X/y role.
                 roles[identity_column] = "metadata"
+    features = [column for column, role in roles.items() if role == "features"]
+    if source.kind is SourceKind.LOOKUP and features:
+        raise SpecError(f"source '{source.id}': a lookup table cannot supply the features {features}; write kind: 'table' to add them to X through the same join, or role: 'metadata' to keep them out of X")
     na = effective_params(spec.params, source.params).na
     # nirs4all parity: metadata permits missing values and joins sample removal
     # only when that policy is explicitly requested.

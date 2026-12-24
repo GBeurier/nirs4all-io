@@ -261,7 +261,8 @@ Rules: selectors must be **disjoint** (overlap → error) unless `strict_columns
 ### 5.1 Roles are honored on broadcast
 
 A `lookup` source's contributed columns keep the role assigned in its own
-`columns` — a lookup can broadcast `metadata` **or** `targets` (`m:1`).
+`columns` — a lookup can broadcast `metadata` **or** `targets` (`m:1`). Features are
+refused: declare the source as a `table` with the same join to add them to X.
 
 ---
 
