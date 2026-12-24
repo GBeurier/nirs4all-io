@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.8.0] - Unreleased
 
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
@@ -106,9 +106,6 @@
   numbers near zero.
 - R: send declared numbers to IO with all their digits. A fill value of
   0.123456 was sent as 0.1235.
-
-## 0.8.0
-
 - Preserve declared sample, observation, group and repetition roles when
   Python materializes a `SpectroDataset`. Projecting a declared group or
   distinct specimen and observation identities now requires a consumer with
