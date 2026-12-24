@@ -568,7 +568,9 @@ def test_correction_identical_ordered_duplicate_targets_keep_position():
 
 def test_label_content_sdk_constructor_preserves_exact_categories(tmp_path, correction_constructor):
     import csv
-    labels = [" ", "\t", "\u00a0", "  ", "é", "e\u0301"]
+    labels = ["a", "a ", "\ta", "\u00a0a", "é", "e\u0301"]
+    if correction_constructor is FakeSpectroDataset:  # The SDK reads a blank text as a missing target.
+        labels += [" ", "\t", "\u00a0", "  "]
     with (tmp_path / "label.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["id", "x", "label"])
