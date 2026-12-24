@@ -12,7 +12,7 @@ use nirs4all_io_core::pyfmt::py_repr;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 
-/// Extensions of the catalogue of nirs4all-formats 0.5 (`docs/SUPPORTED_FORMATS.md`).
+/// Extensions of the catalogue of nirs4all-formats 0.6 (`docs/SUPPORTED_FORMATS.md`).
 /// The registry itself has no list: it recognizes a file by its content.
 /// Names that end in digits only (`.0`, `.001`) are Bruker OPUS files.
 const DATA_EXTENSIONS: &str = "\

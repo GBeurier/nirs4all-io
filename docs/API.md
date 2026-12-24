@@ -160,10 +160,13 @@ use the same scalar projection.
 Native file-backed table loading refuses recognized JCAMP-DX spectra named
 `.dx`, `.jdx` or `.jcamp` and directs callers to the decoded-record route.
 
-The loading parameter `format.signal` names the signal to load. The default is the
-first of `absorbance`, `reflectance`, `transmittance`, `signal` that the file has,
-or else its first signal name in alphabetical order. All records of a file use the
-same signal, and a name that is not in the file is refused.
+The loading parameter `format.signal` names the signal to load. Without it, IO
+applies the [default-signal rule of Formats](https://github.com/GBeurier/nirs4all-formats/blob/main/docs/DATA_MODEL.md#default-signal):
+a spectrum of the sample, and a reference or dark only if the file holds nothing
+else. The rule reads `signal_type` and `role` of each signal and `signal_type` of
+its record; a host that builds records itself should set them. Signals without
+values are not considered. All records of a file use the same signal, and a name
+that is not in the file is refused.
 The projection keeps the selected signal's band order, coordinates and unit.
 The inferred spec assigns scalar metadata and targets to their own roles.
 Structured fields such as JCAMP's labeled data record object remain in the

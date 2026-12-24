@@ -1,6 +1,6 @@
 #' Materialize one rectangular spectral dataset from Formats
 #'
-#' Requires the optional `nirs4allformats` package (>= 0.5.0). Formats detects and decodes files and provides the rectangular spectral view.
+#' Requires the optional `nirs4allformats` package (>= 0.6.0). Formats detects and decodes files and provides the rectangular spectral view.
 #' This adapter validates sample and axis identity and selects the requested
 #' target while preserving source metadata and provenance.
 #'
@@ -13,8 +13,8 @@
 #' @export
 nio_from_formats <- function(source, target = NULL, signal = NULL) {
   if (!requireNamespace("nirs4allformats", quietly = TRUE) ||
-      utils::packageVersion("nirs4allformats") < "0.5.0")
-    stop("Install the optional 'nirs4allformats' package (>= 0.5.0) first",
+      utils::packageVersion("nirs4allformats") < "0.6.0")
+    stop("Install the optional 'nirs4allformats' package (>= 0.6.0) first",
          call. = FALSE)
   if (is.character(source) && length(source) == 1L && !is.na(source)) {
     dataset <- nirs4allformats::nirs4allformats_open_dataset(source, signal = signal)

@@ -31,6 +31,21 @@ assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
   }
 }
 
+// Decoded records load the default signal of Formats, here for 55 of its sample
+// files. The value of each signal is its position in the record.
+{
+  const samples = Object.entries(require("../../../tests/fixtures/default_signals.json"));
+  assert.strictEqual(samples.length, 55);
+  const spec = JSON.stringify({ sources: [{ id: "s", role: "features", input: "scan" }] });
+  for (const [file, { expected, records }] of samples) {
+    for (const record of records) {
+      Object.values(record.signals).forEach((signal, index) => { signal.values = [index]; });
+    }
+    const { x } = wasm.assembleDataset([], [{ source: "scan", records }], spec).blocks.train;
+    assert.strictEqual(x[0].data[0], records[0].signals[expected].values[0], file);
+  }
+}
+
 // Named ENVI cube bytes cannot enter the delimited reader, even if the
 // payload happens to be valid CSV. File paths scope companion association.
 {

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-2.1 OR AGPL-3.0-or-later
 [package]
 name = "nirs4all-io-core"
-description = "Pure logic for nirs4all-io: DatasetSpec IR, selectors, conventions, inference over a neutral file/table description, canonical JSON. No file IO, no formats dep, no nirs4all dep."
+description = "Pure logic for nirs4all-io: DatasetSpec IR, selectors, conventions, inference over a neutral file/table description, canonical JSON. No file IO, no vendor decoding, no nirs4all dep."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ homepage.workspace = true
 readme.workspace = true
 
 [dependencies]
+# The default-signal rule only: this crate has no reader.
+nirs4all-formats-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

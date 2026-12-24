@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Convert named row and spectral record payloads into tabular assembly inputs.
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use indexmap::IndexMap;
+use nirs4all_formats_core::{default_signal_of, RecordOutline, SignalOutline, SignalType};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::pyfmt::{py_repr, py_truthy};
@@ -388,37 +390,51 @@ fn value_string(value: &Value) -> Option<String> {
 }
 
 /// The signal that all records of one file load: the requested one, or the
-/// default of `RecordSet.default_signal` in the Python package nirs4all-formats.
+/// default of Formats among the signals that have values.
 pub(crate) fn select_signal(
     records: &[Value],
     params: &LoadingParams,
     file: &str,
 ) -> Result<Option<String>, SpecError> {
-    // Each name, and whether a record has values for it.
-    let mut names: BTreeMap<&str, bool> = BTreeMap::new();
-    for signals in records.iter().filter_map(|r| r["signals"].as_object()) {
-        for (name, signal) in signals {
-            *names.entry(name).or_default() |= has_values(signal);
-        }
-    }
+    let names: BTreeSet<&str> = records
+        .iter()
+        .filter_map(|record| record["signals"].as_object())
+        .flat_map(|signals| signals.keys().map(String::as_str))
+        .collect();
     let requested = params.format.values.get("signal");
     if let Some(name) = requested.filter(|v| py_truthy(v) && !names.is_empty()) {
-        if name.as_str().is_some_and(|name| names.contains_key(name)) {
+        if name.as_str().is_some_and(|name| names.contains(name)) {
             return Ok(name.as_str().map(str::to_owned));
         }
         return Err(SpecError::new(format!(
             "loading.format.signal {} is not in {}; its signals: {}",
             py_repr(name),
             basename(file),
-            py_repr(&names.into_keys().collect())
+            py_repr(&names.into_iter().collect())
         )));
     }
-    names.retain(|_, has_values| *has_values);
-    Ok(["absorbance", "reflectance", "transmittance", "signal"]
-        .into_iter()
-        .find(|name| names.contains_key(name))
-        .or_else(|| names.into_keys().next())
-        .map(str::to_owned))
+    let outlines: Vec<RecordOutline> = records.iter().filter_map(outline).collect();
+    Ok(default_signal_of(&outlines).map(str::to_owned))
+}
+
+/// What the rule of Formats reads of a record. Records that a host builds itself
+/// may leave out the types and roles that Formats always writes.
+fn outline(record: &Value) -> Option<RecordOutline> {
+    let signal_type = |value: &Value| {
+        SignalType::deserialize(&value["signal_type"]).unwrap_or(SignalType::Unknown)
+    };
+    let signals = record["signals"].as_object()?.iter();
+    Some(RecordOutline {
+        signal_type: signal_type(record),
+        signals: signals
+            .filter(|(_, signal)| has_values(signal))
+            .map(|(name, signal)| {
+                let role = signal["role"].as_str().unwrap_or_default().to_owned();
+                let signal_type = signal_type(signal);
+                (name.clone(), SignalOutline { signal_type, role })
+            })
+            .collect(),
+    })
 }
 
 /// The named signal of one record, if the record has values for it.

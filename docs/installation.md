@@ -14,7 +14,7 @@ resolve, infer, configure, assemble datasets, build `DatasetPackage` payload
 summaries, and materialize `SpectroDataset` objects when `nirs4all` is installed.
 
 ```{note}
-The wheel links the Rust Formats 0.5 registry for typed XLSX cells, ENVI
+The wheel links the Rust Formats 0.6 registry for typed XLSX cells, ENVI
 admission and native multimodal decoders. Use the separate
 [`nirs4all-formats`](https://nirs4all-formats.readthedocs.io/en/latest/) Python
 package to open vendor spectroscopy records directly. The development oracle's

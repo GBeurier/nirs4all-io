@@ -16,7 +16,7 @@ Imports:
     stats,
     utils
 Suggests:
-    nirs4allformats (>= 0.5.0)
+    nirs4allformats (>= 0.6.0)
 SystemRequirements: Cargo (Rust toolchain), rustc, GNU make
 NeedsCompilation: yes
 RoxygenNote: 7.3.2

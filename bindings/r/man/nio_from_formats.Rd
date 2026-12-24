@@ -11,7 +11,7 @@ categorical metadata field. Use \code{NULL} to omit the target.}
 \item{signal}{Optional signal name when \code{source} is a file path.}
 }
 \description{
-Requires the optional \code{nirs4allformats} package (>= 0.5.0). Formats detects and decodes files and provides the rectangular spectral view.
+Requires the optional \code{nirs4allformats} package (>= 0.6.0). Formats detects and decodes files and provides the rectangular spectral view.
 This adapter validates sample and axis identity and selects the requested
 target while preserving source metadata and provenance.
 }

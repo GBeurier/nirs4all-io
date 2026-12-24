@@ -48,7 +48,7 @@ a character vector of convention names.
 an existing `nirs4allformats_dataset`. It returns a dense spectral matrix and
 the optional selected target, preserving sample order, spectral axes and
 per-record metadata and provenance. It requires the optional
-`nirs4allformats` package (0.5.0 or later in the 0.5 series). Files use the existing Formats reader and its R
+`nirs4allformats` package (0.6.0 or later in the 0.6 series). Files use the existing Formats reader and its R
 projection for signal selection and rectangularity. IO's R adapter validates
 sample and axis identities and selects the target. An equivalent full-precision
 projection for decoded spectral records in the native IO API is still pending.

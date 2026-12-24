@@ -16,7 +16,7 @@ from typing import Any
 
 from ..spec.enums import SpecError
 
-# Extensions of the catalogue of nirs4all-formats 0.5 (docs/SUPPORTED_FORMATS.md). The registry itself has no list: it
+# Extensions of the catalogue of nirs4all-formats 0.6 (docs/SUPPORTED_FORMATS.md). The registry itself has no list: it
 # recognizes a file by its content. Names that end in digits only (``.0``, ``.001``) are Bruker OPUS files.
 _DATA_EXTENSIONS = frozenset(
     """

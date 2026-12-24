@@ -727,6 +727,46 @@ fn decoded_records_load_the_spectrum_or_the_named_signal() {
     assert_eq!(plan.axis.unwrap()["unit"], "cm-1");
 }
 
+/// Types and roles of the signals in 55 sample files of nirs4all-formats, with
+/// the default that Formats gives. The WASM smoke test reads the same table.
+#[test]
+fn decoded_records_load_the_default_signal_of_formats() {
+    let samples: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/default_signals.json")).unwrap();
+    let samples = samples.as_object().unwrap();
+    assert_eq!(samples.len(), 55);
+    let spec = DatasetSpec::from_value(
+        &json!({"sources": [{"id": "s", "role": "features", "input": "scan"}]}),
+    )
+    .unwrap();
+    for (file, sample) in samples {
+        // The value of each signal is its position, so X tells which one was loaded.
+        let mut records = sample["records"].as_array().unwrap().clone();
+        for record in &mut records {
+            for (index, signal) in record["signals"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .enumerate()
+            {
+                signal["values"] = json!([index]);
+            }
+        }
+        let expected = sample["expected"].as_str().unwrap();
+        let expected = records[0]["signals"][expected]["values"][0].as_f64();
+        let source = InMemorySource {
+            name: "scan".into(),
+            payload: SourcePayload::Records(records),
+        };
+        let loaded = assemble_in_memory(&spec, &[source], &HashMap::new(), None).unwrap();
+        assert_eq!(
+            Some(loaded.blocks["train"].x[0].data[0]),
+            expected,
+            "{file}"
+        );
+    }
+}
+
 /// One decoded record: an absorbance signal over `axis` (nm), a `protein`
 /// target, a `site` metadata field.
 fn record(values: [f64; 3], axis: &[f64; 3], protein: f64, site: &str) -> Value {

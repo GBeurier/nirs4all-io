@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -21,10 +22,12 @@ from nirs4all_io.materialize import (
     infer_dtypes,
     read_table,
 )
-from nirs4all_io.materialize.loaders import LoaderError
+from nirs4all_io.materialize.loaders import LoaderError, _read_vendor
 from nirs4all_io.spec import LoadingParams
 from nirs4all_io.spec.dataset_spec import NaConfig
 from nirs4all_io.spec.enums import FillMethod, HeaderUnit, NaPolicy
+
+_DEFAULT_SIGNALS = json.loads((Path(__file__).parent / "fixtures/default_signals.json").read_text(encoding="utf-8"))
 
 # --------------------------------------------------------------------------- #
 # Per-format reading                                                          #
@@ -191,6 +194,21 @@ def test_read_vendor_loads_the_spectrum_or_the_named_signal():
     message = "loading.format.signal 'reflectence' is not in test_spectra.0; its signals: ['reference_spectrum', 'reflectance', 'sample_spectrum']"
     with pytest.raises(LoaderError, match=re.escape(message)):
         load({"format": {"signal": "reflectence"}})
+
+
+@pytest.mark.formats
+@pytest.mark.parametrize("sample", _DEFAULT_SIGNALS)
+def test_read_vendor_loads_the_default_signal_of_formats(sample):
+    """The Rust and WASM tests check the same table with the types and roles of these files."""
+    nfmt = pytest.importorskip("nirs4all_formats")
+    path = _formats_sample(sample)
+    expected = _DEFAULT_SIGNALS[sample]["expected"]
+    records = {json.dumps({"signal_type": r.signal_type, "signals": {n: {"signal_type": s.signal_type, "role": s.role} for n, s in r.signals.items()}}, sort_keys=True) for r in nfmt.open_recordset(str(path))}
+    assert records == {json.dumps(record, sort_keys=True) for record in _DEFAULT_SIGNALS[sample]["records"]}
+    # Not read_table: it reads .txt and .asc files as tables.
+    default, named = (_read_vendor(path, LoadingParams.from_dict(params)) for params in ({}, {"format": {"signal": expected}}))
+    pd.testing.assert_frame_equal(default[0], named[0])
+    assert default[1] == named[1]
 
 
 # --------------------------------------------------------------------------- #

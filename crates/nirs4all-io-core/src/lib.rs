@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Pure logic for `nirs4all-io`.
 //!
-//! This crate is deliberately independent of file IO, `nirs4all-formats`, and
-//! `nirs4all`. It owns the `DatasetSpec` IR, selectors, the convention system,
-//! inference over a neutral `FileDescription`/`TableProfile` interface it does
-//! not itself populate, alias normalization, validation, and canonical JSON.
+//! This crate is deliberately independent of file IO, the readers of
+//! `nirs4all-formats`, and `nirs4all`. From Formats it uses only the default-signal
+//! rule of `nirs4all-formats-core`. It owns the `DatasetSpec` IR, selectors, the
+//! convention system, inference over a neutral `FileDescription`/`TableProfile`
+//! interface it does not itself populate, alias normalization, validation, and
+//! canonical JSON.
 //!
 //! The facade crate (`nirs4all-io`) owns all file IO and feeds neutral
 //! descriptions into this core (D-R4).

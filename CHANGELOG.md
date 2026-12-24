@@ -5,11 +5,12 @@
 - Load the spectrum of decoded vendor records with several signals. Without a
   signal name, the first name in alphabetical order was loaded: for some OPUS and
   Ocean Optics files, the background or the dark reference of the instrument. The
-  default is now `absorbance`, `reflectance`, `transmittance`, `signal`, then the
-  first name, as in the Python package nirs4all-formats. All records of a file use
-  the same signal; a record without it has missing values. `format.signal` selects
-  another signal, and a name that is not in the file is refused with the list of
-  its signals. Inference reads the same default signal.
+  default is now the one of Formats 0.6, in Rust, Python and WebAssembly: a
+  spectrum of the sample, and a reference only for a file that holds nothing else.
+  All records of a file use the same signal; a record without it has missing
+  values. `format.signal` selects another signal, and a name that is not in the file
+  is refused with the list of its signals. Inference reads the same default signal.
+- Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
 - `infer` no longer proposes a spectral band as the target. For one table with
   spectra and a target before them, it proposed the last band as the target and the
   real target as a band: in Parquet and Excel files, with band names such as
