@@ -26,8 +26,8 @@ use missing::{apply_role_na_policy, defer_sample_removal, missing_rows};
 #[cfg(test)]
 use partitions::mask_from_index_lists;
 use partitions::{attach_folds, split_partition_mask};
-pub(crate) use records::is_record_metadata_column;
-use records::{pick_signal, records_to_frame, rows_to_frame};
+pub(crate) use records::{is_record_metadata_column, record_signal, select_signal};
+use records::{records_to_frame, rows_to_frame};
 
 use std::collections::{HashMap, HashSet};
 
@@ -679,7 +679,8 @@ fn frame_from_source(
         SourcePayload::Sheets(sheets) => read_sheet(sheets, params, tabular_limits),
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
         SourcePayload::Records(records) => {
-            let mut frame = records_to_frame(records, params, tabular_limits)?;
+            let signal = select_signal(records, params, &src.name)?;
+            let mut frame = records_to_frame(records, signal.as_deref(), tabular_limits)?;
             refuse_unapplied_options(params, &frame.columns, "decoded records")?;
             MissingMarkers::declared(params).apply(&mut frame);
             Ok(frame)
@@ -764,22 +765,9 @@ fn load_source_frame_mem(
     let mut raw_axes: Option<Value> = None;
     for input in &matched {
         if let SourcePayload::Records(records) = read_payload(input, &params)? {
+            let name = select_signal(records, &params, &input.name)?;
             for record in records {
-                if let Some((_, signal)) = record
-                    .get("signals")
-                    .and_then(Value::as_object)
-                    .and_then(|signals| {
-                        pick_signal(
-                            signals,
-                            params
-                                .format
-                                .values
-                                .get("signal")
-                                .and_then(Value::as_str)
-                                .unwrap_or(""),
-                        )
-                    })
-                {
+                if let Some(signal) = record_signal(record, name.as_deref()) {
                     let axis = serde_json::json!({"unit":signal["axis"]["unit"],"coordinates":signal["axis"]["values"]});
                     for coordinate in axis["coordinates"].as_array().into_iter().flatten() {
                         if coordinate.is_number() {

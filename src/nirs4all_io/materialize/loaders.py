@@ -770,7 +770,10 @@ def _read_vendor(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     if not hasattr(records, "to_pandas"):
         raise LoaderError("nirs4all-formats open_recordset() returned an object without to_pandas()")
 
-    df = records.to_pandas()
+    requested = params.format.values.get("signal") or None
+    if requested is not None and requested not in records.signal_names():
+        raise LoaderError(f"loading.format.signal {requested!r} is not in {path.name}; its signals: {records.signal_names()!r}")
+    df = records.to_pandas(signal=requested)
     df.columns = [str(c) for c in df.columns]
     spectral_cols = [c for c in df.columns if c.startswith(_VENDOR_FEATURE_PREFIX)]
     if not spectral_cols:
@@ -784,8 +787,10 @@ def _read_vendor(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     if not spectral_cols:
         raise LoaderError(f"nirs4all-formats produced no spectral columns for {path.name!r}")
     df = df.loc[:, spectral_cols].copy()
-    unit = params.header_unit.value if params.header_unit else "nm"
-    return df, unit
+    if params.header_unit:
+        return df, params.header_unit.value
+    signal = requested or records.default_signal()
+    return df, next(r.signals[signal].axis.unit for r in records if signal in r.signals)
 
 
 def _refuse_envi_cube_as_table(path: Path, ext: str) -> None:

@@ -24,7 +24,7 @@ use crate::infer::identity::{configure_generated_keys, detect_sample_id, repetit
 use crate::infer::plan::{DatasetPlan, Decision};
 use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
 use crate::infer::InferOptions;
-use crate::materialize::assemble::is_record_metadata_column;
+use crate::materialize::assemble::{is_record_metadata_column, record_signal, select_signal};
 use crate::materialize::loaders::is_na;
 use crate::pyfmt::{py_round, py_str_scalar};
 use crate::spec::dataset_spec::LoadingParams;
@@ -376,7 +376,6 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
     let mut signal_ncols = 0usize;
     let mut axis_values = Vec::new();
     let mut axis_unit = String::new();
-    let mut signal_name = String::new();
     let mut formats = BTreeSet::new();
     let mut metadata_values: HashMap<String, Vec<String>> = HashMap::new();
 
@@ -417,6 +416,7 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
             }),
         );
 
+        let signal_name = select_signal(&set.records, &LoadingParams::default(), &set.source)?;
         let mut signal_keys = BTreeSet::new();
         let mut feature_keys = BTreeSet::new();
         let mut target_keys = BTreeSet::new();
@@ -476,12 +476,9 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
             for key in signals.keys() {
                 signal_keys.insert(key.clone());
             }
-            let Some((key, signal)) = pick_signal(signals, signal_name.as_str()) else {
+            let Some(signal) = record_signal(record, signal_name.as_deref()) else {
                 continue;
             };
-            if signal_name.is_empty() {
-                signal_name = key.to_string();
-            }
             let values = signal_values(signal);
             if values.is_empty() {
                 continue;
@@ -894,21 +891,6 @@ fn value_string(value: &Value) -> Option<String> {
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     }
-}
-
-fn pick_signal<'a>(
-    signals: &'a Map<String, Value>,
-    preferred: &str,
-) -> Option<(&'a str, &'a Value)> {
-    if !preferred.is_empty() {
-        if let Some((key, signal)) = signals.iter().find(|(key, _)| key.as_str() == preferred) {
-            return Some((key.as_str(), signal));
-        }
-    }
-    signals
-        .iter()
-        .find(|(_, signal)| !signal_values(signal).is_empty())
-        .map(|(key, signal)| (key.as_str(), signal))
 }
 
 fn signal_values(signal: &Value) -> Vec<f64> {

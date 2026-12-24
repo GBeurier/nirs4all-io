@@ -160,6 +160,10 @@ use the same scalar projection.
 Native file-backed table loading refuses recognized JCAMP-DX spectra named
 `.dx`, `.jdx` or `.jcamp` and directs callers to the decoded-record route.
 
+The loading parameter `format.signal` names the signal to load. The default is the
+first of `absorbance`, `reflectance`, `transmittance`, `signal` that the file has,
+or else its first signal name in alphabetical order. All records of a file use the
+same signal, and a name that is not in the file is refused.
 The projection keeps the selected signal's band order, coordinates and unit.
 The inferred spec assigns scalar metadata and targets to their own roles.
 Structured fields such as JCAMP's labeled data record object remain in the

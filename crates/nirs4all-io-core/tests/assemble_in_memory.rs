@@ -555,6 +555,60 @@ fn decoded_mixed_records_assemble_with_targets_and_clean_x() {
     assert!(!block.feature_headers[0].contains(&"sample_id".to_string()));
 }
 
+/// A file with several signals loads its spectrum, not the instrument background
+/// that comes first in the alphabet; a named signal is obeyed or refused.
+#[test]
+fn decoded_records_load_the_spectrum_or_the_named_signal() {
+    let signal = |value: f64, unit: &str| json!({"values": [value], "axis": {"values": [7500.5], "unit": unit}});
+    let records = vec![
+        json!({"signals": {
+            "background": signal(9.0, "nm"),
+            "reflectance": signal(0.4, "cm-1"),
+            "transmittance": signal(0.7, "nm"),
+        }}),
+        // One signal for the whole file: these records have no reflectance values.
+        json!({"signals": {"background": signal(8.0, "nm")}}),
+        json!({"signals": {"background": signal(7.0, "nm"), "reflectance": {"values": []}}}),
+    ];
+    let load = |format: Value| {
+        let spec = DatasetSpec::from_value(&json!({
+            "sources": [{"id": "s", "role": "features", "input": "a.0"}],
+            "params": {"na": {"policy": "ignore"}, "format": format},
+        }))
+        .unwrap();
+        let source = InMemorySource {
+            name: "raw/a.0".into(),
+            payload: SourcePayload::Records(records.clone()),
+        };
+        assemble_in_memory(&spec, &[source], &HashMap::new(), None)
+    };
+    for format in [
+        json!({}),
+        json!({"signal": null}),
+        json!({"signal": "reflectance"}),
+    ] {
+        let block = &load(format).unwrap().blocks["train"];
+        assert_eq!(block.x[0].data[0], 0.4);
+        assert!(block.x[0].data[1..].iter().all(|value| value.is_nan()));
+        assert_eq!(block.header_units, ["cm-1"]);
+        assert_eq!(block.feature_axes[0][0]["unit"], "cm-1");
+    }
+    let named = load(json!({"signal": "background"})).unwrap();
+    assert_eq!(named.blocks["train"].x[0].data, [9.0, 8.0, 7.0]);
+    assert_eq!(
+        load(json!({"signal": "reflectence"})).unwrap_err().message,
+        "loading.format.signal 'reflectence' is not in a.0; its signals: ['background', 'reflectance', 'transmittance']"
+    );
+
+    let set = DecodedRecordSet {
+        source: "a.0".into(),
+        format: None,
+        records: records.clone(),
+    };
+    let plan = infer_decoded_records(&[set]).unwrap();
+    assert_eq!(plan.axis.unwrap()["unit"], "cm-1");
+}
+
 /// One decoded record: an absorbance signal over `axis` (nm), a `protein`
 /// target, a `site` metadata field.
 fn record(values: [f64; 3], axis: &[f64; 3], protein: f64, site: &str) -> Value {

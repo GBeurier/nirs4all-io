@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Convert named row and spectral record payloads into tabular assembly inputs.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use indexmap::IndexMap;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
+use crate::pyfmt::{py_repr, py_truthy};
 use crate::spec::dataset_spec::LoadingParams;
 use crate::spec::SpecError;
 
 use super::super::frame::{Cell, Column, Frame};
 use super::super::loaders::TabularReadLimits;
-use super::frame_with_params;
+use super::{basename, frame_with_params};
 
 /// Admit the entire rectangular row shape before allocating cells or columns.
 pub(super) fn rows_to_frame(
@@ -139,7 +140,7 @@ pub(super) fn rows_to_frame(
 ///   `row_index` remain in the original records.
 pub(super) fn records_to_frame(
     records: &[Value],
-    params: &LoadingParams,
+    signal_name: Option<&str>,
     limits: Option<TabularReadLimits>,
 ) -> Result<Frame, SpecError> {
     if records.is_empty() {
@@ -150,13 +151,6 @@ pub(super) fn records_to_frame(
         });
     }
     let n = records.len();
-    let signal_name = params
-        .format
-        .values
-        .get("signal")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
 
     for (index, record) in records.iter().enumerate() {
         let record = record
@@ -181,12 +175,9 @@ pub(super) fn records_to_frame(
             }
         }
         if let Some(signals) = record.get("signals").and_then(Value::as_object) {
-            let selected = pick_signal(signals, &signal_name).or_else(|| {
-                signals
-                    .iter()
-                    .next()
-                    .map(|(key, value)| (key.as_str(), value))
-            });
+            let selected = signal_name
+                .and_then(|name| signals.get_key_value(name))
+                .or_else(|| signals.iter().next());
             if let Some((name, signal)) = selected {
                 if signal.get("values").is_some_and(|value| !value.is_array()) {
                     return Err(SpecError::new(format!(
@@ -201,10 +192,7 @@ pub(super) fn records_to_frame(
     let mut feature_headers: Vec<String> = Vec::new();
     let mut axis_unit = String::new();
     for record in records {
-        let Some(signals) = record.get("signals").and_then(Value::as_object) else {
-            continue;
-        };
-        let Some((_, signal)) = pick_signal(signals, &signal_name) else {
+        let Some(signal) = record_signal(record, signal_name) else {
             continue;
         };
         let values = signal_values(signal);
@@ -223,13 +211,8 @@ pub(super) fn records_to_frame(
     let source_dtypes = records
         .iter()
         .filter_map(|record| {
-            record
-                .get("signals")
-                .and_then(Value::as_object)
-                .and_then(|signals| {
-                    pick_signal(signals, &signal_name)
-                        .map(|(_, signal)| signal["dtype"].as_str().map(str::to_owned))
-                })
+            record_signal(record, signal_name)
+                .map(|signal| signal["dtype"].as_str().map(str::to_owned))
         })
         .collect::<HashSet<_>>();
     if source_dtypes.len() > 1 {
@@ -270,11 +253,7 @@ pub(super) fn records_to_frame(
 
     for (row_idx, record) in records.iter().enumerate() {
         // features
-        let row = record
-            .get("signals")
-            .and_then(Value::as_object)
-            .and_then(|signals| pick_signal(signals, &signal_name))
-            .and_then(|(_, signal)| signal["values"].as_array());
+        let row = record_signal(record, signal_name).and_then(|signal| signal["values"].as_array());
         let width = row.map_or(0, Vec::len);
         if width != 0 && width != n_features {
             return Err(SpecError::new(format!("decoded record {row_idx}: signal width {width} differs from axis width {n_features}")));
@@ -408,19 +387,47 @@ fn value_string(value: &Value) -> Option<String> {
     }
 }
 
-pub(super) fn pick_signal<'a>(
-    signals: &'a Map<String, Value>,
-    preferred: &str,
-) -> Option<(&'a str, &'a Value)> {
-    if !preferred.is_empty() {
-        if let Some((key, signal)) = signals.iter().find(|(key, _)| key.as_str() == preferred) {
-            return Some((key.as_str(), signal));
+/// The signal that all records of one file load: the requested one, or the
+/// default of `RecordSet.default_signal` in the Python package nirs4all-formats.
+pub(crate) fn select_signal(
+    records: &[Value],
+    params: &LoadingParams,
+    file: &str,
+) -> Result<Option<String>, SpecError> {
+    // Each name, and whether a record has values for it.
+    let mut names: BTreeMap<&str, bool> = BTreeMap::new();
+    for signals in records.iter().filter_map(|r| r["signals"].as_object()) {
+        for (name, signal) in signals {
+            *names.entry(name).or_default() |= has_values(signal);
         }
     }
-    signals
-        .iter()
-        .find(|(_, signal)| signal["values"].as_array().is_some_and(|v| !v.is_empty()))
-        .map(|(key, signal)| (key.as_str(), signal))
+    let requested = params.format.values.get("signal");
+    if let Some(name) = requested.filter(|v| py_truthy(v) && !names.is_empty()) {
+        if name.as_str().is_some_and(|name| names.contains_key(name)) {
+            return Ok(name.as_str().map(str::to_owned));
+        }
+        return Err(SpecError::new(format!(
+            "loading.format.signal {} is not in {}; its signals: {}",
+            py_repr(name),
+            basename(file),
+            py_repr(&names.into_keys().collect())
+        )));
+    }
+    names.retain(|_, has_values| *has_values);
+    Ok(["absorbance", "reflectance", "transmittance", "signal"]
+        .into_iter()
+        .find(|name| names.contains_key(name))
+        .or_else(|| names.into_keys().next())
+        .map(str::to_owned))
+}
+
+/// The named signal of one record, if the record has values for it.
+pub(crate) fn record_signal<'a>(record: &'a Value, name: Option<&str>) -> Option<&'a Value> {
+    record["signals"].get(name?).filter(|s| has_values(s))
+}
+
+fn has_values(signal: &Value) -> bool {
+    signal["values"].as_array().is_some_and(|v| !v.is_empty())
 }
 
 fn signal_values(signal: &Value) -> Vec<f64> {

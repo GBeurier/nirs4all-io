@@ -130,8 +130,8 @@ class SourceTable:
     remove_rows: np.ndarray | None = None
     # Declared storage dtype per original column (typed readers only; see LoadedTable).
     source_dtypes: dict[str, str] = field(default_factory=dict)
-    # Raw configured unit spelling, captured before any inferred unit bucket is
-    # formed; ``None`` when the spec configured no unit (never a presentation default).
+    # Raw unit spelling of the spec or of the vendor file, captured before any inferred
+    # unit bucket is formed; ``None`` when neither gives one (never a presentation default).
     raw_unit: str | None = None
     numeric_scope: _NumericScope = "."
 
@@ -604,7 +604,7 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
         remove_rows=remove_rows,
         source_dtypes=source_dtypes,
         numeric_scope=numeric_scope,
-        raw_unit=(lambda unit: unit.value if unit else None)(effective_params(spec.params, source.params).header_unit),
+        raw_unit=header_unit if effective_params(spec.params, source.params).header_unit or header_unit not in ("text", "index") else None,
     )
 
 

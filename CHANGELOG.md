@@ -2,6 +2,14 @@
 
 ## [0.8.0] - Unreleased
 
+- Load the spectrum of decoded vendor records with several signals. Without a
+  signal name, the first name in alphabetical order was loaded: for some OPUS and
+  Ocean Optics files, the background or the dark reference of the instrument. The
+  default is now `absorbance`, `reflectance`, `transmittance`, `signal`, then the
+  first name, as in the Python package nirs4all-formats. All records of a file use
+  the same signal; a record without it has missing values. `format.signal` selects
+  another signal, and a name that is not in the file is refused with the list of
+  its signals. Inference reads the same default signal.
 - Apply or refuse the options of a table written beside the loading parameters.
   `usecols`, `columns`, `skiprows` and `nrows` were ignored there, and the whole
   file was loaded. `columns` selects the columns of a Parquet file in both places;

@@ -450,7 +450,7 @@ fn records_to_frame_projects_scalar_metadata_only() {
         })
     };
     let records = vec![mk([0.40, 0.41, 0.42], 0), mk([0.50, 0.51, 0.52], 1)];
-    let frame = records_to_frame(&records, &LoadingParams::default(), None).unwrap();
+    let frame = records_to_frame(&records, Some("signal"), None).unwrap();
     let names = frame.column_names();
     assert!(
         !names.iter().any(|c| c == "row_index"),

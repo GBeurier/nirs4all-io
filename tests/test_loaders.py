@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -156,7 +157,7 @@ def test_read_vendor_formats_recordset_strips_provenance_metadata():
 
     assert table.df.shape[0] == 1
     assert table.df.shape[1] > 1000
-    assert table.header_unit == "nm"
+    assert table.header_unit == "hz"  # an NMR spectrum
     assert "sample_id" not in table.headers
     assert not any(header.startswith("nirs4all_formats.") for header in table.headers)
     assert all(header.startswith("x_") for header in table.headers)
@@ -168,9 +169,28 @@ def test_read_vendor_formats_preserves_explicit_header_unit():
     pytest.importorskip("nirs4all_formats")
     sample = _formats_sample("samples/jcamp_dx/BRUKAFFN.DX")
 
-    table = read_table(sample, LoadingParams(header_unit=HeaderUnit.CM_1))
+    table = read_table(sample, LoadingParams(header_unit=HeaderUnit.INDEX))
 
-    assert table.header_unit == "cm-1"
+    assert table.header_unit == "index"
+
+
+@pytest.mark.formats
+def test_read_vendor_loads_the_spectrum_or_the_named_signal():
+    pytest.importorskip("nirs4all_formats")
+    sample = _formats_sample("samples/bruker_opus/test_spectra.0")
+
+    def load(params):
+        spec = {"sources": [{"id": "s", "role": "features", "input": str(sample), "params": params}]}
+        return nio.load(spec, target="assembled").blocks["train"]
+
+    block = load({})
+    assert block.X[0].shape == (1, 4819)  # reflectance, not the instrument background of 4825 points
+    assert block.header_units == ["cm-1"]
+    assert (block.feature_axes[0][0]["name"], block.feature_axes[0][0]["unit"]) == ("wavenumber", "cm-1")
+    assert load({"format": {"signal": "reference_spectrum"}}).X[0].shape == (1, 4825)
+    message = "loading.format.signal 'reflectence' is not in test_spectra.0; its signals: ['reference_spectrum', 'reflectance', 'sample_spectrum']"
+    with pytest.raises(LoaderError, match=re.escape(message)):
+        load({"format": {"signal": "reflectence"}})
 
 
 # --------------------------------------------------------------------------- #

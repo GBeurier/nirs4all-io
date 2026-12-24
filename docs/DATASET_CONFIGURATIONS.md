@@ -337,6 +337,7 @@ params:
     variable: null             # MATLAB/.npz
     key: null                  # .npz
     member: null               # .zip: name of the file to read, such as data/x.csv
+    signal: null               # vendor records: name of the signal to load
 ```
 
 Declare `header_unit` whenever you know it. `load` never adds a unit to a header
