@@ -148,6 +148,10 @@ fn the_header_flag_is_never_read_as_its_opposite() {
             );
         }
     }
+    let declared = |params: Value| LoadingParams::from_value(Some(&params)).unwrap().has_header;
+    assert_eq!(declared(json!({"header": null})), Some(false));
+    assert_eq!(declared(json!({"format": {"header": null}})), Some(false));
+    assert_eq!(declared(json!({"has_header": null})), None);
     let zero = LoadingParams::from_value(Some(&json!({"has_header": 0}))).unwrap();
     let one = LoadingParams::from_value(Some(&json!({"has_header": 1}))).unwrap();
     assert_eq!((zero.has_header, one.has_header), (Some(false), Some(true)));

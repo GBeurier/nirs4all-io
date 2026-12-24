@@ -12,6 +12,9 @@
 - Read `has_header: 0`, `1` and the texts `"false"`, `"true"`, `"no"`, `"yes"`,
   `"off"` and `"on"` as they are written, and refuse any other value. They were
   ignored: with `has_header: 0`, the first sample became the header.
+- Read `header: null` (`None` in Python) as a file without a header, as pandas does.
+  It counted as absent, so the first sample became the header without a message when
+  both the spectra and the targets declared it.
 - Read the decimal commas of an axis declared in nm or cm-1, as in the cells. The
   feature kept the name `1000,5`, without a coordinate. It is `1000.5` now;
   selectors still use the name written in the file.

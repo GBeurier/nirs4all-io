@@ -338,7 +338,12 @@ impl LoadingParams {
             ("params.header", d.get("header")),
             ("params.format.header", format.values.get("header")),
         ] {
-            has_header = has_header.or(header_flag(field, value.unwrap_or(&Value::Null))?);
+            let flag = match value {
+                // As in pandas, a null `header` declares a file without one.
+                Some(Value::Null) if field != "params.has_header" => Some(false),
+                other => header_flag(field, other.unwrap_or(&Value::Null))?,
+            };
+            has_header = has_header.or(flag);
         }
         Ok(Self {
             delimiter: opt_string(d.get("delimiter")),
