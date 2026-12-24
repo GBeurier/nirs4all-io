@@ -236,7 +236,7 @@ fn infer_single_file(
     }
     let table = read_table(p, &params)?;
     let profile = table.to_table_profile();
-    let guesses = infer_column_roles(&desc, &profile);
+    let guesses = infer_column_roles(&desc, &profile, &name, &mut plan.warnings);
     let id_guess = detect_sample_id(&profile);
     let id_col = id_guess.as_ref().map(|g| g.column.clone());
     let mut guesses = guesses;

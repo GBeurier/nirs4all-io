@@ -156,7 +156,8 @@ pub fn describe_tables(files: &[NamedBytes], options: &DescribeOptions) -> Vec<T
                 }
             };
             let profile = frame.to_table_profile();
-            let roles = infer_column_roles(&desc, &profile);
+            // An inspection warns about reading only; the proposal warns about the roles.
+            let roles = infer_column_roles(&desc, &profile, &file.name, &mut vec![]);
             let identity = detect_sample_id(&profile);
             result.columns = profile
                 .columns
@@ -766,7 +767,7 @@ fn infer_single_file(
         }));
     };
     let profile = table.to_table_profile();
-    let mut guesses = infer_column_roles(&desc, &profile);
+    let mut guesses = infer_column_roles(&desc, &profile, &file.name, &mut plan.warnings);
     let id_guess = detect_sample_id(&profile);
     let id_col = id_guess.as_ref().map(|g| g.column.clone());
     if let Some(g) = &id_guess {
@@ -2143,7 +2144,15 @@ pub(crate) fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Option<M
     }
     let ncols = records.iter().map(|r| r.len()).max().unwrap_or(0);
     let (header, data_start) = if has_header {
-        (records[0].clone(), 1)
+        // A blank name reads as in the loader that executes the plan.
+        let name = |(i, name): (usize, &String)| match name.is_empty() {
+            true => format!("Unnamed: {i}"),
+            false => name.clone(),
+        };
+        (
+            records[0].iter().enumerate().map(name).collect::<Vec<_>>(),
+            1,
+        )
     } else {
         ((0..ncols).map(|i| i.to_string()).collect(), 0)
     };

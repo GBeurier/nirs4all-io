@@ -465,7 +465,7 @@ fn provisional_source(
         return Ok(Value::Object(source));
     };
     let profile = table.to_table_profile();
-    let guesses = infer_column_roles(&desc, &profile);
+    let guesses = infer_column_roles(&desc, &profile, &file.name, &mut plan.warnings);
     let id_col = detect_sample_id(&profile).map(|g| g.column);
 
     let mut columns: Vec<Value> = Vec::new();

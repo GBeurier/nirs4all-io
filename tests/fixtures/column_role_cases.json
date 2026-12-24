@@ -1,0 +1,12 @@
+[
+  {"name": "target_first", "before": ["sample_id", "protein"], "bands": ["1100", "1120", "1140", "1160"], "targets": ["protein"], "metadata": []},
+  {"name": "unit", "before": ["protein"], "bands": ["1100nm", "1120nm", "1140nm"], "targets": ["protein"], "metadata": []},
+  {"name": "spaced_unit", "before": ["protein"], "bands": ["9000.5 cm-1", "8000.5 cm-1", "7000.5 cm-1"], "targets": ["protein"], "metadata": []},
+  {"name": "prefix", "before": ["protein", "B12"], "bands": ["X1100", "X1120", "X1140"], "targets": ["protein", "B12"], "metadata": []},
+  {"name": "two_blocks", "before": ["protein"], "bands": ["1100", "1200", "1300", "1400", "1500", "1600", "1700", "1800", "1900", "2000", "4000", "3900", "3800", "3700", "3600", "3500", "3400", "3300", "3200", "3100"], "targets": ["protein"], "metadata": []},
+  {"name": "only_bands", "before": [], "bands": ["X1100", "X1120", "X1140"], "targets": [], "metadata": []},
+  {"name": "row_numbers", "before": ["", "protein"], "bands": ["X1100", "X1120", "X1140"], "targets": ["protein"], "metadata": ["Unnamed: 0"]},
+  {"name": "classes", "before": ["sample_id", "variety"], "bands": ["X1100", "X1120", "X1140"], "targets": [], "metadata": ["variety"], "warning": "declare it as the target: variety"},
+  {"name": "many_references", "before": ["protein", "fat", "ash", "starch"], "bands": ["X1100", "X1120", "X1140"], "targets": ["protein", "fat", "ash", "starch"], "metadata": [], "warning": "check them: protein, fat, ash, starch"},
+  {"name": "unsettled", "before": ["protein"], "bands": ["x1", "x2", "x3"], "targets": ["x3"], "metadata": [], "warning": "check the role of 'x3'"}
+]

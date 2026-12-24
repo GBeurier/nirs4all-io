@@ -441,3 +441,27 @@ def test_decimal_inference_bom_and_structural_parameters(tmp_path):
     assert desc.column_names == ["Protein, %"]
     assert desc.decimal_separator == ","
     assert not desc.delimiter_candidates
+
+
+# --------------------------------------------------------------------------- #
+# bands and targets of one table (the Rust test reads the same cases)         #
+# --------------------------------------------------------------------------- #
+_ROLE_CASES = _path_json.loads((_Path(__file__).parent / "fixtures" / "column_role_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("suffix", ["csv", "parquet"])
+@pytest.mark.parametrize("case", _ROLE_CASES, ids=lambda case: case["name"])
+def test_a_band_is_never_the_target(tmp_path, case, suffix):
+    special = {"": range(8), "sample_id": [f"S{i}" for i in range(8)], "variety": ["oat", "rye"] * 4}
+    names = case["before"] + case["bands"]
+    table = pd.DataFrame({name: special.get(name, [0.25 + (i * 7 + j) % 5 for i in range(8)]) for j, name in enumerate(names)})
+    path = tmp_path / f"data.{suffix}"
+    if suffix == "csv":
+        _csv(path, table)
+    else:
+        table.rename(columns={"": "Unnamed: 0"}).to_parquet(path, index=False)
+    plan = nio.infer(path)
+    roles = {role: [g["col"] for g in plan.columns[0]["column_roles"] if g["role"] == role] for role in ("targets", "metadata")}
+    assert roles == {"targets": case["targets"], "metadata": case["metadata"]}
+    assert len(plan.warnings) == ("warning" in case)
+    assert case.get("warning", "") in "".join(plan.warnings)

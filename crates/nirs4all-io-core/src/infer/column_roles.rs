@@ -5,73 +5,96 @@
 //! with evidence; `structure_kind` decides the dataset structure from a
 //! convention match. Both pure (over `FileDescription`/`TableProfile`/a match).
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use serde_json::Value;
 
 use super::describe::FileDescription;
-use super::table::TableProfile;
+use super::identity::detect_sample_id;
+use super::table::{ColumnProfile, TableProfile};
 use crate::conventions::ConventionResult;
 use crate::spec::enums::{Partition, Role};
 
-// Mirrors engine.py `_WL_RE` (identical to identity's WL regex).
-static WL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    RegexBuilder::new(r"^\d+(\.\d+)?(nm|cm-1)?$")
-        .case_insensitive(true)
-        .build()
-        .unwrap()
+// Mirrors engine.py `_BAND_RE`: `1100`, `1100.5 nm`, `X1100`. A repeated name ends in `.1`.
+static BAND_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^([a-z]?)_?([0-9]+(?:[.,][0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?$").unwrap()
 });
+
+/// Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
+fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
+    let mut runs: BTreeMap<String, Vec<(&str, f64)>> = BTreeMap::new();
+    for name in headers {
+        if let Some(c) = BAND_RE.captures(name) {
+            let number = c[2].replace(',', ".").parse().unwrap_or(f64::NAN);
+            runs.entry(c[1].into()).or_default().push((name, number));
+        }
+    }
+    runs.retain(|_, run| {
+        let turn = |w: &&[(&str, f64)]| (w[1].1 - w[0].1) * (w[2].1 - w[1].1) <= 0.0;
+        run.len() >= 3
+            && run.windows(3).filter(turn).count() * 10 <= run.len()
+            && run.iter().all(|b| (100.0..=15000.0).contains(&b.1))
+    });
+    runs.into_values().flatten().map(|band| band.0).collect()
+}
 
 /// Assign a role to each column with evidence (heuristics A/C/I). Returns the
 /// per-column guess dicts in header order (→ `plan.columns[].column_roles`).
-pub fn infer_column_roles(desc: &FileDescription, table: &TableProfile) -> Vec<Value> {
+/// `warnings` receives the roles in `file` that the names do not settle.
+pub fn infer_column_roles(
+    desc: &FileDescription,
+    table: &TableProfile,
+    file: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<Value> {
     let headers: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
-    let is_numeric = |h: &str| {
-        table
-            .column(h)
-            .map(|c| c.is_numeric_dtype())
-            .unwrap_or(false)
+    // pandas and R write the row numbers under an empty name.
+    let is_row_number = |c: &ColumnProfile| {
+        c.name == "Unnamed: 0" && c.numeric_values.windows(2).all(|w| w[1] - w[0] == 1.0)
     };
-
-    let wl_cols: Vec<&str> = if desc.is_wavelength_header {
-        headers
-            .iter()
-            .copied()
-            .filter(|h| WL_RE.is_match(h))
-            .collect()
-    } else {
-        vec![]
-    };
-    let numeric_non_wl: Vec<&str> = headers
+    let (numeric, text): (Vec<_>, Vec<_>) =
+        table.columns.iter().partition(|c| c.is_numeric_dtype());
+    let numeric = numeric.into_iter().filter(|c| !is_row_number(c));
+    let numeric: Vec<&str> = numeric.map(|c| c.name.as_str()).collect();
+    let bands = band_names(&headers);
+    let id = detect_sample_id(table).map(|guess| guess.column);
+    let is_other = |h: &&str| !bands.contains(h) && id.as_deref() != Some(*h);
+    let others: Vec<&str> = numeric.iter().copied().filter(is_other).collect();
+    let text: Vec<&str> = text
         .iter()
-        .copied()
-        .filter(|h| !wl_cols.contains(h) && is_numeric(h))
+        .map(|c| c.name.as_str())
+        .filter(is_other)
         .collect();
+    if bands.is_empty() && others.len() > 1 {
+        warnings.push(format!("file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{}'", numeric[numeric.len() - 1]));
+    } else if !bands.is_empty() && others.len() > 3 {
+        warnings.push(format!("file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {}", others.join(", ")));
+    } else if !bands.is_empty() && others.is_empty() && !text.is_empty() {
+        warnings.push(format!("file '{file}': no target is proposed; if a text column holds the classes to predict, declare it as the target: {}", text.join(", ")));
+    }
 
     let guess = |col: &str, role: Role, score: f64, ev: &str| serde_json::json!({"col": col, "role": role.value(), "score": score, "evidence": [ev]});
 
     headers
         .iter()
         .map(|&h| {
-            if wl_cols.contains(&h) {
+            if desc.is_wavelength_header && bands.contains(&h) {
                 guess(
                     h,
                     Role::Features,
                     0.9,
                     "monotonic nm/cm-1 wavelength column",
                 )
-            } else if !is_numeric(h) {
+            } else if !numeric.contains(&h) {
                 guess(h, Role::Metadata, 0.7, "non-numeric / id-like column")
-            } else if wl_cols.is_empty()
-                && numeric_non_wl.last() == Some(&h)
-                && numeric_non_wl.len() > 1
+            } else if bands.contains(&h) {
+                guess(h, Role::Features, 0.55, "numeric column")
+            } else if !desc.is_wavelength_header && numeric.last() == Some(&h) && numeric.len() > 1
             {
                 guess(h, Role::Targets, 0.6, "last numeric column (likely target)")
-            } else if !wl_cols.is_empty()
-                && numeric_non_wl.contains(&h)
-                && numeric_non_wl.len() <= 3
-            {
+            } else if !bands.is_empty() {
                 guess(
                     h,
                     Role::Targets,
@@ -143,7 +166,7 @@ mod tests {
             is_wavelength_header: false,
             ..Default::default()
         };
-        let guesses = infer_column_roles(&desc, &table);
+        let guesses = infer_column_roles(&desc, &table, "data.csv", &mut vec![]);
         assert_eq!(guesses.len(), 13);
         assert_eq!(guesses[0]["role"], "features");
         assert_eq!(guesses[0]["score"], serde_json::json!(0.55));

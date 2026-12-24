@@ -10,6 +10,17 @@
   the same signal; a record without it has missing values. `format.signal` selects
   another signal, and a name that is not in the file is refused with the list of
   its signals. Inference reads the same default signal.
+- `infer` no longer proposes a spectral band as the target. For one table with
+  spectra and a target before them, it proposed the last band as the target and the
+  real target as a band: in Parquet and Excel files, with band names such as
+  `1100nm` or `X1100`, and in CSV files where at most 90 % of the names are numbers.
+  Columns named like a spectral axis are now bands, and the other numeric columns
+  are targets, also when there are more than three. The row numbers that pandas and
+  R write under an empty name are metadata. A warning says when the names do not
+  settle the roles, and when only text columns stand beside the spectra. **Check
+  the target of each model trained on an inferred proposal of one table**: a score
+  that is far too good is a sign of this error. Rust: `infer_column_roles` takes the
+  file name and the list of warnings.
 - `infer` on one table no longer warns `unassigned files` about the table that it reads.
 - Refuse the features of a source with `kind: lookup`. They were joined, then left
   out of X without a message. The message names the two forms to write: `kind: table`

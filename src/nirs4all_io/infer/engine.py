@@ -30,6 +30,8 @@ from .identity import classify_metadata_relation, coverage_audit, detect_replica
 from .plan import DatasetPlan, Decision
 
 _WL_RE = re.compile(r"^\d+(\.\d+)?(nm|cm-1)?$", re.IGNORECASE)
+# `1100`, `1100.5 nm`, `X1100`. A repeated name ends in `.1`.
+_BAND_RE = re.compile(r"([a-z]?)_?([0-9]+(?:[.,][0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?", re.IGNORECASE)
 _DEFAULT_CONVENTIONS = ["nirs4all-classic"]
 
 
@@ -100,20 +102,52 @@ def _structure_kind(result) -> tuple[str, float]:
     return "single_partition_folder", 0.8
 
 
-def infer_column_roles(desc: FileDescription, df: pd.DataFrame) -> list[dict]:
-    """Assign a role to each column (features/targets/metadata) with evidence (heuristics A,C,I)."""
+def _band_names(headers: list[str]) -> set[str]:
+    """Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often."""
+    runs: dict[str, dict[str, float]] = {}
+    for name in headers:
+        if match := _BAND_RE.fullmatch(name):
+            runs.setdefault(match[1], {})[name] = float(match[2].replace(",", "."))
+    bands: set[str] = set()
+    for run in runs.values():
+        steps = np.diff(list(run.values()))
+        turns = np.count_nonzero(steps[1:] * steps[:-1] <= 0)
+        if len(run) >= 3 and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
+            bands.update(run)
+    return bands
+
+
+def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", warnings: list[str] | None = None) -> list[dict]:
+    """Assign a role to each column (features/targets/metadata) with evidence (heuristics A,C,I).
+
+    ``warnings`` receives the roles in ``file`` that the names do not settle.
+    """
     headers = [str(c) for c in df.columns]
-    wl_cols = {h for h in headers if _WL_RE.match(h)} if desc.is_wavelength_header else set()
-    numeric_non_wl = [h for h in headers if h not in wl_cols and pd.api.types.is_numeric_dtype(df[h])]
+    bands = _band_names(headers)
+    # pandas and R write the row numbers under an empty name.
+    numeric = [h for h in headers if pd.api.types.is_numeric_dtype(df[h]) and not (h == "Unnamed: 0" and (df[h].diff()[1:] == 1).all())]
+    id_guess = detect_sample_id(df)
+    others = [h for h in headers if h not in bands and not (id_guess and h == id_guess.column)]
+    text = [h for h in others if not pd.api.types.is_numeric_dtype(df[h])]
+    others = [h for h in others if h in numeric]
+    warnings = [] if warnings is None else warnings
+    if not bands and len(others) > 1:
+        warnings.append(f"file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{numeric[-1]}'")
+    elif bands and len(others) > 3:
+        warnings.append(f"file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {', '.join(others)}")
+    elif bands and not others and text:
+        warnings.append(f"file '{file}': no target is proposed; if a text column holds the classes to predict, declare it as the target: {', '.join(text)}")
     guesses: list[dict] = []
     for h in headers:
-        if h in wl_cols:
+        if desc.is_wavelength_header and h in bands:
             guesses.append({"col": h, "role": "features", "score": 0.9, "evidence": ["monotonic nm/cm-1 wavelength column"]})
-        elif not pd.api.types.is_numeric_dtype(df[h]):
+        elif h not in numeric:
             guesses.append({"col": h, "role": "metadata", "score": 0.7, "evidence": ["non-numeric / id-like column"]})
-        elif not wl_cols and h == numeric_non_wl[-1] and len(numeric_non_wl) > 1:
+        elif h in bands:
+            guesses.append({"col": h, "role": "features", "score": 0.55, "evidence": ["numeric column"]})
+        elif not desc.is_wavelength_header and h == numeric[-1] and len(numeric) > 1:
             guesses.append({"col": h, "role": "targets", "score": 0.6, "evidence": ["last numeric column (likely target)"]})
-        elif wl_cols and h in numeric_non_wl and len(numeric_non_wl) <= 3:
+        elif bands:
             guesses.append({"col": h, "role": "targets", "score": 0.65, "evidence": ["numeric non-wavelength column alongside a spectral block"]})
         else:
             guesses.append({"col": h, "role": "features", "score": 0.55, "evidence": ["numeric column"]})
@@ -155,7 +189,7 @@ def _infer_single_file(path: str, plan: DatasetPlan) -> dict:
     table = read_table(path, LoadingParams.from_dict(params))
     _record_description(desc, params, "data", Path(path).name, plan)
     desc.column_names = list(table.df.columns)
-    guesses = infer_column_roles(desc, table.df)
+    guesses = infer_column_roles(desc, table.df, Path(path).name, plan.warnings)
     # detect a sample-id column; it is the identity key, not a feature/target/metadata role
     id_guess = detect_sample_id(table.df)
     id_col = id_guess.column if id_guess else None

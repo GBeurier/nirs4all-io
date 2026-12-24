@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Native infer -> accepted spec -> assembly, without fitting.
 
+use nirs4all_io::core::infer::memory::{infer_named_bytes, NamedBytes};
 use nirs4all_io::core::infer::InferOptions;
 use nirs4all_io::core::spec::DatasetSpec;
 use nirs4all_io::infer::infer_path;
 use nirs4all_io::materialize::assemble;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn unnamed_headerless_native_inference_keeps_twenty_by_seven_hundred_cells() {
@@ -203,4 +204,50 @@ fn a_file_of_class_labels_keeps_every_sample() {
     // have different lengths and nothing is loaded.
     let error = load(labels.to_string(), json!(null)).unwrap_err();
     assert!(error.to_string().contains("3 rows"), "{error}");
+}
+
+/// The Python test of the same name reads the same cases.
+#[test]
+fn a_band_is_never_the_target() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/column_role_cases.json"
+    ))
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("data.csv");
+    for case in cases.as_array().unwrap() {
+        let names = [&case["before"], &case["bands"]];
+        let names = names.iter().flat_map(|part| part.as_array().unwrap());
+        let names: Vec<&str> = names.map(|name| name.as_str().unwrap()).collect();
+        let mut text = names.join(";") + "\n";
+        for i in 0..8 {
+            let cells = names.iter().enumerate().map(|(j, name)| match *name {
+                "" => i.to_string(),
+                "sample_id" => format!("S{i}"),
+                "variety" => ["oat", "rye"][i % 2].to_string(),
+                _ => (0.25 + ((i * 7 + j) % 5) as f64).to_string(),
+            });
+            text += &(cells.collect::<Vec<_>>().join(";") + "\n");
+        }
+        std::fs::write(&path, &text).unwrap();
+        let file = NamedBytes {
+            name: "data.csv".into(),
+            bytes: text.into_bytes(),
+        };
+        for plan in [
+            infer_path(path.to_str().unwrap(), &Default::default()).unwrap(),
+            infer_named_bytes(&[file], &Default::default()).unwrap(),
+        ] {
+            let guesses = plan.columns[0]["column_roles"].as_array().unwrap();
+            for role in ["targets", "metadata"] {
+                let columns = guesses.iter().filter(|guess| guess["role"] == role);
+                let columns: Vec<&Value> = columns.map(|guess| &guess["col"]).collect();
+                assert_eq!(json!(columns), case[role], "{}", case["name"]);
+            }
+            let expected = case["warning"].as_str();
+            let warnings = plan.warnings.join("\n");
+            assert_eq!(plan.warnings.len(), expected.iter().len(), "{warnings}");
+            assert!(warnings.contains(expected.unwrap_or("")), "{warnings}");
+        }
+    }
 }
