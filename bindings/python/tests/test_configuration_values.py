@@ -351,6 +351,8 @@ def test_words_for_missing_values_can_be_metadata_categories(tmp_path, files):
         ("null.yaml", "~", "must be a mapping"),
         ("list.yaml", "- a\n- b\n", "must be a mapping"),
         ("syntax.yaml", "k: v\n  bad: true", "line 2"),
+        ("on.yaml", "join: {to: x, on: id}", "here as true. Write the key in quotes, such as 'on'"),
+        ("number.yaml", "1: X.csv", "Write the key 1 in quotes"),
     ],
 )
 def test_a_configuration_file_that_is_no_mapping_is_refused(tmp_path, name, text, message):

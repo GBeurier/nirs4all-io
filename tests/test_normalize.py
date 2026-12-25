@@ -112,6 +112,11 @@ def test_legacy_aliased_input_end_to_end():
     assert len(spec.sources) == 4
 
 
+@pytest.mark.parametrize("aggregate", [{"by": "site", "method": "median"}, {"by": "site", "method": "median", "exclude_outliers": True}, {"method": "vote"}])
+def test_the_mapping_form_of_aggregate_is_read_beside_train_x(aggregate):
+    assert normalize_to_spec_dict({"train_x": "X.csv", "aggregate": aggregate})["aggregate"] == aggregate
+
+
 def test_new_spec_passes_through():
     new_spec = {"sources": [{"id": "x", "role": "features", "input": "x.csv"}]}
     assert normalize_to_spec_dict(new_spec) == new_spec

@@ -577,8 +577,12 @@ fn source_params(
 
 fn aggregate_block(config: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
-    if let Some(v) = config.get("aggregate").filter(|v| !v.is_null()) {
-        out.insert("by".into(), v.clone());
+    match config.get("aggregate").filter(|v| !v.is_null()) {
+        Some(Value::Object(block)) => out.clone_from(block),
+        Some(by) => {
+            out.insert("by".into(), by.clone());
+        }
+        None => {}
     }
     if let Some(v) = config.get("aggregate_method").filter(|v| !v.is_null()) {
         out.insert("method".into(), v.clone());

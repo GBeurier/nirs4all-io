@@ -17,6 +17,18 @@ fn false_declares_no_repetition() {
     assert_eq!(spec, read(json!({"train_x": "X.csv"})).unwrap());
 }
 
+/// `aggregate` is a column name or a mapping, as beside `sources`.
+#[test]
+fn the_mapping_form_of_aggregate_is_read_beside_train_x() {
+    let flat = json!({"train_x": "X.csv", "aggregate": "site", "aggregate_method": "median"});
+    let mapping = json!({"train_x": "X.csv", "aggregate": {"by": "site", "method": "median"}});
+    let spec = read(mapping).unwrap();
+    assert_eq!(spec, read(flat).unwrap());
+    let aggregate = spec.aggregate.unwrap();
+    assert_eq!(aggregate.by.as_deref(), Some("site"));
+    assert_eq!(aggregate.method, AggregateMethod::Median);
+}
+
 #[test]
 fn names_are_read_in_any_case() {
     let spec = read(json!({

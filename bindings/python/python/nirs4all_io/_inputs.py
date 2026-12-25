@@ -59,8 +59,11 @@ def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
                 raise ValueError("Cyclic YAML aliases are not dataset configs")
             ancestors = ancestors | {id(value)}
         if isinstance(value, dict):
-            if not all(isinstance(key, str) for key in value):
-                raise ValueError("Dataset config keys must be strings")
+            for key in value:
+                if isinstance(key, bool):
+                    raise ValueError(f"Dataset config keys must be strings. YAML reads the words on, off, yes and no as true or false, here as {str(key).lower()}. Write the key in quotes, such as 'on'.")
+                if not isinstance(key, str):
+                    raise ValueError(f"Dataset config keys must be strings. Write the key {key} in quotes.")
             return {key: plain(item, ancestors, depth + 1) for key, item in value.items()}
         if isinstance(value, list):
             return [plain(item, ancestors, depth + 1) for item in value]

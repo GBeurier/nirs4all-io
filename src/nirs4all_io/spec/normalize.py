@@ -277,9 +277,8 @@ def _source_params(shared: Any, own: Any, index: int, count: int) -> Any:
 
 
 def _aggregate_block(config: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    if config.get("aggregate") is not None:
-        out["by"] = config["aggregate"]
+    aggregate = config.get("aggregate")
+    out: dict[str, Any] = dict(aggregate) if isinstance(aggregate, dict) else {} if aggregate is None else {"by": aggregate}
     if config.get("aggregate_method") is not None:
         out["method"] = config["aggregate_method"]
     if config.get("aggregate_exclude_outliers") is not None:
