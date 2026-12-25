@@ -1694,6 +1694,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     }
     warn_names_with_spaces(&mut assembled);
     warn_lost_samples(spec, &tables, &mut assembled.warnings);
+    warn_targets_among_spectra(spec, &tables, &mut assembled.warnings);
     let found = tables
         .iter()
         .filter(|(_, table)| !table.findings.is_empty());
@@ -1711,6 +1712,39 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         train_rows.as_deref(),
     )?;
     Ok(assembled)
+}
+
+/// Warn when one file gives the same column as a feature and as a target.
+fn warn_targets_among_spectra(
+    spec: &DatasetSpec,
+    tables: &IndexMap<String, SourceTable>,
+    warnings: &mut Vec<String>,
+) {
+    let columns = |source: &SourceSpec, role: &str| -> Vec<&str> {
+        let table = tables.get(&source.id).filter(|_| source.input.is_string());
+        let roles = table.map_or(&[][..], |table| &table.roles);
+        let held = roles.iter().filter(|(_, held)| held == role);
+        held.map(|(name, _)| name.as_str()).collect()
+    };
+    for source in &spec.sources {
+        let targets = columns(source, "targets");
+        for other in spec.sources.iter().filter(|o| o.input == source.input) {
+            let spectra = columns(other, "features");
+            let both: Vec<&str> = targets
+                .iter()
+                .filter(|name| spectra.contains(name))
+                .copied()
+                .collect();
+            if let Some(last) = both.last() {
+                warnings.push(format!(
+                    "{}: {} column(s) are features and targets at once, for example '{last}', so a model can \
+                     read its target; name the target in target_column, or select the columns of each",
+                    crate::pyfmt::py_str_scalar(&source.input),
+                    both.len(),
+                ));
+            }
+        }
+    }
 }
 
 /// Warn when `remove_feature` leaves out more than a tenth of the columns of a source.

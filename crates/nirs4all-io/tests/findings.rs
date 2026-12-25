@@ -69,3 +69,18 @@ fn a_sample_that_is_read_as_column_names_is_reported() {
     assert_eq!(declared.blocks["train"].n_samples, 3);
     assert!(declared.findings.is_empty() && declared.warnings.is_empty());
 }
+
+#[test]
+fn a_file_that_gives_features_and_targets_is_reported() {
+    let table = &[("all.csv", "1000,1002,protein\n0.1,0.2,9\n0.4,0.5,8\n")];
+    let params = json!({"delimiter": ","});
+    let both = json!({"train_x": "all.csv", "train_y": "all.csv", "global_params": params});
+    let data = load(table, both);
+    assert!(
+        data.warnings[0].starts_with("all.csv: 3 column(s) are features and targets at once"),
+        "{:?}",
+        data.warnings
+    );
+    let one = json!({"train_x": "all.csv", "target_column": "protein", "global_params": params});
+    assert!(load(table, one).warnings.is_empty());
+}
