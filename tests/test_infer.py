@@ -449,6 +449,31 @@ def test_decimal_inference_bom_and_structural_parameters(tmp_path):
 _ROLE_CASES = _path_json.loads((_Path(__file__).parent / "fixtures" / "column_role_cases.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_a_missing_reference_value_keeps_the_proposal(tmp_path, separate):
+    bands = {str(1100 + 20 * j): [0.25 + (i * 7 + j) % 5 for i in range(5)] for j in range(4)}
+    protein = {"protein": [12.5, 8.25, None, 9.5, 11.5]}
+    if separate:
+        _csv(tmp_path / "Xcal.csv", pd.DataFrame(bands))
+        _csv(tmp_path / "Ycal.csv", pd.DataFrame(protein))
+    else:
+        _csv(tmp_path / "data.csv", pd.DataFrame(protein | bands))
+    plan = nio.infer(tmp_path if separate else tmp_path / "data.csv")
+    assert (plan.task_type.value, plan.warnings) == ("regression", [])
+    y = nio.load(plan.accept(), target="assembled").blocks["train"].y
+    np.testing.assert_array_equal(y.ravel(), [12.5, 8.25, np.nan, 9.5, 11.5])
+
+
+def test_a_missing_spectral_value_is_refused_by_load_only(tmp_path):
+    bands = {str(1100 + 20 * j): [0.25 + (i * 7 + j) % 5 for i in range(5)] for j in range(4)}
+    bands["1140"][3] = None
+    _csv(tmp_path / "data.csv", pd.DataFrame({"protein": [12.5, 8.25, 7.5, 9.5, 11.5]} | bands))
+    plan = nio.infer(tmp_path / "data.csv")
+    assert [g["col"] for g in plan.columns[0]["column_roles"] if g["role"] == "targets"] == ["protein"]
+    with pytest.raises(nio.SpecError, match=r"First NA in column '1140' \(row: 3\)"):
+        nio.load(plan.accept(), target="assembled")
+
+
 @pytest.mark.parametrize("suffix", ["csv", "parquet"])
 @pytest.mark.parametrize("case", _ROLE_CASES, ids=lambda case: case["name"])
 def test_a_band_is_never_the_target(tmp_path, case, suffix):

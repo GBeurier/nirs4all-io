@@ -206,6 +206,44 @@ fn a_file_of_class_labels_keeps_every_sample() {
     assert!(error.to_string().contains("3 rows"), "{error}");
 }
 
+/// The Python test of the same name has the same values.
+#[test]
+fn a_missing_reference_value_keeps_the_proposal() {
+    let y = ["12.5", "8.25", "", "9.5", "11.5"];
+    let directory = tempfile::tempdir().unwrap();
+    let (mut table, mut spectra, mut references) = (
+        String::from("protein;1100;1120;1140;1160\n"),
+        String::from("1100;1120;1140;1160\n"),
+        String::from("protein\n"),
+    );
+    for (i, y) in y.iter().enumerate() {
+        let bands: Vec<String> = (0..4)
+            .map(|j| (0.25 + ((i * 7 + j) % 5) as f64).to_string())
+            .collect();
+        table += &format!("{y};{}\n", bands.join(";"));
+        spectra += &format!("{}\n", bands.join(";"));
+        references += &format!("{y}\n");
+    }
+    let (single, folder) = (
+        directory.path().join("data.csv"),
+        directory.path().join("xy"),
+    );
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&single, table).unwrap();
+    std::fs::write(folder.join("Xcal.csv"), spectra).unwrap();
+    std::fs::write(folder.join("Ycal.csv"), references).unwrap();
+    for path in [single, folder] {
+        let plan = infer_path(path.to_str().unwrap(), &Default::default()).unwrap();
+        assert_eq!(plan.task_type.unwrap().value, "regression");
+        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        let data = assemble(&plan.resolved_spec.unwrap(), directory.path()).unwrap();
+        let loaded = &data.blocks["train"].y.as_ref().unwrap().data;
+        assert_eq!(loaded.len(), 5);
+        assert!(loaded[2].is_nan());
+        assert_eq!((loaded[1], loaded[3]), (8.25, 9.5));
+    }
+}
+
 /// The Python test of the same name reads the same cases.
 #[test]
 fn a_band_is_never_the_target() {

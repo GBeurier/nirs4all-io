@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 
 import nirs4all_io as nio
-from nirs4all_io.materialize.loaders import NAError
 
 MISSING = [
     "", "NA", "na", "Na", "nA", "N/A", "n/a", "N/a", "NaN", "nan", "Nan", "NAN", "naN", "nAn", "null", "NULL", "Null",
@@ -39,9 +38,9 @@ def _train(tmp_path, role, token):
 def test_target_token_is_missing_and_the_column_stays_numeric(tmp_path, token):
     y = _train(tmp_path, "target", token).y[:, 0]
     np.testing.assert_array_equal(y, [np.nan if row == ROW else 10 + 1.5 * row for row in range(8)])
-    # inspection sees the same missing cell: the default inference policy refuses it instead of reading a text column
-    with pytest.raises(NAError, match="column 'y'"):
-        nio.infer(str(tmp_path))
+    # inspection sees the same missing cell: the column stays numeric and is proposed as the target
+    columns = nio.infer(str(tmp_path)).resolved_spec.to_dict()["sources"][0]["columns"]
+    assert next(entry["role"] for entry in columns if "y" in entry["select"]) == "targets"
 
 
 @pytest.mark.parametrize("token", MISSING)

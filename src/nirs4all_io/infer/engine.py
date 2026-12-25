@@ -23,8 +23,8 @@ from ..materialize.loaders import coerce_numeric, discovery_table, effective_par
 from ..resolve import resolve
 from ..resolve.resolver import InputItem, _absolutize_file_references, _file_reference_table
 from ..spec import DatasetSpec
-from ..spec.dataset_spec import LoadingParams
-from ..spec.enums import Role
+from ..spec.dataset_spec import LoadingParams, NaConfig
+from ..spec.enums import NaPolicy, Role
 from .describe import FileDescription, describe
 from .detectors import detect_signal_type, detect_task_type
 from .identity import classify_metadata_relation, coverage_audit, detect_replicate_grouping, detect_sample_id, is_id_like_name, key_sources_by_id, repetition_profile
@@ -232,8 +232,6 @@ def _record_description(desc: FileDescription, params: dict, source_id: str, fil
 
 
 def _infer_single_file(path: str, plan: DatasetPlan) -> dict:
-    from ..spec.dataset_spec import LoadingParams
-
     desc = describe(path)
     # Read WITH a header using the detected delimiter so the inferred name-based
     # column roles match what load() will read. Like nirs4all's loader, default
@@ -241,7 +239,7 @@ def _infer_single_file(path: str, plan: DatasetPlan) -> dict:
     # numeric wavelength header is unreliable).
     params: dict = {"has_header": True}
     _select_description_params(desc, params, True)
-    table = read_table(path, LoadingParams.from_dict(params))
+    table = read_table(path, _params_from({"params": params}))
     _record_description(desc, params, "data", Path(path).name, plan)
     desc.column_names = list(table.df.columns)
     guesses = infer_column_roles(desc, table.df, Path(path).name, plan.warnings)
@@ -374,10 +372,11 @@ def _first_target_values(spec_dict: dict, feature_src: dict, feature_df: pd.Data
     return None, ""
 
 
-def _params_from(src: dict):
-    from ..spec.dataset_spec import LoadingParams
-
-    return LoadingParams.from_dict(src.get("params"))
+def _params_from(src: dict) -> LoadingParams:
+    """Loading params of a source. A proposal keeps the missing cells: only ``load`` applies the NA policy."""
+    params = LoadingParams.from_dict(src.get("params"))
+    params.na = NaConfig(policy=NaPolicy.IGNORE)
+    return params
 
 
 def _source_paths(src: dict, refs: dict[str, InputItem]) -> list[Path]:

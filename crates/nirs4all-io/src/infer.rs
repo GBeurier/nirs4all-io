@@ -23,6 +23,7 @@ use nirs4all_io_core::infer::plan::{DatasetPlan, Decision};
 use nirs4all_io_core::infer::InferOptions;
 use nirs4all_io_core::pyfmt::{py_float_repr, py_round};
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
+use nirs4all_io_core::spec::enums::NaPolicy;
 use nirs4all_io_core::spec::selectors::Selector;
 use nirs4all_io_core::spec::{DatasetSpec, SpecError};
 use regex::Regex;
@@ -58,10 +59,18 @@ pub fn describe(path: &Path) -> FileDescription {
 }
 
 fn params_from(src: &Value, global: Option<&Value>) -> LoadingParams {
-    nirs4all_io_core::materialize::effective_params(
+    keep_missing(nirs4all_io_core::materialize::effective_params(
         &LoadingParams::from_value(global).unwrap_or_default(),
         &LoadingParams::from_value(src.get("params")).unwrap_or_default(),
-    )
+    ))
+}
+
+/// A proposal keeps the missing cells where only `load` refuses them.
+fn keep_missing(mut params: LoadingParams) -> LoadingParams {
+    if matches!(params.na.policy, NaPolicy::Auto | NaPolicy::Abort) {
+        params.na.policy = NaPolicy::Ignore;
+    }
+    params
 }
 
 /// Resolve the input string (dir/file/glob) and infer a plan.
@@ -230,7 +239,9 @@ fn infer_single_file(
     warn_inferred_header(&desc, &selected, None, &name, &mut plan.warnings);
     select_description_params(&desc, &mut selected, true, None);
     record_description(&desc, &selected, "data", &name, plan);
-    let params = LoadingParams::from_value(Some(&Value::Object(selected.clone())))?;
+    let params = keep_missing(LoadingParams::from_value(Some(&Value::Object(
+        selected.clone(),
+    )))?);
     if params.has_header == Some(false) {
         desc.is_wavelength_header = false;
     }
