@@ -46,7 +46,7 @@ new minor is an explicit, tested consumer decision. Exact, reproducible versions
 lockfiles (`Cargo.lock`, `bindings/*/Cargo.lock`, `bindings/r/Cargo.lock.rust`,
 uv/pip locks, `package-lock.json`) and in the release order. This repository
 consumes `nirs4all-formats` and `nirs4all-formats-core` `"0.6.0"` and the Rust `dag-ml-data` and
-`dag-ml-data-provider` 0.3 series. The Python `dagml` extra selects
+`dag-ml-data-provider` 0.4 series. The Python `dagml` extra selects
 `dag-ml-data>=0.4,<0.5`, and the oracle Formats extra selects
 `nirs4all-formats>=0.6,<0.7`. Its own crates and bindings (`nirs4all-io-core`,
 `nirs4all-io`, `nirs4all-io-dagml`, the C ABI, CLI, Python, WASM, R and MATLAB
