@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 
 use crate::infer::table::{ColDtype, NumericKind};
 use crate::spec::dataset_spec::{FormatParams, LoadingParams, NaConfig};
-use crate::spec::enums::{FillMethod, NaPolicy};
+use crate::spec::enums::{FillMethod, HeaderUnit, NaPolicy};
 use crate::spec::SpecError;
 use serde_json::Value;
 
@@ -722,7 +722,10 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
         )));
     };
     let missing = MissingMarkers::declared(params);
-    let has_header = params.has_header.unwrap_or(true) && !records.is_empty();
+    let records = &kept_rows(records, params)?;
+    let numbers = |cell: &C| sheet_cell_text(&cell.clone().into());
+    let first: Vec<String> = records.iter().take(1).flatten().map(numbers).collect();
+    let has_header = reads_header(params, &first, '.') && !records.is_empty();
     let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
     if let Some(limits) = limits {
@@ -817,6 +820,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
             column
         })
         .collect();
+    let columns = chosen_columns(params, columns)?;
     refuse_unapplied_options(params, &columns, "spreadsheets")?;
     apply_na_policy(
         &Frame {
@@ -826,6 +830,182 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
         },
         &params.na,
     )
+}
+
+/// The value of an option that counts rows.
+fn row_count(params: &LoadingParams, name: &str) -> Result<Option<usize>, SpecError> {
+    match params.format.values.get(name).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|rows| usize::try_from(rows).ok())
+            .map(Some)
+            .ok_or_else(|| {
+                SpecError::new(format!(
+                    "loading.format.{name} must be a number of rows, got {}",
+                    crate::pyfmt::py_repr(value)
+                ))
+            }),
+    }
+}
+
+/// Text without the lines of `skiprows`: a number of lines above the table.
+fn without_skipped_lines<'a>(
+    bytes: &'a [u8],
+    params: &LoadingParams,
+) -> Result<std::borrow::Cow<'a, [u8]>, SpecError> {
+    let mut rest = bytes;
+    for _ in 0..row_count(params, "skiprows")?.unwrap_or(0) {
+        let end = rest.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
+        let Some(end) = end else {
+            rest = &[];
+            break;
+        };
+        let crlf = rest[end..].starts_with(b"\r\n");
+        rest = &rest[end + 1 + usize::from(crlf)..];
+    }
+    Ok(rest.into())
+}
+
+/// The rows of a worksheet that `skiprows` and `nrows` keep, with the header.
+fn kept_rows<C: Clone>(
+    records: &[Vec<C>],
+    params: &LoadingParams,
+) -> Result<Vec<Vec<C>>, SpecError> {
+    let first = row_count(params, "skiprows")?.unwrap_or(0);
+    let header = usize::from(params.has_header.unwrap_or(true));
+    let count = row_count(params, "nrows")?.map_or(usize::MAX, |n| n.saturating_add(header));
+    Ok(records.iter().skip(first).take(count).cloned().collect())
+}
+
+fn first_record(bytes: &[u8], delimiter: char) -> Result<Vec<String>, SpecError> {
+    let line = dialect_records(bytes, delimiter as u8, false);
+    let line = line.first().map_or(&[][..], |(_, line)| line);
+    Ok(read_delimited_records(line, delimiter, false, None)?
+        .into_iter()
+        .next()
+        .unwrap_or_default())
+}
+
+/// Whether the first row names the columns. `header_unit: none` declares that the
+/// spectra have no axis: a first row of numbers is then a sample, unless its steps
+/// are equal, as the numbers of columns are.
+fn reads_header(params: &LoadingParams, first: &[String], decimal: char) -> bool {
+    params.has_header.unwrap_or_else(|| {
+        params.header_unit != Some(HeaderUnit::None)
+            || header_numbers(first, decimal).is_none_or(|row| has_equal_steps(first, &row))
+    })
+}
+
+/// The numbers of a header row, or `None` if one name is not a number.
+/// `0.5.1` is the second column of the name `0.5`.
+fn header_numbers(names: &[String], decimal: char) -> Option<Vec<f64>> {
+    let number = |name: &str| {
+        super::numeric::checked_decimal_f64(super::frame::numeric_view(name, decimal).trim())
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    let row: Vec<f64> = names
+        .iter()
+        .map(|name| {
+            number(name).or_else(|| {
+                let (base, _) = name.rsplit_once('.')?;
+                names
+                    .iter()
+                    .any(|other| other == base)
+                    .then(|| number(base))?
+            })
+        })
+        .collect::<Option<_>>()?;
+    (!row.is_empty()).then_some(row)
+}
+
+/// Whether the steps are equal, up to one unit of the last decimal that is written.
+fn has_equal_steps(names: &[String], row: &[f64]) -> bool {
+    let decimals = |name: &String| name.rsplit_once(['.', ',']).map_or(0, |(_, d)| d.len());
+    let unit = 10_f64.powi(-(names.iter().map(decimals).max().unwrap_or(0) as i32));
+    let steps: Vec<f64> = row.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    steps.len() > 1
+        && steps[0] != 0.0
+        && steps
+            .iter()
+            .all(|step| (step - steps[0]).abs() <= 1e-5 * steps[0].abs() + 1.01 * unit)
+}
+
+/// Whether the column names of a table look like one more of its rows: they are
+/// numbers, their median lies near the cells below them and, for spectra, they do
+/// not rise or fall steadily as an axis does.
+pub(crate) fn header_looks_like_a_row(frame: &Frame, spectra: bool, decimal: char) -> bool {
+    let Some(mut row) = header_numbers(&frame.column_names(), decimal) else {
+        return false;
+    };
+    let rises = |row: &[f64]| row.len() > 1 && row.windows(2).all(|pair| pair[0] < pair[1]);
+    let falls = |row: &[f64]| row.len() > 1 && row.windows(2).all(|pair| pair[0] > pair[1]);
+    if spectra && (rises(&row) || falls(&row)) {
+        return false;
+    }
+    // A hundred rows show the range of the values.
+    let cells = frame.columns.iter().flat_map(|column| {
+        let cells = column.values.iter().take(100);
+        cells
+            .map(|cell| cell.to_numeric())
+            .filter(|v| v.is_finite())
+    });
+    let (low, high) = cells.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+        (low.min(value), high.max(value))
+    });
+    row.sort_by(f64::total_cmp);
+    let middle = row.len() / 2;
+    let median = (row[middle] + row[(row.len() - 1) / 2]) / 2.0;
+    low <= high && low - (high - low) <= median && median <= high + (high - low)
+}
+
+/// Keep the columns of `usecols` and leave out those of `index_col`. Both take a
+/// name, a position or a list of them. The order of the file stays.
+fn chosen_columns(params: &LoadingParams, columns: Vec<Column>) -> Result<Vec<Column>, SpecError> {
+    let positions = |name: &str| -> Result<Option<HashSet<usize>>, SpecError> {
+        let Some(value) = params.format.values.get(name) else {
+            return Ok(None);
+        };
+        if value.is_null() || *value == false {
+            return Ok(None);
+        }
+        let entries = value
+            .as_array()
+            .map_or(slice::from_ref(value), Vec::as_slice);
+        entries
+            .iter()
+            .map(|entry| {
+                let position = match entry {
+                    Value::String(text) => columns.iter().position(|c| c.name == *text),
+                    _ => entry
+                        .as_u64()
+                        .and_then(|index| usize::try_from(index).ok())
+                        .filter(|index| *index < columns.len()),
+                };
+                position.ok_or_else(|| {
+                    SpecError::new(format!(
+                        "loading.format.{name}: {} is not a column of the table, which has {} \
+                         columns: {:?}",
+                        crate::pyfmt::py_repr(entry),
+                        columns.len(),
+                        columns.iter().take(10).map(|c| &c.name).collect::<Vec<_>>()
+                    ))
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(Some)
+    };
+    let (used, index) = (positions("usecols")?, positions("index_col")?);
+    Ok(columns
+        .into_iter()
+        .enumerate()
+        .filter(|(position, _)| {
+            used.as_ref().is_none_or(|used| used.contains(position))
+                && index.as_ref().is_none_or(|index| !index.contains(position))
+        })
+        .map(|(_, column)| column)
+        .collect())
 }
 
 /// Maximum decoded prefix inspected for an undeclared CSV dialect.
@@ -991,17 +1171,29 @@ pub fn refuse_unapplied_options(
                 s.as_u64() == Some(i as u64) || s.as_str() == Some(c.name.as_str())
             })
     };
+    // Text tables and worksheets have already applied the options of `chosen_columns`
+    // and `kept_rows`.
+    let applied = matches!(table, "delimited text" | "spreadsheets");
     let refused = ["usecols", "columns"]
         .into_iter()
+        .filter(|name| !applied || *name == "columns")
         .find(|name| option(name).is_some_and(|value| !every_column(value)))
         .or_else(|| {
-            option("skiprows")
-                .filter(|v| v.as_u64() != Some(0) && v.as_array().is_none_or(|a| !a.is_empty()))
-                .map(|_| "skiprows")
+            ["skiprows", "nrows", "index_col"]
+                .into_iter()
+                .filter(|_| !applied)
+                .find(|name| {
+                    let empty = |v: &Value| {
+                        v.as_array().is_some_and(Vec::is_empty)
+                            || (*name == "skiprows" && v.as_u64() == Some(0))
+                            || (*name == "index_col" && *v == false)
+                    };
+                    option(name).is_some_and(|v| !empty(v))
+                })
         });
     match refused {
-        Some("skiprows") => Err(SpecError::new(format!(
-            "loading.format.skiprows is not supported for {table}; remove these rows from the file"
+        Some(name @ ("skiprows" | "nrows")) => Err(SpecError::new(format!(
+            "loading.format.{name} is not supported for {table}; remove these rows from the file"
         ))),
         Some(name) => Err(SpecError::new(format!(
             "loading.format.{name} is not supported for {table}; \
@@ -1027,6 +1219,7 @@ pub fn refuse_undeclared_delimiter(
     if params.delimiter.as_deref().is_some_and(|d| !d.is_empty()) {
         return Ok(());
     }
+    let bytes = &without_skipped_lines(bytes, params)?;
     let detail = match undeclared_delimiter(bytes) {
         DelimiterVerdict::Default => return Ok(()),
         DelimiterVerdict::Detected(delimiter) => format!(
@@ -1222,8 +1415,12 @@ pub(crate) fn read_table_bytes_for_keys(
         .next()
         .unwrap_or('.');
     let missing = MissingMarkers::declared(params);
-    let has_header = params.has_header.unwrap_or(true);
-    let records = read_delimited_records(bytes, delimiter, has_header, limits)?;
+    let bytes = &without_skipped_lines(bytes, params)?;
+    let has_header = reads_header(params, &first_record(bytes, delimiter)?, decimal);
+    let mut records = read_delimited_records(bytes, delimiter, has_header, limits)?;
+    if let Some(rows) = row_count(params, "nrows")? {
+        records.truncate(rows.saturating_add(usize::from(has_header)));
+    }
     let first_width = if has_header {
         records.first().map(|row| (0, row.len()))
     } else {
@@ -1236,10 +1433,16 @@ pub(crate) fn read_table_bytes_for_keys(
     if let Some((first, width)) = first_width {
         for (index, row) in records.iter().enumerate().skip(first + 1) {
             if row.len() > width {
+                let title = has_header && records[first + 1..].iter().all(|r| r.len() > width + 1);
                 return Err(SpecError::new(format!(
-                    "csv width error: record {} has {} fields, expected {width}",
+                    "csv width error: record {} has {} fields, expected {width}{}",
                     index + 1,
-                    row.len()
+                    row.len(),
+                    if title {
+                        "; if the first line is a title above the column names, declare skiprows: 1"
+                    } else {
+                        ""
+                    }
                 )));
             }
         }
@@ -1306,6 +1509,7 @@ pub(crate) fn read_table_bytes_for_keys(
             column
         })
         .collect();
+    let columns = chosen_columns(params, columns)?;
     refuse_unapplied_options(params, &columns, "delimited text")?;
     apply_na_policy(
         &Frame {

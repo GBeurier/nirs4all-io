@@ -20,6 +20,7 @@ import glob
 import json
 import os
 import warnings
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -401,6 +402,7 @@ def load(
     base_dir: str | Path | None = None,
     spectro_dataset_cls: type | None = None,
     limits: dict[str, int] | str | None = None,
+    align: Callable[[dict[str, Any], list[str]], dict[str, list[tuple[int, list[int]]]]] | None = None,
 ) -> Any:
     """Materialize ``input``.
 
@@ -410,7 +412,9 @@ def load(
     Args:
         input: A path (``str`` or :class:`~pathlib.Path`), a list of files, or a
             config ``dict``, or a NumPy input. For ``(X, y, split)``, supply one
-            ``train``, ``test``, ``val``, or ``predict`` label per row.
+            ``train``, ``test``, ``val``, or ``predict`` label per row. A config can
+            hold arrays and DataFrames where it names files. They keep their missing
+            cells, unless the config declares ``na_policy``.
         target: ``"assembled"`` → the rounded structural summary ``dict``;
             ``"spectrodataset"`` → a nirs4all ``SpectroDataset`` (lazy import).
         conventions: Optional convention names.
@@ -419,6 +423,10 @@ def load(
             the ``"spectrodataset"`` adapter without nirs4all installed.
         limits: Host read/decompression/shape budgets; omitted fields use defaults.
             ``"unlimited"`` is an explicit trusted-input opt-out.
+        align: For ``"spectrodataset"``, chooses the columns of each partition. It takes
+            the assembled ``dict`` and the names of its partitions, and returns for each
+            one the ``(source, columns)`` pairs that go to the dataset, in the order of
+            the first partition. By default, the partitions must hold the same columns.
 
     Returns:
         The assembled summary ``dict`` or a ``SpectroDataset``.
@@ -427,10 +435,10 @@ def load(
         if target in {"dataset_package", "package"}:
             return input
         if target == "spectrodataset":
-            return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls)
+            return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls, align=align)
         if target == "assembled":
             return input.to_assembled()
-    from ._inputs import array_payload, yaml_config
+    from ._inputs import array_payload, keep_missing_cells, take_tables, yaml_config
     from ._native import assemble_frames
     memory = array_payload(input, name, limits)
     if memory is not None:
@@ -443,14 +451,22 @@ def load(
         if target in {"dataset_package", "package"}:
             return DatasetPackage(full)
         if target == "spectrodataset":
-            return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls)
+            return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls, align=align)
         raise ValueError(f"unknown target {target!r}")
     input, config_base, limits = yaml_config(input, limits)
     native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
     if config_base is not None:
         native_input = _native_to_spec(native_input, conventions, name)
         _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
-    load_options = {} if limits is None else {"limits": limits}
+    load_options: dict[str, Any] = {} if limits is None else {"limits": limits}
+    if isinstance(native_input, dict):
+        named, tables = take_tables(native_input)
+        if tables:
+            native_input = _native_to_spec(named, conventions, name)
+            keep_missing_cells(native_input, tables)
+            load_options["tables"] = tables
+            if target == "assembled":
+                return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options))).to_assembled()
     if target == "assembled":
         summary = load_summary(native_input, conventions, name, **load_options)
         require_assembled_dataset(summary)
@@ -459,7 +475,7 @@ def load(
         return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
     if target == "spectrodataset":
         full = assembled_full(native_input, conventions, name, storage=_SPECTRODATASET_STORAGE, **load_options)
-        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls)
+        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls, align=align)
     if target in {"dag-ml-data", "dag_ml_data"}:
         raise NotImplementedError(
             "target 'dag-ml-data' is not exposed by the Python pyo3 binding; use the Rust bridge crate "

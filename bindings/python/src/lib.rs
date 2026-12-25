@@ -10,10 +10,12 @@
 //! objects via `pythonize`. Nothing here imports `nirs4all`.
 
 use nirs4all_io_facade::api::{
-    load_assembled_with_limits, load_package_with_limits_and_storage, to_spec as facade_to_spec,
-    Input, LoadLimits,
+    load_assembled_with_limits, load_package_with_tables, to_spec as facade_to_spec, Input,
+    LoadLimits,
 };
-use nirs4all_io_facade::core::materialize::{NumericStorage, NumericStorageOptions};
+use nirs4all_io_facade::core::materialize::{
+    AssembledDataset, NumericStorage, NumericStorageOptions,
+};
 use nirs4all_io_facade::core::spec::{validate_spec, DatasetSpec};
 use nirs4all_io_facade::infer::{infer_path, infer_paths};
 use nirs4all_io_facade::materialize;
@@ -226,7 +228,7 @@ fn load_summary(
 /// Materialize an input and return the full-precision arrays dict consumed by the
 /// Python SpectroDataset adapter (X/y/processing matrices, metadata, weights, folds).
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, storage=None))]
+#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, storage=None, tables=None))]
 fn assembled_full(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
@@ -234,21 +236,33 @@ fn assembled_full(
     name: Option<String>,
     limits: Option<&Bound<'_, PyAny>>,
     storage: Option<&Bound<'_, PyAny>>,
+    tables: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let options = parse_numeric_storage(storage)?;
-    let package = load_package_with_limits_and_storage(
+    let limits = parse_load_limits(limits)?;
+    let tables = match tables {
+        Some(tables) => memory::tables(tables, &limits)?,
+        None => vec![],
+    };
+    let package = load_package_with_tables(
         &to_input(input)?,
         conventions.as_deref(),
         name.as_deref(),
-        parse_load_limits(limits)?,
+        limits,
         &options,
+        tables,
     )
     .map_err(|e| PyValueError::new_err(e.message))?;
-    let full: Value = package
-        .to_assembled()
-        .to_full_value()
-        .map_err(PyValueError::new_err)?;
-    to_py(py, &full)
+    to_py(py, &full_with_findings(&package.to_assembled())?)
+}
+
+/// The assembled values, with the `findings` of the reader if there are any.
+fn full_with_findings(assembled: &AssembledDataset) -> PyResult<Value> {
+    let mut full = assembled.to_full_value().map_err(PyValueError::new_err)?;
+    if !assembled.findings.is_empty() {
+        full["findings"] = serde_json::json!(assembled.findings);
+    }
+    Ok(full)
 }
 
 fn parse_numeric_storage(storage: Option<&Bound<'_, PyAny>>) -> PyResult<NumericStorageOptions> {

@@ -3,6 +3,7 @@
 
 use std::io::Write;
 
+use nirs4all_io::core::materialize::loaders::read_table_bytes;
 use nirs4all_io::core::spec::dataset_spec::LoadingParams;
 use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::materialize::assemble;
@@ -42,14 +43,14 @@ fn load_params(input: &str, params: Value) -> Result<Vec<String>, String> {
 #[test]
 fn an_option_the_text_reader_does_not_apply_is_refused() {
     for (input, option, value) in [
-        ("b.csv", "usecols", json!(["d"])),
-        ("b.csv", "usecols", json!([1, 0, 2])),
         ("b.csv", "columns", json!(["d"])),
-        ("b.csv", "skiprows", json!(1)),
+        ("b.csv", "usecols", json!(["misspelt"])),
+        ("b.csv", "usecols", json!([3])),
+        ("b.csv", "skiprows", json!([1])),
+        ("b.csv", "nrows", json!(-1)),
     ] {
         let error = load(input, json!({ option: value })).expect_err(option);
         assert!(error.contains(option), "{option}: {error}");
-        assert!(error.contains("not supported"), "{option}: {error}");
     }
 }
 
@@ -81,6 +82,55 @@ fn an_option_that_changes_nothing_is_accepted() {
     );
 }
 
+/// `usecols` keeps the order of the file; `index_col` leaves its columns out.
+#[test]
+fn the_rows_and_columns_of_a_text_table_are_chosen() {
+    for (option, value, columns) in [
+        ("usecols", json!(["d"]), vec!["d"]),
+        ("usecols", json!([1, 0]), vec!["c", "d"]),
+        ("index_col", json!(0), vec!["d", "e"]),
+        ("index_col", json!("d"), vec!["c", "e"]),
+        ("index_col", json!(false), vec!["c", "d", "e"]),
+        ("nrows", json!(1), vec!["c", "d", "e"]),
+    ] {
+        assert_eq!(load("b.csv", json!({ option: value })).unwrap(), columns);
+        let beside = json!({"delimiter": ";", option: value});
+        assert_eq!(load_params("b.csv", beside).unwrap(), columns);
+    }
+    let read = |text: &str, params: Value| {
+        let params = LoadingParams::from_value(Some(&params)).unwrap();
+        read_table_bytes(text.as_bytes(), &params).map(|table| (table.column_names(), table.n_rows))
+    };
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let titled = "Moisture 2026\r\n\r\n1000,1002,1004\r\n1,2,3\r\n4,5,6\r\n7,8,9\r\n";
+    let table = read(titled, json!({"delimiter": ",", "skiprows": 2, "nrows": 2}));
+    assert_eq!(table.unwrap(), (names(&["1000", "1002", "1004"]), 2));
+    let error = read(
+        &titled.replacen("\r\n\r\n", "\r\n", 1),
+        json!({"delimiter": ","}),
+    );
+    assert!(error.unwrap_err().message.contains("skiprows: 1"));
+}
+
+/// Without an axis, numbers in the first row are a sample, unless they count columns.
+#[test]
+fn header_unit_none_reads_a_first_row_of_numbers_as_a_sample() {
+    let rows = |text: &str| {
+        let params = json!({"delimiter": ",", "header_unit": "none"});
+        read_table_bytes(
+            text.as_bytes(),
+            &LoadingParams::from_value(Some(&params)).unwrap(),
+        )
+        .unwrap()
+        .n_rows
+    };
+    assert_eq!(rows("0.51,0.52,0.57\n0.41,0.42,0.47\n"), 2);
+    assert_eq!(rows("0,1,2\n0.41,0.42,0.47\n"), 1);
+    // Wavelengths that are rounded to one decimal.
+    assert_eq!(rows("1000.1,1000.4,1000.8\n0.41,0.42,0.47\n"), 1);
+    assert_eq!(rows("a,b,c\n0.41,0.42,0.47\n"), 1);
+}
+
 /// The options of a table act beside the parameters as they do in `format`.
 #[test]
 fn an_option_beside_the_parameters_is_never_left_out() {
@@ -88,10 +138,7 @@ fn an_option_beside_the_parameters_is_never_left_out() {
         load_params(input, json!({"delimiter": ";", option: value}))
     };
     for (option, value) in [
-        ("usecols", json!(["d"])),
         ("columns", json!(["d"])),
-        ("skiprows", json!(1)),
-        ("nrows", json!(1)),
         ("header", json!(1)),
         ("na_filter", json!(false)),
         ("delimitre", json!(",")),

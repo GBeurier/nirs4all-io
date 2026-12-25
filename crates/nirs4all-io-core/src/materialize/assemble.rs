@@ -22,7 +22,9 @@ mod records;
 #[cfg(test)]
 use block::encode_categorical;
 use block::{assemble_block, slice_block};
-use missing::{apply_role_na_policy, defer_sample_removal, missing_rows};
+use missing::{
+    apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_in_spectra,
+};
 #[cfg(test)]
 use partitions::mask_from_index_lists;
 use partitions::{attach_folds, split_partition_mask};
@@ -50,9 +52,9 @@ use super::join::{
     merge_by_key_with_limits,
 };
 use super::loaders::{
-    apply_na_policy, effective_params, read_sheet, read_table_bytes_for_keys,
-    refuse_unapplied_options, refuse_undeclared_delimiter, MissingMarkers, Sheet,
-    TabularReadLimits,
+    apply_na_policy, effective_params, header_looks_like_a_row, read_sheet,
+    read_table_bytes_for_keys, refuse_unapplied_options, refuse_undeclared_delimiter,
+    MissingMarkers, Sheet, TabularReadLimits,
 };
 use super::numeric::NumericStorageOptions;
 
@@ -272,6 +274,10 @@ pub struct AssembledDataset {
     pub aggregate: Option<AggregateSpec>,
     pub warnings: Vec<String>,
     pub audits: Vec<Value>,
+    /// What a caller needs to know about a source that the blocks do not show, by
+    /// source: `removed_columns` (position and name) of `width` columns, the first
+    /// `text_in_features`, `first_row_looks_like_a_sample`.
+    pub findings: IndexMap<String, Value>,
 }
 
 impl AssembledDataset {
@@ -465,6 +471,94 @@ struct SourceTable {
     variations: Vec<(String, Matrix)>,
     /// Original source positions to remove, applied only after all sources align.
     remove_rows: Option<Vec<bool>>,
+    first_row: FirstRow,
+    findings: Map<String, Value>,
+}
+
+/// What the row that names the columns looks like.
+#[derive(Clone, Copy, PartialEq)]
+enum FirstRow {
+    Names,
+    /// `0, 1, 2...`, as pandas writes an array. It can also be a sample.
+    Counted,
+    Sample,
+}
+
+/// Describe the first row of a table. Decoded records, and tables that hold their
+/// names apart from the cells, have none. One that is declared (`has_header`) names
+/// the columns of targets and metadata.
+fn first_row_kind(
+    source: &SourceSpec,
+    spec: &DatasetSpec,
+    sources: &[InMemorySource],
+    df: &Frame,
+    bands: &[String],
+    scope: &NumericScope,
+) -> FirstRow {
+    let params = effective_params(&spec.params, &source.params);
+    let has_names = |table: &InMemorySource| {
+        source.input == table.name && matches!(table.payload, SourcePayload::Frame(_))
+    };
+    let generated = params.has_header == Some(false)
+        || source.merge != MergeMode::None
+        || sources.iter().any(has_names);
+    let spectra = !bands.is_empty();
+    if generated || (!spectra && params.has_header.is_some()) {
+        return FirstRow::Names;
+    }
+    let names = df.column_names();
+    let decimal = names.first().map_or('.', |name| scope.decimal(name, 0));
+    let table = if spectra {
+        df.select(bands)
+    } else {
+        df.clone()
+    };
+    if !header_looks_like_a_row(&table, spectra, decimal) {
+        FirstRow::Names
+    } else if !spectra
+        && names
+            .iter()
+            .enumerate()
+            .all(|(i, name)| *name == i.to_string())
+    {
+        FirstRow::Counted
+    } else {
+        FirstRow::Sample
+    }
+}
+
+/// One message for all files whose first row can be a lost sample.
+fn warn_lost_samples(
+    spec: &DatasetSpec,
+    tables: &IndexMap<String, SourceTable>,
+    warnings: &mut Vec<String>,
+) {
+    let undeclared = |source: &&SourceSpec| {
+        effective_params(&spec.params, &source.params)
+            .has_header
+            .is_none()
+    };
+    let sources: Vec<&SourceSpec> = spec.sources.iter().filter(undeclared).collect();
+    let kind = |source: &&&SourceSpec| tables.get(&source.id).map(|table| table.first_row);
+    let lost = |source: &&&SourceSpec| kind(source) == Some(FirstRow::Sample);
+    // Targets numbered from 0 are names, unless the spectra lost a sample too.
+    let spectra = sources
+        .iter()
+        .filter(lost)
+        .any(|source| has_role(&tables[&source.id], "features"));
+    let files: Vec<String> = sources
+        .iter()
+        .filter(|s| lost(s) || (spectra && kind(s) == Some(FirstRow::Counted)))
+        .map(|source| crate::pyfmt::py_str_scalar(&source.input))
+        .collect();
+    if !files.is_empty() {
+        warnings.push(format!(
+            "{}: the first row holds only numbers and looks like a sample, but it is read as column \
+             names, so this sample is lost; declare has_header: false if the file has no header, or \
+             has_header: true if it has one",
+            files.join(", ")
+        ));
+    }
 }
 
 fn key_list(v: &Value) -> Option<Vec<String>> {
@@ -1200,7 +1294,33 @@ fn build_source_table(
     if source.role == Role::Metadata && na.policy != NaPolicy::RemoveSample {
         na.policy = NaPolicy::Ignore;
     }
+    let bands = |roles: &[(String, String)], df: &Frame| -> Vec<String> {
+        let is_band = |name: &String| roles.iter().any(|(c, r)| c == name && r == "features");
+        df.column_names().into_iter().filter(is_band).collect()
+    };
+    let before = bands(&roles, &df);
+    let mut findings = Map::new();
+    if let Some((column, row, text)) = text_in_spectra(&df, &before, |column, row| {
+        numeric_scope.decimal(column, row)
+    }) {
+        let cell = serde_json::json!({"column": column, "row": row, "text": text});
+        findings.insert("text_in_features".into(), cell);
+    }
+    let first_row = first_row_kind(source, spec, sources, &df, &before, &numeric_scope);
+    if first_row == FirstRow::Sample && !before.is_empty() {
+        let declared = effective_params(&spec.params, &source.params)
+            .has_header
+            .is_some();
+        findings.insert(
+            "first_row_looks_like_a_sample".into(),
+            serde_json::json!({"declared": declared}),
+        );
+    }
     let mut remove_rows = apply_role_na_policy(&mut df, &mut roles, &na)?;
+    if let Some(removed) = removed_columns(&before, &bands(&roles, &df)) {
+        findings.insert("removed_columns".into(), serde_json::json!(removed));
+        findings.insert("width".into(), before.len().into());
+    }
     let row_idx_name = row_idx_col(&source.id);
     if df.has_column(&row_idx_name) {
         return Err(SpecError::new(format!(
@@ -1241,6 +1361,8 @@ fn build_source_table(
         raw_coordinates,
         variations,
         remove_rows,
+        first_row,
+        findings,
     })
 }
 
@@ -1482,6 +1604,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         aggregate: spec.aggregate.clone(),
         warnings: vec![],
         audits: vec![],
+        findings: IndexMap::new(),
     };
 
     let mut combined_df: Option<Frame> = None;
@@ -1569,6 +1692,14 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         }
     }
     warn_names_with_spaces(&mut assembled);
+    warn_lost_samples(spec, &tables, &mut assembled.warnings);
+    let found = tables
+        .iter()
+        .filter(|(_, table)| !table.findings.is_empty());
+    assembled.findings = found
+        .map(|(id, table)| (id.clone(), Value::Object(table.findings.clone())))
+        .collect();
+    warn_removed_columns(&assembled.findings, &mut assembled.warnings);
     refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
     attach_folds(
@@ -1579,6 +1710,19 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         train_rows.as_deref(),
     )?;
     Ok(assembled)
+}
+
+/// Warn when `remove_feature` leaves out more than a tenth of the columns of a source.
+fn warn_removed_columns(findings: &IndexMap<String, Value>, warnings: &mut Vec<String>) {
+    for (source, found) in findings {
+        let removed = found["removed_columns"].as_array().map_or(0, Vec::len);
+        let width = found["width"].as_u64().unwrap_or(0);
+        if removed as u64 * 10 > width {
+            warnings.push(format!(
+                "source '{source}': na.policy 'remove_feature' removed {removed} of {width} columns"
+            ));
+        }
+    }
 }
 
 /// Warn about names of samples or groups that differ only by spaces at the ends:

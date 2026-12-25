@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from ._native import resolved_load_limits
 
@@ -91,7 +92,7 @@ def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
 def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[dict]] | None:
     """Transport supported NumPy inputs as typed frames, without partitioning."""
     if not (isinstance(inp, np.ndarray) or isinstance(inp, tuple) and inp and isinstance(inp[0], np.ndarray)
-            or isinstance(inp, dict) and any(isinstance(value, np.ndarray) for value in inp.values())):
+            or isinstance(inp, dict) and any(isinstance(inp.get(key), np.ndarray) for key in ("X", "x"))):
         return None
     x = y = split = metadata = None
     if isinstance(inp, np.ndarray):
@@ -171,3 +172,51 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
         rows = item["rows"].tolist()
         item["rows"] = [[None if isinstance(value, float) and math.isnan(value) else value for value in row] for row in rows]
     return spec, frames
+
+
+def _cell(value: Any) -> Any:
+    """Give a cell of a DataFrame a type that the native reader knows."""
+    if value is None or value is pd.NaT or value is pd.NA or isinstance(value, float) and math.isnan(value):
+        return None
+    value = value.item() if isinstance(value, np.generic) else value
+    return value if isinstance(value, (bool, int, float, str)) else str(value)
+
+
+def _table(value: Any, name: str) -> dict[str, Any]:
+    """Describe an array, a Series or a DataFrame as a native table. A column without a name has its position."""
+    if isinstance(value, np.ndarray) and value.ndim not in (1, 2):
+        raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
+    frame = pd.DataFrame(value)
+    table = {"name": name, "columns": [str(column) for column in frame.columns]}
+    if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
+        return {**table, "float64": frame.to_numpy(dtype="<f8").tobytes()}
+    return {**table, "rows": [list(row) for row in zip(*([_cell(cell) for cell in frame.iloc[:, index]] for index in range(frame.shape[1])), strict=True)]}
+
+
+def take_tables(config: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Replace the arrays and DataFrames of a configuration by names, and return them as native tables."""
+    tables: list[dict[str, Any]] = []
+
+    def named(value: Any, place: str) -> Any:
+        if isinstance(value, (np.ndarray, pd.DataFrame, pd.Series)):
+            tables.append(_table(value, f"<{place}>"))
+            return f"<{place}>"
+        if isinstance(value, dict):
+            return {key: named(item, f"{place}.{key}" if place else str(key)) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [named(item, f"{place}.{index}") for index, item in enumerate(value)]
+        return value
+
+    return named(config, ""), tables
+
+
+def keep_missing_cells(spec: dict[str, Any], tables: list[dict[str, Any]]) -> None:
+    """Keep the missing cells of arrays and DataFrames, unless the configuration declares another policy."""
+    names = {table["name"] for table in tables}
+    if (spec.get("params") or {}).get("na", {}).get("policy", "auto") != "auto":
+        return
+    for source in spec["sources"]:
+        inputs = source["input"] if isinstance(source["input"], list) else [source["input"]]
+        params = source.get("params") or {}
+        if names.intersection(inputs) and params.get("na", {}).get("policy", "auto") == "auto":
+            source["params"] = {**params, "na": {**params.get("na", {}), "policy": "ignore"}}

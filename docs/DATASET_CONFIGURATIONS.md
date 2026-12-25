@@ -336,7 +336,10 @@ params:
   categorical: auto            # auto | preserve | none
   format:                      # format-specific
     sheet_name: 0              # Excel
-    usecols: null              # CSV/Excel
+    usecols: null              # CSV/Excel: names or positions of the columns to read
+    index_col: null            # CSV/Excel: names or positions of columns to leave out
+    skiprows: 0                # CSV/Excel: number of lines above the column names
+    nrows: null                # CSV/Excel: number of rows to read
     columns: null              # Parquet
     variable: null             # MATLAB/.npz
     key: null                  # .npz
@@ -352,11 +355,20 @@ proposed in nm.
 
 The native loader reads delimited text (also in `.gz`), `.xlsx`, `.xlsm`, Parquet,
 and one of these files in a `.zip`. It refuses binary files such as `.npy`,
-`.npz` and `.mat`: decode them first and supply the arrays. It does not apply
-`usecols`, `columns` and `skiprows` to delimited text, and refuses a request that
-would need them; use the source `columns` selectors instead. `nrows` and a `header`
-row other than the first are refused too. These options have the same effect in
-`format` and beside the other parameters, and an unknown parameter is refused.
+`.npz` and `.mat`: decode them first and supply the arrays. `usecols`, `index_col`,
+`skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
+Parquet. A request that the format does not apply is refused, as is a `header` row
+other than the first. These options have the same effect in `format` and beside the
+other parameters, and an unknown parameter is refused.
+
+Without `has_header`, the first row names the columns. With `header_unit: none` the
+spectra have no axis, and a first row of numbers is a sample, unless its steps are
+equal. `load` warns when a row that it reads as names looks like a sample.
+
+Rust and Python also get `findings`: by source, what the assembled blocks do not
+show. They are `removed_columns` (position and name) of the `width` columns when the policy
+is `remove_feature`, the first `text_in_features` (a text cell among the spectra is
+a missing value), and `first_row_looks_like_a_sample`.
 
 `member` names the file to read in a `.zip`: its full name in the archive, or its
 position from 0. It can stand in `format` or beside the other parameters, so a
@@ -701,8 +713,8 @@ Beside `sources`, write parameters in `params` or in the source, and filters in 
 |---|---|---|---|
 | Delimited text | `.csv`, `.tsv`, `.txt`; gzip or ZIP containers | ✅ | Native table loader |
 | Parquet | `.parquet`, `.pq` | ✅ | Native table loader |
-| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `format.sheet_name`, or `sheet_name` beside it. Legacy `.xls` and `usecols` or `skiprows` are refused. |
-| NumPy arrays | In-memory values | ✅ | Python binding. Decode an array file before passing its values to IO. |
+| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `format.sheet_name`, or `sheet_name` beside it. Legacy `.xls` is refused. |
+| Arrays and DataFrames | In-memory values | ✅ | Python binding, as `(X, y)`, `{X, y, metadata}` or where a configuration names a file (`train_x: X`). Decode an array file before passing its values to IO. |
 | Vendor spectroscopy records | Supported Formats extensions | 🟡 | Decode with Formats, then use the [named-record API](API.md#rust-named-spectral-records). |
 
 The tabular DatasetSpec reader refuses ENVI Standard cube headers (`.hdr` or

@@ -530,6 +530,8 @@ pub struct DatasetPackage {
     pub warnings: Vec<String>,
     /// Assembly audits, carried for lossless round-trip.
     pub audits: Vec<Value>,
+    /// Findings of the assembly. They are not part of the package wire.
+    pub findings: IndexMap<String, Value>,
     /// Per-partition typed payload blocks.
     pub partitions: IndexMap<String, PackagePartition>,
     /// Explicit row-position fallback diagnostic.
@@ -747,6 +749,7 @@ impl DatasetPackage {
             fold_provenance: assembled.fold_provenance.clone(),
             warnings: assembled.warnings.clone(),
             audits: assembled.audits.clone(),
+            findings: assembled.findings.clone(),
             partitions,
             row_position_fallback,
         };
@@ -820,6 +823,7 @@ impl DatasetPackage {
             aggregate: self.aggregate.clone(),
             warnings: self.warnings.clone(),
             audits: self.audits.clone(),
+            findings: self.findings.clone(),
         }
     }
 
@@ -1453,6 +1457,7 @@ mod tests {
             aggregate: None,
             warnings: vec![],
             audits: vec![],
+            findings: IndexMap::new(),
         };
         a.blocks.insert("train".into(), block);
         a

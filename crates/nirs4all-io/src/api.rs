@@ -259,6 +259,19 @@ pub fn load_package_with_limits_and_storage(
     limits: LoadLimits,
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
 ) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
+    load_package_with_tables(input, conventions, name, limits, options, vec![])
+}
+
+/// As [`load_package_with_limits_and_storage`], with tables that the host already
+/// holds. An input with the name of one of them reads the table and no file.
+pub fn load_package_with_tables(
+    input: &Input,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+    limits: LoadLimits,
+    options: &nirs4all_io_core::materialize::NumericStorageOptions,
+    tables: Vec<InMemorySource>,
+) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
     let (spec, base) = to_spec_with_budget(input, conventions, name, &mut budget)?;
     validate_spec(&spec)?;
@@ -268,6 +281,7 @@ pub fn load_package_with_limits_and_storage(
         &base,
         &mut budget,
         options,
+        tables,
     )
 }
 

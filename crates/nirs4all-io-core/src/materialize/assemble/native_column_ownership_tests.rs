@@ -24,6 +24,8 @@ fn collected_native_columns_drive_decimal_and_explicit_axis_coordinates() {
             raw_coordinates: None,
             variations: vec![],
             remove_rows: None,
+            first_row: FirstRow::Names,
+            findings: Map::new(),
         }
     };
     let anchor = table(

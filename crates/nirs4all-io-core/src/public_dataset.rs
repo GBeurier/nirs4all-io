@@ -1662,6 +1662,7 @@ fn matrix_dataset_package_impl(
         },
         aggregate: None,
         warnings: Vec::from_iter(shared_group_warning(&groups, &partitions)),
+        findings: Default::default(),
         audits: vec![
             json!({"source":normalized["schema"],"selected_source":source_id,"raw_projection_source":source,"raw_fold_assignments":normalized["fold_ids"],"owner_dataset_record":value,"dataset_content_identity":dataset_content_identity,"input_sample_ids":raw["sample_ids"],"raw_source_schema":public_source_schema_normalized(&normalized,source_id)?,"target_mask":raw["target_mask"],"target_names":raw["target_names"]}),
         ],

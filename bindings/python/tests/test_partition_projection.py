@@ -48,7 +48,7 @@ class Recorder:
     def add_samples(self, x, selector, **kwargs):
         self.samples.append((selector["partition"], x))
     def add_targets(self, y):
-        self.targets.append(y)
+        self.targets = [np.concatenate([*self.targets, y])]
     def add_metadata(self, meta):
         self.metadata.append(meta)
     def add_features(self, arrays, names, source):

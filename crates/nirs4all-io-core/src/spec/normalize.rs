@@ -68,8 +68,13 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "encoding",
     "signal_type",
     "usecols",
+    "index_col",
     "skiprows",
     "nrows",
+    "sheet_name",
+    "member",
+    "key",
+    "variable",
 ];
 
 /// Root keys that name data. `sources` is a complete form of its own; the other

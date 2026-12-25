@@ -9,7 +9,7 @@ use nirs4all_io::core::spec::dataset_spec::LoadingParams;
 use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::materialize::loaders::{read_table, read_table_with_limits};
 use nirs4all_io::materialize::{assemble, Cell};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -142,13 +142,22 @@ fn refuses_unknown_worksheets_and_unsupported_options() {
         err.contains("legacy .xls workbooks are not supported"),
         "{err}"
     );
-    for option in ["usecols", "skiprows"] {
-        let err = read_error("spectra_refs.xlsx", &with_format(option, json!([0])));
-        assert!(
-            err.contains(&format!("loading.format.{option} is not supported")),
-            "{err}"
-        );
+    for (option, value) in [
+        ("columns", json!([0])),
+        ("skiprows", json!([0])),
+        ("usecols", json!(["absent"])),
+    ] {
+        let err = read_error("spectra_refs.xlsx", &with_format(option, value));
+        assert!(err.contains(&format!("loading.format.{option}")), "{err}");
     }
+    let read = |option: &str, value: Value| {
+        read_table(&fixture("spectra_refs.xlsx"), &with_format(option, value)).unwrap()
+    };
+    let whole = read("skiprows", json!(0));
+    assert_eq!(read("nrows", json!(2)).n_rows, 2);
+    assert_eq!(read("skiprows", json!(1)).n_rows, whole.n_rows - 1);
+    let first = read("usecols", json!([0]));
+    assert_eq!(first.column_names(), whole.column_names()[..1]);
 }
 
 #[test]

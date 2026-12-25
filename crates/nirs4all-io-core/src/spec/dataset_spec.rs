@@ -220,7 +220,8 @@ pub struct FormatParams {
 }
 
 /// Options that choose a part of a file: read in `format` and beside it.
-const TABLE_KEYS: &str = "sheet_name member usecols columns skiprows key variable allow_pickle";
+const TABLE_KEYS: &str =
+    "sheet_name member usecols index_col columns skiprows nrows key variable allow_pickle";
 const LOADING_KEYS: &str = "delimiter decimal_separator decimal has_header header header_unit \
     signal_type encoding na na_policy na_fill_config na_values keep_default_na categorical format";
 /// Accepted without effect: an SDK option (classes are always encoded), what the

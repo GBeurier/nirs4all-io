@@ -20,7 +20,7 @@ class _Consumer:
         self.samples.append((indexes["partition"], values))
 
     def add_targets(self, targets):
-        self.targets = targets
+        self.targets = targets if getattr(self, "targets", None) is None else np.concatenate([self.targets, targets])
 
     def add_metadata(self, metadata):
         self.metadata = metadata

@@ -243,6 +243,7 @@ fn package(input: &Value) -> DatasetPackage {
         vec![]
     };
     let mut pkg = DatasetPackage {
+        findings: Default::default(),
         name: "design".into(),
         task_type: "regression".into(),
         signal_type: "unknown".into(),

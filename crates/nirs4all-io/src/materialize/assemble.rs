@@ -197,11 +197,13 @@ fn gather_parquet_projections(
 }
 
 /// Gather every input referenced by `spec` (sources + variations) into named
-/// in-memory payloads, reading each unique file once.
+/// in-memory payloads, reading each unique file once. An input with the name of a
+/// `supplied` table is that table.
 fn gather_sources(
     spec: &DatasetSpec,
     base_dir: &Path,
     budget: &mut ReadBudget,
+    supplied: Vec<InMemorySource>,
 ) -> Result<Vec<InMemorySource>, SpecError> {
     let parquet_projections = gather_parquet_projections(spec, base_dir)?;
     // Each input with the archive members that its sources read: `None` is a
@@ -210,6 +212,9 @@ fn gather_sources(
     let mut add_input = |input: &Value, params: &LoadingParams| -> Result<(), SpecError> {
         let member = params.format.values.get("member").filter(|v| !v.is_null());
         for (name, path) in resolve_named(input, base_dir)? {
+            if supplied.iter().any(|table| table.name == name) {
+                continue;
+            }
             let (_, members) = inputs.entry(name).or_insert_with(|| (path, Vec::new()));
             if !members.iter().any(|known| known.as_ref() == member) {
                 members.push(member.cloned());
@@ -238,6 +243,7 @@ fn gather_sources(
         };
         out.push(InMemorySource { name, payload });
     }
+    out.extend(supplied);
     Ok(out)
 }
 
@@ -372,7 +378,7 @@ pub(crate) fn assemble_with_budget_and_storage(
     budget: &mut ReadBudget,
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
 ) -> Result<AssembledDataset, SpecError> {
-    let sources = gather_sources(spec, base_dir, budget)?;
+    let sources = gather_sources(spec, base_dir, budget, vec![])?;
     let indices = gather_index_lists(spec, base_dir, budget)?;
     let folds = gather_folds(spec, base_dir, budget)?;
     nirs4all_io_core::materialize::assemble_in_memory_with_storage_and_tabular_limits(
@@ -390,8 +396,9 @@ pub(crate) fn package_with_budget_and_storage(
     base_dir: &Path,
     budget: &mut ReadBudget,
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
+    supplied: Vec<InMemorySource>,
 ) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
-    let sources = gather_sources(spec, base_dir, budget)?;
+    let sources = gather_sources(spec, base_dir, budget, supplied)?;
     let indices = gather_index_lists(spec, base_dir, budget)?;
     let folds = gather_folds(spec, base_dir, budget)?;
     nirs4all_io_core::materialize::package_in_memory_with_storage_and_tabular_limits(
@@ -410,7 +417,13 @@ pub fn package_with_limits_and_storage(
     limits: LoadLimits,
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
 ) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
-    package_with_budget_and_storage(spec, base_dir, &mut ReadBudget::new(limits)?, options)
+    package_with_budget_and_storage(
+        spec,
+        base_dir,
+        &mut ReadBudget::new(limits)?,
+        options,
+        vec![],
+    )
 }
 
 pub fn assemble_with_limits(
@@ -426,7 +439,7 @@ pub(crate) fn assemble_with_budget(
     base_dir: &Path,
     budget: &mut ReadBudget,
 ) -> Result<AssembledDataset, SpecError> {
-    let sources = gather_sources(spec, base_dir, budget)?;
+    let sources = gather_sources(spec, base_dir, budget, vec![])?;
     let index_lists = gather_index_lists(spec, base_dir, budget)?;
     let fold_inline = gather_folds(spec, base_dir, budget)?;
     assemble_in_memory_with_tabular_limits(

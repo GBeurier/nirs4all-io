@@ -6,7 +6,7 @@ use crate::spec::dataset_spec::{LoadingParams, NaConfig};
 use crate::spec::enums::NaPolicy;
 use crate::spec::SpecError;
 
-use super::super::frame::{Cell, Column, Frame};
+use super::super::frame::{numeric_view, Cell, Column, Frame};
 use super::super::loaders::apply_na_policy;
 
 pub(super) fn missing_rows(frame: &Frame) -> Vec<bool> {
@@ -105,4 +105,41 @@ pub(super) fn apply_role_na_policy(
     df.columns = columns;
     roles.retain(|(column, _)| !dropped.contains(column));
     Ok(None)
+}
+
+/// The first text cell of a spectra column: its column, row and content. It is read
+/// as a missing value.
+pub(super) fn text_in_spectra(
+    df: &Frame,
+    bands: &[String],
+    decimal: impl Fn(&str, usize) -> char,
+) -> Option<(String, usize, String)> {
+    let bands: HashSet<&String> = bands.iter().collect();
+    df.columns
+        .iter()
+        .filter(|column| !column.is_numeric_dtype() && bands.contains(&column.name))
+        .find_map(|column| {
+            let mut cells = column.values.iter().enumerate();
+            cells.find_map(|(row, cell)| {
+                let Cell::Str(text) = cell else { return None };
+                let number = numeric_view(text, decimal(&column.name, row));
+                number
+                    .trim()
+                    .parse::<f64>()
+                    .err()
+                    .map(|_| (column.name.clone(), row, text.chars().take(40).collect()))
+            })
+        })
+}
+
+/// The columns that a policy removed: position among the columns before, and name.
+pub(super) fn removed_columns(before: &[String], after: &[String]) -> Option<Vec<(usize, String)>> {
+    let after: HashSet<&String> = after.iter().collect();
+    let removed: Vec<_> = before
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| !after.contains(name))
+        .map(|(position, name)| (position, name.clone()))
+        .collect();
+    (!removed.is_empty()).then_some(removed)
 }

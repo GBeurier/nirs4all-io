@@ -39,7 +39,7 @@ class _NativeTargetRecorder:
         self.samples.append((indexes["partition"], np.asarray(data).copy(), headers))
 
     def add_targets(self, y):
-        self.targets = np.asarray(y).copy()
+        self.targets = np.asarray(y).copy() if getattr(self, "targets", None) is None else np.concatenate([self.targets, y])
 
     def add_metadata(self, data, headers=None):
         self.metadata = data.copy()

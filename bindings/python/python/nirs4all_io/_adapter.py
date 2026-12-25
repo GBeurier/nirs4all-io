@@ -12,6 +12,7 @@ never imports ``nirs4all`` (import-boundary test). numpy/pandas are not nirs4all
 from __future__ import annotations
 
 import warnings
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -173,10 +174,14 @@ def _source_alignment(blocks: dict[str, Any], order: list[str]) -> dict[str, lis
     return aligned
 
 
-def _target_table(blocks: dict[str, Any], order: list[str]) -> np.ndarray | None:
+def _target_tables(blocks: dict[str, Any], order: list[str]) -> list[np.ndarray]:
+    """Return the targets by partition, so that the dataset numbers the classes of the training rows first.
+
+    Partitions without targets before the first labelled one are joined with it.
+    """
     labelled = [index for index, part in enumerate(order) if blocks[part]["y"] is not None]
     if not labelled:
-        return None
+        return []
     headers = blocks[order[labelled[0]]]["y_headers"]
     kinds: list[str | None] = [None] * len(headers)
     decoded: dict[str, np.ndarray] = {}
@@ -198,7 +203,7 @@ def _target_table(blocks: dict[str, Any], order: list[str]) -> np.ndarray | None
                 kinds[position] = kind
         decoded[part] = table[:, permutation]
     parts = [decoded.get(part, np.full((blocks[part]["n_samples"], len(headers)), np.nan)) for part in order[:labelled[-1] + 1]]
-    return np.concatenate(parts, axis=0)
+    return [np.concatenate(parts[:labelled[0] + 1], axis=0), *parts[labelled[0] + 1:]]
 
 
 def _metadata_table(blocks: dict[str, Any], order: list[str]) -> pd.DataFrame | None:
@@ -230,13 +235,18 @@ def _metadata_table(blocks: dict[str, Any], order: list[str]) -> pd.DataFrame | 
     return pd.DataFrame(result)
 
 
-def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) -> Any:
-    """Build a SpectroDataset from the full-precision assembled dict."""
+def to_spectrodataset(
+    full: dict,
+    *,
+    spectro_dataset_cls: type | None = None,
+    align: Callable[[dict[str, Any], list[str]], dict[str, list[tuple[int, list[int]]]]] | None = None,
+) -> Any:
+    """Build a SpectroDataset from the full-precision assembled dict. :func:`nirs4all_io.load` describes ``align``."""
     require_assembled_dataset(full)
     blocks = full["blocks"]
     order = [p for p in _PARTITION_ORDER if p in blocks and blocks[p]["x"]]
-    alignment = _source_alignment(blocks, order) if order else {}
-    targets = _target_table(blocks, order)
+    alignment = (align(full, order) if align else _source_alignment(blocks, order)) if order else {}
+    targets = _target_tables(blocks, order)
     metadata = _metadata_table(blocks, order)
     canonical = blocks[order[0]] if order else {}
     prepared: dict[str, tuple[list[np.ndarray], list[list[tuple[str, np.ndarray]]]]] = {}
@@ -278,8 +288,8 @@ def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) ->
         first = False
 
     ds.source_ids = list(canonical.get("source_ids", []))
-    if targets is not None:
-        ds.add_targets(targets)
+    for table in targets:
+        ds.add_targets(table)
     if metadata is not None:
         ds.add_metadata(metadata)
 

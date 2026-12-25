@@ -165,7 +165,7 @@ def test_partition_labels_unicode_test_side_under_default_train(tmp_path, observ
 
 class _PartitionRecorder(_RecordingDataset):
     def add_targets(self, y):
-        self.target_values = y.reshape(-1).tolist()
+        self.target_values = [*getattr(self, "target_values", []), *y.reshape(-1).tolist()]
 
     def add_metadata(self, df):
         self.metadata = df.copy()

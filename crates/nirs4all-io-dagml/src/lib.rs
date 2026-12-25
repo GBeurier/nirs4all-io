@@ -2206,6 +2206,7 @@ mod tests {
             aggregate: None,
             warnings: vec![],
             audits: vec![],
+            findings: Default::default(),
         };
         assembled.blocks.insert("train".to_string(), block);
         assembled

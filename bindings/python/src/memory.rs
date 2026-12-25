@@ -8,6 +8,7 @@ use nirs4all_io_facade::core::materialize::{
     SourcePayload,
 };
 use nirs4all_io_facade::core::spec::{validate_spec, DatasetSpec};
+use nirs4all_io_facade::materialize::LoadLimits;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyString};
@@ -42,6 +43,30 @@ pub fn assemble_frames(
     let spec: Value = depythonize(spec).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let spec = DatasetSpec::from_value(&spec).map_err(|e| PyValueError::new_err(e.message))?;
     validate_spec(&spec).map_err(|e| PyValueError::new_err(e.message))?;
+    let sources = tables(frames, &limits)?;
+    let assembled = assemble_in_memory_with_storage_and_tabular_limits(
+        &spec,
+        &sources,
+        &HashMap::new(),
+        None,
+        Some(limits.tabular()),
+        &options,
+    )
+    .map_err(|e| PyValueError::new_err(e.message))?;
+    let value: Value = if summary {
+        assembled.to_summary_value()
+    } else {
+        super::full_with_findings(&assembled)?
+    };
+    super::to_py(py, &value)
+}
+
+/// Read the tables of the host: `name`, `columns` and `rows` of cells, or `float64`
+/// with the bytes of a table of numbers.
+pub(crate) fn tables(
+    frames: &Bound<'_, PyAny>,
+    limits: &LoadLimits,
+) -> PyResult<Vec<InMemorySource>> {
     // Admit Python-owned payload shapes and string bytes before depythonize
     // duplicates them into serde_json trees. Public Python adapters perform
     // the same admission before ndarray.tolist(), but this raw entry is safe
@@ -53,8 +78,18 @@ pub fn assemble_frames(
     let mut bytes = 0_u64;
     for frame in frames.try_iter()? {
         let frame = frame?;
-        let rows = frame.get_item("rows")?;
         let columns = frame.get_item("columns")?.len()?;
+        // Bytes hold the cells of a table of numbers, row by row.
+        if let Ok(data) = frame.get_item("float64") {
+            bytes = bytes.saturating_add(data.len()? as u64);
+            if bytes > limits.max_decoded_total_bytes {
+                return Err(PyValueError::new_err(
+                    "memory payload exceeds aggregate byte limit",
+                ));
+            }
+            continue;
+        }
+        let rows = frame.get_item("rows")?;
         limits
             .tabular()
             .check_shape(rows.len()? as u64, columns as u64)
@@ -106,14 +141,21 @@ pub fn assemble_frames(
             return Err(PyValueError::new_err("memory source exceeds byte limit"));
         }
     }
-    let frames: Vec<Value> =
-        depythonize(frames).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    if frames.len() as u64 > limits.max_files {
-        return Err(PyValueError::new_err("memory source count exceeds limit"));
-    }
     let mut sources = Vec::new();
     let mut total_cells = 0_u64;
-    for value in frames {
+    for frame in frames.try_iter()? {
+        let frame = frame?;
+        if let Ok(data) = frame.get_item("float64") {
+            let name: String = frame.get_item("name")?.extract()?;
+            let names: Vec<String> = frame.get_item("columns")?.extract()?;
+            let table = number_table(data.extract()?, &names, limits)?;
+            sources.push(InMemorySource {
+                name,
+                payload: SourcePayload::Frame(table),
+            });
+            continue;
+        }
+        let value: Value = depythonize(&frame).map_err(|e| PyValueError::new_err(e.to_string()))?;
         let name = value["name"]
             .as_str()
             .ok_or_else(|| PyValueError::new_err("frame name required"))?;
@@ -169,19 +211,38 @@ pub fn assemble_frames(
             payload: SourcePayload::Frame(Frame::from_columns(columns, "index")),
         });
     }
-    let assembled = assemble_in_memory_with_storage_and_tabular_limits(
-        &spec,
-        &sources,
-        &HashMap::new(),
-        None,
-        Some(limits.tabular()),
-        &options,
-    )
-    .map_err(|e| PyValueError::new_err(e.message))?;
-    let value: Value = if summary {
-        assembled.to_summary_value()
-    } else {
-        assembled.to_full_value().map_err(PyValueError::new_err)?
+    Ok(sources)
+}
+
+/// A table from little-endian numbers, row by row. NaN is a missing cell.
+fn number_table(data: &[u8], names: &[String], limits: &LoadLimits) -> PyResult<Frame> {
+    let width = names.len();
+    if width == 0 || !data.len().is_multiple_of(8 * width) {
+        return Err(PyValueError::new_err("memory frame is not rectangular"));
+    }
+    let rows = data.len() / (8 * width);
+    limits
+        .tabular()
+        .check_shape(rows as u64, width as u64)
+        .map_err(|e| PyValueError::new_err(e.message))?;
+    let cell = |row: usize, column: usize| {
+        let start = 8 * (row * width + column);
+        let bytes: [u8; 8] = data[start..start + 8].try_into().expect("eight bytes");
+        match f64::from_le_bytes(bytes) {
+            value if value.is_nan() => Ok(Cell::Na),
+            value if value.is_infinite() => Err(PyValueError::new_err(
+                "infinite array values cannot be represented by the dataset wire",
+            )),
+            value => Ok(Cell::Float(value)),
+        }
     };
-    super::to_py(py, &value)
+    let columns: PyResult<Vec<Column>> = names
+        .iter()
+        .enumerate()
+        .map(|(column, name)| {
+            let cells: PyResult<Vec<Cell>> = (0..rows).map(|row| cell(row, column)).collect();
+            Ok(Column::from_cells(name, cells?))
+        })
+        .collect();
+    Ok(Frame::from_columns(columns?, "index"))
 }
