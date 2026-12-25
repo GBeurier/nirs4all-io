@@ -199,12 +199,7 @@ def test_ordinary_concat_keeps_the_literal_bits_kinds_and_ids(tmp_path: Path, ca
     assert case["bits_hex"] in {struct.pack(">d", v).hex() for v in column["values"]}
     (tmp_path / "id").mkdir()
     package = _package(tmp_path / "id", dict(files), _spec(("a.csv", "b.csv"), sample_id=True))
-    if "+" in case["repr"]:
-        # the primary-identity grammar refuses an exponent sign in both owners (Rust and Python): the column itself is still exact above
-        with pytest.raises(NumericContractError, match="Invalid primary identity"):
-            _ids(package)
-    else:
-        assert _ids(package) == [repr(v) for v in expected]
+    assert _ids(package) == [repr(v) for v in expected]
 
 
 _SDK_PRECISION = json.loads((Path(__file__).parent / "fixtures" / "sdk_csv_precision_vectors.json").read_text(encoding="utf-8"))["cases"]

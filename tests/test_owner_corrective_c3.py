@@ -206,7 +206,7 @@ _REMOVAL: dict[str, tuple[list[str], list[bool], list[Any], list[str] | None]] =
     "J2-overflow-removed-int-survives": (["1e400", "3"], [True, False], [3.0], ["3.0"]),
     "J3-underflow-removed-exact-ints": (["1e-400", "3", "4"], [True, False, False], [3.0, 4.0], ["3.0", "4.0"]),
     "J4-underflow-removed-inexact-int-survives": (["1e-400", "9007199254740993", "3"], [True, False, False], [N53, 3], ["9007199254740993", "3"]),
-    "L-exact-2p54-float-removed": ([_N54, "1.5"], [False, True], [1.8014398509481984e16], None),
+    "L-exact-2p54-float-removed": ([_N54, "1.5"], [False, True], [1.8014398509481984e16], ["1.8014398509481984e+16"]),
 }
 
 
@@ -219,13 +219,7 @@ def test_classification_is_fixed_over_original_rows_and_survivors_keep_their_typ
     _same(values, held)
     if role == "id":
         selected = [next(iter(package.partitions.values())).source_ids[0]]
-        if ids is None:  # the survivor 1.8014398509481984e+16 spells '1.8014398509481984e+16': '+' is not an identifier byte
-            from nirs4all_io.materialize.numeric import NumericContractError
-
-            with pytest.raises(NumericContractError, match="Invalid primary identity"):
-                package.executed_projection(selected)
-        else:
-            _same(ids, package.executed_projection(selected).identity.sample_ids)
+        _same(ids, package.executed_projection(selected).identity.sample_ids)
 
 
 @pytest.mark.parametrize("role", ["meta", "id"])

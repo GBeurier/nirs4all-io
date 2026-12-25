@@ -129472,8 +129472,11 @@
           }
         ],
         "projection": {
-          "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "outcome": "accept",
+          "sample_ids": [
+            "1.0",
+            "1e+30"
+          ]
         }
       }
     },
@@ -136229,8 +136232,11 @@
           }
         ],
         "projection": {
-          "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "outcome": "accept",
+          "sample_ids": [
+            "1e+30",
+            "2.0"
+          ]
         }
       }
     },
@@ -143331,8 +143337,12 @@
           }
         ],
         "projection": {
-          "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "outcome": "accept",
+          "sample_ids": [
+            "1e+30",
+            "7",
+            "2026-01-02 00:00:00"
+          ]
         }
       }
     },
@@ -145431,7 +145441,7 @@
         ],
         "projection": {
           "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "category": "missing_identity"
         }
       }
     },
@@ -146395,7 +146405,7 @@
         ],
         "projection": {
           "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "category": "missing_identity"
         }
       }
     },

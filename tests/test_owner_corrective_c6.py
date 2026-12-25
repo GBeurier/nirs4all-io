@@ -35,17 +35,13 @@ def _ids(tmp_path, first: str, second: str = "7.5") -> list[str]:
         ("0.00001", "1e-05"),
         ("630989504857.15625", "630989504857.1562"),
         ("7.5", "7.5"),
+        ("1e16", "1e+16"),
+        ("1e22", "1e+22"),
     ],
 )
 def test_float_ids_are_their_python_spelling(tmp_path, token: str, expected: str) -> None:
     ids = _ids(tmp_path, token, "9.25")
     assert ids[0] == expected
-
-
-@pytest.mark.parametrize("token", ["1e16", "1e22"])
-def test_scientific_plus_spelling_fails_the_identifier_grammar_only(tmp_path, token: str) -> None:
-    with pytest.raises(NumericContractError, match="Invalid primary identity"):
-        _ids(tmp_path, token)
 
 
 def test_missing_and_exact_integer_ids(tmp_path) -> None:

@@ -8222,8 +8222,10 @@
           }
         ],
         "projection": {
-          "outcome": "refuse",
-          "category": "invalid_primary_identity"
+          "outcome": "accept",
+          "sample_ids": [
+            "1.8014398509481984e+16"
+          ]
         }
       }
     },

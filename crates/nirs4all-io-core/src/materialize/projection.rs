@@ -143,15 +143,12 @@ pub struct ExecutedProjectionIdentityV1 {
     pub dataset_content_identity: Option<Value>,
 }
 
-fn identifier(value: &str) -> Result<(), String> {
-    if value.is_empty()
-        || value.len() > 128
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+/// The name rule of DMD, on which this crate does not depend.
+fn row_name(value: &str) -> Result<(), String> {
+    if value.trim().is_empty() || value.chars().count() > 128 || value.chars().any(char::is_control)
     {
         return Err(format!(
-            "Invalid primary identity {value:?}: use 1 to 128 ASCII letters, digits, `_`, `-` or `.`"
+            "Invalid primary identity {value:?}: use 1 to 128 characters without control characters"
         ));
     }
     Ok(())
@@ -310,7 +307,7 @@ impl DatasetPackage {
                     return Err("Missing projection identity".into());
                 }
                 let value = cell.to_str_scalar();
-                identifier(&value)?;
+                row_name(&value)?;
                 Ok(value)
             };
             for row in 0..block.n_samples {

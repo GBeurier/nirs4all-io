@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import numpy as np
@@ -34,7 +35,7 @@ from .package import (
 EXECUTED_PROJECTION_PROFILE = "nirs4all.io.executed-projection.v1"
 MASK_POLICY = "explicit-mask-positive-zero.v1"
 DATASET_CONTENT_PROFILE = "nirs4all.io.dataset-content.v1"
-_IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,128}\Z")
+_ROW_NAME = re.compile(r"(?=.*\S)[^\x00-\x1f\x7f-\x9f]{1,128}\Z")
 _RECEIPT_KEYS = (
     "profile",
     "version",
@@ -105,9 +106,9 @@ class ExecutedProjection:
     target_preimage: bytes
 
 
-def _identifier(value: str) -> str:
-    if not _IDENTIFIER.fullmatch(value):
-        raise NumericContractError(f"Invalid primary identity {value!r}: use 1 to 128 ASCII letters, digits, `_`, `-` or `.`")
+def _row_name(value: str) -> str:
+    if not _ROW_NAME.fullmatch(value):
+        raise NumericContractError(f"Invalid primary identity {value!r}: use 1 to 128 characters without control characters")
     return value
 
 
@@ -116,8 +117,7 @@ def _identity_text(cell: Any) -> str:
 
     Only representations with a byte-identical Rust rendering are supported: integers (decimal), booleans
     (CPython ``True``/``False``) and finite floats. A float is its Python ``repr`` (the owner's ``str(float)``: shortest
-    round trip, ``5.0``, ``1e-07``, ``-0.0``), which then meets the same identifier grammar as every other
-    identity: ``1e+16`` fails it because of the ``+``, not because of any numeric cap. Other types refuse.
+    round trip, ``5.0``, ``1e-07``, ``1e+16``, ``-0.0``). A date is ``2026-01-02 00:00:00``. Other types refuse.
     """
     if isinstance(cell, np.generic):
         cell = cell.item()
@@ -125,7 +125,7 @@ def _identity_text(cell: Any) -> str:
         return cell
     if isinstance(cell, bool):
         return "True" if cell else "False"  # CPython spelling: the owner renders scalar cells with Python's ``str``
-    if isinstance(cell, int):
+    if isinstance(cell, (int, datetime)):
         return str(cell)
     if isinstance(cell, float):
         if not np.isfinite(cell):
@@ -159,7 +159,7 @@ def _shared(package: DatasetPackage, assembled: Any) -> tuple[bytes, list[str], 
             cell = frame[name].iloc[row]
             if cell is None or (isinstance(cell, float) and not np.isfinite(cell)):
                 raise NumericContractError("Missing projection identity")
-            return _identifier(_identity_text(cell))
+            return _row_name(_identity_text(cell))
 
         for row in range(block.n_samples):
             sample, observation = get(sample_column, row), get(observation_column, row)

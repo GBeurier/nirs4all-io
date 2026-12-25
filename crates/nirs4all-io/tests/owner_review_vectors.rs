@@ -476,11 +476,6 @@ fn execute_fixture(text: &str) {
                     }) && error.contains("Missing projection identity") => {}
                 Err(error)
                     if expectation.is_some_and(|e| {
-                        e["outcome"] == "refuse" && e["category"] == "invalid_primary_identity"
-                    }) && error
-                        .starts_with("Invalid primary identity \"1.8014398509481984e+16\":") => {}
-                Err(error)
-                    if expectation.is_some_and(|e| {
                         e["outcome"] == "refuse" && e["category"] == "unstable_identity"
                     }) && error == "Projection requires stable sample identity" => {}
                 Ok(ids)

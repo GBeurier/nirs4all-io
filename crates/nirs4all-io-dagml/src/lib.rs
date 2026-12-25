@@ -112,6 +112,10 @@ pub enum DagMlPreflightError {
         kind: &'static str,
         value: String,
     },
+    InvalidName {
+        kind: &'static str,
+        value: String,
+    },
     DuplicateObservationId {
         observation_id: String,
     },
@@ -190,6 +194,10 @@ impl std::fmt::Display for DagMlPreflightError {
             Self::InvalidIdentifier { kind, value } => write!(
                 f,
                 "cannot emit dag-ml-data: {kind} '{value}' is not a dag-ml identifier (ASCII alphanumeric plus _-. only, max 128 bytes)",
+            ),
+            Self::InvalidName { kind, value } => write!(
+                f,
+                "cannot emit dag-ml-data: {kind} {value:?} is not a name of 1 to 128 characters without control characters",
             ),
             Self::DuplicateObservationId { observation_id } => write!(
                 f,
@@ -375,7 +383,7 @@ pub fn methods_pls_predict_cohort(
         .collect::<Result<Vec<_>, _>>()
         .map_err(preflight_err)?;
     for sample_id in &sample_ids {
-        ensure_identifier("sample id", sample_id).map_err(preflight_err)?;
+        ensure_name("sample id", sample_id).map_err(preflight_err)?;
     }
     if sample_ids.iter().collect::<BTreeSet<_>>().len() != sample_ids.len() {
         return Err(SpecError::new(
@@ -453,19 +461,22 @@ fn identity_value(
 }
 
 fn ensure_identifier(kind: &'static str, value: &str) -> Result<(), DagMlPreflightError> {
-    let valid = !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
-    if valid {
-        Ok(())
-    } else {
-        Err(DagMlPreflightError::InvalidIdentifier {
+    SourceId::new(value)
+        .map(drop)
+        .map_err(|_| DagMlPreflightError::InvalidIdentifier {
             kind,
             value: value.to_string(),
         })
-    }
+}
+
+/// The names of rows, repetitions and groups follow one rule, owned by DMD.
+fn ensure_name(kind: &'static str, value: &str) -> Result<(), DagMlPreflightError> {
+    SampleId::new(value)
+        .map(drop)
+        .map_err(|_| DagMlPreflightError::InvalidName {
+            kind,
+            value: value.to_string(),
+        })
 }
 
 /// Validate and extract every relation row before schema construction.
@@ -519,7 +530,7 @@ fn collect_identity_rows(
         }
         for row in 0..block.n_samples {
             let sample_id = identity_value(block, sample_column, partition, row)?;
-            ensure_identifier("sample id", &sample_id)?;
+            ensure_name("sample id", &sample_id)?;
             let observation_id = match assembled.identity.observation_id.as_deref() {
                 Some(column) => identity_value(block, column, partition, row)?,
                 // Reusing an explicit, stable sample key is lossless for the
@@ -527,7 +538,7 @@ fn collect_identity_rows(
                 // below rather than receiving a synthetic `.obsN` suffix.
                 None => sample_id.clone(),
             };
-            ensure_identifier("observation id", &observation_id)?;
+            ensure_name("observation id", &observation_id)?;
             let group_id = assembled
                 .identity
                 .group_id
@@ -535,7 +546,7 @@ fn collect_identity_rows(
                 .map(|column| identity_value(block, column, partition, row))
                 .transpose()?;
             if let Some(value) = &group_id {
-                ensure_identifier("group id", value)?;
+                ensure_name("group id", value)?;
             }
             // The per-scan index only: `repetition` names the grouping key.
             let repetition_id = assembled
@@ -545,7 +556,7 @@ fn collect_identity_rows(
                 .map(|column| identity_value(block, column, partition, row))
                 .transpose()?;
             if let Some(value) = &repetition_id {
-                ensure_identifier("repetition id", value)?;
+                ensure_name("repetition id", value)?;
             }
             let mut metadata = block
                 .metadata
@@ -2483,7 +2494,7 @@ mod tests {
             .iter_mut()
             .find(|c| c.name == "sample_id")
             .unwrap()
-            .values[0] = Cell::Str("primary invalid".into());
+            .values[0] = Cell::Str("primary\tinvalid".into());
         assert!(build_dag_ml_data_parts(&assembled_with_block(invalid)).is_err());
     }
 
@@ -2536,6 +2547,53 @@ mod tests {
             preflight_identity(&assembled),
             Err(DagMlPreflightError::MissingSampleId)
         );
+    }
+
+    #[test]
+    fn row_names_are_any_text_and_source_ids_stay_identifiers() {
+        let rename = |name: &str| {
+            let mut block = base_block();
+            let frame = block.metadata.as_mut().unwrap();
+            let column = frame.columns.iter_mut().find(|c| c.name == "sample_id");
+            column.unwrap().values[0] = Cell::Str(name.into());
+            assembled_with_block(block)
+        };
+        for name in [
+            "Blé dur 12",
+            " Lot 1 é/1",
+            "ble\u{301}",
+            "a\\b\"c",
+            "S:1",
+            &"é".repeat(128),
+        ] {
+            let envelope = to_dag_ml_data(&rename(name)).unwrap();
+            let relations = envelope.coordinator_relations.unwrap();
+            assert!(relations
+                .records
+                .iter()
+                .any(|r| r.sample_id.as_str() == name));
+        }
+        for name in ["a\tb", "a\nb", &"é".repeat(129)] {
+            let error = preflight_identity(&rename(name)).unwrap_err();
+            assert_eq!(
+                error,
+                DagMlPreflightError::InvalidName {
+                    kind: "sample id",
+                    value: name.into()
+                }
+            );
+            assert!(!error.to_string().contains(char::is_control), "{error}");
+        }
+        assert!(matches!(
+            preflight_identity(&rename("  ")),
+            Err(DagMlPreflightError::EmptyIdentityValue { .. })
+        ));
+        let mut source = base_block();
+        source.source_ids = vec!["proche infrarouge".into()];
+        assert!(matches!(
+            preflight_identity(&assembled_with_block(source)),
+            Err(DagMlPreflightError::InvalidIdentifier { .. })
+        ));
     }
 
     #[test]

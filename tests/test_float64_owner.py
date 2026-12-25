@@ -460,10 +460,15 @@ def test_projection_refuses_unsupported_cohorts(tmp_path) -> None:
 def test_primary_ids_are_never_sanitized(tmp_path) -> None:
     spec = _identity_spec(tmp_path)
     frame = pd.read_csv(tmp_path / "d.csv", sep=";")
-    frame["sid"] = ["s 1", "s2", "s3", "s4"]
+    names = ["Blé dur 12", " Lot 1 é/1", "ble\u0301", 'a\\b"c']
+    frame["sid"] = names
     frame.to_csv(tmp_path / "d.csv", sep=";", index=False)
-    with pytest.raises(NumericContractError, match="Invalid primary identity"):
-        nio.to_dataset_package(spec, base_dir=tmp_path).executed_projection(["d"])
+    assert nio.to_dataset_package(spec, base_dir=tmp_path).executed_projection(["d"]).identity.sample_ids == names
+    for name in ("a\tb", "x" * 129):
+        frame["sid"] = [name, "s2", "s3", "s4"]
+        frame.to_csv(tmp_path / "d.csv", sep=";", index=False)
+        with pytest.raises(NumericContractError, match="Invalid primary identity"):
+            nio.to_dataset_package(spec, base_dir=tmp_path).executed_projection(["d"])
 
 
 def test_old_whole_dataset_and_x_only_identities_are_untouched() -> None:

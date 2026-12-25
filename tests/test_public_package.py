@@ -203,8 +203,7 @@ def test_group_rendering_matches_the_owner_or_refuses() -> None:
 def test_primary_ids_are_not_sanitized_by_the_factory() -> None:
     package = nio.matrix_dataset_package(_dataset(sample_ids=["a b", "s2", "s3", "s4"]), "nir")
     assert _meta(package).frame["sample_id"].iloc[0] == "a b"
-    with pytest.raises(NumericContractError, match="Invalid primary identity"):
-        package.executed_projection(["nir"])
+    assert package.executed_projection(["nir"]).identity.sample_ids[0] == "a b"
 
 
 # --------------------------------------------------------------------------- #
