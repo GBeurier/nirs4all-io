@@ -74,6 +74,17 @@ def test_m1_duplicate_right_key_errors():
         join_tables(_measurements(), dup_sites, left_on="site", right_on="site", cardinality=Cardinality.MANY_TO_ONE, coverage=Coverage.WARN)
 
 
+@pytest.mark.parametrize("cardinality", list(Cardinality))
+def test_a_key_repeated_on_both_sides_needs_the_scan_number(cardinality):
+    """The second table lists the scans of each sample from the last to the first: row order would swap their values."""
+    left = pd.DataFrame({"id": ["s1", "s1", "s2", "s2"], "scan": [1, 2, 1, 2], "x": [11, 12, 21, 22]})
+    right = pd.DataFrame({"id": ["s1", "s1", "s2", "s2"], "scan": [2, 1, 2, 1], "y": [1.2, 1.1, 2.2, 2.1]})
+    with pytest.raises(JoinError, match=r"duplicate keys on .*`\[id, scan\]`.*how: m:1"):
+        join_tables(left, right, left_on="id", right_on="id", cardinality=cardinality, coverage=Coverage.COMPLETE)
+    out, _ = join_tables(left, right, left_on=["id", "scan"], right_on=["id", "scan"], cardinality=cardinality, coverage=Coverage.COMPLETE)
+    assert out["y"].tolist() == [1.1, 1.2, 2.1, 2.2]
+
+
 def test_1to1_duplicate_errors_either_side():
     left = pd.DataFrame({"id": [1, 1], "a": [1, 2]})
     right = pd.DataFrame({"id": [1, 2], "b": [3, 4]})

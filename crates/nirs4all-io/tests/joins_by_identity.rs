@@ -114,6 +114,48 @@ fn a_repeated_id_is_refused_when_rows_must_match_one_to_one() {
     assert!(error.contains("duplicate keys on right 'y'"), "{error}");
 }
 
+/// Both files list `s1, s1, s2, s2`, but the second one lists the scans of each
+/// sample from the last to the first. Pairing the rows by order would give each
+/// scan the value of the other. The scan number in the key pairs them.
+#[test]
+fn a_key_repeated_in_both_files_needs_the_scan_number() {
+    let scans = |on: Value, how: &str| {
+        load(
+            &[
+                (
+                    "x.csv",
+                    "id;scan;1000\ns1;1;11\ns1;2;12\ns2;1;21\ns2;2;22\n",
+                ),
+                (
+                    "y.csv",
+                    "id;scan;protein\ns1;2;1.2\ns1;1;1.1\ns2;2;2.2\ns2;1;2.1\n",
+                ),
+            ],
+            json!({
+                "params": {"delimiter": ";"},
+                "sources": [
+                    {"id": "x", "role": "mixed", "input": "x.csv", "key": on,
+                     "columns": {"metadata": ["id", "scan"], "features": "rest"}},
+                    {"id": "y", "role": "mixed", "input": "y.csv", "key": on,
+                     "columns": {"metadata": ["id", "scan"], "targets": "protein"},
+                     "join": {"to": "x", "on": on, "how": how, "coverage": "complete"}},
+                ],
+            }),
+        )
+    };
+    for how in ["1:1", "m:1", "1:m"] {
+        let error = scans(json!("id"), how).unwrap_err();
+        assert!(
+            error.contains("duplicate keys on") && error.contains("`[id, scan]`"),
+            "{error}"
+        );
+    }
+    let data = scans(json!(["id", "scan"]), "1:1").unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.x[0].data, [11., 12., 21., 22.]);
+    assert_eq!(block.y.as_ref().unwrap().data, [1.1, 1.2, 2.1, 2.2]);
+}
+
 /// Two scans of `s1` receive the one target of `s1`, wherever its row is. The
 /// repetition column stays available, also when it is the join key.
 #[test]

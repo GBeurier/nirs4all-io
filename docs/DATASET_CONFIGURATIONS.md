@@ -842,6 +842,11 @@ sources:
 repetition: sample_id
 aggregate: { by: sample_id, method: median }
 ```
+
+When both files have one row for each scan, `sample_id` repeats in both, and a join on `sample_id` alone is refused:
+nothing says that the scans have the same order in the two files. Number the scans in both files, write
+`key: [sample_id, scan]` on the two sources, and join `on: [sample_id, scan]` with `how: '1:1'`.
+
 ```yaml
 # L.16 — Excel: X on one sheet, Y on another
 sources:

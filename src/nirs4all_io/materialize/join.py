@@ -144,6 +144,19 @@ def concat_features(frames: list[pd.DataFrame], names: list[str], *, key: str | 
     return out, audit
 
 
+def _repeated_key_hint(keys: list[str], right_name: str) -> str:
+    """Say how to declare rows whose key repeats on both sides.
+
+    Their order pairs nothing: two files can list the scans of one sample in different orders.
+    """
+    return (
+        ". The key repeats in both sources, and rows with the same key are not paired by their order. Add a column that "
+        f"numbers the scans to both files, and use it in the key and in the join: `[{', '.join(keys)}, scan]`. If "
+        f"all scans of a sample have the same values in '{right_name}', keep one row for each sample there and join "
+        "with `how: m:1`."
+    )
+
+
 def join_tables(
     left: pd.DataFrame,
     right: pd.DataFrame,
@@ -180,17 +193,18 @@ def join_tables(
     left_tuples, right_tuples = _key_tuples(left, lkeys), _key_tuples(right, rkeys)
     left_dup = len(set(left_tuples)) != len(left_tuples)
     right_dup = len(set(right_tuples)) != len(right_tuples)
+    hint = _repeated_key_hint(lkeys, right_name) if left_dup and right_dup else ""
     if cardinality is Cardinality.ONE_TO_ONE:
         if left_dup:
-            raise JoinError(f"1:1 join: duplicate keys on left '{left_name}'")
+            raise JoinError(f"1:1 join: duplicate keys on left '{left_name}'{hint}")
         if right_dup:
-            raise JoinError(f"1:1 join: duplicate keys on right '{right_name}'")
+            raise JoinError(f"1:1 join: duplicate keys on right '{right_name}'{hint}")
     elif cardinality is Cardinality.MANY_TO_ONE:
         if right_dup:
-            raise JoinError(f"m:1 join: duplicate keys on the right (lookup) '{right_name}' — a dimension table must be unique on {rkeys}")
+            raise JoinError(f"m:1 join: duplicate keys on the right (lookup) '{right_name}' — a dimension table must be unique on {rkeys}{hint}")
     elif cardinality is Cardinality.ONE_TO_MANY:
         if left_dup:
-            raise JoinError(f"1:m join: duplicate keys on left '{left_name}' on {lkeys}")
+            raise JoinError(f"1:m join: duplicate keys on left '{left_name}' on {lkeys}{hint}")
 
     right_keyset = {key for key in right_tuples if not _missing_key(key)}
     missing = [key for key in left_tuples if _missing_key(key) or key not in right_keyset]

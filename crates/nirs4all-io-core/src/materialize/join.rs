@@ -290,6 +290,18 @@ pub fn join_tables(
     )
 }
 
+/// Say how to declare rows whose key repeats on both sides. Their order pairs
+/// nothing: two files can list the scans of one sample in different orders.
+fn repeated_key_hint(keys: &[String], right_name: &str) -> String {
+    let key = keys.join(", ");
+    format!(
+        ". The key repeats in both sources, and rows with the same key are not paired by their order. Add a column that \
+         numbers the scans to both files, and use it in the key and in the join: `[{key}, scan]`. If \
+         all scans of a sample have the same values in '{right_name}', keep one row for each sample there and join \
+         with `how: m:1`."
+    )
+}
+
 /// Join with exact result cardinality checked before allocating output cells.
 #[allow(clippy::too_many_arguments)]
 pub fn join_tables_with_limits(
@@ -315,30 +327,35 @@ pub fn join_tables_with_limits(
 
     let left_dup = left.has_duplicate_keys(&lkeys);
     let right_dup = right.has_duplicate_keys(&rkeys);
+    let hint = if left_dup && right_dup {
+        repeated_key_hint(&lkeys, right_name)
+    } else {
+        String::new()
+    };
     match cardinality {
         Cardinality::OneToOne => {
             if left_dup {
                 return Err(SpecError::new(format!(
-                    "1:1 join: duplicate keys on left '{left_name}'"
+                    "1:1 join: duplicate keys on left '{left_name}'{hint}"
                 )));
             }
             if right_dup {
                 return Err(SpecError::new(format!(
-                    "1:1 join: duplicate keys on right '{right_name}'"
+                    "1:1 join: duplicate keys on right '{right_name}'{hint}"
                 )));
             }
         }
         Cardinality::ManyToOne => {
             if right_dup {
                 return Err(SpecError::new(format!(
-                    "m:1 join: duplicate keys on the right (lookup) '{right_name}' — a dimension table must be unique on {rkeys:?}"
+                    "m:1 join: duplicate keys on the right (lookup) '{right_name}' — a dimension table must be unique on {rkeys:?}{hint}"
                 )));
             }
         }
         Cardinality::OneToMany => {
             if left_dup {
                 return Err(SpecError::new(format!(
-                    "1:m join: duplicate keys on left '{left_name}' on {lkeys:?}"
+                    "1:m join: duplicate keys on left '{left_name}' on {lkeys:?}{hint}"
                 )));
             }
         }
