@@ -39,6 +39,14 @@ def test_several_arrays_are_several_sources_and_a_declared_policy_wins():
         _blocks({**config, "global_params": {"na_policy": "abort"}})
 
 
+def test_the_specification_of_a_configuration_keeps_its_arrays():
+    assert nio.canonical_keys({"Xcal": X, "colour": "red"}) == {"Xcal": "train_x", "colour": None}
+    spec = nio.to_spec({"Xcal": [X, "b.csv"], "Ycal": pd.Series([1, 2, 3])})
+    assert spec["sources"][0]["input"] is X and spec["sources"][1]["input"] == "b.csv"
+    spec["sources"][1]["input"] = X[:, :1]
+    assert [x.shape for x in _blocks(spec)["train"].X] == [(3, 2), (3, 1)]
+
+
 def test_an_array_with_three_dimensions_is_refused():
     with pytest.raises(ValueError, match="one or two dimensions"):
         _blocks({"train_x": np.zeros((2, 2, 2))})

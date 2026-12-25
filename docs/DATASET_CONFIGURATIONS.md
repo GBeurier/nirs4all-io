@@ -354,8 +354,9 @@ otherwise. It cannot recognize a short wavenumber axis: 700 to 1700 cm-1 is
 proposed in nm.
 
 The native loader reads delimited text (also in `.gz`), `.xlsx`, `.xlsm`, Parquet,
-and one of these files in a `.zip`. It refuses binary files such as `.npy`,
-`.npz` and `.mat`: decode them first and supply the arrays. `usecols`, `index_col`,
+and one of these files in a `.zip`. It refuses other binary files. The
+Python binding reads `.npy`, `.npz` (`key`) and `.mat` (`variable`) files that a configuration
+names, with NumPy and SciPy. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
 `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
 Parquet. A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the

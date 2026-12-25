@@ -1316,7 +1316,8 @@ fn build_source_table(
             serde_json::json!({"declared": declared}),
         );
     }
-    let mut remove_rows = apply_role_na_policy(&mut df, &mut roles, &na)?;
+    let mut remove_rows = apply_role_na_policy(&mut df, &mut roles, &na)
+        .map_err(|e| SpecError::new(format!("source '{}': {}", source.id, e.message)))?;
     if let Some(removed) = removed_columns(&before, &bands(&roles, &df)) {
         findings.insert("removed_columns".into(), serde_json::json!(removed));
         findings.insert("width".into(), before.len().into());

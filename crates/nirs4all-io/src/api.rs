@@ -216,7 +216,25 @@ fn folder_of(config: &Value) -> Option<String> {
     Some(folder?.as_str()?.to_string())
 }
 
-/// Scan the folder of a configuration, then apply the other keys.
+/// [`to_spec`] of a configuration file that the caller has read from `base`: a
+/// relative `folder` is beside that file.
+pub fn to_spec_beside(
+    config: &Value,
+    base: &Path,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+) -> Result<DatasetSpec, SpecError> {
+    let budget = &mut ReadBudget::new(LoadLimits::default())?;
+    let (spec, _) = if folder_of(config).is_some() {
+        folder_spec(config, base, conventions, name, budget)?
+    } else {
+        to_spec_with_budget(&Input::Spec(config.clone()), conventions, name, budget)?
+    };
+    Ok(spec)
+}
+
+/// Scan the folder of a configuration, then apply the other keys. The paths of the
+/// result have the folder in them.
 fn folder_spec(
     config: &Value,
     base: &Path,
@@ -232,13 +250,25 @@ fn folder_spec(
             folder.display()
         )));
     }
-    let (spec, base) = to_spec_path(&folder.to_string_lossy(), conventions, name, budget)?;
+    let (spec, folder) = to_spec_path(&folder.to_string_lossy(), conventions, name, budget)?;
     let mut spec = spec.to_value();
+    let inside = |file: &str| Value::from(folder.join(file).to_string_lossy());
+    for source in spec["sources"].as_array_mut().into_iter().flatten() {
+        match &mut source["input"] {
+            Value::Array(files) => files
+                .iter_mut()
+                .for_each(|file| *file = inside(file.as_str().unwrap_or_default())),
+            file => *file = inside(file.as_str().unwrap_or_default()),
+        }
+    }
+    if let Some(file) = spec["folds"]["file"].as_str().map(inside) {
+        spec["folds"]["file"] = file;
+    }
     complete_folder_spec(&mut spec, &config)?;
     if let Some(name) = name {
         spec["name"] = name.into();
     }
-    Ok((DatasetSpec::from_value(&spec)?, base))
+    Ok((DatasetSpec::from_value(&spec)?, PathBuf::from(".")))
 }
 
 fn to_spec_with_budget(

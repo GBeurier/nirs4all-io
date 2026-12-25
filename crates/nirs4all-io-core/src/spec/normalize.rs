@@ -648,7 +648,8 @@ fn source_params(
 
 fn aggregate_block(config: &Map<String, Value>) -> Map<String, Value> {
     let mut out = Map::new();
-    match config.get("aggregate").filter(|v| !v.is_null()) {
+    let absent = |v: &Value| matches!(v, Value::Null | Value::Bool(false));
+    match config.get("aggregate").filter(|v| !absent(v)) {
         Some(Value::Object(block)) => out.clone_from(block),
         Some(by) => {
             out.insert("by".into(), by.clone());
@@ -992,35 +993,21 @@ fn refuse_one_file_for_two_partitions(config: &Map<String, Value>) -> Result<(),
     Ok(())
 }
 
-/// Keys of a configuration that have no meaning and no effect.
-pub fn unknown_keys(config: &Map<String, Value>) -> Vec<String> {
+/// The one name of a root key of a configuration, or `None` for a key without effect.
+pub fn canonical_key(key: &str) -> Option<&str> {
     const OTHERS: &[&str] = &[
         "target_column",
         "partition",
         "partitions",
-        "version",
-        "id",
-        "title",
-        "tags",
         "sample_index",
         "conventions",
         "params",
-        "join",
+        "validation",
         "schema_version",
-        "identity",
-        "categorical_mode",
-        "representations",
     ];
-    let aliases = alias_map();
-    let known = |key: &str| {
-        aliases.contains_key(&normalize_key(key))
-            || ROOT_PARAM_KEYS.contains(&key)
-            || OTHERS.contains(&key)
-    };
-    let unknown = config
-        .iter()
-        .filter(|(key, value)| !value.is_null() && !key.starts_with('_') && !known(key));
-    unknown.map(|(key, _)| key.clone()).collect()
+    let known = ROOT_PARAM_KEYS.contains(&key) || OTHERS.contains(&key);
+    let alias = alias_map().get(&normalize_key(key));
+    alias.map(String::as_str).or(known.then_some(key))
 }
 
 /// Normalize any dict config to a canonical DatasetSpec dict. A config that names
@@ -1067,6 +1054,22 @@ mod tests {
         assert_eq!(normalize_key("X_train"), "xtrain");
         assert_eq!(normalize_key("train-x"), "trainx");
         assert_eq!(normalize_key("Cal_X"), "calx");
+    }
+
+    #[test]
+    fn false_declares_no_aggregation() {
+        let config = serde_json::json!({"train_x": "x.csv", "aggregate": false});
+        let spec = normalize_to_spec_dict(&config).unwrap();
+        assert!(spec.get("aggregate").is_none());
+    }
+
+    #[test]
+    fn a_key_has_one_name_or_no_effect() {
+        let names = ["Xcal", "repeat_by", "delimiter", "target_column", "colour"];
+        let found = names.map(canonical_key);
+        let expected = ["train_x", "repetition", "delimiter", "target_column"].map(Some);
+        assert_eq!(found[..4], expected);
+        assert_eq!(found[4], None);
     }
 
     #[test]

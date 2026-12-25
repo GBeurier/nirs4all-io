@@ -30,6 +30,7 @@ import numpy as np
 from ._adapter import to_spectrodataset
 from ._assembled import require_assembled_dataset
 from ._native import __version__, assembled_full, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
+from ._native import canonical_keys as _native_canonical_keys
 from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
 from ._native import infer as _native_infer
@@ -52,6 +53,7 @@ from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 
 __all__ = [
+    "canonical_keys",
     "detect_target_task",
     "detect_task_type",
     "fold_file_format",
@@ -351,25 +353,44 @@ def infer(input: Any, conventions: list[str] | None = None, *, params: dict | No
     return DatasetPlan(plan)
 
 
-def to_spec(input: Any, conventions: list[str] | None = None, name: str | None = None) -> DatasetSpec:
+def to_spec(input: Any, conventions: list[str] | None = None, name: str | None = None, *, base_dir: str | Path | None = None, resolve: bool = False) -> DatasetSpec:
     """Normalize a data input into a canonical :class:`DatasetSpec`.
 
     Args:
         input: A path (``str`` or :class:`~pathlib.Path`), a list of files, or a
-            config ``dict``.
+            config ``dict``, which can hold arrays and DataFrames.
         conventions: Optional convention names; ``None`` uses the default list.
         name: Optional dataset name override.
+        base_dir: Folder of relative paths. By default, the scanned folder, the folder of
+            the config file, or the working directory.
+        resolve: Return absolute paths, so that the result loads from any place.
 
     Returns:
         A :class:`DatasetSpec` (a ``dict`` subclass) that round-trips through
         :func:`validate` and :func:`load`.
     """
-    from ._inputs import yaml_config
+    from ._inputs import name_tables, restore_tables, yaml_config
+    path = Path(input) if isinstance(input, (str, Path)) else None
     input, config_base, _ = yaml_config(input)
-    spec = _native_to_spec(_normalize_input(_adapt_to_io_spec(input)), conventions, name)
-    if config_base is not None:
-        _absolutize_dataset_spec_refs(spec, config_base)
+    native_input = _normalize_input(_adapt_to_io_spec(input))
+    named, tables = name_tables(native_input) if isinstance(native_input, dict) else (native_input, {})
+    spec = _native_to_spec(named, conventions, name, base_dir or config_base)
+    restore_tables(spec, tables)
+    if config_base is not None or resolve:
+        folder = config_base or (Path() if path is None else path if path.is_dir() else path.parent)
+        _absolutize_dataset_spec_refs(spec, Path(base_dir or folder))
     return DatasetSpec(spec)
+
+
+def canonical_keys(config: Any) -> dict[str, str | None]:
+    """Return the one name of each root key of a configuration, and ``None`` for a key without effect.
+
+    Example:
+        >>> canonical_keys({"Xcal": "X.csv", "colour": "red"})
+        {'Xcal': 'train_x', 'colour': None}
+    """
+    keys = [str(key) for key in config]
+    return dict(zip(keys, _native_canonical_keys(keys), strict=True))
 
 
 def validate(spec: Any) -> None:
@@ -414,7 +435,8 @@ def load(
             config ``dict``, or a NumPy input. For ``(X, y, split)``, supply one
             ``train``, ``test``, ``val``, or ``predict`` label per row. A config can
             hold arrays and DataFrames where it names files. They keep their missing
-            cells, unless the config declares ``na_policy``.
+            cells, unless the config declares ``na_policy``. NumPy and MATLAB files are
+            read as arrays: ``key`` or ``variable`` names one of several.
         target: ``"assembled"`` → the rounded structural summary ``dict``;
             ``"spectrodataset"`` → a nirs4all ``SpectroDataset`` (lazy import).
         conventions: Optional convention names.
@@ -426,7 +448,7 @@ def load(
         align: For ``"spectrodataset"``, chooses the columns of each partition. It takes
             the assembled ``dict`` and the names of its partitions, and returns for each
             one the ``(source, columns)`` pairs that go to the dataset, in the order of
-            the first partition. By default, the partitions must hold the same columns.
+            the first partition. The dataset takes the partitions in the order of the result. By default, the partitions must hold the same columns.
 
     Returns:
         The assembled summary ``dict`` or a ``SpectroDataset``.
@@ -438,7 +460,7 @@ def load(
             return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls, align=align)
         if target == "assembled":
             return input.to_assembled()
-    from ._inputs import array_payload, keep_missing_cells, take_tables, yaml_config
+    from ._inputs import array_files, array_payload, keep_missing_cells, names_array_file, take_tables, yaml_config
     from ._native import assemble_frames
     memory = array_payload(input, name, limits)
     if memory is not None:
@@ -456,14 +478,20 @@ def load(
     input, config_base, limits = yaml_config(input, limits)
     native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
     if config_base is not None:
-        native_input = _native_to_spec(native_input, conventions, name)
+        native_input = _native_to_spec(native_input, conventions, name, base_dir or config_base)
         _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
+    elif isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
+        named = _native_to_spec(native_input, conventions, name)
+        if names_array_file(named):
+            native_input = named
+            _absolutize_dataset_spec_refs(native_input, Path(input).resolve().parent)
     load_options: dict[str, Any] = {} if limits is None else {"limits": limits}
     if isinstance(native_input, dict):
         named, tables = take_tables(native_input)
-        if tables:
+        if tables or names_array_file(named):
             native_input = _native_to_spec(named, conventions, name)
             keep_missing_cells(native_input, tables)
+            tables += array_files(native_input, Path(base_dir or "."))
             load_options["tables"] = tables
             if target == "assembled":
                 return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options))).to_assembled()

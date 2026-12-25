@@ -246,6 +246,7 @@ def to_spectrodataset(
     blocks = full["blocks"]
     order = [p for p in _PARTITION_ORDER if p in blocks and blocks[p]["x"]]
     alignment = (align(full, order) if align else _source_alignment(blocks, order)) if order else {}
+    order = list(alignment)
     targets = _target_tables(blocks, order)
     metadata = _metadata_table(blocks, order)
     canonical = blocks[order[0]] if order else {}

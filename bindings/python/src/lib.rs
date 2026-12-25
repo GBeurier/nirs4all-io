@@ -10,8 +10,8 @@
 //! objects via `pythonize`. Nothing here imports `nirs4all`.
 
 use nirs4all_io_facade::api::{
-    load_assembled_with_limits, load_package_with_tables, to_spec as facade_to_spec, Input,
-    LoadLimits,
+    load_assembled_with_limits, load_package_with_tables, to_spec as facade_to_spec,
+    to_spec_beside, Input, LoadLimits,
 };
 use nirs4all_io_facade::core::materialize::{
     AssembledDataset, NumericStorage, NumericStorageOptions,
@@ -177,16 +177,34 @@ fn infer(
 
 /// Normalize an input into a canonical DatasetSpec dict.
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None))]
+#[pyo3(signature = (input, conventions=None, name=None, base_dir=None))]
 fn to_spec(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
     conventions: Option<Vec<String>>,
     name: Option<String>,
+    base_dir: Option<std::path::PathBuf>,
 ) -> PyResult<Py<PyAny>> {
-    let (spec, _base) = facade_to_spec(&to_input(input)?, conventions.as_deref(), name.as_deref())
-        .map_err(|e| PyValueError::new_err(e.message))?;
-    to_py(py, &spec.to_value())
+    let (conventions, name) = (conventions.as_deref(), name.as_deref());
+    let spec = match (to_input(input)?, base_dir) {
+        (Input::Spec(config), Some(base)) => to_spec_beside(&config, &base, conventions, name),
+        (input, _) => facade_to_spec(&input, conventions, name).map(|(spec, _)| spec),
+    };
+    to_py(
+        py,
+        &spec
+            .map_err(|e| PyValueError::new_err(e.message))?
+            .to_value(),
+    )
+}
+
+/// The one name of each root key of a configuration, or `None` for a key without effect.
+#[pyfunction]
+fn canonical_keys(keys: Vec<String>) -> Vec<Option<String>> {
+    use nirs4all_io_facade::core::spec::normalize::canonical_key;
+    keys.iter()
+        .map(|key| canonical_key(key).map(String::from))
+        .collect()
 }
 
 /// Validate a DatasetSpec (a dict or a JSON string); raises `ValueError` if invalid.
@@ -334,6 +352,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;
+    m.add_function(wrap_pyfunction!(canonical_keys, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(load_summary, m)?)?;
     m.add_function(wrap_pyfunction!(assembled_full, m)?)?;

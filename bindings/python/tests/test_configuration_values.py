@@ -237,14 +237,15 @@ def test_the_parameters_of_every_scope_add_up(tmp_path):
 @pytest.mark.parametrize(
     ("layout", "message"),
     [
-        ({"files": [{"path": "x.csv", "partition": "train"}]}, "at least one source"),
-        ({"variations": [{"name": "raw", "train_x": "x.csv"}]}, "at least one source"),
-        ({"folder": "."}, "at least one source"),
-        ({"sources": [{"name": "NIR", "train_x": "x.csv"}]}, "needs an 'id'"),
-        ({"sources": [{}]}, "needs an 'id'"),
+        ({"files": []}, "must be a nonempty list"),
+        ({"files": [{"partition": "train"}]}, "has no 'path'"),
+        ({"variations": [{"name": "raw"}]}, "names no file"),
+        ({"folder": "absent"}, "does not exist"),
+        ({"sources": [{"name": "NIR", "train_x": "x.csv", "link_by": "id"}]}, "'link_by' is not applied"),
+        ({"sources": [{}]}, "names no file"),
     ],
 )
-def test_a_layout_of_the_sdk_is_refused(tmp_path, files, layout, message, form):
+def test_a_short_form_that_is_incomplete_is_refused(tmp_path, files, layout, message, form):
     if form == "json":
         path = tmp_path / "layout.json"
         path.write_text(json.dumps(layout))

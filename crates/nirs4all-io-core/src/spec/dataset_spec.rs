@@ -125,8 +125,7 @@ impl Default for NaConfig {
 
 impl NaConfig {
     /// Read `na`, its short form `na: <policy>`, or `na_policy` with
-    /// `na_fill_config`. The short forms are SDK names: a value that IO does not
-    /// apply (`mean`) leaves the default policy, which refuses a missing cell.
+    /// `na_fill_config`.
     fn from_params(params: &Map<String, Value>) -> Result<Self, SpecError> {
         let mut na = Map::new();
         match params.get("na").filter(|v| !v.is_null()) {
@@ -142,7 +141,7 @@ impl NaConfig {
                 }
             }
         }
-        Ok(Self::from_value(Some(&Value::Object(na))).unwrap_or_default())
+        Self::from_value(Some(&Value::Object(na)))
     }
 
     fn from_value(d: Option<&Value>) -> Result<Self, SpecError> {
