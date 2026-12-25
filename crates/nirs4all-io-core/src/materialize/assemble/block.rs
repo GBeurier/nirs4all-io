@@ -57,10 +57,14 @@ fn collect_roles(
 }
 
 /// A column name of `source`. On an axis in nm or cm-1 it is a number, with the
-/// decimal separator of the cells.
+/// decimal separator of the cells. `975.6#1` is a second point at 975.6.
 fn axis_header(name: &str, source: &SourceTable) -> String {
     if matches!(source.header_unit.as_str(), "nm" | "cm-1") {
-        let view = numeric_view(name, source.numeric_scope.decimal(name, 0));
+        let number = match name.split_once('#') {
+            Some((number, n)) if n.parse::<usize>().is_ok() => number,
+            _ => name,
+        };
+        let view = numeric_view(number, source.numeric_scope.decimal(name, 0));
         if view.parse::<f64>().is_ok_and(f64::is_finite) {
             return view.into_owned();
         }

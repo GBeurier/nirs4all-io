@@ -163,7 +163,7 @@ def test_read_vendor_formats_recordset_strips_provenance_metadata():
     assert table.header_unit == "hz"  # an NMR spectrum
     assert "sample_id" not in table.headers
     assert not any(header.startswith("nirs4all_formats.") for header in table.headers)
-    assert all(header.startswith("x_") for header in table.headers)
+    assert all(re.fullmatch(r"-?[0-9.]+", header) for header in table.headers)
     assert set(table.dtypes) == {"numeric"}
 
 
@@ -194,6 +194,20 @@ def test_read_vendor_loads_the_spectrum_or_the_named_signal():
     message = "loading.format.signal 'reflectence' is not in test_spectra.0; its signals: ['reference_spectrum', 'reflectance', 'sample_spectrum']"
     with pytest.raises(LoaderError, match=re.escape(message)):
         load({"format": {"signal": "reflectence"}})
+
+
+@pytest.mark.formats
+def test_read_vendor_keeps_both_detectors_of_an_overlap():
+    pytest.importorskip("nirs4all_formats")
+    sample = _formats_sample("samples/svc_ger/BNL13001_000_laptop.sig")
+    spec = {"sources": [{"id": "s", "role": "features", "input": str(sample)}]}
+
+    block = nio.load(spec, target="assembled").blocks["train"]
+
+    assert block.X[0].shape == (1, 1024)
+    axis = block.feature_axes[0][0]["coordinates"]
+    assert (axis[479], axis[513], axis[509], axis[523]) == (975.6, 975.6, 1013.9, 1013.9)
+    assert block.feature_headers[0][513] == "975.6"
 
 
 @pytest.mark.formats

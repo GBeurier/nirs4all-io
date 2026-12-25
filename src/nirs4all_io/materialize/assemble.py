@@ -1219,10 +1219,13 @@ def _source_feature_columns(combined: pd.DataFrame, role_cols: dict[str, tuple[s
 
 
 def _axis_header(name: str, source: SourceTable) -> str:
-    """A column name of ``source``: on an axis in nm or cm-1 it is a number, with the decimal separator of the cells."""
+    """A column name of ``source``: on an axis in nm or cm-1 it is a number, with the decimal separator of the cells.
+
+    ``975.6#1`` is a second point at 975.6.
+    """
     if source.header_unit in {"nm", "cm-1"}:
         entry = _scope_entry(source.numeric_scope, name)
-        number = name.replace(entry if isinstance(entry, str) else next(iter(entry), "."), ".")
+        number = re.sub(r"#[0-9]+\Z", "", name).replace(entry if isinstance(entry, str) else next(iter(entry), "."), ".")
         if _DECIMAL.fullmatch(number):
             return number
     return name

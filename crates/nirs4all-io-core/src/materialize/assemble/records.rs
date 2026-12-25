@@ -475,12 +475,23 @@ fn signal_axis_values(signal: &Value) -> Result<Vec<f64>, SpecError> {
 
 /// Axis labels: one per signal value. If the axis has fewer/zero entries, fall
 /// back to positional indices so the column count always matches the signal.
+/// Two detectors may measure at 975.6: the second column is `975.6#1`.
 fn axis_labels_from_values(axis: &[f64], n_values: usize) -> Vec<String> {
-    if axis.len() == n_values {
-        axis.iter().copied().map(axis_label).collect()
-    } else {
-        (0..n_values).map(|i| i.to_string()).collect()
+    if axis.len() != n_values {
+        return (0..n_values).map(|i| i.to_string()).collect();
     }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    axis.iter()
+        .map(|&value| {
+            let label = axis_label(value);
+            let repeats = seen.entry(label.clone()).or_default();
+            *repeats += 1;
+            match *repeats {
+                1 => label,
+                n => format!("{label}#{}", n - 1),
+            }
+        })
+        .collect()
 }
 
 fn axis_label(value: f64) -> String {

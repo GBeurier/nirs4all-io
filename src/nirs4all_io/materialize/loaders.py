@@ -20,6 +20,7 @@ import re
 import struct
 import tempfile
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -787,10 +788,16 @@ def _read_vendor(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     if not spectral_cols:
         raise LoaderError(f"nirs4all-formats produced no spectral columns for {path.name!r}")
     df = df.loc[:, spectral_cols].copy()
-    if params.header_unit:
-        return df, params.header_unit.value
     signal = requested or records.default_signal()
-    return df, next(r.signals[signal].axis.unit for r in records if signal in r.signals)
+    axis = next(r.signals[signal].axis for r in records if signal in r.signals)
+    # The names of the Rust reader: `975.6`, then `975.6#1` for a second point at 975.6.
+    seen: Counter[str] = Counter()
+    for position, value in enumerate(axis.values.tolist()):
+        label = repr(round(value, 6)).removesuffix(".0")
+        spectral_cols[position] = f"{label}#{seen[label]}" if seen[label] else label
+        seen[label] += 1
+    df.columns = spectral_cols
+    return df, params.header_unit.value if params.header_unit else axis.unit
 
 
 def _refuse_envi_cube_as_table(path: Path, ext: str) -> None:

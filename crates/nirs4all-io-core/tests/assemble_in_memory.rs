@@ -902,6 +902,30 @@ fn records_path_full_value_carries_x_y_metadata() {
 }
 
 #[test]
+fn records_keep_every_point_of_a_repeated_wavelength() {
+    // Two detectors of a field spectrometer measure at 1005 and at 1013.9.
+    let spec = DatasetSpec::from_value(&json!({
+        "name": "overlap",
+        "sources": [{"id": "sig", "role": "features", "input": "a.sig"}],
+    }))
+    .unwrap();
+    let axis = [1000.2, 1005.0, 1013.9, 1005.0, 1013.9, 1020.0];
+    let values = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+    let sources = vec![InMemorySource {
+        name: "a.sig".into(),
+        payload: SourcePayload::Records(vec![json!({
+            "signals": {"reflectance": {"axis": {"values": axis, "unit": "nm"}, "values": values}},
+        })]),
+    }];
+    let assembled = assemble_in_memory(&spec, &sources, &HashMap::new(), None).unwrap();
+    let block = &assembled.blocks.values().next().unwrap();
+    assert_eq!(block.x[0].data, values);
+    assert_eq!(block.feature_axes[0][0]["coordinates"], json!(axis));
+    let headers = ["1000.2", "1005", "1013.9", "1005", "1013.9", "1020"];
+    assert_eq!(block.feature_headers, [headers]);
+}
+
+#[test]
 fn row_aligned_multisource_duplicate_headers_remain_separate_blocks() {
     let spec = DatasetSpec::from_value(&json!({
         "name": "multi-reference",
