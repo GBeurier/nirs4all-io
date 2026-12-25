@@ -26,26 +26,27 @@ from .enums import SpecError
 
 # Canonical "role" buckets keyed by partition. Copied from nirs4all normalizer.py.
 _TRAIN_PARTITIONS = ["train", "trn", "cal", "calibration", "fit"]
-_TEST_PARTITIONS = ["test", "tst", "val", "validation", "eval", "holdout", "predict", "inference"]
+_VAL_PARTITIONS = ["val", "validation"]
+_TEST_PARTITIONS = ["test", "tst", "eval", "holdout", "predict", "inference"]
 _FEATURE_ROLES = ["x", "feature", "features", "spectrum", "spectra", "signal", "signals"]
 _TARGET_ROLES = ["y", "target", "targets", "label", "labels", "response", "responses"]
 _METADATA_ROLES = ["group", "groups", "meta", "metadata", "m", "samplemeta", "samplemetadata"]
 
 # Root-level loading-param keys accepted as a shorthand (A.12/75), folded into params.
-_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "na_values", "keep_default_na", "na_filter", "categorical", "encoding", "signal_type", "usecols", "skiprows", "nrows"}
+_ROOT_PARAM_KEYS = {"delimiter", "decimal_separator", "decimal", "has_header", "header", "header_unit", "na", "na_policy", "na_fill_config", "na_values", "keep_default_na", "na_filter", "categorical", "encoding", "signal_type", "usecols", "index_col", "skiprows", "nrows", "sheet_name", "member", "key", "variable"}
 
 # Root keys that name data. ``sources`` is a complete form of its own; the other keys are read only without it.
-_DATA_KEYS = ("sources", "train_x", "test_x", "train_y", "test_y", "train_group", "test_group", "files", "variations", "targets", "metadata")
+_DATA_KEYS = ("sources", "train_x", "val_x", "test_x", "train_y", "val_y", "test_y", "train_group", "val_group", "test_group", "files", "variations", "targets", "metadata")
 # Keys of the other forms, with the partition keys that name the same data.
 _FORMS = (
     ("sources", _DATA_KEYS[1:]),
-    ("files", ("train_x", "test_x")),
-    ("variations", ("train_x", "test_x")),
-    ("targets", ("train_y", "test_y")),
-    ("metadata", ("train_group", "test_group")),
+    ("files", ("train_x", "val_x", "test_x")),
+    ("variations", ("train_x", "val_x", "test_x")),
+    ("targets", ("train_y", "val_y", "test_y")),
+    ("metadata", ("train_group", "val_group", "test_group")),
 )
 # Keys that name data in a source of the Python SDK; ``input`` does it here.
-_SDK_SOURCE_KEYS = ("files", "train_x", "test_x", "train_y", "test_y", "train_group", "test_group")
+_SDK_SOURCE_KEYS = ("files", "train_x", "val_x", "test_x", "train_y", "val_y", "test_y", "train_group", "val_group", "test_group")
 
 
 def normalize_key(key: Any) -> str:
@@ -66,10 +67,13 @@ def alias_map() -> dict[str, str]:
     """Mapping of normalized alias -> canonical legacy key (first mapping wins)."""
     aliases_by_key: dict[str, list[str]] = {
         "train_x": _combine_partition_role(_TRAIN_PARTITIONS, _FEATURE_ROLES),
+        "val_x": _combine_partition_role(_VAL_PARTITIONS, _FEATURE_ROLES),
         "test_x": _combine_partition_role(_TEST_PARTITIONS, _FEATURE_ROLES),
         "train_y": _combine_partition_role(_TRAIN_PARTITIONS, _TARGET_ROLES),
+        "val_y": _combine_partition_role(_VAL_PARTITIONS, _TARGET_ROLES),
         "test_y": _combine_partition_role(_TEST_PARTITIONS, _TARGET_ROLES),
         "train_group": _combine_partition_role(_TRAIN_PARTITIONS, _METADATA_ROLES),
+        "val_group": _combine_partition_role(_VAL_PARTITIONS, _METADATA_ROLES),
         "test_group": _combine_partition_role(_TEST_PARTITIONS, _METADATA_ROLES),
         "name": ["dataset_name", "data_name"],
         "description": ["desc", "dataset_description", "data_description"],
@@ -81,6 +85,7 @@ def alias_map() -> dict[str, str]:
             "global_loading_params", "global_loading_options", "shared_params",
         ],
         "train_params": _combine_partition_role(_TRAIN_PARTITIONS, ["params", "param", "config", "settings", "options"]),
+        "val_params": _combine_partition_role(_VAL_PARTITIONS, ["params", "param", "config", "settings", "options"]),
         "test_params": _combine_partition_role(_TEST_PARTITIONS, ["params", "param", "config", "settings", "options"]),
         "aggregate": ["aggregation", "aggregate_by", "aggregation_by", "group_by", "groupby", "aggregate_column", "aggregation_column"],
         "aggregate_method": ["aggregation_method", "aggregate_mode", "aggregation_mode", "aggregate_strategy", "aggregation_strategy"],
@@ -94,14 +99,17 @@ def alias_map() -> dict[str, str]:
         "sources": ["source_list", "sensor_sources", "input_sources", "feature_sources", "modalities"],
         "targets": ["target_spec", "targets_spec", "shared_targets", "shared_target", "common_targets"],
         "metadata": ["metadata_spec", "meta_spec", "shared_metadata", "shared_meta", "common_metadata"],
+        "variations": ["feature_variations", "data_variations", "preprocessing_variations"],
+        "variation_mode": ["variation_strategy", "variation_type", "variation_method"],
+        "variation_select": ["selected_variations", "variation_selection", "choose_variations", "chosen_variations"],
     }
 
-    # *_params and *_filter variants of the six partitioned x/y/group bases.
+    # *_params and *_filter variants of the partitioned x/y/group bases.
     suffix_aliases = {
         "_params": ["params", "param", "config", "configs", "settings", "options"],
         "_filter": ["filter", "filters", "columns", "cols", "indices", "idx", "select", "selection"],
     }
-    for base_key in ["train_x", "test_x", "train_y", "test_y", "train_group", "test_group"]:
+    for base_key in ["train_x", "val_x", "test_x", "train_y", "val_y", "test_y", "train_group", "val_group", "test_group"]:
         base_aliases = list(aliases_by_key.get(base_key, []))
         for suffix, terms in suffix_aliases.items():
             derived: list[str] = []
@@ -138,8 +146,6 @@ def apply_key_aliases(config: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Legacy keys -> DatasetSpec dict                                             #
 # --------------------------------------------------------------------------- #
-_PARTITION_OF = {"train": "train", "test": "test"}
-
 
 def _as_list(value: Any) -> list[Any]:
     return list(value) if isinstance(value, (list, tuple)) else [value]
@@ -183,7 +189,7 @@ def legacy_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
     sources: list[dict[str, Any]] = []
     first_feature_id_by_partition: dict[str, str] = {}
 
-    for partition in ("train", "test"):
+    for partition in ("train", "val", "test"):
         x_val = config.get(f"{partition}_x")
         x_filter = config.get(f"{partition}_x_filter")
         shared_params = config.get(f"{partition}_params")
@@ -327,9 +333,9 @@ def _refuse_data_named_twice(config: dict[str, Any]) -> None:
         others = [read[other] for other in forms if other in read]
         if key in read and others:
             raise _named_twice(owner, read[key], others)
-    spectra = read.get("train_x", read.get("test_x"))
+    spectra = read.get("train_x", read.get("val_x", read.get("test_x")))
     if "targets" in read and spectra is not None:
-        raise SpecError(f"{owner} names a file in '{read['targets']}', which is not read beside '{spectra}'; name it in 'train_y' or 'test_y'")
+        raise SpecError(f"{owner} names a file in '{read['targets']}', which is not read beside '{spectra}'; name it in 'train_y', 'val_y' or 'test_y'")
     for key in _DATA_KEYS:
         entries = named.get(key, {})
         others = [other for other, value in entries.items() if other != read[key] and value != entries[read[key]]]
@@ -358,7 +364,7 @@ def normalize_to_spec_dict(config: dict[str, Any]) -> dict[str, Any]:
     aliased = apply_key_aliases(config)
     if "sources" in aliased:
         return aliased
-    legacy_keys = {"train_x", "test_x", "train_y", "test_y", "train_group", "test_group", "folds"}
+    legacy_keys = {"train_x", "val_x", "test_x", "train_y", "val_y", "test_y", "train_group", "val_group", "test_group", "folds"}
     if any(k in aliased for k in legacy_keys):
         return legacy_to_spec_dict(aliased)
     return aliased

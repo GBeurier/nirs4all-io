@@ -24,6 +24,7 @@ use nirs4all_io_core::materialize::{
     TabularReadLimits,
 };
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
+use nirs4all_io_core::spec::normalize::{apply_key_aliases, complete_folder_spec};
 use nirs4all_io_core::spec::{
     normalize_to_spec_dict, role_tagged_config_to_spec, validate_spec, DatasetSpec, SpecError,
 };
@@ -206,6 +207,40 @@ pub fn to_spec(
     )
 }
 
+/// The folder that a configuration names instead of files.
+fn folder_of(config: &Value) -> Option<String> {
+    let config = apply_key_aliases(config.as_object()?);
+    let folder = config
+        .get("folder")
+        .filter(|_| !config.contains_key("sources"));
+    Some(folder?.as_str()?.to_string())
+}
+
+/// Scan the folder of a configuration, then apply the other keys.
+fn folder_spec(
+    config: &Value,
+    base: &Path,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+    budget: &mut ReadBudget,
+) -> Result<(DatasetSpec, PathBuf), SpecError> {
+    let config = apply_key_aliases(config.as_object().expect("a mapping"));
+    let folder = base.join(config["folder"].as_str().unwrap_or_default());
+    if !folder.is_dir() {
+        return Err(SpecError::new(format!(
+            "folder '{}' does not exist",
+            folder.display()
+        )));
+    }
+    let (spec, base) = to_spec_path(&folder.to_string_lossy(), conventions, name, budget)?;
+    let mut spec = spec.to_value();
+    complete_folder_spec(&mut spec, &config)?;
+    if let Some(name) = name {
+        spec["name"] = name.into();
+    }
+    Ok((DatasetSpec::from_value(&spec)?, base))
+}
+
 fn to_spec_with_budget(
     input: &Input,
     conventions: Option<&[String]>,
@@ -214,6 +249,9 @@ fn to_spec_with_budget(
 ) -> Result<(DatasetSpec, PathBuf), SpecError> {
     admit_automatic_input(input, budget.limits)?;
     match input {
+        Input::Spec(v) if folder_of(v).is_some() => {
+            folder_spec(v, Path::new("."), conventions, name, budget)
+        }
         Input::Spec(v) => {
             let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(v)?)?;
             if let Some(n) = name {
@@ -558,6 +596,10 @@ fn to_spec_path(
                 "YAML config support lands with the PyYAML-1.1 shim; use JSON for now",
             ));
         };
+        let base = path.parent().unwrap_or(Path::new("."));
+        if folder_of(&raw).is_some() {
+            return folder_spec(&raw, base, conventions, name, budget);
+        }
         let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(&raw)?)?;
         let stem = path
             .file_stem()
@@ -884,7 +926,7 @@ fn check_generated_identity(
     limits: LoadLimits,
 ) -> Result<(), SpecError> {
     match input {
-        Input::Spec(_) => return Ok(()),
+        Input::Spec(config) if folder_of(config).is_none() => return Ok(()),
         Input::Path(path)
             if Path::new(path)
                 .extension()

@@ -81,13 +81,11 @@ fn the_missing_value_policies_are_a_closed_list() {
     }
 }
 
-/// `files`, `variations`, `folder` and `train_x` inside a source are layouts of
-/// the Python SDK. Alone, they give an error and never an empty dataset.
+/// A configuration without a file gives an error and never an empty dataset. The
+/// facade scans a `folder`; without files this crate cannot.
 #[test]
-fn layouts_of_the_python_sdk_are_refused() {
+fn a_configuration_without_a_file_is_refused() {
     for config in [
-        json!({"files": [{"path": "X.csv", "partition": "train"}]}),
-        json!({"variations": [{"name": "raw", "train_x": "X.csv"}]}),
         json!({"folder": "data"}),
         json!({"task_type": "regression"}),
         json!({}),
@@ -95,10 +93,8 @@ fn layouts_of_the_python_sdk_are_refused() {
         let error = read(config.clone()).unwrap_err().to_string();
         assert!(error.contains("at least one source"), "{config}: {error}");
     }
-    for source in [json!({"name": "NIR", "train_x": "X.csv"}), json!({})] {
-        let error = read(json!({"sources": [source]})).unwrap_err().to_string();
-        assert!(error.contains("needs an 'id'"), "{error}");
-    }
+    let error = read(json!({"sources": [{}]})).unwrap_err().to_string();
+    assert!(error.contains("names no file"), "{error}");
 }
 
 #[test]

@@ -673,7 +673,8 @@ A legacy dict (or aliased keys) is normalized into `sources` + `partitions`:
 Accepted alias families (verbatim from nirs4all's normalizer) — partition × role:
 
 - **train** ← `train`, `trn`, `cal`, `calibration`, `fit`
-- **test** ← `test`, `tst`, `val`, `validation`, `eval`, `holdout`, `predict`, `inference`
+- **val** ← `val`, `validation`
+- **test** ← `test`, `tst`, `eval`, `holdout`, `predict`, `inference`
 - **features** ← `x`, `feature(s)`, `spectrum`, `spectra`, `signal(s)`
 - **targets** ← `y`, `target(s)`, `label(s)`, `response(s)`
 - **metadata** ← `group(s)`, `meta`, `metadata`, `m`, `samplemeta(data)`
@@ -685,17 +686,50 @@ with one mapping for each file), and `folds`/`cv`,
 `*_x_filter`/`*_y_filter`/`*_group_filter` ✅; `Y`-from-`X`-columns via
 `train_y_filter` without `train_y` ✅.
 
+`val_x`, `val_y` and `val_group` are a validation partition of their own. In a
+folder, `Xval.csv` stays the test file, as section 10 says.
+
+`target_column` names the target. It stands at the root, in `global_params` or in
+the parameters of one partition. The column is then never a feature. It is read
+from `train_y` when that file is given, else from the first `train_x` file.
+
+`header_unit` and `signal_type` in `*_x_params` can be a list with one value for each file.
+
+### Short forms
+
+```yaml
+{ folder: data/wheat, repetition: sample }           # scanned as in section 10, then the other keys apply
+---
+files:                                               # the file names give the partition, unless it is declared
+  - Xcal.csv
+  - { path: raman.csv, partition: train, params: { header_unit: cm-1 } }
+---
+sources:                                             # one entry for each instrument, without `input`
+  - { name: nir, train_x: nir_cal.csv, test_x: nir_val.csv, params: { delimiter: ";" } }
+  - { name: raman, files: [raman_train.csv, raman_test.csv] }
+targets: [{ path: y_cal.csv, partition: train }, { path: y_val.csv, partition: test }]
+metadata: { path: m_cal.csv, partition: train }
+---
+variations: [{ name: raw, train_x: raw.csv }, { name: snv, train_x: snv.csv }]
+variation_mode: concat                               # or `select` with `variation_select: [snv]`
+```
+
+Several files of one partition are several sources, with the rows in the same
+order. `columns`, `rows` and `link_by` are refused in these forms: use `sources`
+with an `input`, `columns` and a `join`. Several `variations` in the mode
+`separate` or `compare` are several datasets, so they are refused as one.
+
 Name the data in one way only. A configuration that names it in two is refused,
 with both keys in the message, because only one of them would be read:
 
 | Key | Not together with |
 |---|---|
-| `sources` | `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group`, `files`, `variations`, and `targets` or `metadata` with the `path` of a file |
-| `files`, `variations` | `train_x`, `test_x` |
-| `targets` with a `path` | `train_x`, `test_x`, `train_y`, `test_y` |
-| `metadata` with a `path` | `train_group`, `test_group` |
-| a key or an alias, such as `test_x`, `Xval` or `val_x` | another spelling of the same key, with another value |
-| `input` of a source | `files`, `train_x`, `test_x`, `train_y`, `test_y`, `train_group`, `test_group` in the same source |
+| `sources` | `train_x`, `val_x`, `test_x` and the other keys of a partition, `files`, `variations`, and `targets` or `metadata` with the `path` of a file |
+| `files`, `variations`, `folder` | `train_x`, `val_x`, `test_x` |
+| `targets` with a `path` | `train_x`, `train_y` and the same keys of the other partitions |
+| `metadata` with a `path` | `train_group`, `val_group`, `test_group` |
+| a key or an alias, such as `test_x`, `Xtest` or `X_tst` | another spelling of the same key, with another value |
+| `input` of a source | `files`, `train_x` and the other keys of a partition in the same source |
 
 A key that adds to the data stays accepted: parameters, filters, `folds`,
 `partitions`, `variations` in a source, `targets` with names of targets, and

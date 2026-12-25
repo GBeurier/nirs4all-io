@@ -25,13 +25,13 @@ from nirs4all_io.spec import (
         ("xtrain", "train_x"),
         ("X_cal", "train_x"),
         ("calibration_features", "train_x"),
-        ("Xval", "test_x"),
+        ("Xval", "val_x"),
         ("x_test", "test_x"),
         ("ycal", "train_y"),
         ("y_test", "test_y"),
-        ("yval", "test_y"),
+        ("yval", "val_y"),
         ("meta_cal", "train_group"),
-        ("metadata_val", "test_group"),
+        ("metadata_val", "val_group"),
         ("cv", "folds"),
         ("cross_validation", "folds"),
         ("modalities", "sources"),
@@ -56,7 +56,7 @@ def test_apply_key_aliases_canonical_wins():
 
 @pytest.mark.parametrize(
     "config",
-    [{"test_x": None, "X_test": "xt.csv"}, {"Xval": None, "Xtest": "xt.csv"}, {"test_x": "xt.csv", "X_test": None}],
+    [{"test_x": None, "X_test": "xt.csv"}, {"Xtst": None, "Xtest": "xt.csv"}, {"test_x": "xt.csv", "X_test": None}],
 )
 def test_an_empty_key_does_not_hide_its_alias(config):
     assert apply_key_aliases(config) == {"test_x": "xt.csv"}

@@ -10,6 +10,7 @@ pub mod enums;
 pub mod normalize;
 pub mod role_tagged;
 pub mod selectors;
+mod shorthand;
 pub mod validate;
 
 pub use dataset_spec::DatasetSpec;

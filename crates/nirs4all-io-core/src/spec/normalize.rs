@@ -17,17 +17,11 @@ use serde_json::{Map, Value};
 
 use super::enums::SpecError;
 
+/// Partitions that have their own keys, such as `val_x`.
+pub(super) const PARTITIONS: [&str; 3] = ["train", "val", "test"];
 const TRAIN_PARTITIONS: &[&str] = &["train", "trn", "cal", "calibration", "fit"];
-const TEST_PARTITIONS: &[&str] = &[
-    "test",
-    "tst",
-    "val",
-    "validation",
-    "eval",
-    "holdout",
-    "predict",
-    "inference",
-];
+const VAL_PARTITIONS: &[&str] = &["val", "validation"];
+const TEST_PARTITIONS: &[&str] = &["test", "tst", "eval", "holdout", "predict", "inference"];
 const FEATURE_ROLES: &[&str] = &[
     "x", "feature", "features", "spectrum", "spectra", "signal", "signals",
 ];
@@ -82,10 +76,13 @@ const ROOT_PARAM_KEYS: &[&str] = &[
 const DATA_KEYS: &[&str] = &[
     "sources",
     "train_x",
+    "val_x",
     "test_x",
     "train_y",
+    "val_y",
     "test_y",
     "train_group",
+    "val_group",
     "test_group",
     "files",
     "variations",
@@ -95,20 +92,23 @@ const DATA_KEYS: &[&str] = &[
 
 /// Keys of the other forms, with the partition keys that name the same data.
 const OTHER_FORMS: &[(&str, &[&str])] = &[
-    ("files", &["train_x", "test_x"]),
-    ("variations", &["train_x", "test_x"]),
-    ("targets", &["train_y", "test_y"]),
-    ("metadata", &["train_group", "test_group"]),
+    ("files", &["train_x", "val_x", "test_x"]),
+    ("variations", &["train_x", "val_x", "test_x"]),
+    ("targets", &["train_y", "val_y", "test_y"]),
+    ("metadata", &["train_group", "val_group", "test_group"]),
 ];
 
 /// Keys that name data in a source of the Python SDK; `input` does it here.
 const SDK_SOURCE_KEYS: &[&str] = &[
     "files",
     "train_x",
+    "val_x",
     "test_x",
     "train_y",
+    "val_y",
     "test_y",
     "train_group",
+    "val_group",
     "test_group",
 ];
 
@@ -145,6 +145,10 @@ fn aliases_by_key() -> Vec<(&'static str, Vec<String>)> {
             combine_partition_role(TRAIN_PARTITIONS, FEATURE_ROLES),
         ),
         (
+            "val_x",
+            combine_partition_role(VAL_PARTITIONS, FEATURE_ROLES),
+        ),
+        (
             "test_x",
             combine_partition_role(TEST_PARTITIONS, FEATURE_ROLES),
         ),
@@ -153,12 +157,20 @@ fn aliases_by_key() -> Vec<(&'static str, Vec<String>)> {
             combine_partition_role(TRAIN_PARTITIONS, TARGET_ROLES),
         ),
         (
+            "val_y",
+            combine_partition_role(VAL_PARTITIONS, TARGET_ROLES),
+        ),
+        (
             "test_y",
             combine_partition_role(TEST_PARTITIONS, TARGET_ROLES),
         ),
         (
             "train_group",
             combine_partition_role(TRAIN_PARTITIONS, METADATA_ROLES),
+        ),
+        (
+            "val_group",
+            combine_partition_role(VAL_PARTITIONS, METADATA_ROLES),
         ),
         (
             "test_group",
@@ -211,6 +223,13 @@ fn aliases_by_key() -> Vec<(&'static str, Vec<String>)> {
             "train_params",
             combine_partition_role(
                 TRAIN_PARTITIONS,
+                &["params", "param", "config", "settings", "options"],
+            ),
+        ),
+        (
+            "val_params",
+            combine_partition_role(
+                VAL_PARTITIONS,
                 &["params", "param", "config", "settings", "options"],
             ),
         ),
@@ -310,15 +329,39 @@ fn aliases_by_key() -> Vec<(&'static str, Vec<String>)> {
                 "common_metadata",
             ]),
         ),
+        (
+            "variations",
+            lits(&[
+                "feature_variations",
+                "data_variations",
+                "preprocessing_variations",
+            ]),
+        ),
+        (
+            "variation_mode",
+            lits(&["variation_strategy", "variation_type", "variation_method"]),
+        ),
+        (
+            "variation_select",
+            lits(&[
+                "selected_variations",
+                "variation_selection",
+                "choose_variations",
+                "chosen_variations",
+            ]),
+        ),
     ];
 
-    // *_params and *_filter variants of the six partitioned bases, in order.
+    // *_params and *_filter variants of the partitioned bases, in order.
     let bases = [
         "train_x",
+        "val_x",
         "test_x",
         "train_y",
+        "val_y",
         "test_y",
         "train_group",
+        "val_group",
         "test_group",
     ];
     let suffixes: [(&str, &[&str]); 2] = [
@@ -363,15 +406,21 @@ fn aliases_by_key() -> Vec<(&'static str, Vec<String>)> {
             let key: &'static str = match (base_key, *suffix) {
                 ("train_x", "_params") => "train_x_params",
                 ("train_x", "_filter") => "train_x_filter",
+                ("val_x", "_params") => "val_x_params",
                 ("test_x", "_params") => "test_x_params",
+                ("val_x", "_filter") => "val_x_filter",
                 ("test_x", "_filter") => "test_x_filter",
                 ("train_y", "_params") => "train_y_params",
                 ("train_y", "_filter") => "train_y_filter",
+                ("val_y", "_params") => "val_y_params",
                 ("test_y", "_params") => "test_y_params",
+                ("val_y", "_filter") => "val_y_filter",
                 ("test_y", "_filter") => "test_y_filter",
                 ("train_group", "_params") => "train_group_params",
                 ("train_group", "_filter") => "train_group_filter",
+                ("val_group", "_params") => "val_group_params",
                 ("test_group", "_params") => "test_group_params",
+                ("val_group", "_filter") => "val_group_filter",
                 ("test_group", "_filter") => "test_group_filter",
                 _ => unreachable!(),
             };
@@ -414,6 +463,11 @@ pub fn apply_key_aliases(config: &Map<String, Value>) -> Map<String, Value> {
             normalized.insert(mapped.clone(), value.clone());
         }
         normalized.remove(key);
+    }
+    if let Some(name) = normalized.get("task_type").and_then(Value::as_str) {
+        if let Some(short) = name.strip_suffix("_classification") {
+            normalized.insert("task_type".into(), Value::from(short));
+        }
     }
     normalized
 }
@@ -497,11 +551,13 @@ fn refuse_data_named_twice(config: &Map<String, Value>) -> Result<(), SpecError>
             return Err(named_twice(OWNER, spelling, &others, ""));
         }
     }
-    let spectra = read_entry(&named, "train_x").or_else(|| read_entry(&named, "test_x"));
+    let spectra = PARTITIONS
+        .iter()
+        .find_map(|partition| read_entry(&named, &format!("{partition}_x")));
     if let (Some((targets, _)), Some((spectra, _))) = (read_entry(&named, "targets"), spectra) {
         return Err(SpecError::new(format!(
             "{OWNER} names a file in '{targets}', which is not read beside '{spectra}'; \
-             name it in 'train_y' or 'test_y'"
+             name it in 'train_y', 'val_y' or 'test_y'"
         )));
     }
     for key in DATA_KEYS {
@@ -576,7 +632,17 @@ fn source_params(
     {
         return Some(list.clone());
     }
-    let merged = merge_params(&[shared, own]);
+    let mut merged = merge_params(&[shared, own]);
+    for key in ["header_unit", "signal_type"] {
+        // One value for each file.
+        let values = merged.get(key).and_then(Value::as_array);
+        if let Some(value) = values
+            .filter(|v| v.len() == count)
+            .map(|v| v[index].clone())
+        {
+            merged.insert(key.into(), value);
+        }
+    }
     (!merged.is_empty()).then_some(Value::Object(merged))
 }
 
@@ -602,6 +668,49 @@ fn aggregate_block(config: &Map<String, Value>) -> Map<String, Value> {
         );
     }
     out
+}
+
+/// Take `target_column` out of the parameters, where the spec would refuse it. It
+/// becomes the key `<partition>_target` of each partition. The parameters of the
+/// targets win over those of the spectra, of the partition and of all files.
+fn take_target_columns(config: &mut Map<String, Value>) -> Result<(), SpecError> {
+    let take = |config: &mut Map<String, Value>, key: &str| -> Option<Value> {
+        let mut found = None;
+        let blocks = match config.get_mut(key) {
+            Some(Value::Array(list)) => list.iter_mut().collect(),
+            Some(block) => vec![block],
+            None => vec![],
+        };
+        for block in blocks {
+            let column = block
+                .as_object_mut()
+                .and_then(|b| b.remove("target_column"));
+            found = found.or(column.filter(|column| !column.is_null()));
+        }
+        found
+    };
+    let root = config.remove("target_column").filter(|v| !v.is_null());
+    let shared = take(config, "global_params").or(root);
+    for partition in PARTITIONS {
+        let keys = ["y_params", "x_params", "params", "group_params"];
+        let mut found = keys.map(|key| take(config, &format!("{partition}_{key}")));
+        let column = found[..3]
+            .iter_mut()
+            .find_map(Option::take)
+            .or(shared.clone());
+        let Some(column) = column else { continue };
+        if config
+            .get(&format!("{partition}_y_filter"))
+            .is_some_and(|v| !v.is_null())
+        {
+            return Err(SpecError::new(format!(
+                "target_column and {partition}_y_filter both name the target; keep one of them"
+            )));
+        }
+        let name = crate::pyfmt::py_str_scalar(&column);
+        config.insert(format!("{partition}_target"), Value::from(name));
+    }
+    Ok(())
 }
 
 /// Convert an alias-normalized legacy-keyed config into a DatasetSpec dict.
@@ -656,7 +765,7 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
 
     let mut sources: Vec<Value> = Vec::new();
     let mut first_feature_id: HashMap<&str, String> = HashMap::new();
-    for partition in ["train", "test"] {
+    for partition in PARTITIONS {
         let x_val = present(&format!("{partition}_x")).cloned();
         let x_filter = config
             .get(&format!("{partition}_x_filter"))
@@ -675,6 +784,7 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             .filter(|v| !v.is_null())
             .cloned();
 
+        let target = present(&format!("{partition}_target")).cloned();
         if let Some(x_val) = &x_val {
             let x_inputs = as_list(x_val);
             for (i, inp) in x_inputs.iter().enumerate() {
@@ -705,6 +815,26 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
                         cols.push(serde_json::json!({"role": "ignore", "select": "rest"}));
                     }
                     src.insert("columns".into(), Value::Array(cols));
+                } else if let Some(target) = &target {
+                    // The target is never a feature, whether or not this file has it.
+                    let own = i == 0 && y_val.is_none();
+                    let name = regex::escape(target.as_str().unwrap_or_default());
+                    let first = if own {
+                        serde_json::json!({"role": "targets", "select": [target]})
+                    } else {
+                        serde_json::json!({"role": "ignore", "select": {"regex": format!("^{name}$")}})
+                    };
+                    let features = x_filter.clone().unwrap_or(Value::from("rest"));
+                    let mut cols = vec![
+                        first,
+                        serde_json::json!({"role": "features", "select": features}),
+                    ];
+                    if x_filter.is_some() {
+                        cols.push(serde_json::json!({"role": "ignore", "select": "rest"}));
+                    }
+                    src.insert("role".into(), Value::from("mixed"));
+                    src.insert("strict_columns".into(), Value::Bool(false));
+                    src.insert("columns".into(), Value::Array(cols));
                 } else if let Some(xf) = &x_filter {
                     src.insert("role".into(), Value::from("mixed"));
                     src.insert(
@@ -732,6 +862,7 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             if let Some(params) = source_params(shared_params, y_params, 0, 1) {
                 ysrc.insert("params".into(), params);
             }
+            let y_filter = y_filter.or(target.map(|target| serde_json::json!([target])));
             if let Some(yf) = &y_filter {
                 ysrc.insert(
                     "columns".into(),
@@ -792,6 +923,106 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     Value::Object(spec)
 }
 
+/// Complete the spec of a scanned folder with the other keys of the configuration.
+/// A declared delimiter or decimal separator wins over the one that the scan proposes.
+pub fn complete_folder_spec(
+    spec: &mut Value,
+    config: &Map<String, Value>,
+) -> Result<(), SpecError> {
+    let mut config = config.clone();
+    if let Some(params) = config.remove("params") {
+        config.entry("global_params").or_insert(params);
+    }
+    let selects = |key: &&String| key.ends_with("_filter") || *key == "target_column";
+    let data = |key: &&String| DATA_KEYS.contains(&key.as_str());
+    let refused = |key: &&String| (selects(key) || data(key)) && !is_empty(&config[*key]);
+    if let Some(key) = config.keys().find(refused) {
+        return Err(SpecError::new(format!(
+            "'{key}' is not read beside 'folder'; name the files of the folder in 'train_x', \
+             'train_y' and so on"
+        )));
+    }
+    let declared = legacy_to_spec_dict(&config);
+    let global = declared["params"].as_object().cloned().unwrap_or_default();
+    for (key, value) in declared.as_object().into_iter().flatten() {
+        spec[key] = value.clone();
+    }
+    for source in spec["sources"].as_array_mut().into_iter().flatten() {
+        let role = match source["role"].as_str() {
+            Some("features") => "x",
+            Some("targets") => "y",
+            _ => "group",
+        };
+        let partition = source["partition"].as_str().unwrap_or("train").to_string();
+        let own = merge_params(&[
+            config.get(&format!("{partition}_params")),
+            config.get(&format!("{partition}_{role}_params")),
+        ]);
+        let mut params = source["params"].as_object().cloned().unwrap_or_default();
+        params.retain(|key, _| !global.contains_key(key));
+        params.extend(own);
+        source["params"] = Value::Object(params);
+    }
+    Ok(())
+}
+
+/// Refuse the same file of targets or metadata for two partitions with other
+/// spectra: both would read it from its first row.
+fn refuse_one_file_for_two_partitions(config: &Map<String, Value>) -> Result<(), SpecError> {
+    let file = |partition: &str, role: &str| {
+        let value = config.get(&format!("{partition}_{role}"));
+        value.filter(|value| value.is_string())
+    };
+    for (index, first) in PARTITIONS.iter().enumerate() {
+        for second in &PARTITIONS[index + 1..] {
+            let spectra = (file(first, "x"), file(second, "x"));
+            let known = config.contains_key(&format!("{first}_x"))
+                && config.contains_key(&format!("{second}_x"));
+            for role in ["y", "group"] {
+                let same = file(first, role).is_some() && file(first, role) == file(second, role);
+                if same && known && (spectra.0.is_none() || spectra.0 != spectra.1) {
+                    return Err(SpecError::new(format!(
+                        "{first}_{role} and {second}_{role} are the same file, and both would read \
+                         it from its first row; give one file for each partition"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keys of a configuration that have no meaning and no effect.
+pub fn unknown_keys(config: &Map<String, Value>) -> Vec<String> {
+    const OTHERS: &[&str] = &[
+        "target_column",
+        "partition",
+        "partitions",
+        "version",
+        "id",
+        "title",
+        "tags",
+        "sample_index",
+        "conventions",
+        "params",
+        "join",
+        "schema_version",
+        "identity",
+        "categorical_mode",
+        "representations",
+    ];
+    let aliases = alias_map();
+    let known = |key: &str| {
+        aliases.contains_key(&normalize_key(key))
+            || ROOT_PARAM_KEYS.contains(&key)
+            || OTHERS.contains(&key)
+    };
+    let unknown = config
+        .iter()
+        .filter(|(key, value)| !value.is_null() && !key.starts_with('_') && !known(key));
+    unknown.map(|(key, _)| key.clone()).collect()
+}
+
 /// Normalize any dict config to a canonical DatasetSpec dict. A config that names
 /// the same data in two forms is refused.
 pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
@@ -799,20 +1030,27 @@ pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
         return Ok(config.clone());
     };
     refuse_data_named_twice(map)?;
-    let aliased = apply_key_aliases(map);
-    if aliased.contains_key("sources") {
+    let mut aliased = apply_key_aliases(map);
+    if super::shorthand::is_short_form(&aliased) {
+        aliased = super::shorthand::expand(aliased)?;
+    } else if aliased.contains_key("sources") {
         return Ok(Value::Object(aliased));
     }
     const LEGACY: &[&str] = &[
         "train_x",
+        "val_x",
         "test_x",
         "train_y",
+        "val_y",
         "test_y",
         "train_group",
+        "val_group",
         "test_group",
         "folds",
     ];
     if LEGACY.iter().any(|k| aliased.contains_key(*k)) {
+        take_target_columns(&mut aliased)?;
+        refuse_one_file_for_two_partitions(&aliased)?;
         Ok(legacy_to_spec_dict(&aliased))
     } else {
         Ok(Value::Object(aliased))
@@ -845,7 +1083,7 @@ mod tests {
     fn an_empty_key_does_not_hide_its_alias() {
         for config in [
             json!({"test_x": null, "X_test": "xt.csv"}),
-            json!({"Xval": null, "Xtest": "xt.csv"}),
+            json!({"Xtst": null, "Xtest": "xt.csv"}),
             json!({"test_x": "xt.csv", "X_test": null}),
         ] {
             let aliased = apply_key_aliases(config.as_object().unwrap());
