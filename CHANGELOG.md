@@ -10,6 +10,8 @@
   All records of a file use the same signal; a record without it has missing
   values. `format.signal` selects another signal, and a name that is not in the file
   is refused with the list of its signals. Inference reads the same default signal.
+- Python: a `SpectroDataset` receives the `id` of each source in `source_ids`, in the order
+  of its blocks. nirs4all 1.11 reads new data with several sources by these names.
 - Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
 - `infer` no longer proposes a spectral band as the target when the names of the bands
   hold numbers between 100 and 15000. For one table with

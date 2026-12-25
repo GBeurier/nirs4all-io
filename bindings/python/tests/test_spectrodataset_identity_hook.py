@@ -147,3 +147,17 @@ def test_duplicate_projected_column_is_refused_before_the_setter(declared_source
 
     with pytest.raises(ValueError, match="duplicate output column 'batch__lab'"):
         nio.load(declared_sources, target="spectrodataset", spectro_dataset_cls=_IdentityConsumer)
+
+
+def test_the_consumer_receives_the_source_ids_in_the_order_of_its_blocks(tmp_path):
+    sources = []
+    for name, value in (("nir", 1), ("snp", 2)):
+        path = tmp_path / f"{name}.csv"
+        path.write_text(f"id;{name}1;{name}2\nb;{value};3\na;{value};4\n", encoding="utf-8")
+        columns = [{"role": "features", "select": [f"{name}1", f"{name}2"]}]
+        sources.append({"id": name, "role": "features", "input": str(path), "key": "id", "columns": columns})
+
+    projected = nio.load({"sources": sources, "sample_index": {"by": "id", "key": "id"}}, target="spectrodataset", spectro_dataset_cls=_IdentityConsumer)
+
+    assert projected.source_ids == ["nir", "snp"]
+    assert [block[0, 0] for block in projected.samples[0][1]] == [1, 2]

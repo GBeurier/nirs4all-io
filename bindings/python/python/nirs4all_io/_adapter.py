@@ -288,6 +288,7 @@ def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) ->
                 accumulated[src_idx].setdefault(name, []).append(array)
         first = False
 
+    ds.source_ids = list(canonical.get("source_ids", []))
     if targets is not None:
         ds.add_targets(targets)
     if metadata is not None:
