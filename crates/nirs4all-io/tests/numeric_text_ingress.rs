@@ -34,7 +34,6 @@ fn csv_numeric_roles_refuse_decimal_underflow_without_reclassifying_it_as_a_labe
                     features: Some(storage),
                     targets: Some(storage),
                     weights: Some(storage),
-                    consumer: None,
                 };
                 let file_error = assemble_with_storage(&spec, dir.path(), &options).unwrap_err();
                 let memory_error = assemble_in_memory_with_storage(
@@ -116,7 +115,6 @@ fn csv_merges_retain_original_text_and_integer_cells_until_selected_conversion()
                 features: Some(NumericStorage::Float32),
                 targets: Some(NumericStorage::Float32),
                 weights: Some(NumericStorage::Float32),
-                consumer: None,
             };
             let file = assemble_with_storage(&spec, dir.path(), &f32);
             let memory =
@@ -279,7 +277,6 @@ fn excel_text_numeric_roles_reach_the_same_checked_converter() {
             features: Some(NumericStorage::Float32),
             targets: Some(NumericStorage::Float32),
             weights: Some(NumericStorage::Float32),
-            consumer: None,
         },
     )
     .unwrap();

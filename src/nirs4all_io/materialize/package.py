@@ -32,7 +32,6 @@ from ..spec.enums import AggregateMethod, SpecError
 from ..strict_json import NumberDomainError
 from .assemble import ASSEMBLED_DATASET_VERSION, AssembledDataset, PartitionBlock, feature_axis_name, tabular_axis
 from .numeric import (
-    CONSUMER_SPECTRODATASET,
     PUBLIC_INTEGER_CAP,
     STRING_LABEL,
     ExactBlock,
@@ -326,16 +325,15 @@ class DatasetPackage:
         features: Any = None,
         targets: Any = None,
         weights: Any = None,
-        consumer: str | None = None,
     ) -> DatasetPackage:
         """Build a v4 package from assembly output.
 
         ``features`` / ``targets`` / ``weights`` are optional per-role storage
         requests (``"float32"`` / ``"float64"``) applied to every block of that
         role; with no request a genuine source declaration is retained, otherwise
-        storage is exact F64. ``consumer`` names an existing consumer boundary.
+        storage is exact F64.
         """
-        options = NumericStorageOptions(features, targets, weights, consumer)
+        options = NumericStorageOptions(features, targets, weights)
         for block in assembled.blocks.values():
             _check_block(block)
         partitions: dict[str, PackagePartition] = {}
@@ -607,7 +605,7 @@ def _select_features(block: PartitionBlock, idx: int, options: NumericStorageOpt
     matrix = block.X[idx]
     source_dtype = block.x_source_dtypes[idx] if idx < len(block.x_source_dtypes) else None
     carried = _carried(block.x_precisions, idx, len(block.X), "x_precisions")
-    exact = select_block(matrix, carried=carried, source_dtype=source_dtype, request=options.features, consumer=options.consumer, feature=True)
+    exact = select_block(matrix, carried=carried, source_dtype=source_dtype, request=options.features)
     processings: list[tuple[str, ExactBlock]] = []
     children = block.processings[idx] if idx < len(block.processings) else []
     child_dtypes = block.processing_source_dtypes[idx] if idx < len(block.processing_source_dtypes) else []
@@ -618,15 +616,13 @@ def _select_features(block: PartitionBlock, idx: int, options: NumericStorageOpt
         if np.asarray(array).shape != np.asarray(matrix).shape:
             raise NumericContractError("Processing shape differs from feature matrix")
         # Each processing is an independently loaded input: it is selected under ITS OWN
-        # declared source dtype (None when undeclared), the same role request/consumer, and
+        # declared source dtype (None when undeclared), the same role request, and
         # must land on the governing feature storage dtype.
         child = select_block(
             array,
             carried=child_records[position] if child_records else None,
             source_dtype=child_dtypes[position] if child_dtypes else None,
             request=options.features,
-            consumer=options.consumer,
-            feature=True,
         )
         _check_child_precision(exact.precision, child.precision, name)
         processings.append((name, child))
@@ -639,8 +635,6 @@ def _select_weights(block: PartitionBlock, options: NumericStorageOptions) -> Ex
         carried=block.weights_precision,
         source_dtype=block.weights_source_dtype,
         request=options.weights,
-        consumer=options.consumer,
-        feature=False,
     )
 
 
@@ -651,19 +645,18 @@ def finalize_selected_storage(assembled: AssembledDataset, options: NumericStora
     same role selection as :meth:`DatasetPackage.from_assembled` (shared helpers over
     :func:`select_block`, no second numeric loop) and writes back only what was selected:
 
-    * X and the named processings, with their precision records, when ``features`` or a
-      consumer is set;
+    * X and the named processings, with their precision records, only when ``features``
+      was requested;
     * Y and ``y_precisions`` only when ``targets`` was requested;
     * weights only when ``weights`` was requested.
 
     Unrequested raw targets and weights stay untouched (an SDK int64 label keeps its dtype).
     """
-    if options is None or all(value is None for value in (options.features, options.targets, options.weights, options.consumer)):
+    if options is None or all(value is None for value in (options.features, options.targets, options.weights)):
         return assembled
-    select_features = options.features is not None or options.consumer is not None
     for block in assembled.blocks.values():
         _check_block(block)
-        if select_features:
+        if options.features is not None:
             selected = [_select_features(block, idx, options) for idx in range(len(block.X))]
             block.X = [exact.to_ir() for exact, _ in selected]
             block.x_precisions = [exact.precision for exact, _ in selected]
@@ -756,13 +749,13 @@ def _carried_row(rows: list[list[PrecisionRecord]], index: int, expected: int) -
 
 
 def _check_child_precision(base: PrecisionRecord, child: PrecisionRecord, name: str) -> None:
-    """A named processing shares its source's selected storage dtype and role request/consumer.
+    """A named processing shares its source's selected storage dtype and role request.
 
     Origins and source dtypes may differ (they describe the child's own input); the H4 frame
     hashes the base ``P`` and the child ``N`` only, so the child's source metadata is carried
     by the full-wire ``ExactBlock`` and is not part of that payload hash.
     """
-    if (child.dtype, child.requested_dtype, child.consumer) != (base.dtype, base.requested_dtype, base.consumer):
+    if (child.dtype, child.requested_dtype) != (base.dtype, base.requested_dtype):
         raise NumericContractError(
             f"Processing {name!r} stores {child.dtype} (request {child.requested_dtype}) but its feature source stores {base.dtype} "
             f"(request {base.requested_dtype}); pass a common features request so every block resolves to one storage dtype"
@@ -801,15 +794,12 @@ def _target_table(block: PartitionBlock, task_type: str, options: NumericStorage
     for index, (name, kind) in enumerate(zip(headers, kinds, strict=True)):
         carried = block.y_precisions[index] if block.y_precisions else None
         if kind == TARGET_KINDS[2]:
-            consumer = options.consumer if options.consumer is not None else (carried.consumer if carried is not None else None)
-            string_block = _string_column(name, values[:, index], block.y_categorical[name], consumer)
-            if carried is not None and string_block.precision != carried and options.consumer is None:
+            string_block = _string_column(name, values[:, index], block.y_categorical[name])
+            if carried is not None and string_block.precision != carried:
                 raise NumericContractError(f"Carried precision of string target {name!r} disagrees with its codebook")
             columns.append(TargetColumn(name, kind, string_block))
             continue
-        column = select_block(values[:, index : index + 1], carried=carried, source_dtype=block.y_source_dtype, request=options.targets, consumer=options.consumer, feature=False)
-        if column.precision.consumer == CONSUMER_SPECTRODATASET and column.precision.requested_dtype == "float64":
-            raise NumericContractError("SpectroDataset cannot guarantee float64 numerical targets (the SDK narrows targets itself); weights are not numerical targets")
+        column = select_block(values[:, index : index + 1], carried=carried, source_dtype=block.y_source_dtype, request=options.targets)
         if kind == TARGET_KINDS[1]:
             for label, valid in zip(values[:, index], column.validity[:, 0], strict=True):
                 if not valid:
@@ -821,7 +811,7 @@ def _target_table(block: PartitionBlock, task_type: str, options: NumericStorage
     return TargetTable(columns=columns, categorical=json.loads(json.dumps(block.y_categorical)), representation_id=_target_representation_id(task_type, headers, block.y_categorical))
 
 
-def _string_column(name: str, codes: np.ndarray, codebook: Any, consumer: str | None) -> ExactBlock:
+def _string_column(name: str, codes: np.ndarray, codebook: Any) -> ExactBlock:
     categories = codebook.get("categories") if isinstance(codebook, dict) else None
     if not isinstance(categories, list) or any(not isinstance(label, str) or label == "" for label in categories) or len(set(categories)) != len(categories):
         raise NumericContractError(f"Unsupported or invalid categorical codebook for target {name!r}")
@@ -833,7 +823,7 @@ def _string_column(name: str, codes: np.ndarray, codebook: Any, consumer: str | 
             raise NumericContractError(f"Categorical code out of range for target {name!r}")
         else:
             labels.append([categories[int(code)]])
-    return ExactBlock.from_labels(labels, PrecisionRecord.string_label(codebook.get("source_dtype"), consumer))
+    return ExactBlock.from_labels(labels, PrecisionRecord.string_label(codebook.get("source_dtype")))
 
 
 def _target_matrix(table: TargetTable) -> np.ndarray:
@@ -1343,7 +1333,7 @@ def _target_columns_from_wire(value: Any) -> list[TargetColumn]:
     for entry in value:
         if not isinstance(entry, dict) or set(entry) != {"name", "kind", "block"} or not isinstance(entry["name"], str) or entry["kind"] not in TARGET_KINDS:
             raise NumericContractError("Target column needs exactly name, kind (numeric/classification_integer/classification_string), block")
-        block = ExactBlock.from_dict(entry["block"], feature=False)
+        block = ExactBlock.from_dict(entry["block"])
         if (entry["kind"] == TARGET_KINDS[2]) != (block.dtype == STRING_LABEL) or block.n_cols != 1:
             raise NumericContractError("Target kind disagrees with its block dtype/shape")
         if entry["kind"] == TARGET_KINDS[1]:
@@ -1473,7 +1463,7 @@ def _payload_from_wire(wire: Any) -> PayloadBlock:
         keys = {"matrix", "headers", "feature_names", "header_unit", "signal_type", "source_id", "representation_id", "axes", "processings"}
         if not isinstance(value, dict) or set(value) != keys or not isinstance(value["processings"], list):
             raise NumericContractError("Feature payload has missing or unknown fields")
-        matrix = ExactBlock.from_dict(value["matrix"], feature=True)
+        matrix = ExactBlock.from_dict(value["matrix"])
         headers = _string_list(value["headers"], "headers")
         if len(headers) != matrix.n_cols or matrix.dtype == STRING_LABEL:
             raise NumericContractError("Feature headers disagree with the matrix width")
@@ -1486,7 +1476,7 @@ def _payload_from_wire(wire: Any) -> PayloadBlock:
         for entry in value["processings"]:
             if not isinstance(entry, dict) or set(entry) != {"name", "matrix"} or not isinstance(entry["name"], str):
                 raise NumericContractError("Processing entry is malformed")
-            block = ExactBlock.from_dict(entry["matrix"], feature=True)
+            block = ExactBlock.from_dict(entry["matrix"])
             if (block.n_rows, block.n_cols) != (matrix.n_rows, matrix.n_cols) or block.dtype == STRING_LABEL:
                 raise NumericContractError("Processing shape differs from the feature matrix")
             _check_child_precision(matrix.precision, block.precision, entry["name"])
@@ -1513,7 +1503,7 @@ def _payload_from_wire(wire: Any) -> PayloadBlock:
     if kind == "weights":
         if not isinstance(value, dict) or set(value) != {"matrix", "header"} or (value["header"] is not None and not isinstance(value["header"], str)):
             raise NumericContractError("Weights payload has missing or unknown fields")
-        matrix = ExactBlock.from_dict(value["matrix"], feature=False)
+        matrix = ExactBlock.from_dict(value["matrix"])
         if matrix.n_cols != 1 or matrix.dtype == STRING_LABEL:
             raise NumericContractError("Weights need one numeric column")
         return WeightsVector(matrix=matrix, header=value["header"])
@@ -1555,9 +1545,9 @@ _BLOCK_WIRE_KEYS = frozenset(
 )
 
 
-def assembled_to_full_dict(assembled: AssembledDataset, *, features: Any = None, targets: Any = None, weights: Any = None, consumer: str | None = None) -> dict[str, Any]:
+def assembled_to_full_dict(assembled: AssembledDataset, *, features: Any = None, targets: Any = None, weights: Any = None) -> dict[str, Any]:
     """Exact assembled v3 full export (dtype/bytes/mask blocks, required ``partition_order``)."""
-    package = DatasetPackage.from_assembled(assembled, features=features, targets=targets, weights=weights, consumer=consumer)
+    package = DatasetPackage.from_assembled(assembled, features=features, targets=targets, weights=weights)
     normalized = package.to_assembled()
     blocks: dict[str, Any] = {}
     for name, block in normalized.blocks.items():
@@ -1656,7 +1646,7 @@ def assembled_from_full_dict(value: Any) -> AssembledDataset:
         ):
             raise NumericContractError("Block feature metadata lengths disagree with x")
         for index, matrix_wire in enumerate(wire["x"]):
-            matrix = ExactBlock.from_dict(matrix_wire, feature=True)
+            matrix = ExactBlock.from_dict(matrix_wire)
             if matrix.dtype == STRING_LABEL or matrix.n_rows != block.n_samples:
                 raise NumericContractError("Feature block is not numeric or its rows disagree with n_samples")
             block.X.append(matrix.to_ir())
@@ -1685,7 +1675,7 @@ def assembled_from_full_dict(value: Any) -> AssembledDataset:
             for entry in wire["processings"][index]:
                 if not isinstance(entry, dict) or set(entry) != {"name", "matrix"} or not isinstance(entry["name"], str):
                     raise NumericContractError("Processing entry is malformed")
-                processing = ExactBlock.from_dict(entry["matrix"], feature=True)
+                processing = ExactBlock.from_dict(entry["matrix"])
                 if (processing.n_rows, processing.n_cols) != (matrix.n_rows, matrix.n_cols):
                     raise NumericContractError("A processing must keep its feature source's shape")
                 _check_child_precision(matrix.precision, processing.precision, entry["name"])
@@ -1714,7 +1704,7 @@ def assembled_from_full_dict(value: Any) -> AssembledDataset:
         if wire["metadata"] is not None:
             block.metadata = _frame_from_wire_full(wire["metadata"])
         if wire["weights"] is not None:
-            weights = ExactBlock.from_dict(wire["weights"], feature=False)
+            weights = ExactBlock.from_dict(wire["weights"])
             if weights.n_cols != 1 or weights.dtype == STRING_LABEL:
                 raise NumericContractError("Weights need one numeric column")
             block.weights = weights.to_ir()[:, 0]

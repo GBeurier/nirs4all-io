@@ -43,7 +43,7 @@ from .loaders import (
     restore_numeric_metadata,
     restore_padded_keys,
 )
-from .numeric import NumericContractError, NumericStorageOptions, PrecisionRecord, effective_coercion, int_to_f32, round_storage, to_ir_f64
+from .numeric import NumericContractError, NumericStorageOptions, PrecisionRecord, int_to_f32, round_storage, to_ir_f64
 
 _NumericScope = str | dict[str, str | tuple[str, ...]]
 _MetadataScope = bool | list[bool] | dict[str, bool]
@@ -199,11 +199,11 @@ class AssembledDataset:
     warnings: list[str] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
 
-    def to_full_dict(self, *, features: Any = None, targets: Any = None, weights: Any = None, consumer: str | None = None) -> dict[str, Any]:
+    def to_full_dict(self, *, features: Any = None, targets: Any = None, weights: Any = None) -> dict[str, Any]:
         """Exact assembled v3 full wire (exact dtype/bytes/mask blocks, required ``partition_order``)."""
         from .package import assembled_to_full_dict
 
-        return assembled_to_full_dict(self, features=features, targets=targets, weights=weights, consumer=consumer)
+        return assembled_to_full_dict(self, features=features, targets=targets, weights=weights)
 
     @classmethod
     def from_full_dict(cls, value: Any) -> AssembledDataset:
@@ -875,7 +875,7 @@ def _read_index_file(path: Path) -> list[int]:
 def assemble(spec: DatasetSpec, base_dir: str | Path = ".", options: NumericStorageOptions | None = None) -> AssembledDataset:
     """Load, role-split, join and partition ``spec``, then commit the REQUESTED numeric storage.
 
-    ``options`` is the caller's real request (per-role storage and consumer). The raw
+    ``options`` is the caller's real request (per-role storage). The raw
     assembly is :func:`_assemble_raw`; the shared finalizer then selects storage for exactly
     the requested roles (features/processings, targets, weights), so the returned IR carries
     truthful precision records and unrequested raw targets/weights stay untouched.
@@ -888,11 +888,10 @@ def assemble(spec: DatasetSpec, base_dir: str | Path = ".", options: NumericStor
 def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: NumericStorageOptions | None = None) -> AssembledDataset:
     """The raw F64 assembly, with no storage selection.
 
-    The REAL request stays in ``options``; the effective integer coercion is derived here:
-    an explicit float32 request or the SpectroDataset F32 feature consumer converts integer
-    sources directly (see ``to_ir_f64``). The IR stays F64 (F32 values widen exactly).
+    An explicit float32 request in ``options`` converts integer sources directly (see
+    ``to_ir_f64``). The IR stays F64 (F32 values widen exactly).
     """
-    options = effective_coercion(options)
+    options = options or NumericStorageOptions()
     base_dir = Path(base_dir)
     audits: list[dict] = []
     tables = {s.id: _build_source_table(s, spec, base_dir, audits, options) for s in spec.sources}

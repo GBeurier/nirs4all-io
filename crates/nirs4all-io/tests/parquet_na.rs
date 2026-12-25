@@ -354,7 +354,6 @@ fn typed_integer_requests_reach_original_parquet_cells_before_f64_coercion() {
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     let assembled = assemble_with_storage(&spec, dir.path(), &options).unwrap();
     assert_eq!(
@@ -460,18 +459,6 @@ fn independently_typed_processing_sources_preserve_their_own_precision() {
             let rebuilt = DatasetPackage::from_assembled(&roundtrip).unwrap();
             assert_eq!(rebuilt.manifest(), package.manifest());
         }
-        let options = NumericStorageOptions {
-            consumer: Some("SpectroDataset".into()),
-            ..Default::default()
-        };
-        let assembled = assemble_with_storage(&spec, dir.path(), &options).unwrap();
-        let package = DatasetPackage::from_assembled_with_storage(&assembled, &options).unwrap();
-        let ir = package.to_assembled();
-        let child = &ir.blocks["train"].processings[0][0].1;
-        assert_eq!(child.precision.source_dtype.as_deref(), Some(child_dtype));
-        assert_eq!(child.precision.dtype, NumericStorage::Float32);
-        assert_eq!(child.precision.origin, PrecisionOrigin::Consumer);
-        assert_eq!(child.data[0].to_bits(), 1.0_f64.to_bits());
     }
 }
 
@@ -560,7 +547,6 @@ fn selected_precision_roundtrips_all_roles_processings_and_masks() {
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     let assembled = assemble_with_storage(&spec, dir.path(), &options).unwrap();
     let package = DatasetPackage::from_assembled_with_storage(&assembled, &options).unwrap();
@@ -615,7 +601,6 @@ fn selected_precision_roundtrips_all_roles_processings_and_masks() {
             features: Some(NumericStorage::Float64),
             targets: Some(NumericStorage::Float64),
             weights: Some(NumericStorage::Float64),
-            consumer: None,
         },
     )
     .unwrap_err();
@@ -696,7 +681,6 @@ fn genuine_typed_f64_parquet_buffers_keep_their_existing_rounded_bits() {
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     let projected = assemble_with_storage(&spec, dir.path(), &options).unwrap();
     let b = &projected.blocks["train"];
@@ -721,7 +705,6 @@ fn nullable_int64_roles_preserve_original_cells_for_direct_f32_and_missing_masks
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     for selected_role in ["features", "targets", "weights"] {
         let batch = RecordBatch::try_new(

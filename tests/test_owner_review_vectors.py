@@ -14,7 +14,7 @@ unknown operation, unknown field or unknown refusal category fails instead of be
 * ``expected.package_assertions`` (post-B4 bank) are the same ``[{pointer, value}]`` shape applied to the produced package's
   ``to_full_dict()`` (manifest root, audits, identity), compared with the same strict comparator.
 
-Two banks are consumed with the one protocol: ``owner_review_vectors.json`` (current 246) and, when present,
+Two banks are consumed with the one protocol: ``owner_review_vectors.json`` (current 245) and, when present,
 ``owner_final_work_vectors.json`` (post-B4 corrections; its publication state is the Rust author's
 ``SHARED_FIXTURE_READY.json``). Neither file is ever written here.
 """
@@ -48,7 +48,7 @@ _ALL = [(name, case) for name, document in _DOCUMENTS.items() for case in docume
 _CASES = [(name, case) for name, case in _ALL if "python" in case.get("hosts", ["rust", "python"])]
 _NOT_PYTHON = [case for _name, case in _ALL if "python" not in case.get("hosts", ["rust", "python"])]
 _TOP = {"id", "condition", "operation", "input", "expected", "storage", "hosts"}
-_STORAGE = {"features", "targets", "weights", "consumer"}
+_STORAGE = {"features", "targets", "weights"}
 _COMMON = {"outcome", "category"}
 _EXPECTED_FIELDS = {
     "file_package": _COMMON | {"assertions", "package_assertions", "data_bytes_hex", "validity", "precision", "metadata", "projection"},

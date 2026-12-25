@@ -550,12 +550,6 @@ impl DatasetPackage {
         assembled: &AssembledDataset,
         options: &NumericStorageOptions,
     ) -> Result<DatasetPackage, String> {
-        if options.consumer.as_deref() == Some("SpectroDataset")
-            && options.targets == Some(super::numeric::NumericStorage::Float64)
-            && assembled.blocks.values().any(|b| b.y.is_some())
-        {
-            return Err("SpectroDataset cannot guarantee an explicitly requested float64 numerical target view".into());
-        }
         for block in assembled.blocks.values() {
             if block.source_ids.len() != block.x.len()
                 || block
@@ -583,8 +577,7 @@ impl DatasetPackage {
         for (part, b) in &assembled.blocks {
             let mut payloads: Vec<(String, PayloadBlock)> = Vec::new();
             for k in 0..b.x.len() {
-                let matrix =
-                    b.x[k].with_storage(options.features, options.consumer.as_deref(), true)?;
+                let matrix = b.x[k].with_storage(options.features)?;
                 let headers = b.feature_headers.get(k).cloned().unwrap_or_default();
                 if headers.len() != matrix.n_cols {
                     return Err("Feature header count differs from matrix width".into());
@@ -617,14 +610,7 @@ impl DatasetPackage {
                             if m.n_rows != b.n_samples || m.n_cols != b.x[k].n_cols {
                                 return Err("Processing shape differs from feature matrix".into());
                             }
-                            Ok((
-                                name.clone(),
-                                m.with_storage(
-                                    options.features,
-                                    options.consumer.as_deref(),
-                                    true,
-                                )?,
-                            ))
+                            Ok((name.clone(), m.with_storage(options.features)?))
                         })
                         .collect::<Result<Vec<_>, String>>()?,
                 };
@@ -661,8 +647,7 @@ impl DatasetPackage {
                 if kinds.iter().all(|kind| *kind == 2) {
                     numeric_ir.precision.source_dtype = None;
                 }
-                let matrix =
-                    numeric_ir.with_storage(options.targets, options.consumer.as_deref(), false)?;
+                let matrix = numeric_ir.with_storage(options.targets)?;
                 for (column, kind) in kinds.iter().enumerate() {
                     if *kind == 1 {
                         for row in 0..matrix.n_rows {
@@ -730,8 +715,7 @@ impl DatasetPackage {
                 if let Some(validity) = &b.weights_validity {
                     matrix.validity = validity.clone();
                 }
-                let matrix =
-                    matrix.with_storage(options.weights, options.consumer.as_deref(), false)?;
+                let matrix = matrix.with_storage(options.weights)?;
                 payloads.push((
                     format!("{part}/weights"),
                     PayloadBlock::Weights(WeightsVector {
@@ -940,7 +924,7 @@ impl DatasetPackage {
                 }
                 match payload {
                     PayloadBlock::FeatureMatrix(f) => {
-                        f.matrix.validate_storage(true)?;
+                        f.matrix.validate_storage()?;
                         for audit in self.audits.iter().filter(|audit| {
                             audit["source"] == f.source_id && audit.get("projection_axes").is_some()
                         }) {
@@ -989,7 +973,7 @@ impl DatasetPackage {
                             }
                         }
                         for (_, matrix) in &f.processings {
-                            matrix.validate_storage(true)?;
+                            matrix.validate_storage()?;
                             if matrix.n_rows != f.matrix.n_rows
                                 || matrix.n_cols != f.matrix.n_cols
                                 || matrix.precision.dtype != f.matrix.precision.dtype
@@ -999,13 +983,7 @@ impl DatasetPackage {
                         }
                     }
                     PayloadBlock::TargetTable(t) => {
-                        t.matrix.validate_storage(false)?;
-                        if t.matrix.precision.consumer.as_deref() == Some("SpectroDataset")
-                            && t.matrix.precision.requested_dtype
-                                == Some(super::numeric::NumericStorage::Float64)
-                        {
-                            return Err("SpectroDataset cannot guarantee an explicitly requested float64 numerical target view".into());
-                        }
+                        t.matrix.validate_storage()?;
                         if t.kinds.len() != t.headers.len()
                             || t.matrix.n_cols != t.headers.len()
                             || t.matrix.n_rows != partition.n_samples
@@ -1056,7 +1034,7 @@ impl DatasetPackage {
                         let mut matrix = Matrix::new(w.values.clone(), w.values.len(), 1);
                         matrix.validity = w.validity.clone();
                         matrix.precision = w.precision.clone();
-                        matrix.validate_storage(false)?;
+                        matrix.validate_storage()?;
                         if matrix.n_rows != partition.n_samples {
                             return Err("Weight row count mismatch".into());
                         }
@@ -1519,7 +1497,7 @@ mod tests {
         assert!(!raw.y.as_ref().unwrap().validity[1]);
         assert!(!raw.processings[0][0].1.validity[1]);
         assert!(!raw.weights_validity.as_ref().unwrap()[1]);
-        assert!(raw.x[0].validate_storage(true).is_err());
+        assert!(raw.x[0].validate_storage().is_err());
         let package = DatasetPackage::from_assembled(&original).unwrap();
         let package_wire = package.to_full_value().unwrap();
         let view = package.to_assembled();
@@ -1571,7 +1549,7 @@ mod tests {
                 PayloadBlock::TargetTable(target) => &target.matrix,
                 _ => continue,
             };
-            matrix.validate_storage(false).unwrap();
+            matrix.validate_storage().unwrap();
             for (&value, &valid) in matrix.data.iter().zip(&matrix.validity) {
                 if !valid {
                     assert_eq!(value.to_bits(), 0);
@@ -1580,7 +1558,7 @@ mod tests {
             let mut invalid = matrix.clone();
             let missing = invalid.validity.iter().position(|valid| !valid).unwrap();
             invalid.data[missing] = f64::NAN;
-            assert!(invalid.validate_storage(false).is_err());
+            assert!(invalid.validate_storage().is_err());
             let mut invalid_wire = matrix.full_value();
             let mut hex = invalid_wire["data_bytes_hex"].as_str().unwrap().to_string();
             let offset = missing * hex.len() / matrix.data.len();
@@ -1605,7 +1583,6 @@ mod tests {
             features: Some(float64),
             targets: Some(float64),
             weights: Some(float64),
-            ..Default::default()
         };
         let package = DatasetPackage::from_assembled_with_storage(&raw, &options).unwrap();
         let view = package.to_assembled();
@@ -1619,7 +1596,7 @@ mod tests {
             assert!(matrix.validity[0]);
             assert_eq!(matrix.data[1].to_bits(), 0);
             assert!(!matrix.validity[1]);
-            matrix.validate_storage(false).unwrap();
+            matrix.validate_storage().unwrap();
         }
         for matrix in [&block.x[0], &block.processings[0][0].1] {
             assert_eq!(matrix.data[2].to_bits(), tiny.to_bits());

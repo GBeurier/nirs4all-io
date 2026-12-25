@@ -641,7 +641,6 @@ def _records(package: DatasetPackage) -> dict[str, Any]:
 _SELECTIONS: dict[str, dict[str, Any]] = {
     "requested-f32": {"features": "float32", "targets": "float32", "weights": "float32"},
     "requested-f64": {"features": "float64", "targets": "float64", "weights": "float64"},
-    "consumer-f32": {"consumer": "SpectroDataset"},
     "default": {},
     "mixed-roles": {"features": "float32", "weights": "float64"},
 }
@@ -728,7 +727,7 @@ def test_processing_and_weight_records_must_match_in_the_readers(tmp_path) -> No
         AssembledDataset.from_full_dict(asm)
 
 
-@pytest.mark.parametrize("selection", ["requested-f32", "default", "consumer-f32"])
+@pytest.mark.parametrize("selection", ["requested-f32", "default"])
 def test_public_package_selected_precision_roundtrips_through_the_ir(selection) -> None:
     options = NumericStorageOptions(**_SELECTIONS[selection])
     for x in (np.array([[1.0, 1.0 + 2.0**-30], [2.0, 3.0], [4.0, 5.0], [6.0, 7.0]]), np.array([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]], dtype=np.float32)):
@@ -827,7 +826,6 @@ def test_independent_child_provenance_roundtrips_exactly_through_every_path(tmp_
         (("float64", None), {}),
         ((None, "float64"), {}),
         (("float32", "float64"), {"features": "float64"}),
-        (("float32", "float64"), {"consumer": "SpectroDataset"}),
     )
     for (base, child), options in cases:
         package = nio.to_dataset_package(_typed_pair(tmp_path, base, child), base_dir=tmp_path, **options)
@@ -845,7 +843,7 @@ def test_independent_child_provenance_roundtrips_exactly_through_every_path(tmp_
         # source metadata lives in its full-wire ExactBlock.P (validated and preserved), not in the payload hash.
 
 
-def test_child_with_a_different_request_or_consumer_is_refused_by_the_readers(tmp_path) -> None:
+def test_child_with_a_different_request_or_a_retired_consumer_is_refused_by_the_readers(tmp_path) -> None:
     package = nio.to_dataset_package(_typed_pair(tmp_path, None, None), base_dir=tmp_path, features="float32")
     wire = json.loads(canonical_json(package.to_full_dict()))
     child = wire["partitions"]["train"]["payloads"]["train/x0"]["value"]["processings"][0]["matrix"]
@@ -857,7 +855,10 @@ def test_child_with_a_different_request_or_consumer_is_refused_by_the_readers(tm
     wire = json.loads(canonical_json(package.to_full_dict()))
     child = wire["partitions"]["train"]["payloads"]["train/x0"]["value"]["processings"][0]["matrix"]
     child["precision"] = {"dtype": "float32", "origin": "consumer", "source_dtype": None, "requested_dtype": None, "consumer": "SpectroDataset"}
-    with pytest.raises(NumericContractError, match="common features request"):
+    with pytest.raises(NumericContractError, match="Unknown precision dtype/origin"):
+        DatasetPackage.from_full_dict(wire)
+    child["precision"]["origin"] = "default"
+    with pytest.raises(NumericContractError, match="consumer must be null"):
         DatasetPackage.from_full_dict(wire)
 
 

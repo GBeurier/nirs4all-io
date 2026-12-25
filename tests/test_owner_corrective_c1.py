@@ -2,7 +2,7 @@
 """C1: one finalizer seam for every assembly exit that promises numeric storage options.
 
 ``assemble`` / ``load(target="assembled")`` / ``_assemble_in_memory`` select storage for exactly the
-REQUESTED roles through the shared ``select_block`` helpers: X/processings when features or a consumer is
+REQUESTED roles through the shared ``select_block`` helpers: X/processings when features are
 requested, Y only when targets are requested, weights only when weights are requested. Unrequested raw
 targets and weights are never rewritten (an SDK int64 label keeps its dtype).
 """
@@ -46,22 +46,13 @@ def test_explicit_float32_is_committed_then_float64_cannot_recover_the_lost_bits
         nio.load(_csv_spec(tmp_path), target="assembled", base_dir=tmp_path)
     assembled = nio.load(_csv_spec(tmp_path), target="assembled", base_dir=tmp_path, features="float32")
     precision = assembled.blocks["train"].x_precisions[0]
-    assert (precision.dtype, precision.origin, precision.requested_dtype, precision.consumer) == ("float32", "requested", "float32", None)
+    assert (precision.dtype, precision.origin, precision.requested_dtype) == ("float32", "requested", "float32")
     assert _x_hex(assembled) == "000000000000f03f"  # the stored F32 value widened exactly
     with pytest.raises(NumericContractError, match="Cannot re-select float64"):
         DatasetPackage.from_assembled(assembled, features="float64")
     assert _package_x(assembled, features="float32")["hex"] == "0000803f0100805a"  # BIG rounded directly, once
     retained = _package_x(assembled)  # no new request retains the carried explicit one
     assert retained["hex"] == "0000803f0100805a" and retained["precision"]["origin"] == "requested"
-
-
-def test_consumer_only_is_a_consumer_selection_not_an_explicit_request(tmp_path) -> None:
-    assembled = nio.load(_csv_spec(tmp_path), target="assembled", base_dir=tmp_path, consumer="SpectroDataset")
-    precision = assembled.blocks["train"].x_precisions[0]
-    assert (precision.dtype, precision.origin, precision.requested_dtype, precision.consumer) == ("float32", "consumer", None, "SpectroDataset")
-    assert _package_x(assembled)["precision"]["origin"] == "consumer"
-    with pytest.raises(NumericContractError, match="SpectroDataset does not support requested float64"):
-        nio.load((np.ones((2, 2)), np.ones(2)), target="assembled", features="float64", consumer="SpectroDataset")
 
 
 def test_direct_public_assemble_applies_the_same_finalizer(tmp_path) -> None:
@@ -131,7 +122,7 @@ def test_variations_are_selected_with_their_own_records(tmp_path) -> None:
 def test_a_package_input_cannot_be_reselected_through_any_assembly_exit() -> None:
     package = nio.to_dataset_package((np.ones((2, 2)), np.array([1.0, 2.0])))
     message = "already fixed its numeric storage"
-    options: list[dict[str, Any]] = [{"features": "float32"}, {"targets": "float32"}, {"weights": "float32"}, {"consumer": "SpectroDataset"}]
+    options: list[dict[str, Any]] = [{"features": "float32"}, {"targets": "float32"}, {"weights": "float32"}]
     for option in options:
         for target in ("package", "assembled"):
             with pytest.raises(SpecError, match=message):

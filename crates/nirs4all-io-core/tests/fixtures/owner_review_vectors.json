@@ -6659,58 +6659,6 @@
       }
     },
     {
-      "id": "c1-csv-consumer",
-      "condition": "carried_storage_reselection",
-      "operation": "assembly_reselect",
-      "input": {
-        "spec_text": "{\"task_type\":\"regression\",\"sources\":[{\"id\":\"x\",\"input\":\"a.csv\",\"columns\":{\"features\":\"x\",\"targets\":\"y\",\"weights\":\"w\"}}],\"params\":{\"delimiter\":\",\"}}",
-        "files": {
-          "a.csv": "x,y,w\n1.0000000000000002,2,3\n4,5,6\n"
-        },
-        "stages": [
-          {
-            "operation": "assemble",
-            "storage": {
-              "consumer": "SpectroDataset"
-            }
-          },
-          {
-            "operation": "package",
-            "storage": {
-              "features": "float64"
-            }
-          }
-        ]
-      },
-      "expected": {
-        "outcome": "refuse",
-        "category": "precision_reselection",
-        "first_assertions": [
-          {
-            "pointer": "/blocks/train/x/0/data_bytes_hex",
-            "value": "0000803f00008040"
-          },
-          {
-            "pointer": "/blocks/train/x/0/validity",
-            "value": [
-              true,
-              true
-            ]
-          },
-          {
-            "pointer": "/blocks/train/x/0/precision",
-            "value": {
-              "dtype": "float32",
-              "origin": "consumer",
-              "source_dtype": null,
-              "requested_dtype": null,
-              "consumer": "SpectroDataset"
-            }
-          }
-        ]
-      }
-    },
-    {
       "id": "c1-csv-same",
       "condition": "carried_storage_reselection",
       "operation": "assembly_reselect",

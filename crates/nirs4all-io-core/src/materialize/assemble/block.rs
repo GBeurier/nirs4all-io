@@ -216,12 +216,7 @@ pub(super) fn assemble_block(
             .collect();
         block.x.push(
             combined
-                .coerce_numeric_with_decimal(
-                    &cols,
-                    options.features,
-                    options.consumer.as_deref(),
-                    decimal,
-                )
+                .coerce_numeric_with_decimal(&cols, options.features, decimal)
                 .map_err(SpecError::new)?,
         );
         let coordinates = if let Some(raw) = &ft.raw_coordinates {
@@ -324,18 +319,8 @@ pub(super) fn assemble_block(
             .cloned()
             .collect::<Vec<_>>();
         let numeric_source = combined.numeric_source_dtype(&numeric_columns);
-        let precision = PrecisionRecord::select(
-            numeric_source.as_deref(),
-            options.targets,
-            options.consumer.as_deref(),
-            false,
-        )
-        .map_err(SpecError::new)?;
-        if options.consumer.as_deref() == Some("SpectroDataset")
-            && options.targets == Some(numeric::NumericStorage::Float64)
-        {
-            return Err(SpecError::new("SpectroDataset cannot guarantee an explicitly requested float64 numerical target view"));
-        }
+        let precision = PrecisionRecord::select(numeric_source.as_deref(), options.targets)
+            .map_err(SpecError::new)?;
         let mut y_cols: Vec<Vec<f64>> = Vec::new();
         let mut cats: IndexMap<String, Value> = IndexMap::new();
         for (c, header) in target_cols.iter().zip(&target_headers) {
@@ -414,8 +399,6 @@ pub(super) fn assemble_block(
         let precision = PrecisionRecord::select(
             combined.numeric_source_dtype(&weight_cols).as_deref(),
             options.weights,
-            options.consumer.as_deref(),
-            false,
         )
         .map_err(SpecError::new)?;
         let column = combined.column(&weight_cols[0]).unwrap();

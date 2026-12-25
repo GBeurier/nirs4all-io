@@ -3,7 +3,7 @@
 
 Independent mirror of the accepted Float64 contract
 (``PHASE3_IO_FLOAT64_CONTRACT.md`` sections 2-5): one exact F64 execution IR, a
-single quantization point for explicit/declared/consumer F32 storage, explicit
+single quantization point for explicit/declared F32 storage, explicit
 validity masks on every block, and the normative little-endian framing
 (``B``/``S``/``O``/``P``/``N``). The IR keeps NaN for a missing tabular cell; the
 package boundary turns NaN into ``validity=False`` with a canonical +0 / empty
@@ -23,10 +23,9 @@ import numpy as np
 from ..strict_json import check_integer
 
 PUBLIC_INTEGER_CAP = 2**53 - 1
-CONSUMER_SPECTRODATASET = "SpectroDataset"
 STRING_LABEL = "string-label"
 SOURCE_DTYPES = frozenset({"float32", "float64", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"})
-ORIGINS = ("default", "source-declared", "requested", "consumer")
+ORIGINS = ("default", "source-declared", "requested")
 _ORIGIN_TAGS = {name: tag for tag, name in enumerate(ORIGINS)}
 _DTYPE_TAGS = {"float32": 1, "float64": 2, STRING_LABEL: 3}
 _PRECISION_KEYS = frozenset({"dtype", "origin", "source_dtype", "requested_dtype", "consumer"})
@@ -59,33 +58,16 @@ class NumericStorageOptions:
     """Per-role storage requests. ``None`` means no request (source/default policy).
 
     A role request applies independently to every supplied block of that role;
-    there is no per-source or per-column override. ``consumer`` names an existing
-    consumer boundary (currently only ``SpectroDataset``).
+    there is no per-source or per-column override.
     """
 
     features: NumericStorage | str | None = None
     targets: NumericStorage | str | None = None
     weights: NumericStorage | str | None = None
-    consumer: str | None = None
 
     def __post_init__(self) -> None:
         for role in ("features", "targets", "weights"):
             object.__setattr__(self, role, _storage(getattr(self, role), role))
-        if self.consumer is not None and self.consumer != CONSUMER_SPECTRODATASET:
-            raise NumericContractError("Unsupported numeric consumer")
-
-
-def effective_coercion(options: NumericStorageOptions | None) -> NumericStorageOptions:
-    """The role requests the RAW numeric coercion needs, derived from the real request.
-
-    The SpectroDataset consumer stores features as float32, so it converts integer sources
-    directly like an explicit float32 request. This only steers the raw coercion; it never
-    replaces the caller's request or consumer in the precision records.
-    """
-    options = options or NumericStorageOptions()
-    if options.features is None and options.consumer == CONSUMER_SPECTRODATASET:
-        return NumericStorageOptions("float32", options.targets, options.weights)
-    return NumericStorageOptions(options.features, options.targets, options.weights)
 
 
 # --------------------------------------------------------------------------- #
@@ -269,57 +251,53 @@ def validate_label(label: int, dtype: str) -> None:
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class PrecisionRecord:
-    """The five-field precision record ``P`` (nullable fields serialized as null)."""
+    """The five-field precision record ``P`` (nullable fields serialized as null).
+
+    The fifth field, ``consumer``, is always null: the wire and the hashed bytes keep this
+    retired field, so every package keeps its bytes and its fingerprints.
+    """
 
     dtype: str = "float64"
     origin: str = "default"
     source_dtype: str | None = None
     requested_dtype: str | None = None
-    consumer: str | None = None
 
     @classmethod
-    def select(cls, source: str | None, request: str | None, consumer: str | None, *, feature: bool) -> PrecisionRecord:
-        """Owner selection: explicit request, else consumer (features only), else declared, else F64."""
+    def select(cls, source: str | None, request: str | None) -> PrecisionRecord:
+        """Owner selection: explicit request, else declared, else F64."""
         request = _storage(request, "requested")
         if source is not None and source not in SOURCE_DTYPES:
             raise NumericContractError(f"Unsupported numeric source dtype {source!r}")
-        if consumer is not None and consumer != CONSUMER_SPECTRODATASET:
-            raise NumericContractError("Unsupported numeric consumer")
-        consumer_features = feature and consumer == CONSUMER_SPECTRODATASET
-        if consumer_features and request == "float64":
-            raise NumericContractError("SpectroDataset does not support requested float64 features/processings")
         if request is not None:
             dtype, origin = request, "requested"
-        elif consumer_features:
-            dtype, origin = "float32", "consumer"
         elif source in ("float32", "float64"):
             dtype, origin = str(source), "source-declared"
         else:
             dtype, origin = "float64", "default"
-        return cls(dtype, origin, source, request, consumer)
+        return cls(dtype, origin, source, request)
 
     @classmethod
-    def string_label(cls, source_dtype: str | None, consumer: str | None) -> PrecisionRecord:
+    def string_label(cls, source_dtype: str | None) -> PrecisionRecord:
         """Record for existing codebook-decoded string target labels."""
-        return cls(STRING_LABEL, "default", source_dtype, None, consumer)
+        return cls(STRING_LABEL, "default", source_dtype, None)
 
-    def validate(self, *, feature: bool) -> None:
+    def validate(self) -> None:
         """Refuse a record that disagrees with the owner selection rules."""
         if self.dtype == STRING_LABEL:
-            if self != PrecisionRecord.string_label(self.source_dtype, self.consumer) or self.consumer not in (None, CONSUMER_SPECTRODATASET):
+            if self != PrecisionRecord.string_label(self.source_dtype):
                 raise NumericContractError("String-label precision record is invalid")
             return
-        expected = PrecisionRecord.select(self.source_dtype, self.requested_dtype, self.consumer, feature=feature)
+        expected = PrecisionRecord.select(self.source_dtype, self.requested_dtype)
         if self != expected:
             raise NumericContractError("Precision record disagrees with owner selection")
 
     def to_bytes(self) -> bytes:
-        """``P = D || U8(origin) || O_S(source) || O_D(requested) || O_S(consumer)``."""
+        """``P = D || U8(origin) || O_S(source) || O_D(requested) || O_S(null)``."""
         requested = b"\x00" if self.requested_dtype is None else b"\x01" + bytes([_DTYPE_TAGS[self.requested_dtype]])
-        return bytes([_DTYPE_TAGS[self.dtype], _ORIGIN_TAGS[self.origin]]) + option_string(self.source_dtype) + requested + option_string(self.consumer)
+        return bytes([_DTYPE_TAGS[self.dtype], _ORIGIN_TAGS[self.origin]]) + option_string(self.source_dtype) + requested + option_string(None)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"dtype": self.dtype, "origin": self.origin, "source_dtype": self.source_dtype, "requested_dtype": self.requested_dtype, "consumer": self.consumer}
+        return {"dtype": self.dtype, "origin": self.origin, "source_dtype": self.source_dtype, "requested_dtype": self.requested_dtype, "consumer": None}
 
     @classmethod
     def from_dict(cls, value: Any) -> PrecisionRecord:
@@ -330,10 +308,11 @@ class PrecisionRecord:
             raise NumericContractError("Unknown precision dtype/origin")
         if value["requested_dtype"] not in (None, "float32", "float64"):
             raise NumericContractError("Unknown requested dtype")
-        for key in ("source_dtype", "consumer"):
-            if value[key] is not None and not isinstance(value[key], str):
-                raise NumericContractError(f"Precision {key} must be a string or null")
-        return cls(dtype, origin, value["source_dtype"], value["requested_dtype"], value["consumer"])
+        if value["source_dtype"] is not None and not isinstance(value["source_dtype"], str):
+            raise NumericContractError("Precision source_dtype must be a string or null")
+        if value["consumer"] is not None:
+            raise NumericContractError("Precision consumer must be null")
+        return cls(dtype, origin, value["source_dtype"], value["requested_dtype"])
 
 
 # --------------------------------------------------------------------------- #
@@ -385,14 +364,14 @@ class ExactBlock:
         return int(self.values.shape[1])
 
     @classmethod
-    def from_matrix(cls, matrix: Any, *, source_dtype: str | None, request: Any, consumer: str | None, feature: bool) -> ExactBlock:
+    def from_matrix(cls, matrix: Any, *, source_dtype: str | None, request: Any) -> ExactBlock:
         """Owner storage selection and the single quantization of an F64 IR matrix.
 
         NaN is the tabular missing marker: it becomes an explicit false mask cell
         with +0 *before* quantization. Infinity refuses. Declared F32 sources
         are normalized once, then the selected storage is applied once.
         """
-        precision = PrecisionRecord.select(source_dtype, request, consumer, feature=feature)
+        precision = PrecisionRecord.select(source_dtype, request)
         return cls.with_precision(matrix, precision, verify=False)
 
     @classmethod
@@ -466,7 +445,7 @@ class ExactBlock:
         }
 
     @classmethod
-    def from_dict(cls, value: Any, *, feature: bool) -> ExactBlock:
+    def from_dict(cls, value: Any) -> ExactBlock:
         """Strict full-wire reader: exact fields, canonical bytes, validated precision."""
         if not isinstance(value, dict) or set(value) != _BLOCK_KEYS:
             raise NumericContractError("Exact block needs exactly dtype, n_rows, n_cols, data_bytes_hex, validity, precision")
@@ -476,7 +455,7 @@ class ExactBlock:
         precision = PrecisionRecord.from_dict(value["precision"])
         if value["dtype"] != precision.dtype:
             raise NumericContractError("Block dtype disagrees with its precision record")
-        precision.validate(feature=feature)
+        precision.validate()
         mask = value["validity"]
         if not isinstance(mask, list) or len(mask) != rows * cols or any(type(cell) is not bool for cell in mask):
             raise NumericContractError("Validity must be a flat boolean list of rows*cols entries")
@@ -515,24 +494,21 @@ class ExactBlock:
         return cls(precision, grid, validity)
 
 
-def select_block(matrix: Any, *, carried: PrecisionRecord | None, source_dtype: str | None, request: Any, consumer: str | None, feature: bool) -> ExactBlock:
+def select_block(matrix: Any, *, carried: PrecisionRecord | None, source_dtype: str | None, request: Any) -> ExactBlock:
     """Select (or retain) the storage of one numeric block.
 
     Without a carried record the IR is raw and the normal fallible owner selection
     applies. A carried record is the selection a previous owner step already made: it
-    is retained exactly unless the caller asks again (an explicit request or a
-    consumer). A new selection derives from the ORIGINAL source dtype and refuses to
-    leave already F32-normalized data that the source did not declare as F32: those
-    lost bits are never pretended recovered.
+    is retained exactly unless the caller asks again. A new selection derives from the
+    ORIGINAL source dtype and refuses to leave already F32-normalized data that the source
+    did not declare as F32: those lost bits are never pretended recovered.
     """
     if carried is None:
-        return ExactBlock.from_matrix(matrix, source_dtype=source_dtype, request=request, consumer=consumer, feature=feature)
-    carried.validate(feature=feature)
-    if request is None and consumer is None:
+        return ExactBlock.from_matrix(matrix, source_dtype=source_dtype, request=request)
+    carried.validate()
+    if request is None:
         return ExactBlock.with_precision(matrix, carried, verify=True)
-    # An omitted new request keeps the carried explicit one; a new explicit request overrides it.
-    inherited = request if request is not None else carried.requested_dtype
-    chosen = PrecisionRecord.select(carried.source_dtype, inherited, consumer, feature=feature)
+    chosen = PrecisionRecord.select(carried.source_dtype, request)
     if carried.dtype == "float32" and carried.source_dtype != "float32" and chosen.dtype != "float32":
         raise NumericContractError("Cannot re-select float64 storage for data already normalized to float32 from a different source")
     # Narrowing exact F64 storage is the one genuine first rounding; everything else re-stores bits.

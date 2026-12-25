@@ -1350,20 +1350,14 @@ fn load_variations(
         }
         let named = feature_cols.iter().filter(|c| vdf.has_column(c)).count();
         let arr = if named == feature_cols.len() {
-            vdf.coerce_numeric_with_decimal(
-                &feature_cols,
-                options.features,
-                options.consumer.as_deref(),
-                |column, row| scope.decimal(column, row),
-            )
+            vdf.coerce_numeric_with_decimal(&feature_cols, options.features, |column, row| {
+                scope.decimal(column, row)
+            })
             .map_err(SpecError::new)?
         } else if named == 0 && vdf.columns.len() == feature_cols.len() {
-            vdf.coerce_numeric_with_decimal(
-                &vdf.column_names(),
-                options.features,
-                options.consumer.as_deref(),
-                |column, row| scope.decimal(column, row),
-            )
+            vdf.coerce_numeric_with_decimal(&vdf.column_names(), options.features, |column, row| {
+                scope.decimal(column, row)
+            })
             .map_err(SpecError::new)?
         } else {
             return Err(SpecError::new(format!(

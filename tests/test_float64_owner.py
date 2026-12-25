@@ -97,7 +97,7 @@ def test_summary_is_not_the_payload_certificate() -> None:
 )
 def test_typed_ndarray_declares_its_exact_dtype(array: np.ndarray, dtype: str, origin: str, source: str) -> None:
     precision = _feature(nio.to_dataset_package((array, np.array([0.0])))).matrix.precision
-    assert (precision.dtype, precision.origin, precision.source_dtype, precision.requested_dtype, precision.consumer) == (dtype, origin, source, None, None)
+    assert (precision.dtype, precision.origin, precision.source_dtype, precision.requested_dtype) == (dtype, origin, source, None)
 
 
 def test_untyped_list_and_csv_declare_nothing(tmp_path) -> None:
@@ -474,8 +474,8 @@ def test_primary_ids_are_never_sanitized(tmp_path) -> None:
 def test_old_whole_dataset_and_x_only_identities_are_untouched() -> None:
     """The new base digests are separate domains; the old tagged-binary64 bytes still fold zero."""
     assert canonical_content_bytes({"v": -0.0}) == canonical_content_bytes({"v": 0.0})
-    pos = ExactBlock.from_matrix(np.array([[0.0]]), source_dtype=None, request=None, consumer=None, feature=True)
-    neg = ExactBlock.from_matrix(np.array([[-0.0]]), source_dtype=None, request=None, consumer=None, feature=True)
+    pos = ExactBlock.from_matrix(np.array([[0.0]]), source_dtype=None, request=None)
+    neg = ExactBlock.from_matrix(np.array([[-0.0]]), source_dtype=None, request=None)
     assert pos.to_bytes() != neg.to_bytes()
 
 
@@ -646,9 +646,9 @@ def test_built_package_cannot_be_rerequested_and_references_are_preserved() -> N
         nio.to_dataset_package(package, features="float32")
 
 
-def test_options_validate_roles_and_consumers() -> None:
-    assert NumericStorageOptions() == NumericStorageOptions(None, None, None, None)
-    for bad in ({"features": "float16"}, {"targets": 32}, {"consumer": "Other"}):
+def test_options_validate_roles() -> None:
+    assert NumericStorageOptions() == NumericStorageOptions(None, None, None)
+    for bad in ({"features": "float16"}, {"targets": 32}):
         with pytest.raises(NumericContractError):
             NumericStorageOptions(**bad)
 

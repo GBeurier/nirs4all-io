@@ -259,41 +259,20 @@ def _arrays() -> tuple[np.ndarray, np.ndarray]:
     return np.array([[1.0 + 2.0**-30]]), np.array([2.0 + 2.0**-30])
 
 
-def test_carried_explicit_f64_feature_request_refuses_the_f32_consumer() -> None:
+def test_a_carried_explicit_f64_request_is_inherited_and_may_be_overridden() -> None:
     package = nio.to_dataset_package(_arrays(), features="float64")
     assert dict(package.partitions["train"].payloads)["train/x0"].matrix.precision.requested_dtype == "float64"  # type: ignore[union-attr]
-    with pytest.raises(NumericContractError, match="SpectroDataset does not support requested float64"):
-        DatasetPackage.from_assembled(package.to_assembled(), consumer="SpectroDataset")
-    # a new explicit request may override it; omitting the request inherits it
-    overridden = DatasetPackage.from_assembled(package.to_assembled(), features="float32", consumer="SpectroDataset")
+    overridden = DatasetPackage.from_assembled(package.to_assembled(), features="float32")
     block = dict(overridden.partitions["train"].payloads)["train/x0"].matrix  # type: ignore[union-attr]
     assert block.dtype == "float32" and block.precision.requested_dtype == "float32"
     assert DatasetPackage.from_assembled(package.to_assembled()).manifest().root == package.manifest().root
-
-
-def test_carried_explicit_f64_target_request_refuses_the_consumer_but_raw_f64_targets_stay_supported() -> None:
-    package = nio.to_dataset_package(_arrays(), targets="float64")
-    with pytest.raises(NumericContractError, match="float64 numerical targets"):
-        DatasetPackage.from_assembled(package.to_assembled(), consumer="SpectroDataset")
-    with pytest.raises(NumericContractError, match="float64 numerical targets"):
-        nio.to_dataset_package(_arrays(), targets="float64", consumer="SpectroDataset")
-    default = nio.to_dataset_package(_arrays())  # default raw F64 targets: no explicit guarantee
-    assert DatasetPackage.from_assembled(default.to_assembled(), consumer="SpectroDataset") is not None
-    assert nio.to_dataset_package(_arrays(), weights="float64", consumer="SpectroDataset") is not None, "weights are not numerical targets"
-
-
-def test_carried_explicit_f32_request_survives_a_consumer_only_selection() -> None:
-    package = nio.to_dataset_package(_arrays(), features="float32", targets="float32")
-    again = DatasetPackage.from_assembled(package.to_assembled(), consumer="SpectroDataset")
-    feature = dict(again.partitions["train"].payloads)["train/x0"].matrix  # type: ignore[union-attr]
-    assert feature.precision.requested_dtype == "float32" and feature.precision.consumer == "SpectroDataset" and feature.values[0, 0] == np.float32(1.0)
 
 
 def test_assembled_ir_without_a_carried_record_keeps_normal_selection() -> None:
     assembled = AssembledDataset(name="a", task_type="regression", signal_type="auto", n_sources=1)
     block = PartitionBlock(n_samples=1, source_ids=["X"], X=[np.array([[0.5]])], feature_headers=[["0"]], header_units=["index"], signal_types=[None])
     assembled.blocks["train"] = block
-    assert DatasetPackage.from_assembled(assembled, consumer="SpectroDataset") is not None
+    assert DatasetPackage.from_assembled(assembled) is not None
 
 
 def test_yaml_object_documents_are_domain_checked_before_the_public_factory() -> None:

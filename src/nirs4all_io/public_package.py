@@ -313,7 +313,7 @@ def _package(value: Any, source_id: str, options: NumericStorageOptions | None, 
     ds = public_dataset(working if isinstance(working, Dataset) else copy.deepcopy(working))  # the working copy is validated; ORIGIN stays the provenance
     chosen = _options(options)
     assembled = _assemble(ds, source_id, allow_masked=allow_masked, dense=dense, origin=origin, options=chosen)
-    package = DatasetPackage.from_assembled(assembled, features=chosen.features, targets=chosen.targets, weights=chosen.weights, consumer=chosen.consumer)
+    package = DatasetPackage.from_assembled(assembled, features=chosen.features, targets=chosen.targets, weights=chosen.weights)
     return dataclasses.replace(package, source_evidence=(origin, source_id, chosen, allow_masked)), ds
 
 
@@ -389,7 +389,6 @@ def _requests_of(package: DatasetPackage, source_id: str) -> NumericStorageOptio
     return NumericStorageOptions(
         features=feature.matrix.precision.requested_dtype if feature else None,
         targets=numeric[0].requested_dtype if numeric else None,
-        consumer=feature.matrix.precision.consumer if feature else None,
     )
 
 

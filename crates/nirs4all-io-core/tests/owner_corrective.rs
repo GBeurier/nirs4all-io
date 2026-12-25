@@ -161,28 +161,21 @@ fn boolean_metadata_survives_a_real_auto_target_selection() {
 }
 
 #[test]
-fn carried_requested_and_consumer_f32_refuse_reselection_but_real_f32_widens() {
+fn carried_requested_f32_refuses_reselection_but_real_f32_widens() {
     use nirs4all_io_core::materialize::{Matrix, PrecisionRecord};
-    for (request, consumer) in [
-        (Some(NumericStorage::Float32), None),
-        (None, Some("SpectroDataset")),
-    ] {
-        let mut m = Matrix::new(vec![1.0], 1, 1);
-        m.precision = PrecisionRecord::select(Some("float64"), request, consumer, true).unwrap();
-        assert!(m
-            .with_storage(Some(NumericStorage::Float64), None, true)
-            .is_err());
-        m.data[0] = 1.0 + 2_f64.powi(-30);
-        assert!(m
-            .with_storage(None, None, true)
-            .unwrap_err()
-            .contains("carried storage"));
-    }
+    let mut m = Matrix::new(vec![1.0], 1, 1);
+    m.precision = PrecisionRecord::select(Some("float64"), Some(NumericStorage::Float32)).unwrap();
+    assert!(m.with_storage(Some(NumericStorage::Float64)).is_err());
+    m.data[0] = 1.0 + 2_f64.powi(-30);
+    assert!(m
+        .with_storage(None)
+        .unwrap_err()
+        .contains("carried storage"));
     let mut source = Matrix::new(vec![1.0], 1, 1);
-    source.precision = PrecisionRecord::select(Some("float32"), None, None, true).unwrap();
+    source.precision = PrecisionRecord::select(Some("float32"), None).unwrap();
     assert_eq!(
         source
-            .with_storage(Some(NumericStorage::Float64), None, true)
+            .with_storage(Some(NumericStorage::Float64))
             .unwrap()
             .data,
         [1.0]

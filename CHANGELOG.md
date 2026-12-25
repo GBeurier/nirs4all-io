@@ -8,6 +8,14 @@
   stores float64. An explicit `float32` request still gives float32 values. Values that only
   float32 cannot hold, such as `1e300`, now load. An integer that float64 cannot hold
   exactly is refused, as in the package: it was rounded.
+- **Breaking:** the storage option `consumer: "SpectroDataset"` is deleted, in Rust
+  (`NumericStorageOptions`, `PrecisionOrigin::Consumer`), in the `storage` of the Python
+  binding and in the `consumer` arguments of the reference implementation. Only the float32
+  rounding above used it. The Rust functions `PrecisionRecord::select` and `validate`,
+  `Matrix::with_storage` and `validate_storage`, and `Frame::coerce_numeric_with_storage` lose
+  the arguments that served it. The field `consumer` of a precision record stays and is
+  always null, so every package made without the option keeps its bytes and its fingerprints.
+  A package made with the option is refused.
 - The matrix projection of a public dataset record accepts class names in `y`, with
   `task_type: classification`. IO gives them positions from 0 and one list of names for all
   partitions: the training names in code point order, then the names that only other rows have.

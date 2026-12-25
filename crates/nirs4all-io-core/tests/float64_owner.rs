@@ -32,12 +32,11 @@ fn precision(value: &Value) -> PrecisionRecord {
         origin: match value["origin"].as_u64().unwrap() {
             0 => PrecisionOrigin::Default,
             1 => PrecisionOrigin::SourceDeclared,
-            2 => PrecisionOrigin::Requested,
-            _ => PrecisionOrigin::Consumer,
+            _ => PrecisionOrigin::Requested,
         },
         source_dtype: value["source_dtype"].as_str().map(str::to_owned),
         requested_dtype: value["requested_dtype"].as_u64().map(dtype),
-        consumer: value["consumer"].as_str().map(str::to_owned),
+        consumer: (),
     }
 }
 fn block(value: &Value, p: &Value) -> Matrix {
@@ -436,7 +435,7 @@ fn literal_ieee_conversion_and_label_cases() {
     }
 }
 #[test]
-fn f64_execution_ir_masks_and_consumer_policy() {
+fn f64_execution_ir_masks_and_storage_requests() {
     let value = f64::from_bits(0x3ff0000000000001);
     let frame = Frame::from_columns(
         vec![Column::from_cells(
@@ -451,35 +450,17 @@ fn f64_execution_ir_masks_and_consumer_policy() {
         frame.feature_matrix_f32(&["x".into()]).0[0].to_bits(),
         1.0f64.to_bits()
     );
-    let normalized = matrix.with_storage(None, None, true).unwrap();
+    let normalized = matrix.with_storage(None).unwrap();
     assert_eq!(normalized.data[1].to_bits(), 0x8000000000000000);
     assert_eq!(normalized.data[2].to_bits(), 0);
     assert_eq!(normalized.validity, vec![true, true, false]);
-    let consumer = matrix
-        .with_storage(None, Some("SpectroDataset"), true)
-        .unwrap();
-    assert_eq!(consumer.precision.origin, PrecisionOrigin::Consumer);
-    assert!(matrix
-        .with_storage(Some(NumericStorage::Float64), Some("SpectroDataset"), true)
-        .is_err());
-    assert_eq!(
-        matrix
-            .with_storage(None, Some("SpectroDataset"), false)
-            .unwrap()
-            .precision
-            .dtype,
-        NumericStorage::Float64
-    );
-    let requested = matrix
-        .with_storage(Some(NumericStorage::Float64), None, true)
-        .unwrap();
-    assert!(requested
-        .with_storage(None, Some("SpectroDataset"), true)
-        .is_err());
+    let requested = matrix.with_storage(Some(NumericStorage::Float64)).unwrap();
+    assert_eq!(requested.precision.origin, PrecisionOrigin::Requested);
+    assert_eq!(requested.data[0].to_bits(), 0x3ff0000000000001);
     let mut declared = Matrix::new(vec![value], 1, 1);
     declared.precision.source_dtype = Some("float32".into());
     assert!(declared
-        .with_storage(Some(NumericStorage::Float64), None, true)
+        .with_storage(Some(NumericStorage::Float64))
         .is_err());
     let declared = Frame::from_columns(
         vec![Column::from_cells("x", vec![Cell::Float(value)])
@@ -490,14 +471,14 @@ fn f64_execution_ir_masks_and_consumer_policy() {
     .unwrap();
     assert_eq!(
         declared
-            .with_storage(Some(NumericStorage::Float64), None, true)
+            .with_storage(Some(NumericStorage::Float64))
             .unwrap()
             .data[0],
         1.0
     );
     let mut invalid = normalized;
     invalid.validity.pop();
-    assert!(invalid.with_storage(None, None, true).is_err());
+    assert!(invalid.with_storage(None).is_err());
 }
 
 #[test]
@@ -539,7 +520,7 @@ fn exact_full_wire_and_real_precision_receipt_readers_refuse_mismatches() {
         ("origin", json!("requested")),
         ("requested_dtype", json!("float32")),
         ("source_dtype", json!("float32")),
-        ("consumer", json!("unknown")),
+        ("consumer", json!("SpectroDataset")),
     ] {
         let mut bad = p.clone();
         bad[key] = value;
@@ -628,16 +609,6 @@ fn original_integer_numeric_roles_are_checked_before_any_execution_cast() {
     assert!(DatasetPackage::from_assembled(&classification)
         .unwrap_err()
         .contains("Classification"));
-    let options = nirs4all_io_core::materialize::NumericStorageOptions {
-        consumer: Some("SpectroDataset".into()),
-        targets: Some(NumericStorage::Float64),
-        ..Default::default()
-    };
-    assert!(
-        DatasetPackage::from_assembled_with_storage(&classification, &options)
-            .unwrap_err()
-            .contains("float64 numerical target")
-    );
 }
 
 #[test]
@@ -760,7 +731,6 @@ fn integer_f32_selection_precedes_f64_and_avoids_double_rounding() {
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     let spec=DatasetSpec::from_value(&json!({"sources":[{"id":"table","input":"data.csv","columns":{"features":"x","targets":"y","weights":"w","metadata":"id"}}],"sample_index":{"by":"id","key":"id"},"params":{"delimiter":",","na":{"policy":"ignore"}}})).unwrap();
     let csv = format!("id,x,y,w\ns1,{integer},{integer},{integer}\ns2,1,,1\n");
@@ -992,58 +962,6 @@ fn original_unsigned_public_values_use_role_and_selected_storage_before_casting(
 }
 
 #[test]
-fn attaching_consumer_cannot_relabel_an_inherited_explicit_f64_target_guarantee() {
-    use nirs4all_io_core::materialize::NumericStorageOptions;
-    use nirs4all_io_core::public_dataset::matrix_dataset_package_with_storage;
-    let input = numeric_public_record();
-    let selected = matrix_dataset_package_with_storage(
-        &input,
-        "nir",
-        &NumericStorageOptions {
-            targets: Some(NumericStorage::Float64),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let consumer = NumericStorageOptions {
-        consumer: Some("SpectroDataset".into()),
-        ..Default::default()
-    };
-    assert!(
-        DatasetPackage::from_assembled_with_storage(&selected.to_assembled(), &consumer).is_err()
-    );
-    let raw = matrix_dataset_package_with_storage(&input, "nir", &NumericStorageOptions::default())
-        .unwrap();
-    let projected =
-        DatasetPackage::from_assembled_with_storage(&raw.to_assembled(), &consumer).unwrap();
-    let ir = projected.to_assembled();
-    assert_eq!(
-        ir.blocks["train"].y.as_ref().unwrap().data[0],
-        9_007_199_254_740_992.0
-    );
-    assert_eq!(
-        ir.blocks["train"].y.as_ref().unwrap().precision.dtype,
-        NumericStorage::Float64
-    );
-    assert_eq!(
-        ir.blocks["train"]
-            .y
-            .as_ref()
-            .unwrap()
-            .precision
-            .requested_dtype,
-        None
-    );
-    let mut forged = selected;
-    for (_, payload) in &mut forged.partitions["train"].payloads {
-        if let PayloadBlock::TargetTable(table) = payload {
-            table.matrix.precision.consumer = Some("SpectroDataset".into());
-        }
-    }
-    assert!(forged.validate_storage().is_err());
-}
-
-#[test]
 fn known_integer_public_ingress_cannot_hide_behind_float64_declaration() {
     use nirs4all_io_core::materialize::NumericStorageOptions;
     use nirs4all_io_core::public_dataset::matrix_dataset_package_with_storage;
@@ -1228,7 +1146,6 @@ fn known_integer_typed_frame_admission_covers_features_targets_and_weights() {
                 features: request,
                 targets: request,
                 weights: request,
-                consumer: None,
             };
             assert!(assemble_in_memory_with_storage(
                 &spec,
@@ -1250,7 +1167,6 @@ fn known_integer_typed_frame_admission_covers_features_targets_and_weights() {
                 features: Some(NumericStorage::Float32),
                 targets: Some(NumericStorage::Float32),
                 weights: Some(NumericStorage::Float32),
-                consumer: None
             }
         )
         .is_err());
@@ -1748,7 +1664,6 @@ fn default_repackaging_verifies_carried_f32_values_before_rounding_every_role() 
         features: Some(NumericStorage::Float32),
         targets: Some(NumericStorage::Float32),
         weights: Some(NumericStorage::Float32),
-        consumer: None,
     };
     let assembled =
         assemble_in_memory_with_storage(&spec, &sources, &Default::default(), None, &options)
@@ -1779,18 +1694,16 @@ fn default_repackaging_verifies_carried_f32_values_before_rounding_every_role() 
     }
     // A new F32 request rounds initial F64 data; its lost bits cannot be recovered.
     let initial = Matrix::new(vec![1.0 + 2_f64.powi(-30)], 1, 1);
-    let selected = initial
-        .with_storage(Some(NumericStorage::Float32), None, true)
-        .unwrap();
+    let selected = initial.with_storage(Some(NumericStorage::Float32)).unwrap();
     assert_eq!(selected.data, [1.0]);
     assert!(selected
-        .with_storage(Some(NumericStorage::Float64), None, true)
+        .with_storage(Some(NumericStorage::Float64))
         .is_err());
     let mut declared = Matrix::new(vec![1.0], 1, 1);
-    declared.precision = PrecisionRecord::select(Some("float32"), None, None, true).unwrap();
+    declared.precision = PrecisionRecord::select(Some("float32"), None).unwrap();
     assert_eq!(
         declared
-            .with_storage(Some(NumericStorage::Float64), None, true)
+            .with_storage(Some(NumericStorage::Float64))
             .unwrap()
             .data,
         [1.0]
@@ -1888,7 +1801,7 @@ fn wire_inverse_preserves_f32_f64_bits_missingness_and_precision() {
             f64::from_bits(1)
         };
         let source = Matrix::new(vec![1.5, -0.0, tiny, f64::NAN], 2, 2)
-            .with_storage(Some(dtype), None, true)
+            .with_storage(Some(dtype))
             .unwrap();
         let full = source.full_value();
         let decoded = Matrix::from_full_value(&full).unwrap();
@@ -1912,25 +1825,20 @@ fn wire_inverse_preserves_f32_f64_bits_missingness_and_precision() {
 }
 
 #[test]
-fn wire_inverse_reselects_only_through_existing_storage_owner() {
+fn wire_inverse_applies_a_request_only_through_existing_storage_owner() {
     let source = Matrix::new(
         vec![1.5, -0.0, f64::from(f32::from_bits(1)), f64::NAN],
         2,
         2,
     )
-    .with_storage(None, None, true)
+    .with_storage(None)
     .unwrap();
     let selected = Matrix::from_full_value(&source.full_value())
         .unwrap()
-        .with_storage(None, Some("SpectroDataset"), true)
+        .with_storage(Some(NumericStorage::Float32))
         .unwrap();
     assert_eq!(selected.precision.dtype, NumericStorage::Float32);
-    assert_eq!(selected.precision.origin, PrecisionOrigin::Consumer);
-    assert_eq!(selected.precision.requested_dtype, None);
-    assert_eq!(
-        selected.precision.consumer.as_deref(),
-        Some("SpectroDataset")
-    );
+    assert_eq!(selected.precision.origin, PrecisionOrigin::Requested);
     assert_eq!(selected.validity, source.validity);
     assert_eq!(selected.data[1].to_bits(), (-0.0_f64).to_bits());
     assert_eq!(
@@ -1944,33 +1852,20 @@ fn wire_inverse_reselects_only_through_existing_storage_owner() {
         let decoded = Matrix::from_full_value(&original.full_value()).unwrap();
         assert_eq!(decoded.data[0].to_bits(), value.to_bits());
         assert!(decoded
-            .with_storage(None, Some("SpectroDataset"), true)
+            .with_storage(Some(NumericStorage::Float32))
             .unwrap_err()
             .contains(message));
     }
-    let requested = source
-        .with_storage(Some(NumericStorage::Float64), None, true)
-        .unwrap();
-    assert!(Matrix::from_full_value(&requested.full_value())
-        .unwrap()
-        .with_storage(None, Some("SpectroDataset"), true)
-        .unwrap_err()
-        .contains("explicit float64"));
 }
 
 #[test]
-fn wire_inverse_keeps_each_carried_precision_role() {
+fn wire_inverse_keeps_the_carried_precision() {
     let mut source = Matrix::new(vec![1.5], 1, 1);
-    source.precision = PrecisionRecord::select(Some("float32"), None, None, true).unwrap();
+    source.precision = PrecisionRecord::select(Some("float32"), None).unwrap();
     let decoded = Matrix::from_full_value(&source.full_value()).unwrap();
     assert_eq!(decoded.precision, source.precision);
-    let selected = decoded
-        .with_storage(None, Some("SpectroDataset"), true)
-        .unwrap();
-    assert_eq!(selected.precision.source_dtype.as_deref(), Some("float32"));
-    let target = source
-        .with_storage(Some(NumericStorage::Float64), Some("SpectroDataset"), false)
-        .unwrap();
+    let target = decoded.with_storage(Some(NumericStorage::Float64)).unwrap();
+    assert_eq!(target.precision.source_dtype.as_deref(), Some("float32"));
     assert_eq!(
         Matrix::from_full_value(&target.full_value())
             .unwrap()
@@ -2033,8 +1928,7 @@ fn wire_inverse_rejects_corrupt_layout_before_buffer_allocation() {
     }
     let mut mismatched = good.clone();
     mismatched["precision"] =
-        serde_json::to_value(PrecisionRecord::select(Some("float32"), None, None, true).unwrap())
-            .unwrap();
+        serde_json::to_value(PrecisionRecord::select(Some("float32"), None).unwrap()).unwrap();
     assert!(Matrix::from_full_value(&mismatched)
         .unwrap_err()
         .contains("dtype disagrees"));
@@ -2057,7 +1951,7 @@ fn wire_inverse_rejects_corrupt_layout_before_buffer_allocation() {
 fn wire_inverse_refuses_observed_nonfinite_and_noncanonical_missing_placeholders() {
     for dtype in [NumericStorage::Float32, NumericStorage::Float64] {
         let base = Matrix::new(vec![0.0], 1, 1)
-            .with_storage(Some(dtype), None, true)
+            .with_storage(Some(dtype))
             .unwrap()
             .full_value();
         for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -0.0, 1.0] {

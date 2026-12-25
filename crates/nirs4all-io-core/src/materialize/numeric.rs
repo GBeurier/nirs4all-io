@@ -135,7 +135,6 @@ pub struct NumericStorageOptions {
     pub features: Option<NumericStorage>,
     pub targets: Option<NumericStorage>,
     pub weights: Option<NumericStorage>,
-    pub consumer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +143,6 @@ pub enum PrecisionOrigin {
     Default,
     SourceDeclared,
     Requested,
-    Consumer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +152,9 @@ pub struct PrecisionRecord {
     pub origin: PrecisionOrigin,
     pub source_dtype: Option<String>,
     pub requested_dtype: Option<NumericStorage>,
-    pub consumer: Option<String>,
+    /// Always null: the serialized record and its hashed bytes keep this retired
+    /// field, so every package keeps its bytes and its fingerprints.
+    pub consumer: (),
 }
 impl Default for PrecisionRecord {
     fn default() -> Self {
@@ -163,17 +163,12 @@ impl Default for PrecisionRecord {
             origin: PrecisionOrigin::Default,
             source_dtype: None,
             requested_dtype: None,
-            consumer: None,
+            consumer: (),
         }
     }
 }
 impl PrecisionRecord {
-    pub fn select(
-        source: Option<&str>,
-        request: Option<NumericStorage>,
-        consumer: Option<&str>,
-        feature: bool,
-    ) -> Result<Self, String> {
+    pub fn select(source: Option<&str>, request: Option<NumericStorage>) -> Result<Self, String> {
         if source.is_some_and(|s| {
             !matches!(
                 s,
@@ -191,19 +186,8 @@ impl PrecisionRecord {
         }) {
             return Err("Unsupported numeric source dtype".into());
         }
-        if consumer.is_some_and(|s| s != "SpectroDataset") {
-            return Err("Unsupported numeric consumer".into());
-        }
-        if feature && consumer == Some("SpectroDataset") && request == Some(NumericStorage::Float64)
-        {
-            return Err(
-                "SpectroDataset does not support an explicit float64 numerical guarantee".into(),
-            );
-        }
         let (dtype, origin) = if let Some(dtype) = request {
             (dtype, PrecisionOrigin::Requested)
-        } else if feature && consumer == Some("SpectroDataset") {
-            (NumericStorage::Float32, PrecisionOrigin::Consumer)
         } else if source == Some("float32") {
             (NumericStorage::Float32, PrecisionOrigin::SourceDeclared)
         } else if source == Some("float64") {
@@ -216,16 +200,11 @@ impl PrecisionRecord {
             origin,
             source_dtype: source.map(str::to_owned),
             requested_dtype: request,
-            consumer: consumer.map(str::to_owned),
+            consumer: (),
         })
     }
-    pub fn validate(&self, feature: bool) -> Result<(), String> {
-        let expected = Self::select(
-            self.source_dtype.as_deref(),
-            self.requested_dtype,
-            self.consumer.as_deref(),
-            feature,
-        )?;
+    pub fn validate(&self) -> Result<(), String> {
+        let expected = Self::select(self.source_dtype.as_deref(), self.requested_dtype)?;
         if *self != expected {
             return Err("Precision record disagrees with owner selection".into());
         }
@@ -238,7 +217,6 @@ impl PrecisionRecord {
                 PrecisionOrigin::Default => 0,
                 PrecisionOrigin::SourceDeclared => 1,
                 PrecisionOrigin::Requested => 2,
-                PrecisionOrigin::Consumer => 3,
             },
         ];
         option_string(&mut out, self.source_dtype.as_deref());
@@ -246,7 +224,7 @@ impl PrecisionRecord {
         if let Some(dtype) = self.requested_dtype {
             out.push(dtype.tag());
         }
-        option_string(&mut out, self.consumer.as_deref());
+        out.push(0); // the null consumer field
         out
     }
 }
@@ -394,9 +372,7 @@ impl TryFrom<Value> for PrecisionRecord {
                 .map_err(|e| e.to_string())?,
             consumer: serde_json::from_value(parse("consumer")?).map_err(|e| e.to_string())?,
         };
-        if record.validate(true).is_err() && record.validate(false).is_err() {
-            return Err("Precision record disagrees with owner selection".into());
-        }
+        record.validate()?;
         Ok(record)
     }
 }

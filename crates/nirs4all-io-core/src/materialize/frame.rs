@@ -321,7 +321,7 @@ mod identity_tests {
             "text",
         );
         let matrix = frame
-            .coerce_numeric_with_decimal(&["x".into()], None, None, |_, _| ':')
+            .coerce_numeric_with_decimal(&["x".into()], None, |_, _| ':')
             .unwrap();
         assert_eq!(matrix.data[0].to_bits(), 1.5_f64.to_bits());
         assert_eq!(matrix.validity, vec![true, false]);
@@ -747,28 +747,24 @@ impl Frame {
 
     /// `coerce_numeric(df[cols])` → row-major `f64` matrix (non-numeric → NaN).
     pub fn coerce_numeric(&self, cols: &[String]) -> Result<Matrix, String> {
-        self.coerce_numeric_with_storage(cols, None, None)
+        self.coerce_numeric_with_storage(cols, None)
     }
     pub fn coerce_numeric_with_storage(
         &self,
         cols: &[String],
         request: Option<super::numeric::NumericStorage>,
-        consumer: Option<&str>,
     ) -> Result<Matrix, String> {
-        self.coerce_numeric_with_decimal(cols, request, consumer, |_, _| '.')
+        self.coerce_numeric_with_decimal(cols, request, |_, _| '.')
     }
     pub(crate) fn coerce_numeric_with_decimal(
         &self,
         cols: &[String],
         request: Option<super::numeric::NumericStorage>,
-        consumer: Option<&str>,
         decimal: impl Fn(&str, usize) -> char,
     ) -> Result<Matrix, String> {
         let precision = super::numeric::PrecisionRecord::select(
             self.numeric_source_dtype(cols).as_deref(),
             request,
-            consumer,
-            true,
         )?;
         let n_cols = cols.len();
         // Resolve each column once: a per-cell name lookup is quadratic in the
@@ -902,8 +898,6 @@ impl Matrix {
     pub fn with_storage(
         &self,
         request: Option<super::numeric::NumericStorage>,
-        consumer: Option<&str>,
-        feature: bool,
     ) -> Result<Self, String> {
         use super::numeric::{NumericStorage, PrecisionRecord};
         let count = self
@@ -913,7 +907,7 @@ impl Matrix {
         if count != self.data.len() || count != self.validity.len() {
             return Err("Matrix shape/validity length mismatch".into());
         }
-        self.precision.validate(feature)?;
+        self.precision.validate()?;
         // This IR already declares selected storage. Verify it before a new
         // request can round anything; default repackaging must not repair edits.
         for (&value, &valid) in self.data.iter().zip(&self.validity) {
@@ -921,21 +915,8 @@ impl Matrix {
                 return Err("Numeric values no longer match carried storage precision".into());
             }
         }
-        let supplied_request = request;
         let request = request.or(self.precision.requested_dtype);
-        let consumer = consumer.or_else(|| {
-            if supplied_request.is_none() {
-                self.precision.consumer.as_deref()
-            } else {
-                None
-            }
-        });
-        let precision = PrecisionRecord::select(
-            self.precision.source_dtype.as_deref(),
-            request,
-            consumer,
-            feature,
-        )?;
+        let precision = PrecisionRecord::select(self.precision.source_dtype.as_deref(), request)?;
         if self.precision.dtype == NumericStorage::Float32
             && precision.dtype == NumericStorage::Float64
             && self.precision.source_dtype.as_deref() != Some("float32")
@@ -963,8 +944,8 @@ impl Matrix {
             precision,
         })
     }
-    pub fn validate_storage(&self, feature: bool) -> Result<(), String> {
-        self.precision.validate(feature)?;
+    pub fn validate_storage(&self) -> Result<(), String> {
+        self.precision.validate()?;
         let count = self
             .n_rows
             .checked_mul(self.n_cols)
@@ -1086,10 +1067,7 @@ impl Matrix {
             validity,
             precision,
         };
-        // The decoder is generic: consumer precision may govern a feature or a
-        // target. A feature-only record must still be valid in its actual role.
-        let feature = matrix.precision.validate(false).is_err();
-        matrix.validate_storage(feature)?;
+        matrix.validate_storage()?;
         Ok(matrix)
     }
     pub fn numeric_bytes(&self) -> Vec<u8> {

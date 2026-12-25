@@ -206,7 +206,7 @@ def _whole_feature(package: DatasetPackage, source_id: str) -> FeatureMatrix:
         found = next((p for _, p in partition.payloads if isinstance(p, FeatureMatrix) and p.source_id == source_id), None)
         if found is None:
             raise NumericContractError("Selected feature source missing from partition")
-        found.matrix.precision.validate(feature=True)
+        found.matrix.precision.validate()
         if parts and (
             found.headers != parts[0].headers
             or found.feature_names != parts[0].feature_names
@@ -243,7 +243,7 @@ def _whole_targets(package: DatasetPackage) -> TargetTable | None:
     columns = []
     for index, column in enumerate(first.columns):
         block = concat_rows([t.columns[index].block for t in present])
-        block.precision.validate(feature=False)
+        block.precision.validate()
         columns.append(TargetColumn(column.name, column.kind, block))
     return TargetTable(columns=columns, categorical=first.categorical, representation_id=first.representation_id)
 

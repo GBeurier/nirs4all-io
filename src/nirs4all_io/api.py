@@ -25,7 +25,7 @@ from .infer.describe import proposed_decimal
 from .infer.identity import key_sources_by_id, refuse_generated_identity
 from .materialize.assemble import AssembledDataset, PartitionBlock, _assemble_raw, assemble
 from .materialize.loaders import proposed_delimiter
-from .materialize.numeric import NumericContractError, NumericStorageOptions, effective_coercion, to_ir_f64
+from .materialize.numeric import NumericContractError, NumericStorageOptions, to_ir_f64
 from .materialize.package import DatasetPackage, finalize_selected_storage
 from .materialize.spectrodataset import to_spectrodataset
 from .resolve import resolve
@@ -212,7 +212,7 @@ def _assemble_in_memory(inp: Any, name: str | None, options: NumericStorageOptio
 
 
 def _assemble_in_memory_raw(inp: Any, name: str | None, options: NumericStorageOptions | None = None) -> AssembledDataset:
-    options = effective_coercion(options)
+    options = options or NumericStorageOptions()
     x = y = meta = split = None
     if isinstance(inp, np.ndarray):
         x = inp
@@ -294,7 +294,6 @@ def load(
     features: Any = None,
     targets: Any = None,
     weights: Any = None,
-    consumer: str | None = None,
 ) -> Any:
     """Materialize ``inp`` into a dataset (default target: a nirs4all SpectroDataset).
 
@@ -302,25 +301,24 @@ def load(
     stay different. ``DatasetConfigs.from_io`` of the Python SDK checks the alignment.
 
     ``features`` / ``targets`` / ``weights`` are optional per-role numeric storage
-    requests (``"float32"`` / ``"float64"``); ``consumer`` names a consumer boundary
-    for packages. The SpectroDataset target gives float64 spectra by default and
-    accepts the three role requests only (see ``project_spectrodataset``).
+    requests (``"float32"`` / ``"float64"``). The SpectroDataset target gives float64
+    spectra by default (see ``project_spectrodataset``).
     """
     # SpectroDataset stores float64. The explicit request gives a source and its processings one storage
     # dtype when the files declare different ones. A built package keeps the storage that it already fixed.
     if target == "spectrodataset" and features is None and not isinstance(inp, DatasetPackage):
         features = "float64"
-    # ``request`` is the caller's REAL request (role storage + consumer); the raw assembly derives its own
-    # effective integer coercion from it, so the precision records stay truthful. Only the ``assembled`` exit
+    # ``request`` is the caller's REAL request; the raw assembly takes its integer coercion
+    # from it, so the precision records stay truthful. Only the ``assembled`` exit
     # finalizes the requested roles here; ``package`` selects once in ``from_assembled`` and ``spectrodataset``
     # keeps its own ``project_spectrodataset`` boundary (no package-level selection, no new refusal paths).
-    request = NumericStorageOptions(features, targets, weights, consumer)
+    request = NumericStorageOptions(features, targets, weights)
     finalize = target == "assembled"
     if _is_in_memory(inp):
         assembled = _assemble_in_memory(inp, name, request) if finalize else _assemble_in_memory_raw(inp, name, request)
     elif isinstance(inp, DatasetPackage):
         if target in ("dataset_package", "package") or finalize:
-            if any(option is not None for option in (features, targets, weights, consumer)):
+            if any(option is not None for option in (features, targets, weights)):
                 raise SpecError("a built DatasetPackage already fixed its numeric storage; build a new package to request another precision")
             if not finalize:
                 return inp
@@ -340,7 +338,7 @@ def load(
     if target == "assembled":
         return assembled
     if target in ("dataset_package", "package"):
-        return DatasetPackage.from_assembled(assembled, features=features, targets=targets, weights=weights, consumer=consumer)
+        return DatasetPackage.from_assembled(assembled, features=features, targets=targets, weights=weights)
     if target == "spectrodataset":
         return to_spectrodataset(assembled, spectro_dataset_cls=spectro_dataset_cls, features=features, targets=targets, weights=weights)
     if target in ("dag-ml-data", "dag_ml_data"):
@@ -360,16 +358,15 @@ def to_dataset_package(
     features: Any = None,
     targets: Any = None,
     weights: Any = None,
-    consumer: str | None = None,
 ) -> DatasetPackage:
     """Materialize ``inp`` into a public, target-agnostic :class:`DatasetPackage`."""
     if isinstance(inp, DatasetPackage):
-        if any(option is not None for option in (features, targets, weights, consumer)):
+        if any(option is not None for option in (features, targets, weights)):
             raise SpecError("a built DatasetPackage already fixed its numeric storage; build a new package to request another precision")
         return inp
     if isinstance(inp, AssembledDataset):
-        return DatasetPackage.from_assembled(inp, features=features, targets=targets, weights=weights, consumer=consumer)
-    package = load(inp, target="dataset_package", conventions=conventions, base_dir=base_dir, name=name, features=features, targets=targets, weights=weights, consumer=consumer)
+        return DatasetPackage.from_assembled(inp, features=features, targets=targets, weights=weights)
+    package = load(inp, target="dataset_package", conventions=conventions, base_dir=base_dir, name=name, features=features, targets=targets, weights=weights)
     if not isinstance(package, DatasetPackage):  # defensive guard for type checkers and future targets
         raise SpecError(f"target 'dataset_package' returned {type(package).__name__}, expected DatasetPackage")
     return package
@@ -385,12 +382,11 @@ def describe_dataset_package(
     features: Any = None,
     targets: Any = None,
     weights: Any = None,
-    consumer: str | None = None,
 ) -> dict[str, Any] | str:
     """Return the bytes-free ``DatasetPackage`` summary for ``inp``.
 
     Set ``canonical=True`` to receive canonical JSON; otherwise a JSON-ready dict
     is returned.
     """
-    package = to_dataset_package(inp, conventions=conventions, base_dir=base_dir, name=name, features=features, targets=targets, weights=weights, consumer=consumer)
+    package = to_dataset_package(inp, conventions=conventions, base_dir=base_dir, name=name, features=features, targets=targets, weights=weights)
     return package.to_canonical_summary() if canonical else package.to_summary_dict()

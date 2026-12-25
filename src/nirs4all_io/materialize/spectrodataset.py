@@ -215,7 +215,7 @@ def _metadata_tables(assembled: AssembledDataset, order: list[str], options: Num
         if block.weights is not None:
             weights_block = block.weights
             if options.weights is not None:
-                exact = ExactBlock.from_matrix(np.asarray(weights_block).reshape(-1, 1), source_dtype=block.weights_source_dtype, request=options.weights, consumer=None, feature=False)
+                exact = ExactBlock.from_matrix(np.asarray(weights_block).reshape(-1, 1), source_dtype=block.weights_source_dtype, request=options.weights)
                 weights_block = exact.to_ir()[:, 0].astype(exact.dtype)
             frame[_WEIGHT_COL] = weights_block
         if len(frame.columns):

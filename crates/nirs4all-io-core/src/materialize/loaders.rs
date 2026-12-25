@@ -1414,7 +1414,6 @@ mod tests {
             .coerce_numeric_with_storage(
                 &["x".into()],
                 Some(super::super::numeric::NumericStorage::Float32),
-                None,
             )
             .unwrap();
         assert_eq!(matrix.data[0].to_bits(), (-0.0_f64).to_bits());

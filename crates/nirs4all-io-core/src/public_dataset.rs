@@ -729,13 +729,8 @@ fn normalize_dataset_record(
             .ok_or("Source dtype required")?;
         let selected = if source_dtype.starts_with("float") || source_dtype.contains("int") {
             Some(
-                crate::materialize::PrecisionRecord::select(
-                    Some(source_dtype),
-                    options.features,
-                    options.consumer.as_deref(),
-                    true,
-                )?
-                .dtype,
+                crate::materialize::PrecisionRecord::select(Some(source_dtype), options.features)?
+                    .dtype,
             )
         } else {
             None
@@ -907,15 +902,7 @@ fn normalize_dataset_record(
             return fail("Numeric precision request for string targets is unsupported");
         }
         let selected = if dtype.starts_with("float") || dtype.contains("int") {
-            Some(
-                crate::materialize::PrecisionRecord::select(
-                    Some(dtype),
-                    options.targets,
-                    options.consumer.as_deref(),
-                    false,
-                )?
-                .dtype,
-            )
+            Some(crate::materialize::PrecisionRecord::select(Some(dtype), options.targets)?.dtype)
         } else {
             None
         };
@@ -1713,18 +1700,11 @@ fn matrix_dataset_package_impl(
     let feature_precision = crate::materialize::PrecisionRecord::select(
         source["array"]["dtype"].as_str(),
         options.features,
-        options.consumer.as_deref(),
-        true,
     )?;
     let target_precision = if raw["y"].is_null() {
         Default::default()
     } else {
-        crate::materialize::PrecisionRecord::select(
-            raw["y"]["dtype"].as_str(),
-            options.targets,
-            options.consumer.as_deref(),
-            false,
-        )?
+        crate::materialize::PrecisionRecord::select(raw["y"]["dtype"].as_str(), options.targets)?
     };
     let headers = source["feature_names"]
         .as_array()

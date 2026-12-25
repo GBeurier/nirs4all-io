@@ -169,10 +169,10 @@ export interface ProposeResult {
 /** Selected numeric storage precision carried by the owner wire. */
 export interface AssembledNumericPrecision {
   readonly dtype: "float32" | "float64";
-  readonly origin: "default" | "source-declared" | "requested" | "consumer";
+  readonly origin: "default" | "source-declared" | "requested";
   readonly source_dtype: string | null;
   readonly requested_dtype: "float32" | "float64" | null;
-  readonly consumer: string | null;
+  readonly consumer: null;
   readonly [key: string]: unknown;
 }
 
@@ -204,7 +204,7 @@ export interface AssembledStringTargetBlock {
     readonly origin: "default";
     readonly source_dtype: string | null;
     readonly requested_dtype: null;
-    readonly consumer: string | null;
+    readonly consumer: null;
     readonly [key: string]: unknown;
   };
   readonly [key: string]: unknown;

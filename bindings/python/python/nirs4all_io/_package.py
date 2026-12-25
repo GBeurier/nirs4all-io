@@ -280,7 +280,7 @@ def _strings(values: list[str]) -> bytes:
 def _precision(matrix: dict[str, Any]) -> bytes:
     record = matrix["precision"]
     tags = {"float32": 1, "float64": 2, "string-label": 3}
-    origins = {"default": 0, "source-declared": 1, "requested": 2, "consumer": 3}
+    origins = {"default": 0, "source-declared": 1, "requested": 2}
     request = record["requested_dtype"]
     return (bytes([tags[record["dtype"]], origins[record["origin"]]])
             + _option_string(record["source_dtype"])

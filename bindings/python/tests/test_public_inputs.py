@@ -112,7 +112,7 @@ def test_array_admission_rejects_misalignment_and_small_budgets(inp, limits):
         nio.load(inp, limits=limits)
 
 
-@pytest.mark.parametrize("storage", [None, {"consumer": "SpectroDataset"}])
+@pytest.mark.parametrize("storage", [None, {"features": "float32"}])
 def test_native_frames_direct_entry_enforces_budget_before_copy(storage):
     from nirs4all_io._native import assemble_frames
 
@@ -551,7 +551,7 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
                       "counts": {part: 2 for part in ["train", "test", "predict"]}}))
 
 
-def test_native_memory_storage_consumer_and_explicit_request():
+def test_native_memory_storage_requests():
     """Requires the future coherent compiled native gate; never run via a spy."""
     from nirs4all_io._adapter import _matrix
     from nirs4all_io._native import assemble_frames
@@ -559,14 +559,14 @@ def test_native_memory_storage_consumer_and_explicit_request():
     spec = {"params": {"na": {"policy": "ignore"}}, "sources": [{"id": "x", "role": "features", "input": "x"}]}
     frames = [{"name": "x", "columns": ["a"], "rows": [[1 + 2**-30], [None]]}]
     default = assemble_frames(spec, frames)["blocks"]["train"]["x"][0]
-    consumer = assemble_frames(spec, frames, storage={"consumer": "SpectroDataset"})["blocks"]["train"]["x"][0]
+    rounded = assemble_frames(spec, frames, storage={"features": "float32"})["blocks"]["train"]["x"][0]
     requested = assemble_frames(spec, frames, storage={"features": "float64"})["blocks"]["train"]["x"][0]
     assert default["dtype"] == requested["dtype"] == "float64"
     assert _matrix(default)[0, 0] == _matrix(requested)[0, 0] == 1 + 2**-30
-    assert consumer["dtype"] == "float32" and consumer["precision"]["consumer"] == "SpectroDataset"
-    assert _matrix(consumer)[0, 0] == 1. and np.isnan(_matrix(consumer)[1, 0])
-    with pytest.raises(ValueError, match="float64"):
-        assemble_frames(spec, frames, storage={"consumer": "SpectroDataset", "features": "float64"})
+    assert rounded["dtype"] == "float32" and rounded["precision"]["consumer"] is None
+    assert _matrix(rounded)[0, 0] == 1. and np.isnan(_matrix(rounded)[1, 0])
+    with pytest.raises(ValueError, match="unknown field `consumer`"):
+        assemble_frames(spec, frames, storage={"consumer": "SpectroDataset"})
 
 
 

@@ -372,7 +372,7 @@ def test_label_rust_wire_all_three_strict_readers_keep_root() -> None:
     from nirs4all_io.materialize.package import DatasetPackage
     assembled, package = _label_rust_literals()
     target = package["partitions"]["train"]["payloads"]["train/y"]["value"]["columns"][0]["block"]
-    assert ExactBlock.from_dict(target, feature=False).to_dict() == target
+    assert ExactBlock.from_dict(target).to_dict() == target
     assert nio.AssembledDataset.from_full_dict(assembled).to_full_dict() == assembled
     assert DatasetPackage.from_full_dict(package).to_full_dict() == package
     assert DatasetPackage.from_full_dict(package).to_full_dict()["manifest"]["root"] == package["manifest"]["root"]
@@ -382,19 +382,19 @@ def test_label_rust_wire_all_three_strict_readers_keep_root() -> None:
 def test_label_malformed_or_empty_codebooks_refuse(categories: Any) -> None:
     from nirs4all_io.materialize.package import _string_column
     with pytest.raises(ValueError):
-        _string_column("label", np.array([0.0]), {"categories": categories}, None)
+        _string_column("label", np.array([0.0]), {"categories": categories})
 
 
 @pytest.mark.parametrize("code", [-1.0, .5, 2.0, float("inf")])
 def test_label_code_bounds_stay_strict(code: float) -> None:
     from nirs4all_io.materialize.package import _string_column
     with pytest.raises(ValueError, match="code out of range"):
-        _string_column("label", np.array([code]), {"categories": [" ", "x"]}, None)
+        _string_column("label", np.array([code]), {"categories": [" ", "x"]})
 
 
 def test_label_nan_code_and_default_na_remain_missing(tmp_path: Path) -> None:
     from nirs4all_io.materialize.package import _string_column
-    block = _string_column("label", np.array([0.0, np.nan]), {"categories": [" "]}, None)
+    block = _string_column("label", np.array([0.0, np.nan]), {"categories": [" "]})
     assert block.values[:, 0].tolist() == [" ", ""] and block.validity[:, 0].tolist() == [True, False]
     (tmp_path / "labels.csv").write_text('x,label\n1.5,NA\n2.5,\n3.5,""\n4.5," "\n')
     spec = {"sources": [{"id": "s", "input": "labels.csv", "columns": [{"role": "features", "select": ["x"]}, {"role": "targets", "select": ["label"]}]}], "params": {"delimiter": ",", "na": {"policy": "ignore"}}}
@@ -406,26 +406,26 @@ def test_label_nan_code_and_default_na_remain_missing(tmp_path: Path) -> None:
 @pytest.mark.parametrize("reader", ["constructor", "wire"])
 def test_label_false_space_never_admitted(reader: str) -> None:
     from nirs4all_io.materialize.numeric import ExactBlock, PrecisionRecord
-    precision = PrecisionRecord.string_label(None, None)
+    precision = PrecisionRecord.string_label(None)
     with pytest.raises(ValueError):
         if reader == "constructor":
             ExactBlock(precision, np.array([[" "]], dtype=object), np.array([[False]]))
         else:
             wire = {"dtype": "string-label", "n_rows": 1, "n_cols": 1, "precision": precision.to_dict(), "data_bytes_hex": "010000000000000020", "validity": [False]}
-            ExactBlock.from_dict(wire, feature=False)
+            ExactBlock.from_dict(wire)
 
 
 @pytest.mark.parametrize("payload,valid", [("0000000000000000", True), ("0100000000000000ff", True), ("020000000000000020", True), ("00", False)])
 def test_label_invalid_wire_refuses(payload: str, valid: bool) -> None:
     from nirs4all_io.materialize.numeric import ExactBlock, PrecisionRecord
-    wire = {"dtype": "string-label", "n_rows": 1, "n_cols": 1, "precision": PrecisionRecord.string_label(None, None).to_dict(), "data_bytes_hex": payload, "validity": [valid]}
+    wire = {"dtype": "string-label", "n_rows": 1, "n_cols": 1, "precision": PrecisionRecord.string_label(None).to_dict(), "data_bytes_hex": payload, "validity": [valid]}
     with pytest.raises(ValueError):
-        ExactBlock.from_dict(wire, feature=False)
+        ExactBlock.from_dict(wire)
 
 
 def test_label_surrogate_is_not_utf8() -> None:
     from nirs4all_io.materialize.numeric import ExactBlock, PrecisionRecord
-    block = ExactBlock.from_labels([["\ud800"]], PrecisionRecord.string_label(None, None))
+    block = ExactBlock.from_labels([["\ud800"]], PrecisionRecord.string_label(None))
     with pytest.raises(ValueError, match="UTF-8"):
         block.to_dict()
 
@@ -434,7 +434,7 @@ def test_label_surrogate_is_not_utf8() -> None:
 def test_label_nondict_codebook_refuses(codebook: Any) -> None:
     from nirs4all_io.materialize.package import _string_column
     with pytest.raises(ValueError):
-        _string_column("label", np.array([0.0]), codebook, None)
+        _string_column("label", np.array([0.0]), codebook)
 
 
 @pytest.mark.parametrize("role", ["metadata", "key", "remove"])

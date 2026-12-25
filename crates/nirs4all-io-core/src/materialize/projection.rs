@@ -59,7 +59,7 @@ pub fn feature_bytes(feature: &FeatureMatrix) -> Vec<u8> {
 }
 
 pub fn string_precision(table: &TargetTable, column: usize) -> Value {
-    json!({"dtype":"string-label","origin":"default","source_dtype":table.categorical[&table.headers[column]]["source_dtype"],"requested_dtype":null,"consumer":table.matrix.precision.consumer})
+    json!({"dtype":"string-label","origin":"default","source_dtype":table.categorical[&table.headers[column]]["source_dtype"],"requested_dtype":null,"consumer":null})
 }
 pub fn target_string(table: &TargetTable, row: usize, column: usize) -> Option<&str> {
     let pos = row * table.matrix.n_cols + column;
@@ -95,8 +95,7 @@ pub fn target_bytes(table: &TargetTable, column: usize) -> Vec<u8> {
             &mut out,
             table.categorical[&table.headers[column]]["source_dtype"].as_str(),
         );
-        out.push(0);
-        option_string(&mut out, table.matrix.precision.consumer.as_deref());
+        out.extend_from_slice(&[0, 0]); // no requested dtype, the null consumer field
         out.push(3);
         u64_bytes(&mut out, table.matrix.n_rows);
         u64_bytes(&mut out, 1);
@@ -207,7 +206,6 @@ impl DatasetPackage {
             features: feature.matrix.precision.requested_dtype,
             targets: target.and_then(|t| t.matrix.precision.requested_dtype),
             weights: None,
-            consumer: feature.matrix.precision.consumer.clone(),
         };
         let expected = crate::public_dataset::masked_matrix_dataset_package_with_storage(
             record, source, &options,
@@ -498,7 +496,7 @@ impl DatasetPackage {
                         _ => None,
                     })
                     .ok_or("Selected feature source missing from partition")?;
-                feature.matrix.precision.validate(true)?;
+                feature.matrix.precision.validate()?;
                 if let Some(whole) = &mut whole {
                     if whole.feature_names != feature.feature_names
                         || whole.headers != feature.headers
@@ -563,7 +561,7 @@ impl DatasetPackage {
         let mut target_kinds = Vec::new();
         let mut descriptors = Vec::new();
         if let Some(table) = &whole_targets {
-            table.matrix.precision.validate(false)?;
+            table.matrix.precision.validate()?;
             u64_bytes(&mut target_preimage, table.headers.len());
             for (column, name) in table.headers.iter().enumerate() {
                 target_preimage.extend_from_slice(&target_bytes(table, column));

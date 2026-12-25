@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 import nirs4all_io as nio
-from nirs4all_io.materialize.numeric import CONSUMER_SPECTRODATASET, ExactBlock, NumericContractError
+from nirs4all_io.materialize.numeric import ExactBlock, NumericContractError
 from nirs4all_io.materialize.package import DatasetPackage, FeatureMatrix, MetadataTable
 from nirs4all_io.spec.enums import SpecError
 from nirs4all_io.strict_json import NumberDomainError
@@ -146,8 +146,8 @@ def test_excel_configured_sheet_and_usecols_keep_the_same_rules(tmp_path: Path) 
 # --------------------------------------------------------------------------- #
 # 3. ExactBlock over raw lists                                                 #
 # --------------------------------------------------------------------------- #
-def _block(matrix: Any, source: str | None = None, request: str | None = None, consumer: str | None = None) -> ExactBlock:
-    return ExactBlock.from_matrix(matrix, source_dtype=source, request=request, consumer=consumer, feature=True)
+def _block(matrix: Any, source: str | None = None, request: str | None = None) -> ExactBlock:
+    return ExactBlock.from_matrix(matrix, source_dtype=source, request=request)
 
 
 def test_public_exact_block_refuses_an_inexact_integer_in_a_raw_list() -> None:
@@ -162,8 +162,6 @@ def test_public_exact_block_rounds_the_original_integer_once_for_requested_float
     assert _block([[N, 0.5]], request="float32").values_bytes().hex() == "0100805a0000003f", "upper neighbour, not the lower 0000805a"
     assert _block([[N, 0.5]], source="int64", request="float32").values_bytes().hex() == "0100805a0000003f"
     assert _block(np.array([[N, 1]], dtype=object), request="float32").values_bytes().hex() == "0100805a0000803f"
-    consumer = _block([[N, 0.5]], consumer=CONSUMER_SPECTRODATASET)
-    assert consumer.dtype == "float32" and consumer.values_bytes().hex() == "0100805a0000003f"
     # an integer ARRAY converts directly as well (never integer -> F64 -> F32)
     assert _block(np.array([[N]], dtype=np.int64), request="float32").values_bytes().hex() == "0100805a"
 

@@ -26,7 +26,7 @@ STORED_HEX = "0000804b"
 
 
 def _record(source: str | None, request: str | None) -> PrecisionRecord:
-    return PrecisionRecord.select(source, request, None, feature=True)
+    return PrecisionRecord.select(source, request)
 
 
 def _hex(matrix: Any, record: PrecisionRecord, *, verify: bool) -> str:
@@ -88,7 +88,7 @@ def test_verify_keeps_partial_missing_masks_and_host_float64_bits() -> None:
         ExactBlock.with_precision([[INEXACT, None]], record, verify=True)
     host = ExactBlock.with_precision(np.array([[0.5, np.nan]]), record, verify=True)
     assert host.validity.tolist() == [[True, False]]
-    stored = ExactBlock.from_matrix([[INEXACT, 0.5]], source_dtype=None, request="float32", consumer=None, feature=True)
+    stored = ExactBlock.from_matrix([[INEXACT, 0.5]], source_dtype=None, request="float32")
     again = ExactBlock.with_precision(stored.to_ir(), stored.precision, verify=True)
     assert again.values_bytes() == stored.values_bytes(), "re-verifying the genuinely stored IR is the identity"
 
