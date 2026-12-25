@@ -155,7 +155,7 @@ def test_public_routes_delegate_storage_selection_to_native(monkeypatch):
     nio.load("transport.csv", target="assembled")
     package = nio.load("transport.csv", target="package")
     nio.load("transport.csv", target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert calls == [{}, {}, {"storage": {"consumer": "SpectroDataset"}}]
+    assert calls == [{}, {}, {"storage": {"features": "float64"}}]
     assert isinstance(package, DatasetPackage)
 
 
@@ -212,7 +212,7 @@ def test_real_sdk_four_partitions_matches_direct_constructor():
         selector = {"partition": part}
         left, right = np.asarray(projected.x(selector, layout="3d")), np.asarray(direct.x(selector, layout="3d"))
         assert left.shape == right.shape == (2, 2, 2)
-        assert left.dtype == right.dtype == np.float32
+        assert left.dtype == right.dtype == np.float64
         assert left.tobytes() == right.tobytes()
         assert np.isnan(left).tolist() == np.isnan(right).tolist()
         yl, yr = np.asarray(projected.y(selector)), np.asarray(direct.y(selector))
@@ -479,76 +479,26 @@ def test_projection_layout_refuses_before_sdk(defect):
         to_spectrodataset(full, spectro_dataset_cls=NeverConstruct)
 
 
-@pytest.mark.parametrize("role", ["x", "processing"])
-def test_projection_default_float64_delegates_owner_selection(monkeypatch, role):
-    """Transport only: the selected response is an independent literal, not a kernel."""
-    from nirs4all_io import _native
-
+@pytest.mark.parametrize("requested", [None, "float64"])
+def test_projection_keeps_float64_blocks_exact(requested):
+    values = [0.1, -0., 1e300, 1e-320]
     full = _projection_packet()
-    original = matrix([1.5, -0., 0., 2.], 2, 2, validity=[True, True, False, True])
-    selected = matrix([1.5, -0., 0., 2.], 2, 2, "float32", [True, True, False, True])
-    selected["precision"] = {"dtype": "float32", "origin": "consumer", "source_dtype": None, "requested_dtype": None, "consumer": "SpectroDataset"}
-    if role == "x":
-        full["blocks"]["train"]["x"] = [original]
-    else:
-        for b in full["blocks"].values():
-            b["processings"] = [[{"name": "selected", "matrix": b["x"][0]}]]
-        full["blocks"]["train"]["processings"][0][0]["matrix"] = original
-    calls = []
-    def select(wire):
-        assert wire is original
-        calls.append(wire)
-        return selected
-    monkeypatch.setattr(_native, "select_spectrodataset_features", select, raising=False)
+    train = full["blocks"]["train"]
+    for block in full["blocks"].values():
+        block["processings"] = [[{"name": "selected", "matrix": block["x"][0]}]]
+    exact = matrix(values, 2, 2, validity=[True, True, True, True])
+    target = matrix([0.1, 1e300], 2, 1)
+    for block in (exact, target):
+        if requested:
+            block["precision"].update(origin="requested", requested_dtype=requested)
+    train["x"] = [exact]
+    train["processings"][0][0]["matrix"] = exact
+    train["y"]["columns"][0]["block"] = target
     ds = nio.load(DatasetPackage(full), target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert calls == [original]
-    actual = ds.samples[0][1] if role == "x" else ds.features[0][0][0][:2]
-    np.testing.assert_equal(actual, [[1.5, -0.], [np.nan, 2.]])
-    assert np.signbit(actual[0, 1]) and actual.dtype == np.float32
-    assert original["dtype"] == "float64" and original["precision"]["consumer"] is None
-
-
-@pytest.mark.parametrize("role", ["x", "processing"])
-@pytest.mark.parametrize("value,message", [(1e300, "Value overflows float32 storage"), (1e-320, "Nonzero value rounds to zero in float32 storage"),
-                                         (1.5, "SpectroDataset does not support an explicit float64 numerical guarantee")])
-def test_projection_owner_selection_error_propagates_before_sdk(monkeypatch, role, value, message):
-    """A labelled owner error double proves delegation and propagation only."""
-    from nirs4all_io import _native
-
-    full = _projection_packet()
-    original = matrix([value, 2., 3., 4.], 2, 2)
-    if value == 1.5:
-        original["precision"].update(origin="requested", requested_dtype="float64")
-    if role == "x":
-        full["blocks"]["val"]["x"] = [original]
-    else:
-        for b in full["blocks"].values():
-            b["processings"] = [[{"name": "selected", "matrix": b["x"][0]}]]
-        full["blocks"]["val"]["processings"][0][0]["matrix"] = original
-    error = ValueError(message)
-    calls = []
-    def select(wire):
-        assert wire is original
-        calls.append(wire)
-        raise error
-    monkeypatch.setattr(_native, "select_spectrodataset_features", select, raising=False)
-    class NeverConstruct:
-        def __init__(self, *args, **kwargs):
-            pytest.fail("SDK constructed before owner selection completed")
-    with pytest.raises(ValueError, match=message) as caught:
-        to_spectrodataset(full, spectro_dataset_cls=NeverConstruct)
-    assert caught.value is error and calls == [original]
-
-
-def test_projection_requested_float64_target_refuses_before_sdk():
-    full = _projection_packet()
-    record = full["blocks"]["val"]["y"]["columns"][0]["block"]["precision"]
-    record.update(origin="requested", requested_dtype="float64")
-    class NeverConstruct:
-        def __init__(self, *args, **kwargs):
-            pytest.fail("SDK constructed before requested target precision refusal")
-    with pytest.raises(ValueError, match="float64"):
-        to_spectrodataset(full, spectro_dataset_cls=NeverConstruct)
+    expected = np.array(values).reshape(2, 2)
+    assert ds.samples[0][1].dtype == np.float64 and ds.samples[0][1].tobytes() == expected.tobytes()
+    assert ds.features[0][0][0][:2].tobytes() == expected.tobytes()
+    assert ds.targets[0][:2, 0].tolist() == [0.1, 1e300]
 
 
 def test_projection_string_targets_keep_codes_across_internal_missing_partition(projection_constructor):

@@ -337,6 +337,11 @@ def _warn_loading(full: dict) -> dict:
     return full
 
 
+# SpectroDataset stores float64. The explicit request gives a source and its processings
+# one storage dtype when the files declare different ones; every value stays exact.
+_SPECTRODATASET_STORAGE = {"features": "float64"}
+
+
 def load(
     input: Any,
     *,
@@ -380,7 +385,7 @@ def load(
     memory = array_payload(input, name, limits)
     if memory is not None:
         spec, frames = memory
-        memory_options = {"storage": {"consumer": "SpectroDataset"}} if target == "spectrodataset" else {}
+        memory_options = {"storage": _SPECTRODATASET_STORAGE} if target == "spectrodataset" else {}
         full = assemble_frames(spec, frames, limits=limits, summary=target == "assembled", **memory_options)
         require_assembled_dataset(full)
         if target == "assembled":
@@ -403,7 +408,7 @@ def load(
     if target in {"dataset_package", "package"}:
         return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
     if target == "spectrodataset":
-        full = assembled_full(native_input, conventions, name, storage={"consumer": "SpectroDataset"}, **load_options)
+        full = assembled_full(native_input, conventions, name, storage=_SPECTRODATASET_STORAGE, **load_options)
         return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls)
     if target in {"dag-ml-data", "dag_ml_data"}:
         raise NotImplementedError(

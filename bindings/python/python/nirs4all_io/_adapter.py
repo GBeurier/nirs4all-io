@@ -173,15 +173,6 @@ def _source_alignment(blocks: dict[str, Any], order: list[str]) -> dict[str, lis
     return aligned
 
 
-def _consumer_matrix(block: dict[str, Any]) -> np.ndarray:
-    """Ask the storage owner to select consumer bytes, preserving its carried record."""
-    if block["dtype"] != "float32":
-        from ._native import select_spectrodataset_features
-
-        block = select_spectrodataset_features(block)
-    return _matrix(block)
-
-
 def _target_table(blocks: dict[str, Any], order: list[str]) -> np.ndarray | None:
     labelled = [index for index, part in enumerate(order) if blocks[part]["y"] is not None]
     if not labelled:
@@ -197,8 +188,6 @@ def _target_table(blocks: dict[str, Any], order: list[str]) -> np.ndarray | None
         names = [column["name"] for column in columns]
         if names != block["y_headers"] or any(column["block"]["n_rows"] != block["n_samples"] or column["block"]["n_cols"] != 1 for column in columns):
             raise ValueError("SpectroDataset target shape differs from its header/row layout")
-        if any(column["block"]["precision"]["requested_dtype"] == "float64" for column in columns):
-            raise ValueError("SpectroDataset cannot guarantee an explicitly requested float64 numerical target view")
         permutation = _permutation(headers, names, "target")
         table = _decode_targets(block["y"])
         for position, column in enumerate(permutation):
@@ -252,15 +241,15 @@ def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) ->
     canonical = blocks[order[0]] if order else {}
     prepared: dict[str, tuple[list[np.ndarray], list[list[tuple[str, np.ndarray]]]]] = {}
     names = [[item["name"] for item in source] for source in canonical.get("processings", [])]
-    # Complete decoding and owner selection before the SDK constructor is touched.
+    # Complete decoding before the SDK constructor is touched.
     for part in order:
         block = blocks[part]
         xs = []
         procs = []
         for slot, (index, permutation) in enumerate(alignment[part]):
-            xs.append(_consumer_matrix(block["x"][index])[:, permutation])
+            xs.append(_matrix(block["x"][index])[:, permutation])
             by_name = {item["name"]: item["matrix"] for item in block["processings"][index]}
-            procs.append([(name, _consumer_matrix(by_name[name])[:, permutation]) for name in names[slot]])
+            procs.append([(name, _matrix(by_name[name])[:, permutation]) for name in names[slot]])
         prepared[part] = xs, procs
     if spectro_dataset_cls is None:
         from nirs4all.data import SpectroDataset  # lazy: the only nirs4all touch-point

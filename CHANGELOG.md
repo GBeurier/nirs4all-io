@@ -2,6 +2,12 @@
 
 ## [0.8.0] - Unreleased
 
+- **Breaking:** Python: a `SpectroDataset` receives the exact float64 values of the spectra,
+  the processings and the targets, from files and from arrays. IO rounded the spectra to
+  float32 before the SDK had them, and refused an explicit `float64` request. nirs4all 1.11
+  stores float64. An explicit `float32` request still gives float32 values. Values that only
+  float32 cannot hold, such as `1e300`, now load. An integer that float64 cannot hold
+  exactly is refused, as in the package: it was rounded.
 - The matrix projection of a public dataset record accepts class names in `y`, with
   `task_type: classification`. IO gives them positions from 0 and one list of names for all
   partitions: the training names in code point order, then the names that only other rows have.

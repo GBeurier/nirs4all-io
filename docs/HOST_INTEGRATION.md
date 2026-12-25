@@ -49,7 +49,9 @@ and browser readers are listed in [Saving and reopening datasets](DATASET_EXCHAN
 ### SpectroDataset projection
 
 The adapter passes features, targets, metadata, fold assignments and configured
-repetition or aggregation settings to the SDK. It preserves the
+repetition or aggregation settings to the SDK. Spectra, processings and numeric
+targets are the exact float64 values of the package, or float32 values after an
+explicit `float32` request. It preserves the
 `sample_index.observation_id` and `sample_index.group_id` declarations in the
 DatasetSpec. The adapter does not provide dedicated SpectroDataset fields for
 these relations. Expose a column as regular metadata to read it in that host.

@@ -287,6 +287,5 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(assembled_full, m)?)?;
     m.add_function(wrap_pyfunction!(memory::resolved_load_limits, m)?)?;
     m.add_function(wrap_pyfunction!(memory::assemble_frames, m)?)?;
-    m.add_function(wrap_pyfunction!(memory::select_spectrodataset_features, m)?)?;
     Ok(())
 }

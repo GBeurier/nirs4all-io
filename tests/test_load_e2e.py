@@ -312,12 +312,12 @@ def test_l1_four_declared_partitions_real_sdk(tmp_path):
     order = ["train", "test", "val", "predict"]
     for part in order:
         block = assembled.blocks[part]
-        direct.add_samples(block.X[0].astype(np.float32), {"partition": part}, headers=block.feature_headers[0], header_unit=block.header_units[0])
+        direct.add_samples(block.X[0], {"partition": part}, headers=block.feature_headers[0], header_unit=block.header_units[0])
         direct.add_targets(block.y)
         metadata = block.metadata.copy()
         metadata["__sample_weight__"] = block.weights
         direct.add_metadata(metadata)
-    direct.add_features([np.concatenate([assembled.blocks[p].processings[0][0][1] for p in order]).astype(np.float32)], ["v"], source=0)
+    direct.add_features([np.concatenate([assembled.blocks[p].processings[0][0][1] for p in order])], ["v"], source=0)
     direct.set_folds(assembled.folds)
     assert projected.num_samples == direct.num_samples == 8
     facts = {}
@@ -326,7 +326,7 @@ def test_l1_four_declared_partitions_real_sdk(tmp_path):
         left = np.asarray(projected.x(selector, layout="3d"))
         right = np.asarray(direct.x(selector, layout="3d"))
         assert left.shape == right.shape == (2, 2, 2)
-        assert left.dtype == right.dtype == np.dtype("float32")
+        assert left.dtype == right.dtype == np.dtype("float64")
         assert left.tobytes() == right.tobytes()
         assert np.isnan(left).tolist() == np.isnan(right).tolist()
         yleft, yright = np.asarray(projected.y(selector)), np.asarray(direct.y(selector))
@@ -910,8 +910,8 @@ def test_path_reference_actual_sdk_constructor(tmp_path):
     ds = nio.load(nio.infer(inp).accept(), target="spectrodataset")
     values = ds.x({"partition": "train"})
     assert len(values) == 2
-    assert np.asarray(values).dtype == np.dtype("float32")
-    assert np.asarray(values).reshape(2, -1)[0, 0].view(np.uint32) == np.float32(0.1).view(np.uint32)
+    assert np.asarray(values).dtype == np.dtype("float64")
+    assert np.asarray(values).reshape(2, -1)[0, 0] == 0.1
     np.testing.assert_array_equal(ds.y({"y": "raw"}).reshape(-1), [1.5, 2.5])
 
 

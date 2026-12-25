@@ -401,7 +401,7 @@ def source_array_transport(monkeypatch):
     return state
 
 
-def test_source_array_public_consumer_options_and_default_routes(source_array_transport):
+def test_source_array_public_storage_options_and_default_routes(source_array_transport):
     from test_partition_projection import Recorder
 
     x = np.array([[1., -0.], [3., np.nan]])
@@ -413,7 +413,7 @@ def test_source_array_public_consumer_options_and_default_routes(source_array_tr
     limits = {"max_cells": 20}
     ds = nio.load((x, y), target="spectrodataset", spectro_dataset_cls=Recorder, limits=limits)
     call = state["calls"][-1]
-    assert call["options"] == {"limits": limits, "summary": False, "storage": {"consumer": "SpectroDataset"}}
+    assert call["options"] == {"limits": limits, "summary": False, "storage": {"features": "float64"}}
     assert call["frames"] == [
         {"name": "array_features", "columns": ["0", "1"], "rows": [[1., -0.], [3., None]]},
         {"name": "array_targets", "columns": ["y0"], "rows": [[.25], [None]]},
@@ -423,7 +423,7 @@ def test_source_array_public_consumer_options_and_default_routes(source_array_tr
     assert ds.samples[0][1].dtype == np.float32
     assert ds.targets[0].dtype == np.float64
     assert np.isnan(ds.samples[0][1][1, 1]) and np.isnan(ds.targets[0][1, 0])
-    # Raw/default routes do not receive a consumer request.
+    # Raw/default routes do not receive a storage request.
     assert nio.load((x, y), target="assembled")["assembled_schema_version"] == 3
     package = nio.load((x, y), target="package")
     assert package.to_assembled().blocks["train"].n_samples == 2
@@ -529,7 +529,7 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
     y = np.array([10.25, .25, 30.25, np.nan, np.nan, np.nan], dtype=np.float64)
     projected = nio.load((x, y, split), target="spectrodataset")
     call = state["calls"][0]
-    assert call["options"]["storage"] == {"consumer": "SpectroDataset"}
+    assert call["options"]["storage"] == {"features": "float64"}
     assert call["spec"]["partitions"] == {"by": "index", "train": [1, 3], "test": [0, 4], "predict": [2, 5]}
     np.testing.assert_array_equal(np.asarray(call["frames"][0]["rows"], dtype=float), x)
     direct = SpectroDataset(name=full["name"])
@@ -543,7 +543,7 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
         selector = {"partition": part}
         left, right = np.asarray(projected.x(selector, layout="3d")), np.asarray(direct.x(selector, layout="3d"))
         assert left.shape == right.shape == (2, 1, 2)
-        assert left.dtype == right.dtype == np.float32 and left.tobytes() == right.tobytes()
+        assert left.dtype == right.dtype == np.float64 and left.tobytes() == right.tobytes()
         assert np.isnan(left).tolist() == np.isnan(right).tolist()
         yl, yr = np.asarray(projected.y(selector)), np.asarray(direct.y(selector))
         assert yl.dtype == yr.dtype and yl.tobytes() == yr.tobytes()
@@ -576,12 +576,12 @@ def test_native_memory_declared_partitions_identity_and_folds():
     from test_partition_projection import Recorder
 
     spec, frames = _declared_memory_spec_frames()
-    full = assemble_frames(spec, frames, storage={"consumer": "SpectroDataset"})
+    full = assemble_frames(spec, frames)
     ds = nio.to_spectrodataset(full, spectro_dataset_cls=Recorder)
     assert [part for part, _ in ds.samples] == ["train", "test", "val", "predict"]
     assert [len(values) for _, values in ds.samples] == [2, 2, 2, 2]
     for index, (part, values) in enumerate(ds.samples):
-        assert values.dtype == np.float32 and values[0, 0] == 1 + 10 * index
+        assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * index
         assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
         assert len(ds.metadata) == len(ds.targets) == 1
         assert ds.metadata[0]["sid"].tolist()[2 * index:2 * index + 2] == [part + "0", part + "1"]
@@ -589,61 +589,34 @@ def test_native_memory_declared_partitions_identity_and_folds():
     assert ds.folds == [([0], [1])]
 
 
-def test_native_projection_selection_roundtrip_and_package_sdk_route():
-    """Prepared for a coherent native build; UNRUN in source-only qualification."""
-    from nirs4all_io._adapter import _matrix
-    from nirs4all_io._native import select_spectrodataset_features
-    from nirs4all_io._package import DatasetPackage
-    from test_partition_projection import Recorder, matrix, packet
+def test_native_spectrodataset_values_are_the_exact_package_values(tmp_path):
+    """Files and arrays: float64 values, and one storage dtype for a mixed source and processing."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from nirs4all_io._native import assembled_full
+    from test_partition_projection import Recorder
 
-    original = matrix([1.5, -0., 0., float(np.nextafter(np.float32(0), np.float32(1)))], 2, 2, validity=[True, True, False, True])
-    selected = select_spectrodataset_features(original)
-    values = _matrix(selected)
-    assert selected["dtype"] == "float32"
-    assert selected["precision"] == {"dtype": "float32", "origin": "consumer", "source_dtype": None, "requested_dtype": None, "consumer": "SpectroDataset"}
-    assert values.dtype == np.float32 and np.signbit(values[0, 1]) and np.isnan(values[1, 0])
-    assert values[1, 1].tobytes() == bytes.fromhex("01000000")
-    full = packet()
-    full["blocks"]["train"]["x"] = [original]
-    ds = nio.load(DatasetPackage(full), target="spectrodataset", spectro_dataset_cls=Recorder)
-    np.testing.assert_equal(ds.samples[0][1], values)
-    assert original["dtype"] == "float64" and original["precision"]["consumer"] is None
-    for value, message in [(1e300, "overflows float32"), (1e-320, "rounds to zero")]:
-        with pytest.raises(ValueError, match=message):
-            select_spectrodataset_features(matrix([value], 1, 1))
-    original["precision"].update(origin="requested", requested_dtype="float64")
-    with pytest.raises(ValueError, match="float64"):
-        select_spectrodataset_features(original)
+    x, y = np.array([[0.1, 1 + 2**-30], [3.0, -0.0]]), np.array([0.1, 2.0])
+    (tmp_path / "d.csv").write_text(f"a,b,y\n0.1,{1 + 2**-30!r},0.1\n3.0,-0.0,2.0\n")
+    spec = {"params": {"delimiter": ","}, "sources": [{"id": "d", "input": str(tmp_path / "d.csv"), "columns": {"features": ["a", "b"], "targets": "y"}}]}
+    for source in ((x, y), spec):
+        ds = nio.load(source, target="spectrodataset", spectro_dataset_cls=Recorder)
+        package = nio.load(source, target="package").to_assembled().blocks["train"]
+        assert ds.samples[0][1].dtype == np.float64
+        assert ds.samples[0][1].tobytes() == package.X[0].tobytes() == x.tobytes()
+        assert ds.targets[0].ravel().tolist() == y.tolist()
 
+    pq.write_table(pa.table({"a": pa.array([1.0, 2.0], pa.float32()), "b": pa.array([3.0, 4.0], pa.float32())}), tmp_path / "x.parquet")
+    (tmp_path / "v.csv").write_text("a,b\n0.1,2\n3,4\n")
+    mixed = {"params": {"delimiter": ","}, "sources": [{"id": "x", "role": "features", "input": str(tmp_path / "x.parquet"), "variations": [{"name": "v", "input": str(tmp_path / "v.csv")}]}]}
+    ds = nio.load(mixed, target="spectrodataset", spectro_dataset_cls=Recorder)
+    assert ds.samples[0][1].dtype == np.float64 and ds.features[0][0][0][0, 0] == 0.1
 
-def test_native_projection_wire_admission_and_owner_errors():
-    """Prepared raw PyO3 boundary checks, including admission before depythonize."""
-    from copy import deepcopy
-
-    from nirs4all_io._native import select_spectrodataset_features
-    from test_partition_projection import matrix
-
-    good = matrix([1.5], 1, 1)
-    variants = [
-        ("data_bytes_hex", "000000000000f8"), ("data_bytes_hex", "000000000000f83g"),
-        ("validity", [1]), ("validity", []), ("dtype", "float32"),
-        ("n_rows", True), ("n_rows", -1), ("n_rows", 1.0), ("n_rows", 2**64 - 1),
-    ]
-    for field, value in variants:
-        bad = deepcopy(good)
-        bad[field] = value
-        with pytest.raises((ValueError, TypeError, OverflowError)):
-            select_spectrodataset_features(bad)
-    bad = deepcopy(good)
-    bad["precision"]["source_dtype"] = [object()]
-    with pytest.raises(TypeError):
-        select_spectrodataset_features(bad)
-    bad = deepcopy(good)
-    bad["n_rows"] = 10_000_001
-    # A non-serializable payload is deliberately behind an already refused shape.
-    bad["data_bytes_hex"] = object()
-    with pytest.raises(ValueError, match="limit"):
-        select_spectrodataset_features(bad)
+    for dtype in ("float32", "float64"):
+        full = assembled_full(spec, storage={"features": dtype, "targets": dtype})
+        ds = nio.to_spectrodataset(full, spectro_dataset_cls=Recorder)
+        assert ds.samples[0][1].tobytes() == x.astype(dtype).tobytes()
+        assert ds.targets[0].ravel().tolist() == y.astype(dtype).tolist()
 
 
 # Independent little-endian literals from the adopted G1 cell contract. These

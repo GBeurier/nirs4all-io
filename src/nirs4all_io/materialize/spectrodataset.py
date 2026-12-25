@@ -10,17 +10,13 @@ per partition ``add_samples({"partition": p})`` -> ``add_targets`` (appends) ->
 ``spectro_dataset_cls`` can be injected (a recording double) so the adapter is
 testable without nirs4all installed.
 
-SpectroDataset is an existing **F32-only feature/processing consumer**: unless an
-explicit float32 request is given, X and named processings are quantized once to
-binary32 (nearest-even, overflow / nonzero-underflow refused) and the projection
-is recorded with consumer origin; an explicit float64 feature request refuses
-before the SDK is touched. Targets and weights are NOT blindly cast: default
-targets keep their genuine raw values/dtypes (regression float64, integer labels,
-strings through the explicit codebook) and the SDK's own encoder owns any numeric
-view; the IO base target receipt stays the raw semantic labels. An explicit
-float64 numerical-target guarantee refuses (the SDK narrows targets itself);
-an explicit float32 target request obeys the owner integer cap and exact-label
-rules. Missing cells stay NaN, never imputed.
+SpectroDataset stores float64: X and the named processings are the exact selected
+values of the package. An explicit float32 request gives float32 values. Targets and
+weights are NOT blindly cast: default targets keep their genuine raw values/dtypes
+(regression float64, integer labels, strings through the explicit codebook) and the
+SDK's own encoder owns any numeric view; the IO base target receipt stays the raw
+semantic labels. An explicit target request obeys the owner integer cap and
+exact-label rules. Missing cells stay NaN, never imputed.
 """
 
 from __future__ import annotations
@@ -33,17 +29,9 @@ import numpy as np
 import pandas as pd
 
 from .assemble import AssembledDataset, PartitionBlock
-from .numeric import (
-    CONSUMER_SPECTRODATASET,
-    ExactBlock,
-    NumericContractError,
-    NumericStorageOptions,
-    PrecisionRecord,
-    integers_to_f64,
-    select_block,
-    to_ir_f64,
-    validate_label,
-)
+from .numeric import ExactBlock, NumericContractError, NumericStorageOptions
+from .package import _select_features, _target_matrix
+from .package import _target_table as _package_target_table
 
 _PARTITION_ORDER = ("train", "test", "val", "predict")
 # Conventional metadata column name carrying per-sample training weights
@@ -81,39 +69,6 @@ def _decode_targets(y: np.ndarray, headers: list[str], categorical: dict) -> np.
 
 def _one_or_list(values: list[Any]) -> Any:
     return values[0] if len(values) == 1 else values
-
-
-def _consumer_features(matrix: Any, block: PartitionBlock, idx: int, options: NumericStorageOptions) -> tuple[np.ndarray, dict[str, Any], PrecisionRecord]:
-    """The consumer F32 projection of one feature matrix (NaN = missing); a carried selection is retained or honestly re-selected."""
-    carried = block.x_precisions[idx] if block.x_precisions else None
-    source_dtype = block.x_source_dtypes[idx] if idx < len(block.x_source_dtypes) else None
-    exact = select_block(matrix, carried=carried, source_dtype=source_dtype, request=options.features, consumer=CONSUMER_SPECTRODATASET, feature=True)
-    return exact.to_ir().astype(exact.dtype), exact.precision.to_dict(), exact.precision
-
-
-def _requested_targets(block: PartitionBlock, task_type: str) -> tuple[np.ndarray, list[dict[str, Any]]]:
-    """Explicit float32 targets: owner quantization plus exact-label checks (no strings)."""
-    from .package import TARGET_KINDS, _target_kind
-
-    y = np.asarray(block.y)
-    if y.dtype.kind not in "fiu" or y.ndim != 2:
-        raise NumericContractError("A numeric precision request cannot apply to string/non-numeric targets")
-    kinds = [_target_kind(name, task_type, block.y_categorical) for name in block.y_headers]
-    if TARGET_KINDS[2] in kinds:
-        raise NumericContractError("A numeric precision request cannot apply to string targets")
-    ir = np.column_stack([integers_to_f64(y[:, i]) if kind == TARGET_KINDS[1] else to_ir_f64(y[:, i], "float32") for i, kind in enumerate(kinds)]) if kinds else y.astype(np.float64)
-    exact = ExactBlock.from_matrix(ir, source_dtype=block.y_source_dtype, request="float32", consumer=None, feature=False)
-    # Exact-label rules belong to classification labels only: a numeric (regression)
-    # target may round to F32 even when its source dtype is an integer.
-    for column, kind in enumerate(kinds):
-        if kind != TARGET_KINDS[1]:
-            continue
-        for label, valid in zip(y[:, column], exact.validity[:, column], strict=True):
-            if valid:
-                if float(label) != np.floor(float(label)):
-                    raise NumericContractError("Integer-label targets must be integers")
-                validate_label(int(label), "float32")
-    return exact.to_ir().astype(np.float32), [exact.precision.to_dict()]
 
 
 def to_spectrodataset(
@@ -230,8 +185,9 @@ def _target_table(assembled: AssembledDataset, order: list[str], options: Numeri
         if len(set(block.y_headers)) != len(block.y_headers) and block.y_categorical:
             raise NumericContractError("SpectroDataset categorical target headers are ambiguous")
         if options.targets is not None:
-            y, precision = _requested_targets(block, assembled.task_type)
-            receipt["targets"]["precision"] = precision
+            table = _package_target_table(block, assembled.task_type, options)
+            y = _target_matrix(table).astype(options.targets)
+            receipt["targets"]["precision"] = [column.block.precision.to_dict() for column in table.columns]
         restored = _decode_targets(y, block.y_headers, block.y_categorical)
         for position, column in enumerate(permutation):
             if np.any(~pd.isna(restored[:, column])):
@@ -292,22 +248,12 @@ def project_spectrodataset(
     targets: Any = None,
     weights: Any = None,
 ) -> tuple[Any, dict[str, Any]]:
-    """Build the SpectroDataset and the truthful consumer-projection receipt."""
-    options = NumericStorageOptions(features, targets, weights, CONSUMER_SPECTRODATASET)
-    if options.features == "float64":
-        raise NumericContractError("SpectroDataset does not support requested float64 features/processings")
-    inherited_f64_targets = any(
-        precision.requested_dtype == "float64" and precision.dtype != "string-label"
-        for block in assembled.blocks.values()
-        for precision in block.y_precisions
-    )
-    if options.targets == "float64" or (options.targets is None and inherited_f64_targets):
-        raise NumericContractError("SpectroDataset cannot guarantee float64 numerical targets (the SDK narrows targets itself)")
+    """Build the SpectroDataset and the truthful projection receipt."""
+    options = NumericStorageOptions(features, targets, weights)
     receipt: dict[str, Any] = {
-        "consumer": CONSUMER_SPECTRODATASET,
         "features": [],
         "processings": [],
-        "targets": {"policy": "raw-preserved" if options.targets is None else "float32-requested"},
+        "targets": {"policy": "raw-preserved" if options.targets is None else f"{options.targets}-requested"},
         "weights": {"policy": "raw-preserved" if options.weights is None else options.weights},
         "numerical_target_view": None,
         "numerical_target_view_declined": "the SDK-owned target encoder/dtype is not an IO claim; the base target receipt stays the raw semantic labels",
@@ -335,32 +281,16 @@ def project_spectrodataset(
         projected_x: list[np.ndarray] = []
         projected_procs: list[list[tuple[str, np.ndarray]]] = []
         for slot, (src_idx, permutation) in enumerate(alignment[part]):
-            matrix = block.X[src_idx]
-            array, precision, governing = _consumer_features(matrix, block, src_idx, options)
-            projected_x.append(array[:, permutation])
-            receipt["features"].append({"partition": part, "source_id": block.source_ids[src_idx] if src_idx < len(block.source_ids) else None, "slot": slot, "precision": precision})
+            exact, processings = _select_features(block, src_idx, options)
+            projected_x.append(exact.to_ir().astype(exact.dtype)[:, permutation])
+            receipt["features"].append({"partition": part, "source_id": block.source_ids[src_idx] if src_idx < len(block.source_ids) else None, "slot": slot, "precision": exact.precision.to_dict()})
             projected_list: list[tuple[str, np.ndarray]] = []
-            children = block.processings[src_idx] if src_idx < len(block.processings) else []
-            child_dtypes = block.processing_source_dtypes[src_idx] if src_idx < len(block.processing_source_dtypes) else []
-            child_records = block.processing_precisions[src_idx] if src_idx < len(block.processing_precisions) else []
-            positions = {name: position for position, (name, _) in enumerate(children)}
+            stored = dict(processings)
             names = [name for name, _ in canonical.processings[slot]] if canonical is not None and canonical.processings else []
             for name in names:
-                position = positions[name]
-                _, proc = children[position]
-                # Each processing keeps ITS OWN source dtype / selected record; only the F32 storage is common.
-                stored = select_block(
-                    proc,
-                    carried=child_records[position] if child_records else None,
-                    source_dtype=child_dtypes[position] if child_dtypes else None,
-                    request=options.features,
-                    consumer=CONSUMER_SPECTRODATASET,
-                    feature=True,
-                )
-                if stored.dtype != governing.dtype:
-                    raise NumericContractError(f"Processing {name!r} does not resolve to the feature source's {governing.dtype} consumer storage")
-                projected_list.append((name, stored.to_ir().astype(stored.dtype)[:, permutation]))
-                receipt["processings"].append({"partition": part, "name": name, "precision": stored.precision.to_dict()})
+                child = stored[name]
+                projected_list.append((name, child.to_ir().astype(child.dtype)[:, permutation]))
+                receipt["processings"].append({"partition": part, "name": name, "precision": child.precision.to_dict()})
             projected_procs.append(projected_list)
         ds.add_samples(
             _one_or_list(projected_x),

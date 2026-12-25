@@ -25,7 +25,7 @@ from .infer.describe import proposed_decimal
 from .infer.identity import key_sources_by_id, refuse_generated_identity
 from .materialize.assemble import AssembledDataset, PartitionBlock, _assemble_raw, assemble
 from .materialize.loaders import proposed_delimiter
-from .materialize.numeric import CONSUMER_SPECTRODATASET, NumericContractError, NumericStorageOptions, effective_coercion, to_ir_f64
+from .materialize.numeric import NumericContractError, NumericStorageOptions, effective_coercion, to_ir_f64
 from .materialize.package import DatasetPackage, finalize_selected_storage
 from .materialize.spectrodataset import to_spectrodataset
 from .resolve import resolve
@@ -303,18 +303,21 @@ def load(
 
     ``features`` / ``targets`` / ``weights`` are optional per-role numeric storage
     requests (``"float32"`` / ``"float64"``); ``consumer`` names a consumer boundary
-    for packages. The SpectroDataset target applies its own F32 consumer policy and
+    for packages. The SpectroDataset target gives float64 spectra by default and
     accepts the three role requests only (see ``project_spectrodataset``).
     """
+    # SpectroDataset stores float64. The explicit request gives a source and its processings one storage
+    # dtype when the files declare different ones. A built package keeps the storage that it already fixed.
+    if target == "spectrodataset" and features is None and not isinstance(inp, DatasetPackage):
+        features = "float64"
     # ``request`` is the caller's REAL request (role storage + consumer); the raw assembly derives its own
     # effective integer coercion from it, so the precision records stay truthful. Only the ``assembled`` exit
     # finalizes the requested roles here; ``package`` selects once in ``from_assembled`` and ``spectrodataset``
     # keeps its own ``project_spectrodataset`` boundary (no package-level selection, no new refusal paths).
     request = NumericStorageOptions(features, targets, weights, consumer)
     finalize = target == "assembled"
-    raw_request = NumericStorageOptions(features, targets, weights, CONSUMER_SPECTRODATASET) if target == "spectrodataset" else request
     if _is_in_memory(inp):
-        assembled = _assemble_in_memory(inp, name, request) if finalize else _assemble_in_memory_raw(inp, name, raw_request)
+        assembled = _assemble_in_memory(inp, name, request) if finalize else _assemble_in_memory_raw(inp, name, request)
     elif isinstance(inp, DatasetPackage):
         if target in ("dataset_package", "package") or finalize:
             if any(option is not None for option in (features, targets, weights, consumer)):
@@ -332,7 +335,7 @@ def load(
             iset = resolve([str(base / value) for source in spec.sources for value in (source.input if isinstance(source.input, list) else [source.input])])
             refs = _file_reference_table(iset, spec.to_dict())
             refuse_generated_identity(spec, refs)
-        assembled = assemble(spec, base, request) if finalize else _assemble_raw(spec, base, raw_request)
+        assembled = assemble(spec, base, request) if finalize else _assemble_raw(spec, base, request)
 
     if target == "assembled":
         return assembled

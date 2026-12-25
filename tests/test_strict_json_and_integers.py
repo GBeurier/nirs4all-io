@@ -280,12 +280,6 @@ def test_carried_explicit_f64_target_request_refuses_the_consumer_but_raw_f64_ta
     default = nio.to_dataset_package(_arrays())  # default raw F64 targets: no explicit guarantee
     assert DatasetPackage.from_assembled(default.to_assembled(), consumer="SpectroDataset") is not None
     assert nio.to_dataset_package(_arrays(), weights="float64", consumer="SpectroDataset") is not None, "weights are not numerical targets"
-    from nirs4all_io.materialize.spectrodataset import project_spectrodataset
-
-    with pytest.raises(NumericContractError, match="float64 numerical targets"):
-        project_spectrodataset(package.to_assembled())  # inherited explicit F64 target: refused before the SDK
-    with pytest.raises(NumericContractError, match="float64 numerical targets"):
-        project_spectrodataset(package.to_assembled(), targets="float64")
 
 
 def test_carried_explicit_f32_request_survives_a_consumer_only_selection() -> None:
