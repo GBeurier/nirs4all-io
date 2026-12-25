@@ -140,6 +140,10 @@ class Dataset:
             raise ValueError("Ragged sources require public dataset v2")
         raw = deepcopy(value["dataset"])
         if value["schema_version"] == 2 and raw["y"] is not None and raw.get("target_mask") is not None:
+            dtype = str(raw["y"]["dtype"])
+            text = dtype.startswith("<U")
+            blank = "" if text else 0
+
             def masked(values, masks):
                 if isinstance(masks, list):
                     if not isinstance(values, list) or len(values) != len(masks):
@@ -148,9 +152,10 @@ class Dataset:
                 if type(masks) is not bool:
                     raise ValueError("Boolean target mask required")
                 if not masks:
-                    if values is not None and (type(values) not in (int, float, bool) or not np.isfinite(values)):
+                    named = isinstance(values, str) and (text or dtype == "object")
+                    if values is not None and not named and (type(values) not in (int, float, bool) or not np.isfinite(values)):
                         raise ValueError("Masked target requires null or finite numeric storage")
-                    return 0
+                    return blank
                 return values
             raw["y"]["values"] = masked(raw["y"]["values"], raw["target_mask"]["values"])
         result = cls(raw, origin_ids=value["origin_ids"], fold_ids=value["fold_ids"])
@@ -167,7 +172,7 @@ class Dataset:
             source["axis_units"] = {axis: unit for axis, unit in source["axis_units"].items() if unit is not None}
         if self.schema_version == 2 and self.multimodal.y is not None:
             target = np.array(self.multimodal.y, copy=True)
-            target[~self.multimodal.target_mask] = 0
+            target[~self.multimodal.target_mask] = "" if target.dtype.kind == "U" else 0
             raw["y"]["values"] = target.tolist()
         return {"schema": f"nirs4all.dataset.v{self.schema_version}", "schema_version": self.schema_version,
                 "dataset": raw, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}

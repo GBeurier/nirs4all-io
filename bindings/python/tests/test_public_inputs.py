@@ -275,6 +275,23 @@ def test_projected_matrix_uses_native_owner_and_preserves_masks():
     assert Dataset.from_dict(value).to_masked_matrix_regression("matrix")["y"][0][1] == 0
 
 
+def test_a_masked_label_can_hold_any_class_name_and_is_written_empty():
+    import json
+    from pathlib import Path
+
+    from nirs4all_io.public_dataset import Dataset
+
+    value = json.loads((Path(__file__).resolve().parents[3] / "tests/fixtures/public-dataset-v2.json").read_text())
+    value["dataset"]["task_type"] = "classification"
+    value["dataset"]["y"] = {**value["dataset"]["y"], "dtype": "<U7", "values": [["low", "unknown"], ["high", "a"], ["low", "b"], [None, "a"]]}
+    value["dataset"]["target_mask"]["values"] = [[True, False], [True, True], [True, True], [False, True]]
+    cells = Dataset.from_dict(value).to_dict()["dataset"]["y"]
+    assert cells["values"] == [["low", ""], ["high", "a"], ["low", "b"], ["", "a"]]
+    value["dataset"]["y"] = {**value["dataset"]["y"], "dtype": "float64", "values": [[1.0, "unknown"], [2.0, 1.0], [1.0, 2.0], [None, 1.0]]}
+    with pytest.raises(ValueError, match="Masked target"):
+        Dataset.from_dict(value)
+
+
 def test_masked_classifier_columns_keep_labels_names_and_observed_truth():
     import json
     from pathlib import Path
