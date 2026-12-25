@@ -9,6 +9,7 @@ inference (the genuinely-new bit vs studio) into a :class:`DatasetPlan` whose
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -26,12 +27,18 @@ from ..spec.dataset_spec import LoadingParams
 from ..spec.enums import Role
 from .describe import FileDescription, describe
 from .detectors import detect_signal_type, detect_task_type
-from .identity import classify_metadata_relation, coverage_audit, detect_replicate_grouping, detect_sample_id, key_sources_by_id, repetition_profile
+from .identity import classify_metadata_relation, coverage_audit, detect_replicate_grouping, detect_sample_id, is_id_like_name, key_sources_by_id, repetition_profile
 from .plan import DatasetPlan, Decision
 
 _WL_RE = re.compile(r"^\d+(\.\d+)?(nm|cm-1)?$", re.IGNORECASE)
 # `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`. A repeated name ends in `.1`.
 _BAND_RE = re.compile(r"\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*", re.IGNORECASE)
+# `year`, `harvest_year`, `Plot no.`, `rep 2`: the layout of a trial, not a measured property.
+_LAYOUT_RE = re.compile(
+    r"(?:(?:harvest|sampling|field|trial)[ _.-]?)?(?:year|ann[eé]e|date|season|campaign|plot|parcelle|rep|reps|replicate|replication|r[eé]p[eé]tition|block|bloc|batch|lot|row|col|column|run|scan|order|tray|well|plate)"
+    r"(?:[ _.-]*(?:id|no|nr|num|number|[0-9]+)\.?)?",
+    re.IGNORECASE,
+)
 _DEFAULT_CONVENTIONS = ["nirs4all-classic"]
 
 
@@ -122,6 +129,35 @@ def _band_names(headers: list[str]) -> set[str]:
     return bands
 
 
+def _numbers(column: pd.Series) -> tuple[np.ndarray, int, bool]:
+    """Values without the missing ones, how many differ, and whether all are whole."""
+    values = column.dropna().to_numpy(dtype=float)
+    return values, len(np.unique(values)), bool((values == np.floor(values)).all())
+
+
+def _is_index(name: str, column: pd.Series) -> bool:
+    """The row numbers that pandas and R write under an empty name, or the index that pandas keeps in Parquet."""
+    return name.startswith("__index_level_") or (name == "Unnamed: 0" and column.is_unique and _numbers(column)[2])
+
+
+def _target_doubt(name: str, column: pd.Series) -> int:
+    """Whether a column is a reference value: 0 maybe, 1 it counts or holds years, 2 it is constant, 3 its name is of the trial layout."""
+    values, distinct, whole = _numbers(column)
+    if whole and distinct and (_LAYOUT_RE.fullmatch(name.strip()) or is_id_like_name(name)):
+        return 3
+    if len(column) < 3 or distinct < 2:
+        return 2 if len(column) >= 3 else 0
+    counter = distinct == len(values) == values.max() - values.min() + 1
+    years = values.min() >= 1950 and values.max() <= 2050 and distinct * 2 <= len(values)
+    return int(whole and bool(counter or years))
+
+
+def _is_code(column: pd.Series) -> bool:
+    """A few repeated whole numbers: classes, or a layout column with an unknown name."""
+    values, distinct, whole = _numbers(column)
+    return whole and distinct <= 12 and distinct * 2 <= len(values)
+
+
 def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", warnings: list[str] | None = None) -> list[dict]:
     """Assign a role to each column (features/targets/metadata) with evidence (heuristics A,C,I).
 
@@ -129,28 +165,41 @@ def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", 
     """
     headers = [str(c) for c in df.columns]
     bands = _band_names(headers)
-    # pandas and R write the row numbers under an empty name.
-    numeric = [h for h in headers if pd.api.types.is_numeric_dtype(df[h]) and not (h == "Unnamed: 0" and (df[h].diff()[1:] == 1).all())]
+    index = [h for h in headers if pd.api.types.is_numeric_dtype(df[h]) and _is_index(h, df[h])]
+    numeric = [h for h in headers if pd.api.types.is_numeric_dtype(df[h]) and h not in index]
     id_guess = detect_sample_id(df)
     others = [h for h in headers if h not in bands and not (id_guess and h == id_guess.column)]
-    text = [h for h in others if not pd.api.types.is_numeric_dtype(df[h])]
+    text = [h for h in others if h not in numeric and h not in index]
     others = [h for h in others if h in numeric]
+    doubt = {h: _target_doubt(h, df[h]) for h in others}
+    if bands:
+        targets = [h for h in others if doubt[h] < (1 if 0 in doubt.values() else 2)]
+    else:
+        targets = ([h for h in others if doubt[h] < 3] or others)[-1:] if len(numeric) > 1 else []
+    aside = [h for h in others if bands and h not in targets]
+    check = any(doubt[h] for h in targets) or (len(targets) > 1 and any(_is_code(df[h]) for h in targets))
+    columns = json.dumps({"targets": targets, "metadata": index + text + aside, "features": "auto"}, ensure_ascii=False)
+    change = f"; to change a role, move the name in the columns of the source: {columns}"
     warnings = [] if warnings is None else warnings
     if not bands and len(others) > 1:
-        warnings.append(f"file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{numeric[-1]}'")
-    elif bands and len(others) > 3:
-        warnings.append(f"file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {', '.join(others)}")
-    elif bands and not others and text:
-        warnings.append(f"file '{file}': no target is proposed; if a text column holds the classes to predict, declare it as the target: {', '.join(text)}")
+        warnings.append(f"file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{targets[0]}', proposed as the target{change}")
+    elif targets and aside:
+        warnings.append(f"file '{file}': proposed targets: {', '.join(targets)}; proposed as metadata, because the name or the values look like a year, a repetition, a number or a constant: {', '.join(aside)}{change}")
+    elif bands and (len(targets) > 3 or check):
+        warnings.append(f"file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {', '.join(targets)}{change}")
+    elif bands and not targets and (text or aside):
+        warnings.append(f"file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {', '.join(text + aside)}")
     guesses: list[dict] = []
     for h in headers:
         if desc.is_wavelength_header and h in bands:
             guesses.append({"col": h, "role": "features", "score": 0.9, "evidence": ["monotonic nm/cm-1 wavelength column"]})
         elif h not in numeric:
             guesses.append({"col": h, "role": "metadata", "score": 0.7, "evidence": ["non-numeric / id-like column"]})
+        elif h in aside:
+            guesses.append({"col": h, "role": "metadata", "score": 0.6, "evidence": ["year, repetition, number or constant"]})
         elif h in bands:
             guesses.append({"col": h, "role": "features", "score": 0.55, "evidence": ["numeric column"]})
-        elif (not bands or not desc.is_wavelength_header) and h == numeric[-1] and len(numeric) > 1:
+        elif h in targets and (not bands or (h == numeric[-1] and not desc.is_wavelength_header)):
             guesses.append({"col": h, "role": "targets", "score": 0.6, "evidence": ["last numeric column (likely target)"]})
         elif bands:
             guesses.append({"col": h, "role": "targets", "score": 0.65, "evidence": ["numeric non-wavelength column alongside a spectral block"]})

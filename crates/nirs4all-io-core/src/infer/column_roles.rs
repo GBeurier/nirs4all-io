@@ -12,7 +12,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::describe::FileDescription;
-use super::identity::detect_sample_id;
+use super::identity::{detect_sample_id, is_id_like_name};
 use super::table::{ColumnProfile, TableProfile};
 use crate::conventions::ConventionResult;
 use crate::spec::enums::{Partition, Role};
@@ -22,6 +22,17 @@ use crate::spec::enums::{Partition, Role};
 static BAND_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*$")
         .unwrap()
+});
+
+// Mirrors engine.py `_LAYOUT_RE`: `year`, `harvest_year`, `Plot no.`, `rep 2` name the layout of a trial.
+static LAYOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:(?:harvest|sampling|field|trial)[ _.-]?)?",
+        r"(?:year|ann[eé]e|date|season|campaign|plot|parcelle|rep|reps|replicate|replication|r[eé]p[eé]tition",
+        r"|block|bloc|batch|lot|row|col|column|run|scan|order|tray|well|plate)",
+        r"(?:[ _.-]*(?:id|no|nr|num|number|[0-9]+)\.?)?$"
+    ))
+    .unwrap()
 });
 
 /// Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
@@ -45,6 +56,50 @@ fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     runs.into_values().flatten().map(|band| band.0).collect()
 }
 
+/// Values without the missing ones, how many differ, and whether all are whole.
+fn numbers(column: &ColumnProfile) -> (Vec<f64>, usize, bool) {
+    let values = column.numeric_values.iter().copied();
+    let values: Vec<f64> = values.filter(|v| !v.is_nan()).collect();
+    let mut distinct = values.clone();
+    distinct.sort_by(f64::total_cmp);
+    distinct.dedup();
+    let whole = values.iter().all(|v| *v == v.floor());
+    (values, distinct.len(), whole)
+}
+
+/// The row numbers that pandas and R write under an empty name, or the index that pandas keeps in Parquet.
+fn is_index(c: &ColumnProfile) -> bool {
+    c.name.starts_with("__index_level_") || (c.name == "Unnamed: 0" && c.is_unique && numbers(c).2)
+}
+
+/// Whether a column is a reference value: 0 maybe, 1 it counts or holds years, 2 it is constant,
+/// 3 its name is of the trial layout.
+fn target_doubt(c: &ColumnProfile) -> u8 {
+    let (values, distinct, whole) = numbers(c);
+    let n_rows = c.numeric_values.len();
+    if whole && distinct > 0 && (LAYOUT_RE.is_match(c.name.trim()) || is_id_like_name(&c.name)) {
+        return 3;
+    }
+    if n_rows < 3 || distinct < 2 {
+        return if n_rows >= 3 { 2 } else { 0 };
+    }
+    let low = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let counter = distinct == values.len() && high - low + 1.0 == distinct as f64;
+    let years = low >= 1950.0 && high <= 2050.0 && distinct * 2 <= values.len();
+    u8::from(whole && (counter || years))
+}
+
+/// A few repeated whole numbers: classes, or a layout column with an unknown name.
+fn is_code(c: &ColumnProfile) -> bool {
+    let (values, distinct, whole) = numbers(c);
+    whole && distinct <= 12 && distinct * 2 <= values.len()
+}
+
+fn names(columns: Vec<&ColumnProfile>) -> Vec<&str> {
+    columns.into_iter().map(|c| c.name.as_str()).collect()
+}
+
 /// Assign a role to each column with evidence (heuristics A/C/I). Returns the
 /// per-column guess dicts in header order (→ `plan.columns[].column_roles`).
 /// `warnings` receives the roles in `file` that the names do not settle.
@@ -55,29 +110,47 @@ pub fn infer_column_roles(
     warnings: &mut Vec<String>,
 ) -> Vec<Value> {
     let headers: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
-    // pandas and R write the row numbers under an empty name.
-    let is_row_number = |c: &ColumnProfile| {
-        c.name == "Unnamed: 0" && c.numeric_values.windows(2).all(|w| w[1] - w[0] == 1.0)
-    };
-    let (numeric, text): (Vec<_>, Vec<_>) =
-        table.columns.iter().partition(|c| c.is_numeric_dtype());
-    let numeric = numeric.into_iter().filter(|c| !is_row_number(c));
-    let numeric: Vec<&str> = numeric.map(|c| c.name.as_str()).collect();
     let bands = band_names(&headers);
     let id = detect_sample_id(table).map(|guess| guess.column);
-    let is_other = |h: &&str| !bands.contains(h) && id.as_deref() != Some(*h);
-    let others: Vec<&str> = numeric.iter().copied().filter(is_other).collect();
-    let text: Vec<&str> = text
+    let (numeric, text): (Vec<_>, Vec<_>) =
+        table.columns.iter().partition(|c| c.is_numeric_dtype());
+    let (index, numeric): (Vec<_>, Vec<_>) = numeric.into_iter().partition(|c| is_index(c));
+    let is_other =
+        |c: &&ColumnProfile| !bands.contains(&c.name.as_str()) && id.as_ref() != Some(&c.name);
+    let others: Vec<_> = numeric.iter().copied().filter(is_other).collect();
+    let limit = match others.iter().any(|c| target_doubt(c) == 0) {
+        _ if bands.is_empty() => 3,
+        true => 1,
+        false => 2,
+    };
+    let (mut targets, mut aside): (Vec<_>, Vec<_>) = others
         .iter()
-        .map(|c| c.name.as_str())
-        .filter(is_other)
-        .collect();
+        .copied()
+        .partition(|c| target_doubt(c) < limit);
+    if bands.is_empty() {
+        let last = targets.last().or(others.last()).copied();
+        targets = last.filter(|_| numeric.len() > 1).into_iter().collect();
+        aside.clear();
+    }
+    let check = targets.iter().any(|c| target_doubt(c) > 0)
+        || (targets.len() > 1 && targets.iter().any(|c| is_code(c)));
+    let text: Vec<_> = text.into_iter().filter(is_other).collect();
+    let (index, text, aside) = (names(index), names(text), names(aside));
+    let (numeric, targets) = (names(numeric), names(targets));
+    let list = |names: &[&str]| {
+        let quoted: Vec<String> = names.iter().map(|n| Value::from(*n).to_string()).collect();
+        quoted.join(", ")
+    };
+    let metadata = [index, text.clone(), aside.clone()].concat();
+    let change = format!("; to change a role, move the name in the columns of the source: {{\"targets\": [{}], \"metadata\": [{}], \"features\": \"auto\"}}", list(&targets), list(&metadata));
     if bands.is_empty() && others.len() > 1 {
-        warnings.push(format!("file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{}'", numeric[numeric.len() - 1]));
-    } else if !bands.is_empty() && others.len() > 3 {
-        warnings.push(format!("file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {}", others.join(", ")));
-    } else if !bands.is_empty() && others.is_empty() && !text.is_empty() {
-        warnings.push(format!("file '{file}': no target is proposed; if a text column holds the classes to predict, declare it as the target: {}", text.join(", ")));
+        warnings.push(format!("file '{file}': the column names do not show which numeric columns are features and which is the target; check the role of '{}', proposed as the target{change}", targets[0]));
+    } else if !targets.is_empty() && !aside.is_empty() {
+        warnings.push(format!("file '{file}': proposed targets: {}; proposed as metadata, because the name or the values look like a year, a repetition, a number or a constant: {}{change}", targets.join(", "), aside.join(", ")));
+    } else if !bands.is_empty() && (targets.len() > 3 || check) {
+        warnings.push(format!("file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {}{change}", targets.join(", ")));
+    } else if !bands.is_empty() && targets.is_empty() && !(text.is_empty() && aside.is_empty()) {
+        warnings.push(format!("file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {}", [text, aside.clone()].concat().join(", ")));
     }
 
     let guess = |col: &str, role: Role, score: f64, ev: &str| serde_json::json!({"col": col, "role": role.value(), "score": score, "evidence": [ev]});
@@ -94,11 +167,13 @@ pub fn infer_column_roles(
                 )
             } else if !numeric.contains(&h) {
                 guess(h, Role::Metadata, 0.7, "non-numeric / id-like column")
+            } else if aside.contains(&h) {
+                let evidence = "year, repetition, number or constant";
+                guess(h, Role::Metadata, 0.6, evidence)
             } else if bands.contains(&h) {
                 guess(h, Role::Features, 0.55, "numeric column")
-            } else if (bands.is_empty() || !desc.is_wavelength_header)
-                && numeric.last() == Some(&h)
-                && numeric.len() > 1
+            } else if targets.contains(&h)
+                && (bands.is_empty() || (numeric.last() == Some(&h) && !desc.is_wavelength_header))
             {
                 guess(h, Role::Targets, 0.6, "last numeric column (likely target)")
             } else if !bands.is_empty() {

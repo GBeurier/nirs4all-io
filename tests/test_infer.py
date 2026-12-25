@@ -453,6 +453,7 @@ _ROLE_CASES = _path_json.loads((_Path(__file__).parent / "fixtures" / "column_ro
 @pytest.mark.parametrize("case", _ROLE_CASES, ids=lambda case: case["name"])
 def test_a_band_is_never_the_target(tmp_path, case, suffix):
     special = {"": range(8), "sample_id": [f"S{i}" for i in range(8)], "variety": ["oat", "rye"] * 4}
+    special |= case.get("values", {})
     names = case["before"] + case["bands"]
     table = pd.DataFrame({name: special.get(name, [0.25 + (i * 7 + j) % 5 for i in range(8)]) for j, name in enumerate(names)})
     path = tmp_path / f"data.{suffix}"
@@ -465,3 +466,7 @@ def test_a_band_is_never_the_target(tmp_path, case, suffix):
     assert roles == {"targets": case["targets"], "metadata": case["metadata"]}
     assert len(plan.warnings) == ("warning" in case)
     assert case.get("warning", "") in "".join(plan.warnings)
+    if "columns of the source: " in "".join(plan.warnings):  # the setting of the message can be loaded
+        spec, columns = plan.accept().to_dict(), _path_json.loads(plan.warnings[0].split("columns of the source: ")[1])
+        spec["sources"][0]["columns"] = columns
+        assert nio.load(spec, target="assembled").blocks["train"].y_headers == columns["targets"]

@@ -222,6 +222,7 @@ fn a_band_is_never_the_target() {
         let mut text = names.join(";") + "\n";
         for i in 0..8 {
             let cells = names.iter().enumerate().map(|(j, name)| match *name {
+                name if case["values"][name].is_array() => case["values"][name][i].to_string(),
                 "" => i.to_string(),
                 "sample_id" => format!("S{i}"),
                 "variety" => ["oat", "rye"][i % 2].to_string(),
@@ -248,6 +249,15 @@ fn a_band_is_never_the_target() {
             let warnings = plan.warnings.join("\n");
             assert_eq!(plan.warnings.len(), expected.iter().len(), "{warnings}");
             assert!(warnings.contains(expected.unwrap_or("")), "{warnings}");
+            // The setting of the message can be loaded.
+            if let Some((_, columns)) = warnings.split_once("columns of the source: ") {
+                let columns: Value = serde_json::from_str(columns).unwrap();
+                let mut spec = plan.resolved_spec.unwrap().to_value();
+                spec["sources"][0]["columns"] = columns.clone();
+                let spec = DatasetSpec::from_value(&spec).unwrap();
+                let block = &assemble(&spec, directory.path()).unwrap().blocks["train"];
+                assert_eq!(json!(block.y_headers), columns["targets"]);
+            }
         }
     }
 }

@@ -465,7 +465,10 @@ fn provisional_source(
         return Ok(Value::Object(source));
     };
     let profile = table.to_table_profile();
-    let guesses = infer_column_roles(&desc, &profile, &file.name, &mut plan.warnings);
+    let mut warnings = vec![];
+    let guesses = infer_column_roles(&desc, &profile, &file.name, &mut warnings);
+    warnings.retain(|w| !w.contains("no target is proposed")); // The target may be in another file.
+    plan.warnings.append(&mut warnings);
     let id_col = detect_sample_id(&profile).map(|g| g.column);
 
     let mut columns: Vec<Value> = Vec::new();
