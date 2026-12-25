@@ -13,6 +13,7 @@
 - Python: a `SpectroDataset` receives the `id` of each source in `source_ids`, in the order
   of its blocks. nirs4all 1.11 reads new data with several sources by these names.
 - Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
+- Use the DAG-ML Data 0.4 series in the Rust crates and the Python extras.
 - `infer` no longer proposes a spectral band as the target when the names of the bands
   hold numbers between 100 and 15000. For one table with
   spectra and a target before them, it proposed the last band as the target and the
@@ -39,8 +40,7 @@
   proposed target, with a warning, when none can. Repeated whole numbers with an unknown
   name beside another target stay targets, with a warning. Each warning lists the proposed
   targets and the `columns` setting to edit. Without spectra, such a name is no longer
-  proposed as the target. A column with the name of an identifier is never proposed as a
-  target, also when its values have decimals (`sample_id` with 1.1, 1.1, 1.2).
+  proposed as the target.
 - The index that pandas writes in Parquet (`__index_level_0__`) is metadata, not a target.
   So are row numbers under an empty name after rows were removed or shuffled.
 - With several files, the Web proposal no longer says that a file of spectra has no target.
@@ -68,8 +68,6 @@
   message names the key to declare, `[sample_id, scan]`, with a column that
   numbers the scans in both files, and `how: m:1` for one target for each sample.
   Such rows are still refused: their order does not say which scan is which.
-- `load(..., target="spectrodataset")` keeps the ids of the sources in `source_ids`, so that
-  a nirs4all recipe can name them.
 - Read `aggregate: {by: site, method: median}` beside `train_x`, as beside `sources`.
   This documented form was refused.
 - Python: the refusal of a YAML key that is not text names the key and says to write it
