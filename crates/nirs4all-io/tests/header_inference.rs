@@ -235,7 +235,9 @@ fn a_missing_reference_value_keeps_the_proposal() {
     for path in [single, folder] {
         let plan = infer_path(path.to_str().unwrap(), &Default::default()).unwrap();
         assert_eq!(plan.task_type.unwrap().value, "regression");
-        assert!(plan.warnings.is_empty(), "{:?}", plan.warnings);
+        // The four wavelengths of Xcal.csv are too few to be sure of its header.
+        let other = |text: &&String| !text.contains("header_ambiguous");
+        assert_eq!(plan.warnings.iter().find(other), None);
         let data = assemble(&plan.resolved_spec.unwrap(), directory.path()).unwrap();
         let loaded = &data.blocks["train"].y.as_ref().unwrap().data;
         assert_eq!(loaded.len(), 5);
