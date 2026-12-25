@@ -47,6 +47,32 @@ on them. These names are refused, because IO writes them itself: `sample_id`,
 `observation_id`, `origin_id`, `input_origin_id`, `group_id`, `independent_unit_id`,
 `repetition_id`, `partition`, `fold_id` and each name that starts with `io.`.
 
+## Text classes
+
+A classification target can hold class names. Write them in `y` as they are, with
+`task_type: classification`:
+
+```json
+"y": {"dtype": "<U5", "shape": [4], "values": ["wheat", "oat", "wheat", "zea"]},
+"task_type": "classification"
+```
+
+The number in `<U5` is the length of the longest name, in code points. `object` is also
+accepted. Do not sort or number the names in the host. IO does it once for all languages,
+because some classifiers depend on the order of the classes:
+
+- The names of the observed training rows come first, in code point order: `Zea`, `barley`,
+  `oat`, `épeautre`. The names that only other rows have come after them, in the same order.
+- The matrix package holds the position of each name, from 0, and the list of names in
+  `categories`. All partitions share one list, and each target has its own.
+- Names are compared exactly. `oat` and `oat ` are two classes, and so are the two Unicode
+  spellings of `é`. The texts `1`, `2` and `10` stay text, in the order `1`, `10`, `2`.
+
+For a missing label, set its `target_mask` to false; the text of that cell is not read. An
+empty label that is not masked is refused. Booleans are refused too, because languages write
+them in different ways: write them as text, or as 0 and 1. Classes given as `int64` keep
+their numbers.
+
 ## Rebinding and validation
 
 1. Save the document used for the successful assembly. In a saved file recipe,

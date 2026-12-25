@@ -67,7 +67,7 @@ function normalizeRagged(source,samples,alignment) {
   source.sample_ids=[...samples];source.presence_mask={dtype:'bool',shape:[samples.length],values:present};
 }
 function normalizeMaskedTargets(values,mask,shape,dtype){
-  if(!shape.length){if(mask===false){if(values!==null&&typeof values!=='boolean'&&!(typeof values==='number'&&Number.isFinite(values)))error('Masked target storage requires null or finite numeric values');return dtype==='bool'?false:0;}scalar(values,dtype);return values;}
+  if(!shape.length){const text=dtype.startsWith('<U');if(mask===false){if(values!==null&&typeof values!=='boolean'&&!(typeof values==='number'&&Number.isFinite(values))&&!(typeof values==='string'&&(text||dtype==='object')))error('Masked target storage requires null or finite numeric values');return text?'':dtype==='bool'?false:0;}scalar(values,dtype);return values;}
   if(!Array.isArray(values)||values.length!==shape[0]||!Array.isArray(mask)||mask.length!==shape[0])error('Target shape differs from values/mask');
   return values.map((value,index)=>normalizeMaskedTargets(value,mask[index],shape.slice(1),dtype));
 }
@@ -136,7 +136,10 @@ export class Dataset {
       if(!axes)error('Explicit supported representation required');
       return {name,sample_ids:[...samples],representation_id:representation,axes,feature_names:options.featureNames?.[name]??null,axis_units:options.axisUnits?.[name]??{},axis_coordinates:options.axisCoordinates?.[name]??{},array:{dtype:representation==='tabular_mixed'||representation==='sample_metadata'?'object':'float64',shape,values}};
     });
-    const y=options.y??null,target=y===null?null:{dtype:options.taskType==='classification'?'int64':'float64',shape:shapeOf(y),values:y};
+    const y=options.y??null,names=y===null?[]:y.flat(Infinity).filter(cell=>typeof cell==='string');
+    // The width of a text dtype counts code points. IO sorts the class names, never the host.
+    const dtype=names.length?`<U${Math.max(1,...names.map(name=>[...name].length))}`:options.taskType==='classification'?'int64':'float64';
+    const target=y===null?null:{dtype,shape:shapeOf(y),values:y};
     const partitions=options.partitions??samples.map(()=>y===null?'predict':'train'),groups=options.groups??null;
     const v2=recordSources.some(source=>source.source_kind==='ragged_series')||options.targetMask!==undefined;
     return new Dataset({schema:v2?'nirs4all.dataset.v2':'nirs4all.dataset.v1',schema_version:v2?2:1,dataset:{schema:'nirs4all.multimodal-dataset',schema_version:1,name:options.name??'multimodal',sample_ids:samples,source_alignment:options.sourceAlignment===undefined?'strict':options.sourceAlignment,sources:recordSources,y:target,target_names:options.targetNames??(y===null?[]:target.shape.length===2&&target.shape[1]>1?Array.from({length:target.shape[1]},(_,index)=>`y${index}`):['y']),target_mask:options.targetMask===undefined?null:{dtype:'bool',shape:target?.shape??[],values:options.targetMask},task_type:options.taskType??null,groups:groups===null?null:{dtype:'object',shape:[samples.length],values:groups},partitions:{dtype:`<U${Math.max(1,...partitions.map(x=>x.length))}`,shape:[samples.length],values:partitions},...(options.independentUnitIds?{independent_unit_ids:options.independentUnitIds}:{}),...(options.repetitionIds?{repetition_ids:options.repetitionIds}:{}),...(options.metadata===undefined?{}:{metadata:options.metadata})},origin_ids:options.originIds??[...samples],fold_ids:options.foldIds??samples.map(()=>null)});
@@ -148,6 +151,7 @@ export class Dataset {
   #matrixProjection(sourceId,masked){
     const record=this.record,raw=record.dataset,s=raw.sources.find(source=>source.name===sourceId);
     if(!s||s.source_kind==='ragged_series'||s.array.shape.length!==2||s.array.dtype==='object'||s.array.dtype.startsWith('<U')||s.presence_mask.values.some(p=>!p))error('Matrix projection requires a complete numeric source');
+    if(raw.y?.dtype.startsWith('<U'))error('This projection returns numbers. Train on the dataset record to use text classes');
     const observed=value=>Array.isArray(value)?value.every(observed):value===true;
     const yValues=raw.y===null?null:masked?normalizeMaskedTargets(raw.y.values,raw.target_mask.values,raw.y.shape,raw.y.dtype):raw.y.values;
     if(raw.y!==null && ((!masked&&!observed(raw.target_mask.values))||!['float32','float64','int8','int16','int32','int64','uint8','uint16','uint32','uint64','bool'].includes(raw.y.dtype)))error('Matrix projection requires observed numeric targets');

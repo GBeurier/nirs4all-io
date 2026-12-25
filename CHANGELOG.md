@@ -2,6 +2,12 @@
 
 ## [0.8.0] - Unreleased
 
+- The matrix projection of a public dataset record accepts class names in `y`, with
+  `task_type: classification`. IO gives them positions from 0 and one list of names for all
+  partitions: the training names in code point order, then the names that only other rows have.
+  In JavaScript, `Dataset.fromSources` writes class names as text. Records with `int64` classes
+  keep their package bytes. Booleans, empty names and text without `task_type` are refused with
+  a message that says what to write.
 - A public dataset record (v1, v2 and v3) accepts `metadata`: named text columns with one
   text or null for each sample, for example `{"site": ["north", "south"]}`. The columns
   go to the relations of the rows, where a recipe can branch on them. They are never

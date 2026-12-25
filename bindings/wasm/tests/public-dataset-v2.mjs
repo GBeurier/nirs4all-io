@@ -46,6 +46,17 @@ test('masked independent classifier columns preserve labels and refuse changed o
  assert.deepEqual(new Dataset(value).toMaskedMatrixRegression('matrix').y,value.dataset.y.values);assert.throws(()=>new Dataset(value).toMatrixRegression('matrix'),/int64 target vector/);
 });
 
+test('fromSources writes text classes as they are, without sorting them',()=>{
+ const x=[[1,2],[2,3],[3,4]],options={sampleIds:['a','b','c'],taskType:'classification'};
+ const cohort=Dataset.fromSources({nir:x},{...options,y:['orge','blé','Avoine🌾']});
+ assert.deepEqual(cohort.record.dataset.y,{dtype:'<U7',shape:[3],values:['orge','blé','Avoine🌾']});
+ assert.throws(()=>cohort.toMatrixRegression('nir'),/Train on the dataset record to use text classes/);
+ const masked=Dataset.fromSources({nir:x},{...options,y:['orge',null,'blé'],targetMask:[true,false,true]});
+ assert.deepEqual(masked.record.dataset.y,{dtype:'<U4',shape:[3],values:['orge','','blé']});
+ assert.throws(()=>Dataset.fromSources({nir:x},{...options,y:['orge',1,'blé']}),/String dtype mismatch/);
+ assert.equal(Dataset.fromSources({nir:x},{...options,y:[0,1,1]}).record.dataset.y.dtype,'int64');
+});
+
 test('large declared arrays reach nested-values mismatch without a cell-count cap',()=>{
  const source=read();source.dataset.sources[0].array.shape=[10000,2048];
  assert.throws(()=>normalizeDataset(source),/Array shape differs from nested values/);
