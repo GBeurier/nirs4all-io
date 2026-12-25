@@ -37,7 +37,7 @@ static LAYOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Columns whose names form a spectral axis. Blocks side by side may turn it, noise turns it often.
 /// Fewer than ten names with their own prefix beside a longer axis (`C160`, `yield_2019`) are not bands.
-fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     let mut runs: BTreeMap<String, Vec<(&str, f64)>> = BTreeMap::new();
     for name in headers {
         if let Some(c) = BAND_RE.captures(name) {
@@ -135,6 +135,13 @@ pub fn infer_column_roles(
     let check = targets.iter().any(|c| target_doubt(c) > 0)
         || (targets.len() > 1 && targets.iter().any(|c| is_code(c)));
     let text: Vec<_> = text.into_iter().filter(is_other).collect();
+    // An identifier with decimals, or with a few repeated numbers, can be the reference value.
+    let key: Vec<_> = numeric
+        .iter()
+        .copied()
+        .filter(|c| id.as_ref() == Some(&c.name) && (!numbers(c).2 || is_code(c)))
+        .collect();
+    let unsettled = names([text.clone(), aside.clone(), key].concat());
     let (index, text, aside) = (names(index), names(text), names(aside));
     let (numeric, targets) = (names(numeric), names(targets));
     let list = |names: &[&str]| {
@@ -149,8 +156,7 @@ pub fn infer_column_roles(
         warnings.push(format!("file '{file}': proposed targets: {}; proposed as metadata, because the name or the values look like a year, a repetition, a number or a constant: {}{change}", targets.join(", "), aside.join(", ")));
     } else if !bands.is_empty() && (targets.len() > 3 || check) {
         warnings.push(format!("file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {}{change}", targets.join(", ")));
-    } else if !bands.is_empty() && targets.is_empty() && !(text.is_empty() && aside.is_empty()) {
-        let unsettled = [text, aside.clone()].concat();
+    } else if !bands.is_empty() && targets.is_empty() && !unsettled.is_empty() {
         let metadata: Vec<&str> = metadata
             .into_iter()
             .filter(|h| *h != unsettled[0])

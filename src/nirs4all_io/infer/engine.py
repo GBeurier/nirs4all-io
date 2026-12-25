@@ -177,6 +177,9 @@ def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", 
     else:
         targets = ([h for h in others if doubt[h] < 3] or others)[-1:] if len(numeric) > 1 else []
     aside = [h for h in others if bands and h not in targets]
+    # an identifier with decimals, or with a few repeated numbers, can be the reference value
+    key = [id_guess.column] if id_guess and id_guess.column in numeric and (not _numbers(df[id_guess.column])[2] or _is_code(df[id_guess.column])) else []
+    unsettled = text + aside + key
     check = any(doubt[h] for h in targets) or (len(targets) > 1 and any(_is_code(df[h]) for h in targets))
     columns = json.dumps({"targets": targets, "metadata": index + text + aside, "features": "auto"}, ensure_ascii=False)
     change = f"; to change a role, move the name in the columns of the source: {columns}"
@@ -187,9 +190,9 @@ def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", 
         warnings.append(f"file '{file}': proposed targets: {', '.join(targets)}; proposed as metadata, because the name or the values look like a year, a repetition, a number or a constant: {', '.join(aside)}{change}")
     elif bands and (len(targets) > 3 or check):
         warnings.append(f"file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {', '.join(targets)}{change}")
-    elif bands and not targets and (text or aside):
-        example = json.dumps({"targets": (text + aside)[:1], "metadata": index + (text + aside)[1:], "features": "auto"}, ensure_ascii=False)
-        warnings.append(f"file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {', '.join(text + aside)}; for example, set the columns of the source: {example}")
+    elif bands and not targets and unsettled:
+        example = json.dumps({"targets": unsettled[:1], "metadata": index + (text + aside)[1:], "features": "auto"}, ensure_ascii=False)
+        warnings.append(f"file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {', '.join(unsettled)}; for example, set the columns of the source: {example}")
     guesses: list[dict] = []
     for h in headers:
         if desc.is_wavelength_header and h in bands:
@@ -375,7 +378,8 @@ def _first_target_values(spec_dict: dict, feature_src: dict, feature_df: pd.Data
 def _params_from(src: dict) -> LoadingParams:
     """Loading params of a source. A proposal keeps the missing cells: only ``load`` applies the NA policy."""
     params = LoadingParams.from_dict(src.get("params"))
-    params.na = NaConfig(policy=NaPolicy.IGNORE)
+    if params.na is None or params.na.policy in (NaPolicy.AUTO, NaPolicy.ABORT):
+        params.na = NaConfig(policy=NaPolicy.IGNORE)
     return params
 
 

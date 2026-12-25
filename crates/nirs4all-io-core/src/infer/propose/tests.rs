@@ -140,6 +140,21 @@ fn provisional_sources_created_for_unmatched_files() {
     assert!(inputs.contains(&"beta.csv".to_string()));
 }
 
+/// No file holds a number that can be the target: the message names the text column.
+#[test]
+fn files_without_a_target_keep_the_message() {
+    let spectra = "sample_id;site;1000;1005;1010\ns1;a;0.1;0.2;0.3\ns2;b;0.2;0.3;0.4\n";
+    let files = vec![
+        named("spectra.csv", spectra),
+        named("places.csv", "sample_id;town\ns1;Montpellier\ns2;Paris\n"),
+    ];
+    let plan = propose_browser_dataset(&files, &[], &[], &Default::default())
+        .unwrap()
+        .plan;
+    let messages = plan.warnings.iter().filter(|w| w.contains("no target"));
+    assert_eq!(messages.count(), 1, "{:?}", plan.warnings);
+}
+
 /// The target of the spectra may be in the other file.
 #[test]
 fn a_file_of_spectra_beside_a_file_of_references_has_no_warning() {

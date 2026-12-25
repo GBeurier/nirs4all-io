@@ -947,9 +947,22 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
     assembled.audits = audits
     if spec.repetition is not None and not any((block.metadata is not None and spec.repetition in block.metadata.columns) or spec.repetition in block.y_headers for block in assembled.blocks.values()):
         assembled.warnings.append(f"repetition column '{spec.repetition}' is not in the metadata: repeated measurements are not grouped")
+    _warn_names_with_spaces(assembled)
     _refuse_unknown_names(spec, assembled.blocks)
     _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
     return assembled
+
+
+def _warn_names_with_spaces(assembled: AssembledDataset) -> None:
+    """Warn about names of samples or groups that differ only by spaces at the ends: they stay two names."""
+    for column in dict.fromkeys((assembled.identity["sample_id"], assembled.identity["group_id"], assembled.repetition)):
+        frames = [block.metadata for block in assembled.blocks.values() if block.metadata is not None and column in block.metadata.columns]
+        first: dict[str, str] = {}
+        for name in (cell for frame in frames for cell in frame[column] if isinstance(cell, str)):
+            other = first.setdefault(name.strip(), name)
+            if other != name:
+                assembled.warnings.append(f"column '{column}': the names '{other}' and '{name}' differ only by spaces at the ends; they are two names, so correct the file if they are one")
+                break
 
 
 def _refuse_unknown_names(spec: DatasetSpec, blocks: dict[str, PartitionBlock]) -> None:

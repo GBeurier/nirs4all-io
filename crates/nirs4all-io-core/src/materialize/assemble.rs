@@ -43,8 +43,8 @@ use serde_json::{Map, Value};
 
 use super::folds::Fold;
 #[cfg(test)]
-use super::frame::{Cell, Column};
-use super::frame::{Frame, Matrix};
+use super::frame::Column;
+use super::frame::{Cell, Frame, Matrix};
 use super::join::{
     concat_features_with_limits, concat_samples_with_limits, join_tables_with_limits,
     merge_by_key_with_limits,
@@ -1574,6 +1574,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             ));
         }
     }
+    warn_names_with_spaces(&mut assembled);
     refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
     attach_folds(
@@ -1584,6 +1585,35 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         train_rows.as_deref(),
     )?;
     Ok(assembled)
+}
+
+/// Warn about names of samples or groups that differ only by spaces at the ends:
+/// they stay two names.
+fn warn_names_with_spaces(assembled: &mut AssembledDataset) {
+    let identity = &assembled.identity;
+    let columns: IndexSet<&String> = [
+        &identity.sample_id,
+        &identity.group_id,
+        &assembled.repetition,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut warnings = Vec::new();
+    for column in columns {
+        let blocks = assembled.blocks.values();
+        let values = blocks.filter_map(|b| b.metadata.as_ref()?.column(column));
+        let mut first: HashMap<&str, &str> = HashMap::new();
+        let pair = values.flat_map(|c| &c.values).find_map(|cell| {
+            let Cell::Str(name) = cell else { return None };
+            let other = *first.entry(name.trim()).or_insert(name);
+            (other != name).then_some((other, name))
+        });
+        if let Some((other, name)) = pair {
+            warnings.push(format!("column '{column}': the names '{other}' and '{name}' differ only by spaces at the ends; they are two names, so correct the file if they are one"));
+        }
+    }
+    assembled.warnings.extend(warnings);
 }
 
 /// Refuse a grouping by a name that is no metadata column and no target of the

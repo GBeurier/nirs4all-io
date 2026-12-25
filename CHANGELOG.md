@@ -45,7 +45,9 @@
   So are row numbers under an empty name after rows were removed or shuffled.
 - With several files, the Web proposal no longer says that a file of spectra has no target.
 - The warning of `infer` about a table without a target shows the `columns` setting that
-  declares a text column of classes as the target.
+  declares a text column of classes as the target. It also names a column such as `reference`
+  or `code` when it is taken as the identifier but has decimals or a few repeated numbers.
+- The Web proposal keeps this warning when no file has a target.
 - `infer` on a folder says once, not once for each partition, that the labels of the
   metadata files are in no other file. It is a warning when another file has an identifier
   or another number of rows, and a line of `recommendations` otherwise.
@@ -59,7 +61,9 @@
   975.6 twice. In a column selector, the second point is `975.6#1`.
 - **Breaking:** the name of a sample, observation, group or repetition is any text of 1 to
   128 characters, not blank, without control characters: `Blé dur 12`, `Lot 1 é/1`. It is
-  never changed, so `Lot 1` and `Lot 1 ` are two names. They were refused with `Invalid primary
+  never changed, so `Lot 1` and `Lot 1 ` are two names: `load` gives a warning when names of
+  samples or groups differ only by spaces at the ends. It does not compare the two Unicode
+  forms of an accent (`é` as one character or as two). They were refused with `Invalid primary
   identity` or `is not a dag-ml identifier`. A number or a date gives its text: `1e+16`,
   `2026-01-02 00:00:00`. The IDs of sources keep the letters of ASCII, digits, `_`, `-`
   and `.`. Names that were valid give the same bytes.

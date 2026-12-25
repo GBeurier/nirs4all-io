@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
-use crate::infer::column_roles::infer_column_roles;
+use crate::infer::column_roles::{band_names, infer_column_roles};
 use crate::infer::describe::{record_description, select_description_params, warn_inferred_header};
 use crate::infer::identity::detect_sample_id;
 use crate::infer::memory::{
@@ -407,6 +407,7 @@ fn synthesize_provisional_sources(
     }
 
     let base = sources.len();
+    let mut without_target = Some(Vec::new());
     for (offset, file) in files
         .iter()
         .filter(|f| crate::infer::memory::looks_tabular(&f.name))
@@ -415,13 +416,22 @@ fn synthesize_provisional_sources(
         if known_inputs.contains(&file.name) || known_inputs.contains(&file_stem(&file.name)) {
             continue;
         }
-        let source = provisional_source(file, base + offset, plan, options)?;
+        let source = provisional_source(file, base + offset, plan, options, &mut without_target)?;
         if let Some(id) = source.get("id").and_then(Value::as_str) {
             provisional.insert(id.to_string());
         }
         known_inputs.insert(file.name.clone());
         known_inputs.insert(file_stem(&file.name));
         sources.push(source);
+    }
+    let holds_targets = |source: &Value| {
+        let columns = source["columns"].as_array().into_iter().flatten();
+        std::iter::once(source)
+            .chain(columns)
+            .any(|part| part["role"] == "targets")
+    };
+    if !sources.iter().any(holds_targets) {
+        plan.warnings.extend(without_target.into_iter().flatten());
     }
     Ok(())
 }
@@ -433,6 +443,7 @@ fn provisional_source(
     idx: usize,
     plan: &mut DatasetPlan,
     options: &InferOptions,
+    without_target: &mut Option<Vec<String>>,
 ) -> Result<Value, SpecError> {
     let mut desc = describe_bytes(file);
     let id = unique_source_id(&file.name, idx);
@@ -467,9 +478,22 @@ fn provisional_source(
     let profile = table.to_table_profile();
     let mut warnings = vec![];
     let guesses = infer_column_roles(&desc, &profile, &file.name, &mut warnings);
-    warnings.retain(|w| !w.contains("no target is proposed")); // The target may be in another file.
-    plan.warnings.append(&mut warnings);
+    let (without, others): (Vec<_>, Vec<_>) = warnings
+        .into_iter()
+        .partition(|w| w.contains("no target is proposed"));
+    plan.warnings.extend(others);
     let id_col = detect_sample_id(&profile).map(|g| g.column);
+    // The messages without a target wait until all files are read: the target may be a number of another file.
+    let headers: Vec<&str> = profile.columns.iter().map(|c| c.name.as_str()).collect();
+    let numbers = band_names(&headers).is_empty()
+        && guesses
+            .iter()
+            .any(|g| g["role"] == "features" && g["col"].as_str() != id_col.as_deref());
+    if numbers {
+        *without_target = None;
+    } else if let Some(messages) = without_target {
+        messages.extend(without);
+    }
 
     let mut columns: Vec<Value> = Vec::new();
     for role in ["features", "targets", "metadata"] {

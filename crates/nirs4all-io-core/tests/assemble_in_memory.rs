@@ -910,6 +910,24 @@ fn records_path_full_value_carries_x_y_metadata() {
 }
 
 #[test]
+fn names_that_differ_only_by_spaces_give_a_warning() {
+    let spec = DatasetSpec::from_value(&json!({
+        "name": "spaces",
+        "sources": [{"id": "nir", "role": "mixed", "input": "data.csv",
+            "columns": {"targets": ["y"], "metadata": ["id", "lot"], "features": "auto"}}],
+        "sample_index": {"by": "id", "key": "id", "group_id": "lot"},
+    }))
+    .unwrap();
+    let text = "id;lot;1000;1010;y\nS1;A;0.1;0.2;1\nS2;A;0.2;0.3;2\nS1 ;B;0.1;0.2;1\n";
+    let sources = vec![InMemorySource {
+        name: "data.csv".into(),
+        payload: SourcePayload::Bytes(text.into()),
+    }];
+    let assembled = assemble_in_memory(&spec, &sources, &HashMap::new(), None).unwrap();
+    assert_eq!(assembled.warnings, ["column 'id': the names 'S1' and 'S1 ' differ only by spaces at the ends; they are two names, so correct the file if they are one"]);
+}
+
+#[test]
 fn records_keep_every_point_of_a_repeated_wavelength() {
     // Two detectors of a field spectrometer measure at 1005 and at 1013.9.
     let spec = DatasetSpec::from_value(&json!({

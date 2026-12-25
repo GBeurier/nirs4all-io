@@ -124,6 +124,15 @@ def test_an_aggregation_by_a_name_that_is_no_column_is_refused(tmp_path):
     assert loaded.blocks["train"].metadata["id"].tolist() == pd.read_csv(tmp_path / "scans.csv", sep=";")["id"].tolist()
 
 
+def test_names_that_differ_only_by_spaces_give_a_warning(tmp_path):
+    (tmp_path / "data.csv").write_text("id;lot;1000;1010;y\nS1;A;0.1;0.2;1\nS2;A;0.2;0.3;2\nS1 ;B;0.1;0.2;1\n", encoding="utf-8")
+    source = {"id": "nir", "role": "mixed", "input": "data.csv", "columns": {"targets": ["y"], "metadata": ["id", "lot"], "features": "auto"}}
+    spec = {"name": "spaces", "sources": [source], "sample_index": {"by": "id", "key": "id", "group_id": "lot"}}
+    loaded = nio.load(spec, base_dir=tmp_path, target="assembled")
+    assert loaded.warnings == ["column 'id': the names 'S1' and 'S1 ' differ only by spaces at the ends; they are two names, so correct the file if they are one"]
+    assert loaded.blocks["train"].metadata["id"].tolist() == ["S1", "S2", "S1 "]
+
+
 def test_list_of_files_from_mixed_dirs(tmp_path):
     d1, d2 = tmp_path / "d1", tmp_path / "d2"
     d1.mkdir()
