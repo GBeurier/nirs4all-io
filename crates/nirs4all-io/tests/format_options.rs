@@ -131,6 +131,45 @@ fn header_unit_none_reads_a_first_row_of_numbers_as_a_sample() {
     assert_eq!(rows("a,b,c\n0.41,0.42,0.47\n"), 1);
 }
 
+/// Targets and metadata beside spectra without an axis have no header row either.
+#[test]
+fn header_unit_none_of_the_spectra_holds_for_the_files_beside_them() {
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let x = write("x.csv", "0.51,0.52,0.57\n0.41,0.42,0.47\n0.31,0.33,0.38\n");
+    let bands = write("b.csv", "1000,1010,1020\n1,2,4\n2,3,5\n3,4,6\n");
+    let rows = |x: &str, y: &str, options: Value| {
+        let config = json!({"train_x": x, "train_y": y, "global_params": {"delimiter": ","}, "train_x_params": {"header_unit": "none"}, "train_y_params": options});
+        let spec = nirs4all_io_core::spec::normalize::normalize_to_spec_dict(&config).unwrap();
+        let spec = nirs4all_io_core::spec::DatasetSpec::from_value(&spec).unwrap();
+        nirs4all_io::materialize::assemble(&spec, folder.path())
+            .map(|dataset| dataset.blocks["train"].n_samples)
+            .map_err(|error| error.message)
+    };
+    let numbers = write("n.csv", "29.5\n30.1\n31.7\n");
+    let classes = write("c.csv", "low\nhigh\nlow\n");
+    let pandas = write("p.csv", "0\n29.5\n30.1\n31.7\n");
+    let named = write("h.csv", "protein\n29.5\n30.1\n31.7\n");
+    for y in [&numbers, &classes, &pandas, &named] {
+        assert_eq!(rows(&x, y, json!({})), Ok(3), "{y}");
+    }
+    for y in [&numbers, &pandas, &named] {
+        assert_eq!(rows(&bands, y, json!({})), Ok(3), "{y}");
+    }
+    // A row more is a measured value, and a declared header row is obeyed.
+    let longer = write("l.csv", "28.5\n29.5\n30.1\n31.7\n");
+    assert!(rows(&bands, &longer, json!({}))
+        .unwrap_err()
+        .contains("not row-aligned"));
+    assert!(rows(&x, &numbers, json!({"has_header": true}))
+        .unwrap_err()
+        .contains("not row-aligned"));
+}
+
 /// The options of a table act beside the parameters as they do in `format`.
 #[test]
 fn an_option_beside_the_parameters_is_never_left_out() {

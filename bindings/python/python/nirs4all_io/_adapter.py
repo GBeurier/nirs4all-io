@@ -174,10 +174,11 @@ def _source_alignment(blocks: dict[str, Any], order: list[str]) -> dict[str, lis
     return aligned
 
 
-def _target_tables(blocks: dict[str, Any], order: list[str]) -> list[np.ndarray]:
+def _target_tables(blocks: dict[str, Any], order: list[str], one_kind: bool) -> list[np.ndarray]:
     """Return the targets by partition, so that the dataset numbers the classes of the training rows first.
 
     Partitions without targets before the first labelled one are joined with it.
+    ``one_kind`` refuses a column that is text in one partition and numbers in another.
     """
     labelled = [index for index, part in enumerate(order) if blocks[part]["y"] is not None]
     if not labelled:
@@ -198,7 +199,7 @@ def _target_tables(blocks: dict[str, Any], order: list[str]) -> list[np.ndarray]
         for position, column in enumerate(permutation):
             if np.any(~pd.isna(table[:, column])):
                 kind = "categorical" if columns[column]["kind"] == "classification_string" else "numeric"
-                if kinds[position] is not None and kinds[position] != kind:
+                if one_kind and kinds[position] is not None and kinds[position] != kind:
                     raise ValueError(f"SpectroDataset target kind differs for {headers[position]!r}")
                 kinds[position] = kind
         decoded[part] = table[:, permutation]
@@ -247,7 +248,7 @@ def to_spectrodataset(
     order = [p for p in _PARTITION_ORDER if p in blocks and blocks[p]["x"]]
     alignment = (align(full, order) if align else _source_alignment(blocks, order)) if order else {}
     order = list(alignment)
-    targets = _target_tables(blocks, order)
+    targets = _target_tables(blocks, order, one_kind=align is None)
     metadata = _metadata_table(blocks, order)
     canonical = blocks[order[0]] if order else {}
     prepared: dict[str, tuple[list[np.ndarray], list[list[tuple[str, np.ndarray]]]]] = {}

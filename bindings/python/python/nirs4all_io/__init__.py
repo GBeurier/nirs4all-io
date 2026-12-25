@@ -448,7 +448,8 @@ def load(
         align: For ``"spectrodataset"``, chooses the columns of each partition. It takes
             the assembled ``dict`` and the names of its partitions, and returns for each
             one the ``(source, columns)`` pairs that go to the dataset, in the order of
-            the first partition. The dataset takes the partitions in the order of the result. By default, the partitions must hold the same columns.
+            the first partition. The dataset takes the partitions in the order of the result, and targets
+            that are text in one partition only. By default, the partitions must hold the same columns.
 
     Returns:
         The assembled summary ``dict`` or a ``SpectroDataset``.

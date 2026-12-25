@@ -631,6 +631,9 @@ class AggregateSpec:
             return None  # only an absent/null block is "no aggregation"; an empty object is a present block with the defaults
         if not isinstance(d, dict):
             raise SpecError("aggregate must be an object")
+        unknown = [key for key in d if key not in {"by", "method", "exclude_outliers", "outlier_threshold"}]
+        if unknown:
+            raise SpecError(f"aggregate: unknown key '{unknown[0]}'; write {{\"by\": a column, \"method\": \"mean\"}}")
         return cls(
             by=None if isinstance(d.get("by"), bool) else _column_name(d.get("by"), "aggregate.by"),  # ``true``: by the target value
             method=AggregateMethod.coerce(d.get("method", "mean"), field="aggregate.method"),

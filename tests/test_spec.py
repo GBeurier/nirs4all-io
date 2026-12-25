@@ -200,6 +200,11 @@ def test_the_name_of_a_column_must_be_text(name):
         DatasetSpec.from_dict(spec)
 
 
+def test_an_unknown_key_of_an_aggregation_is_refused():
+    with pytest.raises(SpecError, match="aggregate: unknown key 'group_by'"):
+        DatasetSpec.from_dict({"sources": [{"id": "x", "role": "features", "input": "X.csv"}], "aggregate": {"group_by": "sid"}})
+
+
 def test_false_declares_no_repetition():
     config = {"train_x": "X.csv"}
     assert normalize_to_spec_dict({**config, "repetition": False}) == normalize_to_spec_dict(config)

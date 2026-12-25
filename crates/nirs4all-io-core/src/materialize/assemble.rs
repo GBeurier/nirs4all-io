@@ -37,7 +37,9 @@ use crate::conventions::engine::get_stem;
 use crate::spec::dataset_spec::{
     AggregateSpec, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
 };
-use crate::spec::enums::{Cardinality, Coverage, MergeMode, NaPolicy, Role, SourceKind};
+use crate::spec::enums::{
+    Cardinality, Coverage, HeaderUnit, MergeMode, NaPolicy, Role, SourceKind,
+};
 use crate::spec::selectors::Selector;
 use crate::spec::SpecError;
 use indexmap::{IndexMap, IndexSet};
@@ -1367,6 +1369,56 @@ fn build_source_table(
     })
 }
 
+/// The spectra of the same partition that `header_unit: none` declares without an axis,
+/// for targets or metadata that do not say whether they have a header row.
+fn spectra_without_header<'a>(
+    source: &SourceSpec,
+    spec: &DatasetSpec,
+    tables: &'a IndexMap<String, SourceTable>,
+) -> Option<&'a SourceTable> {
+    let params = effective_params(&spec.params, &source.params);
+    let open = params.has_header.is_none()
+        && matches!(params.header_unit, None | Some(HeaderUnit::None))
+        && !matches!(source.role, Role::Features | Role::Mixed);
+    let partition = source.partition.map(|part| part.value());
+    tables.values().find(|table| {
+        open && table.partition.as_deref() == partition
+            && table.header_unit == "none"
+            && has_role(table, "features")
+    })
+}
+
+/// Read targets or metadata beside spectra without an axis. A first row of numbers is a
+/// sample here too. One row less or more than the spectra tells a wrong reading: names of
+/// classes that were read as a header, or the names 0, 1, 2 that pandas writes.
+fn read_beside_spectra(
+    source: &SourceSpec,
+    spectra: &SourceTable,
+    audits: &mut Vec<Value>,
+    read: impl Fn(&SourceSpec, &mut Vec<Value>) -> Result<SourceTable, SpecError>,
+) -> Result<SourceTable, SpecError> {
+    let positions = |table: &SourceTable| {
+        let mut names = table.roles.iter().map(|(name, _)| name).enumerate();
+        names.all(|(column, name)| *name == column.to_string())
+    };
+    let mut source = source.clone();
+    source.params.header_unit = Some(HeaderUnit::None);
+    let mut seen = Vec::new();
+    let table = read(&source, &mut seen)?;
+    let (rows, expected) = (table.df.n_rows, spectra.df.n_rows);
+    if rows + 1 == expected && positions(spectra) || rows == expected + 1 {
+        source.params.has_header = Some(rows > expected);
+        let mut other_seen = Vec::new();
+        let other = read(&source, &mut other_seen)?;
+        if other.df.n_rows == expected && positions(&other) {
+            audits.append(&mut other_seen);
+            return Ok(other);
+        }
+    }
+    audits.append(&mut seen);
+    Ok(table)
+}
+
 fn read_variation_frame_mem(
     variation: &VariationSpec,
     spec: &DatasetSpec,
@@ -1558,10 +1610,14 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     let mut audits: Vec<Value> = Vec::new();
     let mut tables: IndexMap<String, SourceTable> = IndexMap::new();
     for s in &spec.sources {
-        tables.insert(
-            s.id.clone(),
-            build_source_table(s, spec, sources, &mut audits, tabular_limits, options)?,
-        );
+        let read = |source: &SourceSpec, audits: &mut Vec<Value>| {
+            build_source_table(source, spec, sources, audits, tabular_limits, options)
+        };
+        let table = match spectra_without_header(s, spec, &tables) {
+            Some(spectra) => read_beside_spectra(s, spectra, &mut audits, read)?,
+            None => read(s, &mut audits)?,
+        };
+        tables.insert(s.id.clone(), table);
     }
 
     let mut partitions: Vec<String> = tables

@@ -1050,6 +1050,12 @@ impl AggregateSpec {
             return Ok(None);
         };
         let m = as_object(d, "aggregate")?;
+        let known = ["by", "method", "exclude_outliers", "outlier_threshold"];
+        if let Some(key) = m.keys().find(|key| !known.contains(&key.as_str())) {
+            return Err(SpecError::new(format!(
+                "aggregate: unknown key '{key}'; write {{\"by\": a column, \"method\": \"mean\"}}"
+            )));
+        }
         Ok(Some(Self {
             // `true`: by the target value.
             by: column_name(m.get("by").filter(|by| !by.is_boolean()), "aggregate.by")?,
@@ -1287,6 +1293,13 @@ mod tests {
                 format!("{key} must be the name of a column, got int")
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_key_of_an_aggregation_is_refused() {
+        let spec = json!({"sources": [{"id": "x", "role": "features", "input": "X.csv"}], "aggregate": {"group_by": "sid"}});
+        let error = DatasetSpec::from_value(&spec).unwrap_err();
+        assert!(error.message.contains("aggregate: unknown key 'group_by'"));
     }
 
     #[test]

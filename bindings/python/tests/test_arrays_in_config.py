@@ -84,3 +84,7 @@ def test_the_caller_aligns_the_partitions_and_the_training_classes_come_first():
     dataset = nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset, align=align)
     assert dataset.samples == [("train", [[1.0, 2.0]], ["a", "b"]), ("test", [[3.0, 4.0]], ["a", "b"])]
     assert dataset.targets == [["wheat"], ["barley"]]
+    # A text among the numbers of one partition is for this caller to judge.
+    config |= {"train_y": pd.DataFrame({"class": [1.5]}), "test_y": pd.DataFrame({"class": ["<LOD"]})}
+    dataset = nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset, align=align)
+    assert dataset.targets == [[1.5], ["<LOD"]]
