@@ -32,6 +32,48 @@
   that is far too good is a sign of this error. Rust: `infer_column_roles` takes the
   file name and the list of warnings.
 - `infer` on one table no longer warns `unassigned files` about the table that it reads.
+- `infer` on one table with spectra no longer proposes a year, a plot, a repetition, a
+  block, a batch, a counter or a constant as a target beside a real one. A whole-number
+  column with such a name is metadata, and so is a constant. Whole numbers that only count
+  or hold years are metadata when another numeric column can be the target, and the
+  proposed target, with a warning, when none can. Repeated whole numbers with an unknown
+  name beside another target stay targets, with a warning. Each warning lists the proposed
+  targets and the `columns` setting to edit. Without spectra, such a name is no longer
+  proposed as the target. A column with the name of an identifier is never proposed as a
+  target, also when its values have decimals (`sample_id` with 1.1, 1.1, 1.2).
+- The index that pandas writes in Parquet (`__index_level_0__`) is metadata, not a target.
+  So are row numbers under an empty name after rows were removed or shuffled.
+- With several files, the Web proposal no longer says that a file of spectra has no target.
+- The warning of `infer` about a table without a target shows the `columns` setting that
+  declares a text column of classes as the target.
+- `infer` on a folder says once, not once for each partition, that the labels of the
+  metadata files are in no other file. It is a warning when another file has an identifier
+  or another number of rows, and a line of `recommendations` otherwise.
+- `infer` on one table with a missing cell, for example one reference value, makes a proposal;
+  it stopped with an NA error. With a separate file of targets, the task is proposed too.
+  `load` keeps its rules: a missing target stays NaN, a missing spectral value is refused
+  with its column and row. No loaded value changes.
+- Load decoded spectra in which a wavelength repeats, such as an SVC `.sig` file
+  that keeps the overlap of its detectors. They were refused with `ambiguous column
+  name '975.6'`. X has all the points in the order of the file, and the axis has
+  975.6 twice. In a column selector, the second point is `975.6#1`.
+- **Breaking:** the name of a sample, observation, group or repetition is any text of 1 to
+  128 characters, not blank, without control characters: `Blé dur 12`, `Lot 1 é/1`. It is
+  never changed, so `Lot 1` and `Lot 1 ` are two names. They were refused with `Invalid primary
+  identity` or `is not a dag-ml identifier`. A number or a date gives its text: `1e+16`,
+  `2026-01-02 00:00:00`. The IDs of sources keep the letters of ASCII, digits, `_`, `-`
+  and `.`. Names that were valid give the same bytes.
+- Say what to do when the join key repeats in both sources, for example a
+  `sample_id` with one row for each scan in the spectra and in the targets. The
+  message names the key to declare, `[sample_id, scan]`, with a column that
+  numbers the scans in both files, and `how: m:1` for one target for each sample.
+  Such rows are still refused: their order does not say which scan is which.
+- `load(..., target="spectrodataset")` keeps the ids of the sources in `source_ids`, so that
+  a nirs4all recipe can name them.
+- Read `aggregate: {by: site, method: median}` beside `train_x`, as beside `sources`.
+  This documented form was refused.
+- Python: the refusal of a YAML key that is not text names the key and says to write it
+  in quotes. YAML reads `on` in `join: {on: id}` as true.
 - Refuse the features of a source with `kind: lookup`. They were joined, then left
   out of X without a message. The message names the two forms to write: `kind: table`
   adds the values to X through the same join, and `role: metadata` keeps them as
@@ -47,6 +89,8 @@
   metadata column and no target of the loaded data, and list these columns. A
   misspelt name was accepted without a message, so a host could believe that the
   groups were kept together. The root key `repetition` still gives a warning.
+  When the name is only a join key, the message names the setting that keeps its values,
+  as for `aggregate.by`.
 - Refuse an `aggregate` by a name that is no metadata column and no target of the
   loaded data, and list these columns. This includes a feature, and a key that is not
   kept as metadata. The scores were left without aggregation. No name, `true` and `y`

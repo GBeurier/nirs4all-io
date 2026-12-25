@@ -38,8 +38,8 @@ fingerprints identify the selected content.
 
 The provider requires one source row per imported sample. It refuses missing
 or duplicate source rows, undeclared profile or geometry combinations and
-selection of individual columns. Sample and group identifiers must meet the
-DMD identifier grammar. The dense DatasetPackage provider remains a separate
+selection of individual columns. A sample or group name is any text of 1 to
+128 characters without control characters. The dense DatasetPackage provider remains a separate
 entry point with its own supported payloads.
 
 Use `SourceProvider::from_file_dataset` to project a source from an admitted
