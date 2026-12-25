@@ -1610,9 +1610,18 @@ fn refuse_unknown_names(
         ("aggregate.by", aggregate),
     ] {
         if let Some(name) = name.filter(|name| !columns.contains(*name)) {
+            let quoted = crate::pyfmt::py_repr(&name.as_str().into());
+            let is_key = spec.sources.iter().any(|source| {
+                let mut keys = key_list(&source.key).into_iter().flatten();
+                keys.any(|key| key == *name) || join_key_columns(source).contains(name)
+            });
+            let remedy = if is_key {
+                format!("; {quoted} is only a join key: to keep its values, set sample_index: {{by: id, key: {name}}}")
+            } else {
+                String::new()
+            };
             return Err(SpecError::new(format!(
-                "{field}: {} is not a column of the data; metadata columns and targets: {}",
-                crate::pyfmt::py_repr(&name.as_str().into()),
+                "{field}: {quoted} is not a column of the data; metadata columns and targets: {}{remedy}",
                 crate::pyfmt::py_repr(&columns.into_iter().collect())
             )));
         }

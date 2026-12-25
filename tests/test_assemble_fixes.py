@@ -117,7 +117,11 @@ def test_an_aggregation_by_a_name_that_is_no_column_is_refused(tmp_path):
     for name in ["bacth", "id", "w"]:
         with pytest.raises(SpecError) as error:
             nio.load({**spec, "aggregate": {"by": name, "method": "mean"}}, base_dir=tmp_path, target="assembled")
-        assert str(error.value) == f"aggregate.by: {name!r} is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']"
+        assert str(error.value) == f"aggregate.by: {name!r} is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']" + (
+            "; 'id' is only a join key: to keep its values, set sample_index: {by: id, key: id}" if name == "id" else ""
+        )
+    loaded = nio.load({**spec, "aggregate": {"by": "id"}, "sample_index": {"by": "id", "key": "id"}}, base_dir=tmp_path, target="assembled")
+    assert loaded.blocks["train"].metadata["id"].tolist() == pd.read_csv(tmp_path / "scans.csv", sep=";")["id"].tolist()
 
 
 def test_list_of_files_from_mixed_dirs(tmp_path):

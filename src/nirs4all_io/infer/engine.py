@@ -188,7 +188,8 @@ def infer_column_roles(desc: FileDescription, df: pd.DataFrame, file: str = "", 
     elif bands and (len(targets) > 3 or check):
         warnings.append(f"file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {', '.join(targets)}{change}")
     elif bands and not targets and (text or aside):
-        warnings.append(f"file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {', '.join(text + aside)}")
+        example = json.dumps({"targets": (text + aside)[:1], "metadata": index + (text + aside)[1:], "features": "auto"}, ensure_ascii=False)
+        warnings.append(f"file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {', '.join(text + aside)}; for example, set the columns of the source: {example}")
     guesses: list[dict] = []
     for h in headers:
         if desc.is_wavelength_header and h in bands:

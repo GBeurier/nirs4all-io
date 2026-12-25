@@ -337,6 +337,25 @@ fn a5_inputs(metadata: &str) -> Vec<NamedBytes> {
     .collect()
 }
 
+/// Said once for the two partitions: a warning only when the numbers of rows differ.
+#[test]
+fn a5_unshared_labels_are_said_once() {
+    for (metadata, warns) in [
+        ("sample_id;site\ns1;A\ns2;B\ns3;C\n", 0),
+        ("sample_id;site\ns1;A\ns2;B\n", 1),
+    ] {
+        let mut inputs = a5_inputs(metadata);
+        for input in a5_inputs("sample_id;site\nt1;A\nt2;B\nt3;C\n") {
+            let name = input.name.replace("cal", "val");
+            inputs.push(NamedBytes { name, ..input });
+        }
+        let plan = infer_named_bytes(&inputs, &Default::default()).unwrap();
+        let said = |texts: &[String]| texts.iter().filter(|t| t.contains("not shared")).count();
+        assert_eq!(said(&plan.warnings), warns, "{:?}", plan.warnings);
+        assert_eq!(said(&plan.recommendations), 1 - warns);
+    }
+}
+
 #[test]
 fn a5_metadata_labels_keep_unverified_positional_values() {
     for (metadata, labels, other, values) in [
@@ -371,7 +390,7 @@ fn a5_metadata_labels_keep_unverified_positional_values() {
         assert!(plan.identity.is_none());
         assert!(plan.alignment.is_empty());
         assert!(plan.params.get("identity_repetition").is_none());
-        assert!(plan.warnings.iter().any(|warning| warning == "partition train: metadata label 'name' in source 'train_m' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity"));
+        assert!(plan.recommendations.iter().any(|note| note == "metadata labels are not shared with features or targets: 'name' in source 'train_m'; rows stay positional and are not verified by id; add the same column to the features or targets to align by identity"));
         let sources = inputs
             .iter()
             .map(|input| InMemorySource {
@@ -556,7 +575,7 @@ fn a5_i6_only_reprofiles_metadata_without_any_global_identity() {
             comma
         );
         assert_eq!(
-            plan.warnings
+            plan.recommendations
                 .iter()
                 .any(|text| text.contains("not shared with features or targets")),
             warning

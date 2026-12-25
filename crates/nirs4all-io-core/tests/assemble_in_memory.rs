@@ -668,9 +668,17 @@ fn an_aggregation_by_a_name_that_is_no_column_is_refused() {
     for name in ["bacth", "id", "w"] {
         assert_eq!(
             load_scans(json!({"aggregate": {"by": name, "method": "mean"}})).unwrap_err().message,
-            format!("aggregate.by: '{name}' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']")
+            format!("aggregate.by: '{name}' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']{}", if name == "id" { "; 'id' is only a join key: to keep its values, set sample_index: {by: id, key: id}" } else { "" })
         );
     }
+    let kept = json!({"aggregate": {"by": "id"}, "sample_index": {"by": "id", "key": "id"}});
+    let kept = load_scans(kept).unwrap();
+    assert!(kept.blocks["train"]
+        .metadata
+        .as_ref()
+        .unwrap()
+        .column("id")
+        .is_some());
 }
 
 /// A file with several signals loads its spectrum, not the instrument background

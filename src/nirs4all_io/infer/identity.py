@@ -200,6 +200,15 @@ def source_preview(source: dict, refs: dict) -> tuple[pd.DataFrame, pd.DataFrame
     return pd.concat(frames, ignore_index=True), pd.concat(raw_frames, ignore_index=True)
 
 
+def _report_unshared_labels(plan: DatasetPlan | None, labels: list[tuple[str, str, bool]], keyed: bool) -> None:
+    """Name the metadata labels that nothing can check, once: a warning when the rows may not match, else a note."""
+    if plan is None or not labels:
+        return
+    names = ", ".join(f"'{column}' in source '{source}'" for source, column, _ in labels)
+    message = f"metadata labels are not shared with features or targets: {names}; rows stay positional and are not verified by id; add the same column to the features or targets to align by identity"
+    (plan.warnings if keyed or any(differs for _, _, differs in labels) else plan.recommendations).append(message)
+
+
 def key_sources_by_id(spec: dict, refs: dict, plan: DatasetPlan | None = None) -> None:
     """Propose generated, partition-local keys without comparing or joining ids.
 
@@ -218,6 +227,7 @@ def key_sources_by_id(spec: dict, refs: dict, plan: DatasetPlan | None = None) -
         return
     partitions = list(dict.fromkeys(source.get("partition") for source in sources))
     groups = []
+    labels: list[tuple[str, str, bool]] = []  # source, column, whether its number of rows differs from X
     for partition in partitions:
         group = [source for source in sources if source.get("partition") == partition]
         anchor = next((source for source in group if source.get("role") in ("features", "mixed")), None)
@@ -234,9 +244,7 @@ def key_sources_by_id(spec: dict, refs: dict, plan: DatasetPlan | None = None) -
             if source is not anchor and guess is not None and (not guess.unique or pd.api.types.is_float_dtype(frame[guess.column])):
                 guess = None
             if source.get("role") == "metadata" and guess is not None and not any(other.get("role") != "metadata" and guess.column in profiles[other["id"]][0].columns for other in group):
-                if plan is not None:
-                    name = "null" if partition is None else str(partition)
-                    plan.warnings.append(f"partition {name}: metadata label '{guess.column}' in source '{source['id']}' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity")
+                labels.append((source["id"], guess.column, len(frame) != len(profiles[anchor["id"]][0])))
                 guess = None
             guesses[source["id"]] = guess
         guess = guesses[anchor["id"]] or next((value for value in guesses.values() if value is not None), None)
@@ -264,11 +272,11 @@ def key_sources_by_id(spec: dict, refs: dict, plan: DatasetPlan | None = None) -
                 params.pop("decimal_separator", None)
                 if decimal == ",":
                     params["decimal_separator"] = decimal
+                entry_label = (source["id"], label.column, len(neutral[0]) != len(profiles[anchor["id"]][0]))
+                if entry_label not in labels:
+                    labels.append(entry_label)
                 if plan is not None:
                     name = "null" if partition is None else str(partition)
-                    warning = f"partition {name}: metadata label '{label.column}' in source '{source['id']}' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity"
-                    if warning not in plan.warnings:
-                        plan.warnings.append(warning)
                     entry = plan.params.get(Path(inputs[0]).name, {})
                     entry.pop("decimal_separator", None)
                     if decimal == ",":
@@ -277,7 +285,9 @@ def key_sources_by_id(spec: dict, refs: dict, plan: DatasetPlan | None = None) -
                         entry["decimal_separator"] = {"value": ",", "score": round(score, 3)}
                         if pd.api.types.is_numeric_dtype(profiles[source["id"]][0][label.column]):
                             plan.warnings.append(f"partition {name}: metadata label '{label.column}' in source '{source['id']}' also reads as numbers under decimal ','; source-wide decimals can rewrite or merge its values; declare decimal_separator '.' to keep comma-form values as text in this source")
+        _report_unshared_labels(plan, labels, keyed=False)
         return
+    _report_unshared_labels(plan, labels, keyed=True)
     key = selected.column
     spec["sample_index"] = {"by": "id", "key": key}
     if plan is not None and plan.identity is None:

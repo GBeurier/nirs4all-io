@@ -7,6 +7,7 @@
   {"name": "only_bands", "before": [], "bands": ["X1100", "X1120", "X1140"], "targets": [], "metadata": []},
   {"name": "row_numbers", "before": ["", "protein"], "bands": ["X1100", "X1120", "X1140"], "targets": ["protein"], "metadata": ["Unnamed: 0"]},
   {"name": "classes", "before": ["sample_id", "variety"], "bands": ["X1100", "X1120", "X1140"], "targets": [], "metadata": ["variety"], "warning": "declare it as the target: variety"},
+  {"name": "classes_and_row_numbers", "before": ["", "variety"], "bands": ["X1100", "X1120", "X1140"], "targets": [], "metadata": ["Unnamed: 0", "variety"], "warning": "for example, set the columns of the source: {\"targets\": [\"variety\"], \"metadata\": [\"Unnamed: 0\"], \"features\": \"auto\"}"},
   {"name": "many_references", "before": ["protein", "fat", "ash", "starch"], "bands": ["X1100", "X1120", "X1140"], "targets": ["protein", "fat", "ash", "starch"], "metadata": [], "warning": "check them: protein, fat, ash, starch"},
   {"name": "id_after_the_target", "before": ["a", "b"], "bands": ["sample_no_id"], "targets": ["b"], "metadata": [], "warning": "check the role of 'b'", "values": {"sample_no_id": [11, 12, 13, 14, 15, 16, 17, 18]}},
   {"name": "year_after_the_target", "before": ["a", "yield"], "bands": ["year"], "targets": ["yield"], "metadata": [], "warning": "check the role of 'yield'", "values": {"year": [2021, 2022, 2021, 2022, 2021, 2022, 2021, 2022]}},

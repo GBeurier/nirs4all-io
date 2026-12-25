@@ -962,7 +962,9 @@ def _refuse_unknown_names(spec: DatasetSpec, blocks: dict[str, PartitionBlock]) 
         names["aggregate.by"] = spec.aggregate.by
     for field_name, name in names.items():
         if name is not None and name not in columns:
-            raise SpecError(f"{field_name}: {name!r} is not a column of the data; metadata columns and targets: {columns}")
+            is_key = any(name in {*([source.key] if isinstance(source.key, str) else source.key or []), *_join_key_columns(source)} for source in spec.sources)
+            remedy = f"; {name!r} is only a join key: to keep its values, set sample_index: {{by: id, key: {name}}}" if is_key else ""
+            raise SpecError(f"{field_name}: {name!r} is not a column of the data; metadata columns and targets: {columns}{remedy}")
 
 
 def _has_role(table: SourceTable, role: str) -> bool:

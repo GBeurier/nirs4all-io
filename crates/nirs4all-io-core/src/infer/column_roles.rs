@@ -150,7 +150,12 @@ pub fn infer_column_roles(
     } else if !bands.is_empty() && (targets.len() > 3 || check) {
         warnings.push(format!("file '{file}': all numeric columns beside the spectral bands are proposed as targets; check them: {}{change}", targets.join(", ")));
     } else if !bands.is_empty() && targets.is_empty() && !(text.is_empty() && aside.is_empty()) {
-        warnings.push(format!("file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {}", [text, aside.clone()].concat().join(", ")));
+        let unsettled = [text, aside.clone()].concat();
+        let metadata: Vec<&str> = metadata
+            .into_iter()
+            .filter(|h| *h != unsettled[0])
+            .collect();
+        warnings.push(format!("file '{file}': no target is proposed; if one of these columns holds the values to predict, declare it as the target: {}; for example, set the columns of the source: {{\"targets\": [{}], \"metadata\": [{}], \"features\": \"auto\"}}", unsettled.join(", "), list(&unsettled[..1]), list(&metadata)));
     }
 
     let guess = |col: &str, role: Role, score: f64, ev: &str| serde_json::json!({"col": col, "role": role.value(), "score": score, "evidence": [ev]});

@@ -389,6 +389,29 @@ fn missing_warning(audit: &Value, label: &str, id: &str) -> Option<String> {
     })
 }
 
+/// Name the metadata labels that nothing can check, once: a warning when the rows may not match, else a note.
+fn report_unshared_labels(
+    plan: &mut DatasetPlan,
+    sources: &[Value],
+    labels: &[(usize, String, bool)],
+    keyed: bool,
+) {
+    if labels.is_empty() {
+        return;
+    }
+    let names = labels.iter().map(|(index, column, _)| {
+        let id = sources[*index]["id"].as_str().unwrap_or("");
+        format!("'{column}' in source '{id}'")
+    });
+    let names = names.collect::<Vec<_>>().join(", ");
+    let message = format!("metadata labels are not shared with features or targets: {names}; rows stay positional and are not verified by id; add the same column to the features or targets to align by identity");
+    if keyed || labels.iter().any(|label| label.2) {
+        plan.warnings.push(message);
+    } else {
+        plan.recommendations.push(message);
+    }
+}
+
 /// Propose only partition-local identity, using every member's bounded prefix.
 /// No equality, full coverage or duplicate validation belongs to discovery.
 pub fn configure_generated_keys(
@@ -457,7 +480,7 @@ pub fn configure_generated_keys(
     let mut profiles: HashMap<usize, TableProfile> = HashMap::new();
     let mut samples: HashMap<usize, Vec<Vec<u8>>> = HashMap::new();
     let mut groups = Vec::new();
-    let mut filtered_labels = Vec::new();
+    let mut labels: Vec<(usize, String, bool)> = Vec::new();
     for partition in partitions {
         let indices: Vec<usize> = (0..sources.len())
             .filter(|&i| sources[i]["partition"] == partition)
@@ -521,7 +544,8 @@ pub fn configure_generated_keys(
                             && profiles[other].has_column(&label.column)
                     })
                 }) {
-                    filtered_labels.push((index, label.column, partition.clone()));
+                    let differs = table.n_rows != profiles[&anchor].n_rows;
+                    labels.push((index, label.column, differs));
                     guess = None;
                 }
             }
@@ -532,17 +556,10 @@ pub fn configure_generated_keys(
             .or_else(|| indices.iter().find_map(|i| guesses[i].clone()));
         groups.push((indices, anchor, selected));
     }
-    for (index, column, partition) in filtered_labels {
-        if inference {
-            let partition = partition.as_str().unwrap_or("null");
-            let id = sources[index]["id"].as_str().unwrap_or("");
-            plan.warnings.push(format!("partition {partition}: metadata label '{column}' in source '{id}' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity"));
-        }
-    }
     let Some(selected) = groups.iter().find_map(|(_, _, guess)| guess.clone()) else {
         // Neutral profiles affect only decimal voting after all groups failed
         // identity selection. They never choose or promote a generated key.
-        for (indices, _, _) in &groups {
+        for (indices, anchor, _) in &groups {
             for &index in indices {
                 if sources[index]["role"] != "metadata"
                     || sources[index]["params"]["decimal_separator"] != ","
@@ -575,6 +592,14 @@ pub fn configure_generated_keys(
                 }) {
                     continue;
                 }
+                let entry = (
+                    index,
+                    label.column.clone(),
+                    neutral.n_rows != profiles[anchor].n_rows,
+                );
+                if !labels.contains(&entry) {
+                    labels.push(entry);
+                }
                 recompute_decimal(
                     &mut sources[index],
                     plan,
@@ -587,10 +612,6 @@ pub fn configure_generated_keys(
                     let partition = sources[index]["partition"].as_str().unwrap_or("null");
                     let id = sources[index]["id"].as_str().unwrap_or("");
                     let column = &label.column;
-                    let warning = format!("partition {partition}: metadata label '{column}' in source '{id}' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity");
-                    if !plan.warnings.contains(&warning) {
-                        plan.warnings.push(warning);
-                    }
                     if sources[index]["params"]["decimal_separator"] == ","
                         && profiles[&index]
                             .column(column)
@@ -601,8 +622,14 @@ pub fn configure_generated_keys(
                 }
             }
         }
+        if inference {
+            report_unshared_labels(plan, &sources, &labels, false);
+        }
         return;
     };
+    if inference {
+        report_unshared_labels(plan, &sources, &labels, true);
+    }
     let key = selected.column;
     spec["sample_index"] = json!({"by":"id","key":key});
     if inference && plan.identity.is_none() {

@@ -164,8 +164,8 @@ def _a5_files(root, files):
         (root / name).write_text(text, encoding="utf-8")
 
 
-def _a5_warning(partition, column, source):
-    return f"partition {partition}: metadata label '{column}' in source '{source}' is not shared with features or targets; rows stay positional and are not verified by id; declare a key or join to align by identity"
+def _a5_labels(names):
+    return f"metadata labels are not shared with features or targets: {names}; rows stay positional and are not verified by id; add the same column to the features or targets to align by identity"
 
 
 @pytest.mark.parametrize("method", ["automatic", "infer"])
@@ -189,7 +189,8 @@ def test_a5_public_metadata_labels_remain_unverified_rows(tmp_path, method, form
         assert plan.identity is None
         assert plan.alignment == []
         assert "identity_repetition" not in plan.params
-        assert _a5_warning("train", "name", "train_m") in plan.warnings
+        assert _a5_labels("'name' in source 'train_m'") in plan.recommendations
+        assert not any("not shared" in warning for warning in plan.warnings)
     for source in spec.to_dict()["sources"]:
         assert source.get("key") is None
         assert not any(source.get("join", {}).get(field) for field in ("on", "left_on", "right_on"))
@@ -232,10 +233,10 @@ def test_a5_causal_identity_controls(tmp_path, case):
     files = {"X.csv": _A5_X, "Y.csv": _A5_Y, "M.csv": "name;site\ns1;A\ns2;B\ns3;C\n"}
     key = None
     refused = False
-    warnings = 1
+    labels = 1
     if case == "shared":
         files.update({"X.csv": "name;400\ns1;0.1\ns2;0.3\ns3;0.5\n", "Y.csv": "name;y\ns3;3.5\ns1;1.5\ns2;2.5\n"})
-        key, warnings = "name", 0
+        key, labels = "name", 0
     elif case == "anchor-id":
         files.update({"X.csv": "id;400\ns1;0.1\ns2;0.3\ns3;0.5\n", "Y.csv": "id;y\ns3;3.5\ns1;1.5\ns2;2.5\n"})
         key, refused = "id", True
@@ -244,24 +245,22 @@ def test_a5_causal_identity_controls(tmp_path, case):
         key, refused = "code", True
     elif case == "target-name":
         files["Y.csv"] = "name\ns1\ns2\ns3\n"
-        key, refused, warnings = "name", True, 0
+        key, refused, labels = "name", True, 0
     elif case == "column-presence":
         files.update({"X.csv": "code;400\n1.5;0.1\n1.5;0.3\n2.5;0.5\n", "M.csv": "code;site\n1;A\n2;B\n3;C\n"})
-        key, refused, warnings = "code", True, 0
+        key, refused, labels = "code", True, 0
     elif case == "metadata-sharing":
         sources.append({"id": "m2", "input": "M2.csv", "role": "metadata", "partition": "train", "join": {"to": "x"}})
         files["M2.csv"] = "name;batch\ns1;a\ns2;b\ns3;c\n"
-        warnings = 2
     elif case in ("mixed-partitions", "two-local-partitions"):
         sources += _a5_sources("test", "t")
         files.update({"Xt.csv": _A5_X, "Yt.csv": _A5_Y, "Mt.csv": "sample_id;site\na;A\nb;B\nc;C\n"})
-        warnings = 2
         if case == "mixed-partitions":
             # No metadata table in the independently keyed test partition.
             sources.pop()
             files.pop("Mt.csv")
             files.update({"Xt.csv": "id;400\na;0.1\nb;0.3\nc;0.5\n", "Yt.csv": "id;y\na;1.5\nb;2.5\nc;3.5\n"})
-            key, refused, warnings = "id", True, 1
+            key, refused = "id", True
     elif case == "reordered":
         files["M.csv"] = "name;site\ns3;C\ns1;A\ns2;B\n"
     elif case == "unequal":
@@ -279,7 +278,11 @@ def test_a5_causal_identity_controls(tmp_path, case):
             assert block.metadata["name"].tolist() == ["s3", "s1", "s2"]
         assert package.row_position_fallback.used is (key is None)
     assert value.get("sample_index", {}).get("key") == key
-    assert sum("not shared with features or targets" in warning for warning in plan.warnings) == warnings
+    # Said once; a warning only when an identity or another number of rows shows that the rows may not match.
+    said, noted = (["not shared with features or targets" in text for text in texts].count(True) for texts in (plan.warnings, plan.recommendations))
+    assert (said, noted) == ((labels, 0) if key is not None or case == "unequal" else (0, labels))
+    if case == "two-local-partitions":
+        assert plan.recommendations == [_a5_labels("'name' in source 'm', 'sample_id' in source 'mt'")]
     if key is None:
         assert plan.identity is None and not plan.alignment
         assert "identity_repetition" not in plan.params
@@ -319,7 +322,7 @@ def test_a5_i6_typing_and_float_gate(tmp_path, method, target, column, values, e
     if method == "infer":
         assert ("decimal_separator" in selected.params["Mcal.csv"]) is comma
         assert selected.identity is None
-        assert any("not shared with features or targets" in warning for warning in selected.warnings) is (column in ("name", "index"))
+        assert any("not shared with features or targets" in warning for warning in selected.recommendations) is (column in ("name", "index"))
     result = nio.load(selected, target=target)
     block = (result if target == "assembled" else result.to_assembled()).blocks["train"]
     assert block.metadata[column].tolist() == expected
