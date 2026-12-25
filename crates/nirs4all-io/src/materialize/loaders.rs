@@ -572,7 +572,14 @@ fn decode_parquet(
     let mut builder = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::from(raw))
         .map_err(|e| SpecError::new(format!("parquet open failed for {}: {e}", path.display())))?;
 
-    let requested = parquet_requested_columns(params)?;
+    let requested = parquet_requested_columns(params)?.or_else(|| {
+        // pandas stores the row names of a table without a name for them in such a column.
+        let names = builder.schema().fields().iter().map(|field| field.name());
+        let (index, data): (Vec<_>, Vec<_>) =
+            names.partition(|name| name.starts_with("__index_level_"));
+        let hidden = !index.is_empty() && !data.is_empty();
+        hidden.then(|| data.into_iter().cloned().collect())
+    });
     let rows = u64::try_from(builder.metadata().file_metadata().num_rows())
         .map_err(|_| SpecError::new("negative parquet row count"))?;
     let columns = requested
@@ -905,6 +912,27 @@ mod tests {
         }
         let frame = read_table(&path, &LoadingParams::default()).unwrap();
         assert_eq!(frame.numeric_column_f64("y"), vec![1.5, 2.5, 3.25]);
+    }
+
+    #[test]
+    fn the_row_names_of_pandas_are_not_a_column() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("X.parquet");
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("1000", DataType::Float64, false),
+            Field::new("__index_level_0__", DataType::Utf8, false),
+        ]));
+        let batch = arrow_array::RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Float64Array::from(vec![0.5, 1.5])) as ArrayRef,
+                Arc::new(StringArray::from(vec!["s0", "s1"])) as ArrayRef,
+            ],
+        )
+        .unwrap();
+        write_parquet(&path, batch);
+        let frame = read_table(&path, &LoadingParams::default()).unwrap();
+        assert_eq!(frame.column_names(), ["1000"]);
     }
 
     #[test]
