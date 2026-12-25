@@ -32,8 +32,8 @@ use serde_json::{json, Value};
 
 use crate::materialize::assemble::assemble_with_budget;
 use crate::materialize::limits::ReadBudget;
-use crate::materialize::AssembledDataset;
 pub use crate::materialize::LoadLimits;
+use crate::materialize::{fold_file_format, AssembledDataset};
 use crate::resolve::resolve_path;
 
 const CONFIG_SUFFIXES: &[&str] = &["json", "yaml", "yml"];
@@ -446,20 +446,9 @@ fn fold_format(path: &str, configured: &str) -> Result<String, SpecError> {
     if !configured.is_empty() && configured != "auto" {
         return Ok(configured.to_string());
     }
-    match Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("csv") => Ok("csv".into()),
-        Some("json") => Ok("json".into()),
-        Some("txt") => Ok("txt".into()),
-        Some("yaml" | "yml") => Ok("yaml".into()),
-        other => Err(role_err(format!(
-            "cannot infer fold-file format from {other:?}"
-        ))),
-    }
+    fold_file_format(Path::new(path))
+        .map(str::to_string)
+        .ok_or_else(|| role_err(format!("cannot infer fold-file format from {path:?}")))
 }
 
 /// Materialize a role-tagged config through the existing fs-free scientific

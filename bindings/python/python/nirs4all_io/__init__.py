@@ -17,6 +17,7 @@ structural summary dict; ``target="spectrodataset"`` builds a real nirs4all
 from __future__ import annotations
 
 import glob
+import json
 import os
 import warnings
 from pathlib import Path
@@ -27,9 +28,12 @@ import numpy as np
 
 from ._adapter import to_spectrodataset
 from ._assembled import require_assembled_dataset
-from ._native import __version__, assembled_full, load_summary, normalize_masked_ragged_dataset_json
+from ._native import __version__, assembled_full, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
+from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
 from ._native import infer as _native_infer
+from ._native import parse_fold_file as _native_parse_fold_file
+from ._native import parse_fold_str as _native_parse_fold_str
 from ._native import to_spec as _native_to_spec
 from ._native import validate as _native_validate
 from ._package import (
@@ -47,8 +51,11 @@ from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 
 __all__ = [
+    "detect_target_task",
     "detect_task_type",
+    "fold_file_format",
     "infer",
+    "parse_fold_file",
     "Dataset",
     "dataset",
     "normalize_masked_ragged_dataset_json",
@@ -276,6 +283,46 @@ def detect_task_type(y: Any, threshold: float = 0.05) -> tuple[str, float]:
     This scored pair is distinct from the SDK's ``TaskType`` enum.
     """
     return _native_detect_task_type(np.asarray(y).ravel().astype(float).tolist(), threshold)
+
+
+def detect_target_task(y: Any) -> tuple[str, float]:
+    """Return the task and confidence of targets that can be class names.
+
+    One name makes every cell a class: two classes are ``binary``, any other
+    number is ``multiclass``. Text that holds a number is a number. ``None``,
+    NaN and blank text are missing. Targets without a name follow
+    :func:`detect_task_type`; targets without a value give a confidence of 0.
+    """
+    values = np.asarray(y).ravel()
+    if values.dtype.kind not in "OUS":
+        return detect_task_type(values)
+    cells = []
+    for value in values.tolist():
+        text = None if value is None or value != value or not str(value).strip() else str(value)
+        try:
+            cells.append((float("nan" if text is None else value), text))
+        except ValueError:
+            cells.append((float("nan"), text))
+    return _native_detect_target_task(cells)
+
+
+def parse_fold_file(path: str | os.PathLike[str], format: str = "auto") -> list[tuple[list[int], list[int]]]:
+    """Read the ``(train, validation)`` row numbers of each fold of a file.
+
+    Args:
+        path: A CSV, JSON, YAML or TXT file.
+        format: ``csv``, ``json``, ``yaml`` or ``txt``; ``auto`` reads the extension.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        ValueError: If the format is unknown or a row number is not an integer.
+    """
+    if (fold_file_format(path) if format == "auto" else format) in ("yaml", "yml"):
+        import yaml
+
+        # The Rust parser has no YAML reader: this package reads YAML, as for a configuration.
+        return _native_parse_fold_str(json.dumps(yaml.safe_load(Path(path).read_text(encoding="utf-8"))), "json")
+    return _native_parse_fold_file(path, format)
 
 
 def infer(input: Any, conventions: list[str] | None = None, *, params: dict | None = None,

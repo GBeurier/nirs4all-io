@@ -32,6 +32,9 @@ All functions are re-exported from `nirs4all_io`.
 | Function | Signature | Returns |
 |---|---|---|
 | `detect_task_type` | `detect_task_type(y, threshold=0.05)` | `(task_token: str, confidence: float)` |
+| `detect_target_task` | `detect_target_task(y)` | the same pair, for targets that can be class names |
+| `parse_fold_file` | `parse_fold_file(path, format="auto")` | `list[(train, validation)]` of row numbers |
+| `fold_file_format` | `fold_file_format(path)` | `"csv"`, `"json"`, `"yaml"`, `"txt"` or `None` |
 | `infer` | `infer(input, conventions=None)` | a `DatasetPlan` (data input only) |
 | `to_spec` | `to_spec(input, conventions=None, name=None)` | a `DatasetSpec` |
 | `validate` | `validate(spec)` | `None`; raises `ValueError` if invalid |

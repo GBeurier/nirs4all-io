@@ -13,18 +13,14 @@ use nirs4all_io_core::spec::SpecError;
 
 pub use nirs4all_io_core::materialize::folds::Fold;
 
-fn ext_format(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_lowercase)
-        .as_deref()
-    {
-        Some("csv") => "csv",
-        Some("json") => "json",
-        Some("yaml") | Some("yml") => "yaml",
-        Some("txt") => "txt",
-        _ => "",
+/// Format of a fold file by its extension, or `None` for another kind of file.
+pub fn fold_file_format(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "csv" => Some("csv"),
+        "json" => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        "txt" => Some("txt"),
+        _ => None,
     }
 }
 
@@ -45,14 +41,12 @@ pub(crate) fn parse_fold_file_with_budget(
         )));
     }
     let fmt = if fmt.is_empty() || fmt == "auto" {
-        let f = ext_format(path);
-        if f.is_empty() {
-            return Err(SpecError::new(format!(
+        fold_file_format(path).ok_or_else(|| {
+            SpecError::new(format!(
                 "cannot infer fold-file format from {:?}; set folds.format",
                 path.extension().and_then(|e| e.to_str()).unwrap_or("")
-            )));
-        }
-        f
+            ))
+        })?
     } else {
         fmt
     };
@@ -92,6 +86,29 @@ mod tests {
         let p = write(tmp.path(), "f.json", r#"[{"train":[0,1,2,3],"val":[4,5]}]"#);
         let folds = parse_fold_file(&p, "auto").unwrap();
         assert_eq!(folds, vec![(vec![0, 1, 2, 3], vec![4, 5])]);
+    }
+
+    #[test]
+    fn the_extension_gives_the_format_and_other_files_are_refused() {
+        let formats = [
+            ("a.csv", "csv"),
+            ("a.JSON", "json"),
+            ("a.yaml", "yaml"),
+            ("a.yml", "yaml"),
+            ("a.txt", "txt"),
+        ];
+        for (name, format) in formats {
+            assert_eq!(fold_file_format(Path::new(name)), Some(format));
+        }
+        for name in ["sklearn.model_selection.KFold", "folds", "folds.xyz"] {
+            assert_eq!(fold_file_format(Path::new(name)), None);
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let other = write(tmp.path(), "folds.xyz", "0\n1\n");
+        let error = parse_fold_file(&other, "auto").unwrap_err().message;
+        assert!(error.contains("cannot infer fold-file format"), "{error}");
+        let absent = parse_fold_file(&tmp.path().join("absent.csv"), "auto").unwrap_err();
+        assert!(absent.message.contains("fold file not found"));
     }
 
     #[test]

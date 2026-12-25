@@ -28,7 +28,7 @@ pub use envi::{
     read_envi_cube_region, read_envi_regions, CubeWindow, EnviCubeDType, EnviCubeRegion,
     EnviRegionSource, EnviSampleRegion,
 };
-pub use folds::{parse_fold_file, Fold};
+pub use folds::{fold_file_format, parse_fold_file, Fold};
 pub use frame::{Cell, Column, Frame, Matrix};
 pub use hyperspectral::{HyperspectralCubeDType, HyperspectralCubeRegion, HyperspectralProfile};
 pub use join::{concat_features, concat_samples, join_tables, merge_by_key, JoinAudit};

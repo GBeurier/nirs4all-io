@@ -213,6 +213,37 @@ mod tests {
     }
 
     #[test]
+    fn csv_columns_of_unequal_length() {
+        let folds = parse_fold_str("fold_0,fold_1,fold_2\n0,3,6\n1,4,7\n2,5,\n", "csv").unwrap();
+        assert_eq!(folds[0], (vec![0, 1, 2], vec![3, 4, 5, 6, 7]));
+        assert_eq!(folds[2], (vec![6, 7], vec![0, 1, 2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn csv_assignment_names_the_validation_fold_of_each_sample() {
+        let folds = parse_fold_str("sample_id,fold\n0,0\n1,0\n2,1\n3,1\n4,2\n5,2\n", "csv");
+        assert_eq!(
+            folds.unwrap(),
+            vec![
+                (vec![2, 3, 4, 5], vec![0, 1]),
+                (vec![0, 1, 4, 5], vec![2, 3]),
+                (vec![0, 1, 2, 3], vec![4, 5]),
+            ]
+        );
+        // Without a column of samples, the rows are numbered from zero.
+        assert_eq!(
+            parse_fold_str("fold\n1\n0\n1\n", "csv").unwrap(),
+            vec![(vec![0, 2], vec![1]), (vec![1], vec![0, 2])]
+        );
+    }
+
+    #[test]
+    fn json_test_is_another_name_of_val() {
+        let folds = parse_fold_str(r#"[{"train":[0,1],"test":[2]}]"#, "json").unwrap();
+        assert_eq!(folds, vec![(vec![0, 1], vec![2])]);
+    }
+
+    #[test]
     fn json_train_val() {
         let folds = parse_fold_str(r#"[{"train":[0,1,2,3],"val":[4,5]}]"#, "json").unwrap();
         assert_eq!(folds, vec![(vec![0, 1, 2, 3], vec![4, 5])]);

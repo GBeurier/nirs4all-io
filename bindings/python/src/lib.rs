@@ -16,11 +16,13 @@ use nirs4all_io_facade::api::{
 use nirs4all_io_facade::core::materialize::{NumericStorage, NumericStorageOptions};
 use nirs4all_io_facade::core::spec::{validate_spec, DatasetSpec};
 use nirs4all_io_facade::infer::{infer_path, infer_paths};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use nirs4all_io_facade::materialize;
+use pyo3::exceptions::{PyFileNotFoundError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyInt};
 use pythonize::{depythonize, pythonize};
 use serde_json::Value;
+use std::path::PathBuf;
 
 mod memory;
 
@@ -57,6 +59,38 @@ fn to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
 fn detect_task_type(y: Vec<f64>, threshold: f64) -> (String, f64) {
     let (task_type, score) = nirs4all_io_facade::core::infer::detect_task_type(&y, threshold);
     (task_type.to_owned(), score)
+}
+
+/// Detect the task of a target column: `(number, text)` of each cell.
+#[pyfunction]
+fn detect_target_task(cells: Vec<(f64, Option<String>)>) -> (String, f64) {
+    let (task_type, score) = nirs4all_io_facade::core::infer::detect_target_task(&cells);
+    (task_type.to_owned(), score)
+}
+
+/// Format of a fold file by its extension, or None for another kind of file.
+#[pyfunction]
+fn fold_file_format(path: PathBuf) -> Option<&'static str> {
+    materialize::fold_file_format(&path)
+}
+
+/// Read the `(train, validation)` row numbers of a CSV, JSON or TXT fold file.
+#[pyfunction]
+fn parse_fold_file(path: PathBuf, format: &str) -> PyResult<Vec<materialize::Fold>> {
+    if !path.exists() {
+        return Err(PyFileNotFoundError::new_err(format!(
+            "Fold file not found: {}",
+            path.display()
+        )));
+    }
+    materialize::parse_fold_file(&path, format).map_err(|e| PyValueError::new_err(e.message))
+}
+
+/// Read the `(train, validation)` row numbers of a fold document.
+#[pyfunction]
+fn parse_fold_str(text: &str, format: &str) -> PyResult<Vec<materialize::Fold>> {
+    nirs4all_io_facade::core::materialize::parse_fold_str(text, format)
+        .map_err(|e| PyValueError::new_err(e.message))
 }
 
 /// Validate a declared float cell through the numeric owner before host casting.
@@ -277,6 +311,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         env!("CARGO_PKG_VERSION").replace("-dev.", ".dev"),
     )?;
     m.add_function(wrap_pyfunction!(detect_task_type, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_target_task, m)?)?;
+    m.add_function(wrap_pyfunction!(fold_file_format, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_fold_file, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_fold_str, m)?)?;
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
