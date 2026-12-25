@@ -39,6 +39,7 @@ def dataset_identity_facts(value: Any) -> dict[str, Any]:
         **{name: raw.get(name) for name in (
             "sample_ids", "groups", "partitions", "independent_unit_ids", "repetition_ids",
         )},
+        **({"metadata": raw["metadata"]} if "metadata" in raw else {}),
         "origin_ids": record["origin_ids"],
         "fold_ids": record["fold_ids"],
     }

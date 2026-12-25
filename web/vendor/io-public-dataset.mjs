@@ -23,6 +23,17 @@ function closed(x, required, optional=[]) {
   if (x===null || Array.isArray(x) || typeof x!=='object' || required.some(k=>!Object.hasOwn(x,k)) || Object.keys(x).some(k=>!required.includes(k)&&!optional.includes(k))) error('Invalid dataset fields');
 }
 function ids(x, unique=true) { if (!Array.isArray(x)||x.some(s=>typeof s!=='string'||!s.trim())||(unique&&new Set(x).size!==x.length)) error('Nonempty distinct string identities required'); return x; }
+// Names that IO writes itself in the relation of a row, beside each `io.*`.
+const RESERVED_METADATA = ['sample_id','observation_id','origin_id','input_origin_id','group_id','independent_unit_id','repetition_id','partition','fold_id'];
+function metadataColumns(columns,size) {
+  if(columns===null||Array.isArray(columns)||typeof columns!=='object'||!Object.keys(columns).length)error('metadata must be an object with at least one named column');
+  for(const [name,cells] of Object.entries(columns)) {
+    if(!name.trim())error('metadata column names must be non-empty');
+    if(name.startsWith('io.')||RESERVED_METADATA.includes(name))error(`metadata column '${name}' has a reserved name`);
+    if(!Array.isArray(cells)||cells.length!==size)error(`metadata column '${name}' needs one value for each of the ${size} samples`);
+    if(Array.from(cells).some(cell=>cell!==null&&(typeof cell!=='string'||!cell.trim())))error(`metadata column '${name}' accepts text or null; write numbers and booleans as text`);
+  }
+}
 function scalar(x,dtype) {
   if(dtype==='object') {if(x!==null&&!['string','boolean','number'].includes(typeof x)||typeof x==='number'&&!Number.isFinite(x)) error('Invalid object cell');if(typeof x==='number'&&Number.isInteger(x)&&!Number.isSafeInteger(x))error('Object numeric integers must be exactly representable in JavaScript'); return;}
   if(dtype==='bool') {if(typeof x!=='boolean') error('Boolean dtype cell required');return;}
@@ -67,7 +78,7 @@ export function normalizeDataset(input) {
   if(!v2&&(input.schema!=='nirs4all.dataset.v1'||input.schema_version!==1))error('Unsupported public dataset schema');
   // Validate before cloning so structuredClone cannot turn host classes into records.
   const out=structuredClone(input), raw=out.dataset;
-  closed(raw,['schema','schema_version','name','sample_ids','sources','y','groups','partitions'],['target_names','target_mask','task_type','source_alignment','independent_unit_ids','repetition_ids']);
+  closed(raw,['schema','schema_version','name','sample_ids','sources','y','groups','partitions'],['target_names','target_mask','task_type','source_alignment','independent_unit_ids','repetition_ids','metadata']);
   if(raw.schema!=='nirs4all.multimodal-dataset'||raw.schema_version!==1||typeof raw.name!=='string'||!raw.name.trim())error('Invalid multimodal dataset schema/name');
   const samples=ids(raw.sample_ids);if(!Object.hasOwn(raw,'source_alignment'))raw.source_alignment='strict';if(!['strict','left'].includes(raw.source_alignment))error('Invalid source alignment');
   if(!Array.isArray(raw.sources)||!raw.sources.length)error('Named sources required');const names=new Set();
@@ -103,6 +114,7 @@ export function normalizeDataset(input) {
   raw.target_mask??=null;raw.task_type??=null;if(raw.task_type!==null&&!['regression','classification'].includes(raw.task_type))error('Invalid task type');
   for(const key of ['independent_unit_ids','repetition_ids'])if(raw[key]!==undefined&&ids(raw[key],false).length!==samples.length)error('Experimental unit alignment mismatch');
   if(raw.repetition_ids!==undefined&&raw.independent_unit_ids===undefined)error('repetition_ids require independent_unit_ids');
+  if(raw.metadata!==undefined)metadataColumns(raw.metadata,samples.length);
   if(ids(out.origin_ids,false).length!==samples.length||!Array.isArray(out.fold_ids)||out.fold_ids.length!==samples.length||out.fold_ids.some(f=>f!==null&&(typeof f!=='string'||!f.trim())))error('Invalid origin/fold alignment');
   const membership=new Map();out.origin_ids.forEach((origin,i)=>{const p=raw.partitions.values[i],f=out.fold_ids[i];if(p!=='train'&&f!==null)error('Only training samples may declare folds');const state=JSON.stringify([p,f]);if(membership.has(origin)&&membership.get(origin)!==state)error('An origin cannot cross partitions or folds');membership.set(origin,state);});
   for(const label of ['groups','independent_unit_ids']) {
@@ -127,7 +139,7 @@ export class Dataset {
     const y=options.y??null,target=y===null?null:{dtype:options.taskType==='classification'?'int64':'float64',shape:shapeOf(y),values:y};
     const partitions=options.partitions??samples.map(()=>y===null?'predict':'train'),groups=options.groups??null;
     const v2=recordSources.some(source=>source.source_kind==='ragged_series')||options.targetMask!==undefined;
-    return new Dataset({schema:v2?'nirs4all.dataset.v2':'nirs4all.dataset.v1',schema_version:v2?2:1,dataset:{schema:'nirs4all.multimodal-dataset',schema_version:1,name:options.name??'multimodal',sample_ids:samples,source_alignment:options.sourceAlignment===undefined?'strict':options.sourceAlignment,sources:recordSources,y:target,target_names:options.targetNames??(y===null?[]:target.shape.length===2&&target.shape[1]>1?Array.from({length:target.shape[1]},(_,index)=>`y${index}`):['y']),target_mask:options.targetMask===undefined?null:{dtype:'bool',shape:target?.shape??[],values:options.targetMask},task_type:options.taskType??null,groups:groups===null?null:{dtype:'object',shape:[samples.length],values:groups},partitions:{dtype:`<U${Math.max(1,...partitions.map(x=>x.length))}`,shape:[samples.length],values:partitions},...(options.independentUnitIds?{independent_unit_ids:options.independentUnitIds}:{}),...(options.repetitionIds?{repetition_ids:options.repetitionIds}:{})},origin_ids:options.originIds??[...samples],fold_ids:options.foldIds??samples.map(()=>null)});
+    return new Dataset({schema:v2?'nirs4all.dataset.v2':'nirs4all.dataset.v1',schema_version:v2?2:1,dataset:{schema:'nirs4all.multimodal-dataset',schema_version:1,name:options.name??'multimodal',sample_ids:samples,source_alignment:options.sourceAlignment===undefined?'strict':options.sourceAlignment,sources:recordSources,y:target,target_names:options.targetNames??(y===null?[]:target.shape.length===2&&target.shape[1]>1?Array.from({length:target.shape[1]},(_,index)=>`y${index}`):['y']),target_mask:options.targetMask===undefined?null:{dtype:'bool',shape:target?.shape??[],values:options.targetMask},task_type:options.taskType??null,groups:groups===null?null:{dtype:'object',shape:[samples.length],values:groups},partitions:{dtype:`<U${Math.max(1,...partitions.map(x=>x.length))}`,shape:[samples.length],values:partitions},...(options.independentUnitIds?{independent_unit_ids:options.independentUnitIds}:{}),...(options.repetitionIds?{repetition_ids:options.repetitionIds}:{}),...(options.metadata===undefined?{}:{metadata:options.metadata})},origin_ids:options.originIds??[...samples],fold_ids:options.foldIds??samples.map(()=>null)});
   }
   get sampleIds(){return [...this.record.dataset.sample_ids];}
   toJSON(){return structuredClone(this.record);}
@@ -141,9 +153,9 @@ export class Dataset {
     if(raw.y!==null && ((!masked&&!observed(raw.target_mask.values))||!['float32','float64','int8','int16','int32','int64','uint8','uint16','uint32','uint64','bool'].includes(raw.y.dtype)))error('Matrix projection requires observed numeric targets');
     if(raw.task_type==='classification'&&raw.y!==null&&((raw.y.shape.length!==1&&!masked)||raw.y.dtype!=='int64'))error('Matrix classification requires one int64 target vector');
     if(raw.task_type==='classification'&&raw.y!==null&&yValues.flat().some(value=>Math.fround(value)!==value))error('Classification labels must be exactly representable in float32');
-    return {X:s.array.values,y:raw.y===null?null:raw.y.shape.length===1?yValues.map(value=>[value]):yValues,...(masked?{target_mask:raw.target_mask?.values??null}:{}),sample_ids:raw.sample_ids,partitions:raw.partitions.values,target_names:raw.target_names,task_type:raw.task_type??'regression',groups:raw.groups?.values??null,origin_ids:record.origin_ids,fold_ids:record.fold_ids,independent_unit_ids:raw.independent_unit_ids??null,repetition_ids:raw.repetition_ids??null};
+    return {X:s.array.values,y:raw.y===null?null:raw.y.shape.length===1?yValues.map(value=>[value]):yValues,...(masked?{target_mask:raw.target_mask?.values??null}:{}),sample_ids:raw.sample_ids,partitions:raw.partitions.values,target_names:raw.target_names,task_type:raw.task_type??'regression',groups:raw.groups?.values??null,origin_ids:record.origin_ids,fold_ids:record.fold_ids,independent_unit_ids:raw.independent_unit_ids??null,repetition_ids:raw.repetition_ids??null,...(raw.metadata?{metadata:raw.metadata}:{})};
   }
-  toDenseRegression(sourceId){const record=this.record,raw=record.dataset,s=raw.sources.find(s=>s.name===sourceId);if(!s||s.source_kind==='ragged_series'||s.array.shape.length!==2||s.array.dtype==='object'||s.array.dtype.startsWith('<U')||s.presence_mask.values.some(p=>!p)||raw.y===null||raw.y.shape.length!==1||raw.task_type==='classification'||raw.target_mask.values.some(p=>!p))error('Dense regression requires a complete numeric matrix and target');return {X:s.array.values,y:raw.y.values,sample_ids:raw.sample_ids,partitions:raw.partitions.values,target_names:raw.target_names,groups:raw.groups?.values??null,origin_ids:record.origin_ids,fold_ids:record.fold_ids,independent_unit_ids:raw.independent_unit_ids??null,repetition_ids:raw.repetition_ids??null};}
+  toDenseRegression(sourceId){const record=this.record,raw=record.dataset,s=raw.sources.find(s=>s.name===sourceId);if(!s||s.source_kind==='ragged_series'||s.array.shape.length!==2||s.array.dtype==='object'||s.array.dtype.startsWith('<U')||s.presence_mask.values.some(p=>!p)||raw.y===null||raw.y.shape.length!==1||raw.task_type==='classification'||raw.target_mask.values.some(p=>!p))error('Dense regression requires a complete numeric matrix and target');return {X:s.array.values,y:raw.y.values,sample_ids:raw.sample_ids,partitions:raw.partitions.values,target_names:raw.target_names,groups:raw.groups?.values??null,origin_ids:record.origin_ids,fold_ids:record.fold_ids,independent_unit_ids:raw.independent_unit_ids??null,repetition_ids:raw.repetition_ids??null,...(raw.metadata?{metadata:raw.metadata}:{})};}
 }
 export const dataset=(value,options={})=>value instanceof Dataset?value:(options.sampleIds||options.sample_ids)?Dataset.fromSources(value,options):new Dataset(value);
 export function u07Sources(input) {
@@ -183,7 +195,7 @@ export function multimodalRuntimeInput(input,digest) {
   const records=raw.sample_ids.map((id,i)=>({unit_level:'observation',unit_id:null,observation_id:id,sample_id:id,
     source_id:null,rep_id:raw.repetition_ids?.[i]??null,target_id:'y',group_id:groupIds===null?null:groupIds[i],
     origin_sample_id:null,derived_unit_id:null,component_observation_ids:[],sample_influence_weight:null,quality_flag:null,is_augmented:false,
-    metadata:{input_origin_id:record.origin_ids[i],...(raw.independent_unit_ids?{independent_unit_id:raw.independent_unit_ids[i]}:{}),...(raw.repetition_ids?{repetition_id:raw.repetition_ids[i]}:{})}}));
+    metadata:{input_origin_id:record.origin_ids[i],...(raw.independent_unit_ids?{independent_unit_id:raw.independent_unit_ids[i]}:{}),...(raw.repetition_ids?{repetition_id:raw.repetition_ids[i]}:{}),...Object.fromEntries(Object.entries(raw.metadata??{}).map(([name,cells])=>[name,cells[i]]))}}));
   return {...u07Sources(ds),source_ids:['src0','src1','src2','src3'],coordinator_relations:{records},data_content_fingerprint:digest(datasetContentBytes(ds))};
 }
 

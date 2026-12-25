@@ -71,3 +71,16 @@ test('a group can have test rows, but an origin or an independent unit cannot',(
  assert.deepEqual(new Dataset(shared('group')).record.dataset.groups.values,['x','x','y','x']);
  for(const label of ['cut','origin','unit'])assert.throws(()=>normalizeDataset(shared(label)),/cannot cross partitions or folds/);
 });
+
+test('metadata columns match the shared record and its refusals',async()=>{
+ const {datasetContentBytes}=await import('../public-dataset.mjs');const {createHash}=await import('node:crypto');
+ const shared=JSON.parse(fs.readFileSync(new URL('../../../tests/fixtures/dataset-metadata-v1.json',import.meta.url)));
+ const digest=record=>createHash('sha256').update(datasetContentBytes(record)).digest('hex');
+ const record=structuredClone(shared.record);assert.equal(digest(record),shared.content_sha256.without);
+ record.dataset.metadata=shared.metadata;assert.equal(digest(record),shared.content_sha256.with);
+ assert.deepEqual(new Dataset(record).toMatrixRegression('spectra').metadata,shared.metadata);
+ assert.ok(!Object.hasOwn(new Dataset(shared.record).toMatrixRegression('spectra'),'metadata'));
+ const built=Dataset.fromSources({spectra:[[1,2],[3,4]]},{sampleIds:['a','b'],metadata:{site:['n',null]}});
+ assert.deepEqual(built.record.dataset.metadata,{site:['n',null]});
+ for(const refused of shared.refused){record.dataset.metadata=refused.metadata;assert.throws(()=>new Dataset(record),error=>error.message.includes(refused.message));}
+});

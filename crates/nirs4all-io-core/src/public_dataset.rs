@@ -48,6 +48,49 @@ fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
         })
         .collect()
 }
+/// Names that IO writes itself in the relation of a row, beside each `io.*`.
+const RESERVED_METADATA: &[&str] = &[
+    "sample_id",
+    "observation_id",
+    "origin_id",
+    "input_origin_id",
+    "group_id",
+    "independent_unit_id",
+    "repetition_id",
+    "partition",
+    "fold_id",
+];
+/// Check the text columns of a cohort: one text or null for each sample.
+pub fn validate_metadata(value: &Value, samples: usize) -> DatasetResult<()> {
+    let columns = value
+        .as_object()
+        .filter(|columns| !columns.is_empty())
+        .ok_or("metadata must be an object with at least one named column")?;
+    for (name, cells) in columns {
+        if name.trim().is_empty() {
+            return fail("metadata column names must be non-empty");
+        }
+        if name.starts_with("io.") || RESERVED_METADATA.contains(&name.as_str()) {
+            return fail(&format!("metadata column '{name}' has a reserved name"));
+        }
+        let cells = cells.as_array().filter(|cells| cells.len() == samples);
+        let cells = cells.ok_or_else(|| {
+            format!("metadata column '{name}' needs one value for each of the {samples} samples")
+        })?;
+        let text = |cell: &Value| cell.as_str().is_some_and(|text| !text.trim().is_empty());
+        if !cells.iter().all(|cell| cell.is_null() || text(cell)) {
+            return fail(&format!(
+                "metadata column '{name}' accepts text or null; write numbers and booleans as text"
+            ));
+        }
+    }
+    Ok(())
+}
+/// The metadata of one sample of a normalized dataset object.
+pub fn metadata_row(raw: &Value, index: usize) -> impl Iterator<Item = (String, Value)> + '_ {
+    let columns = raw["metadata"].as_object().into_iter().flatten();
+    columns.map(move |(name, cells)| (name.clone(), cells[index].clone()))
+}
 fn dimensions(value: &Value) -> DatasetResult<Vec<usize>> {
     let shape = value.as_array().ok_or("Shape array required")?;
     if shape.is_empty() || shape.len() > 8 {
@@ -615,6 +658,7 @@ fn normalize_dataset_record(
             "source_alignment",
             "independent_unit_ids",
             "repetition_ids",
+            "metadata",
         ],
     )?;
     if raw["schema"] != "nirs4all.multimodal-dataset"
@@ -940,6 +984,9 @@ fn normalize_dataset_record(
                 return fail("Experimental unit label shape mismatch");
             }
         }
+    }
+    if let Some(metadata) = raw.get("metadata") {
+        validate_metadata(metadata, ids.len())?;
     }
     let origins = strings(&out["origin_ids"], false)?;
     let folds = out["fold_ids"]
@@ -1297,7 +1344,7 @@ pub fn multimodal_runtime_input(value: &Value) -> DatasetResult<Value> {
     let group_ids = runtime_group_ids(raw)?;
     let mut output = u07_sources(&normalized)?;
     let records: Vec<Value> = raw["sample_ids"].as_array().unwrap().iter().enumerate().map(|(i, id)| {
-        let mut metadata = serde_json::Map::new();
+        let mut metadata: serde_json::Map<String, Value> = metadata_row(raw, i).collect();
         metadata.insert("input_origin_id".into(), normalized["origin_ids"][i].clone());
         for key in ["independent_unit_ids", "repetition_ids"] {
             if let Some(values) = raw.get(key).and_then(Value::as_array) {
@@ -1742,6 +1789,14 @@ fn matrix_dataset_package_impl(
                     .collect(),
             ));
         }
+        let named: BTreeMap<_, _> = raw["metadata"].as_object().into_iter().flatten().collect();
+        for (name, cells) in named {
+            let cell = |i: &usize| cells[*i].as_str().map_or(Cell::Na, |v| Cell::Str(v.into()));
+            columns.push(Column::from_cells(
+                name,
+                positions.iter().map(cell).collect(),
+            ));
+        }
         let metadata = Frame::from_columns(columns, "text");
         assembled.blocks.insert(
             partition.to_owned(),
@@ -2053,6 +2108,10 @@ pub fn materialize_spectral_projection(
             out[field] = subset(values);
         }
     }
+    if let Some(columns) = raw.get("metadata").and_then(Value::as_object) {
+        let column = |(name, cells): (&String, &Value)| (name.clone(), subset(cells));
+        out["metadata"] = Value::Object(columns.iter().map(column).collect());
+    }
     for field in ["groups", "partitions", "y", "target_mask"] {
         out[field] = if raw[field].is_null() {
             Value::Null
@@ -2075,7 +2134,7 @@ pub fn materialize_spectral_projection(
     let output = normalize_dataset(&output)?;
     let input_schema = public_source_schema_normalized(&normalized, source_id)?;
     let output_schema = public_source_schema_normalized(&output, source_id)?;
-    let relations = json!({
+    let mut relations = json!({
         "sample_ids": output["dataset"]["sample_ids"],
         "origin_ids": output["origin_ids"],
         "fold_ids": output["fold_ids"],
@@ -2084,6 +2143,9 @@ pub fn materialize_spectral_projection(
         "independent_unit_ids": output["dataset"]["independent_unit_ids"],
         "repetition_ids": output["dataset"]["repetition_ids"],
     });
+    if let Some(metadata) = output["dataset"].get("metadata") {
+        relations["metadata"] = metadata.clone();
+    }
     let fingerprint = |bytes: Vec<u8>| format!("{:x}", Sha256::digest(bytes));
     let provenance = json!({
         "schema": "nirs4all.spectral-projection.v1",

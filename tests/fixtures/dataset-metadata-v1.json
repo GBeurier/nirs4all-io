@@ -1,0 +1,325 @@
+{
+ "record": {
+  "schema": "nirs4all.dataset.v1",
+  "schema_version": 1,
+  "origin_ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "fold_ids": [
+   "0",
+   "1",
+   null,
+   null
+  ],
+  "dataset": {
+   "schema": "nirs4all.multimodal-dataset",
+   "schema_version": 1,
+   "name": "metadata",
+   "sample_ids": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "source_alignment": "strict",
+   "sources": [
+    {
+     "name": "spectra",
+     "sample_ids": [
+      "a",
+      "b",
+      "c",
+      "d"
+     ],
+     "representation_id": "signal_1d",
+     "axes": [
+      "sample",
+      "wavelength"
+     ],
+     "feature_names": null,
+     "axis_units": {
+      "wavelength": "nm"
+     },
+     "axis_coordinates": {
+      "wavelength": [
+       900,
+       1000
+      ]
+     },
+     "array": {
+      "dtype": "float64",
+      "shape": [
+       4,
+       2
+      ],
+      "values": [
+       [
+        1.0,
+        2.0
+       ],
+       [
+        3.0,
+        4.0
+       ],
+       [
+        5.0,
+        6.0
+       ],
+       [
+        7.0,
+        8.0
+       ]
+      ]
+     }
+    }
+   ],
+   "y": {
+    "dtype": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     1.0,
+     2.0,
+     3.0,
+     4.0
+    ]
+   },
+   "groups": null,
+   "partitions": {
+    "dtype": "<U5",
+    "shape": [
+     4
+    ],
+    "values": [
+     "train",
+     "train",
+     "test",
+     "test"
+    ]
+   }
+  }
+ },
+ "metadata": {
+  "site": [
+   "Site A",
+   "Évora",
+   "Site A",
+   null
+  ],
+  "batch": [
+   "1",
+   "1.0",
+   "2",
+   "2"
+  ]
+ },
+ "content_sha256": {
+  "without": "9e57cd447dbca4751b8563777c303c716e93ba73484ff8a5b3057179753a60d9",
+  "with": "db6ee86642ce8a3149ff527a288755682f090d52fd3a7b1a13ccfd3978bcdb72"
+ },
+ "package_columns": {
+  "train": {
+   "batch": [
+    "1",
+    "1.0"
+   ],
+   "site": [
+    "Site A",
+    "Évora"
+   ]
+  },
+  "test": {
+   "batch": [
+    "2",
+    "2"
+   ],
+   "site": [
+    "Site A",
+    null
+   ]
+  }
+ },
+ "refused": [
+  {
+   "metadata": {},
+   "message": "at least one named column"
+  },
+  {
+   "metadata": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "message": "object"
+  },
+  {
+   "metadata": {
+    " ": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "non-empty"
+  },
+  {
+   "metadata": {
+    "site": [
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "4 samples"
+  },
+  {
+   "metadata": {
+    "site": [
+     "x",
+     "x",
+     "x",
+     ""
+    ]
+   },
+   "message": "text or null"
+  },
+  {
+   "metadata": {
+    "site": [
+     "x",
+     "x",
+     "x",
+     1
+    ]
+   },
+   "message": "text or null"
+  },
+  {
+   "metadata": {
+    "site": [
+     "x",
+     "x",
+     "x",
+     true
+    ]
+   },
+   "message": "text or null"
+  },
+  {
+   "metadata": {
+    "sample_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "observation_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "origin_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "input_origin_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "group_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "independent_unit_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "repetition_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "partition": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "fold_id": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  },
+  {
+   "metadata": {
+    "io.note": [
+     "x",
+     "x",
+     "x",
+     "x"
+    ]
+   },
+   "message": "reserved name"
+  }
+ ]
+}

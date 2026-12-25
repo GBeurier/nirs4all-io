@@ -45,6 +45,23 @@ fn projection() -> Value {
 }
 
 #[test]
+fn a_projection_keeps_the_metadata_of_its_rows() {
+    let project = |record: &Value| {
+        materialize_spectral_projection(record, "nir", "predict", &projection()).unwrap()
+    };
+    let mut source = input();
+    let (_, without) = project(&source);
+    source["dataset"]["metadata"] = json!({"site": ["north", "south", null, "west"]});
+    let (result, with) = project(&source);
+    assert_eq!(
+        result["dataset"]["metadata"],
+        json!({"site": ["north", null, "west"]})
+    );
+    let relations = "output_relation_fingerprint";
+    assert_ne!(with[relations], without[relations]);
+}
+
+#[test]
 fn materializes_explicit_grid_and_keeps_ordered_apply_relations() {
     let source = input();
     let (result, evidence) =

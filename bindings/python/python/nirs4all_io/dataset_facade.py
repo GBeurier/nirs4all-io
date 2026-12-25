@@ -120,7 +120,8 @@ def to_dense_regression(
             "partitions": cohort.partitions.tolist(), "target_names": list(cohort.target_names),
             "groups": None if cohort.groups is None else cohort.groups.tolist(),
             "independent_unit_ids": None if cohort.independent_unit_ids is None else list(cohort.independent_unit_ids),
-            "repetition_ids": None if cohort.repetition_ids is None else list(cohort.repetition_ids)}
+            "repetition_ids": None if cohort.repetition_ids is None else list(cohort.repetition_ids),
+            **({} if cohort.metadata is None else {"metadata": {name: list(cells) for name, cells in cohort.metadata.items()}})}
 
 
 def to_matrix_regression(definition: Mapping[str, Any] | str | Path | MultimodalDataset, *, source_id: str) -> dict[str, Any]:
@@ -167,7 +168,8 @@ def _matrix_projection(definition: Mapping[str, Any] | str | Path | MultimodalDa
             "target_names": list(cohort.target_names), "task_type": cohort.task_type or "regression",
             "groups": None if cohort.groups is None else cohort.groups.tolist(),
             "independent_unit_ids": None if cohort.independent_unit_ids is None else list(cohort.independent_unit_ids),
-            "repetition_ids": None if cohort.repetition_ids is None else list(cohort.repetition_ids)}
+            "repetition_ids": None if cohort.repetition_ids is None else list(cohort.repetition_ids),
+            **({} if cohort.metadata is None else {"metadata": {name: list(cells) for name, cells in cohort.metadata.items()}})}
 
 
 def to_u07_raw_sources(

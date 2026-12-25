@@ -248,6 +248,35 @@ fn envi_source_partition_changes_schema_and_relation_identity() {
 }
 
 #[test]
+fn metadata_columns_reach_the_relations_of_each_source_kind() {
+    let sites = |provider: &SourceProvider| {
+        let relations = provider.envelope().coordinator_relations.clone().unwrap();
+        let rows = relations.records.iter();
+        json!(rows
+            .map(|row| (row.sample_id.to_string(), row.metadata["site"].clone()))
+            .collect::<Vec<_>>())
+    };
+    let mut recipe = portable_recipe();
+    recipe["cohort"]["dataset"]["metadata"] = json!({"site": ["north", null]});
+    let source = read_envi_regions(&recipe.to_string(), &bound_regions(), 64 * 1024).unwrap();
+    let provider = SourceProvider::from_envi_source(source).unwrap();
+    assert_eq!(sites(&provider), json!([["001", "north"], ["002", null]]));
+
+    let mut packed: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v3-masked-ragged.json"
+    ))
+    .unwrap();
+    packed["dataset"]["metadata"] = json!({"site": ["north", "south", "west"]});
+    let name = packed["dataset"]["sources"][0]["name"].as_str().unwrap();
+    let source = SourceId::new(name).unwrap();
+    let provider = SourceProvider::from_packed_dataset_v3(&packed, &source).unwrap();
+    assert_eq!(
+        sites(&provider),
+        json!([["a", "north"], ["b", "south"], ["c", "west"]])
+    );
+}
+
+#[test]
 fn envi_source_refuses_conflicting_groups_and_mismatched_cubes() {
     let mut recipe = portable_recipe();
     recipe["cohort"]["dataset"]["groups"]["values"] = json!(["plant1", "plant2"]);

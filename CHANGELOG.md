@@ -2,6 +2,11 @@
 
 ## [0.8.0] - Unreleased
 
+- A public dataset record (v1, v2 and v3) accepts `metadata`: named text columns with one
+  text or null for each sample, for example `{"site": ["north", "south"]}`. The columns
+  go to the relations of the rows, where a recipe can branch on them. They are never
+  features. Names that IO writes itself, such as `group_id`, are refused. A record without
+  the key keeps its bytes and its fingerprint.
 - Load the spectrum of decoded vendor records with several signals. Without a
   signal name, the first name in alphabetical order was loaded: for some OPUS and
   Ocean Optics files, the background or the dark reference of the instrument. The

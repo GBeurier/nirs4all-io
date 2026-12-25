@@ -228,13 +228,15 @@ def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, o
         rows = [i for i, p in enumerate(partitions) if p == partition]
         if not rows:
             continue
-        frame: dict[str, list[str]] = {"sample_id": [samples[i] for i in rows], "origin_id": [origins[i] for i in rows]}
+        frame: dict[str, list[str | None]] = {"sample_id": [samples[i] for i in rows], "origin_id": [origins[i] for i in rows]}
         if mm.groups is not None:
             frame["group_id"] = [_render_identity(mm.groups[i]) for i in rows]
         if mm.independent_unit_ids is not None:
             frame["independent_unit_id"] = [_render_identity(mm.independent_unit_ids[i]) for i in rows]
         if mm.repetition_ids is not None:
             frame["repetition_id"] = [_render_identity(mm.repetition_ids[i]) for i in rows]
+        for name, cells in sorted((mm.metadata or {}).items()):
+            frame[name] = [cells[i] for i in rows]
         block = PartitionBlock(n_samples=len(rows), source_ids=[source_id])
         block.X = [values[rows]]
         block.x_source_dtypes = [source.values.dtype.name]

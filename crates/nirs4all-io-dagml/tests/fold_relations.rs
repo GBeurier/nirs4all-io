@@ -80,10 +80,17 @@ fn a_held_out_partition_cannot_separate_an_origin_or_a_unit_but_can_hold_a_known
 
 #[test]
 fn the_three_relations_reach_dag_ml_and_their_union_is_the_block() {
-    let normalized = normalize_dataset(&record(["train"; 5], [None; 5])).unwrap();
+    let mut raw = record(["train"; 5], [None; 5]);
+    raw["dataset"]["metadata"] = json!({"site": ["n", "n", "s", "s", null]});
+    let normalized = normalize_dataset(&raw).unwrap();
     let package = dense_dataset_package(&normalized, "nir").unwrap();
     let provider = PackageProvider::from_package_source(&package, "nir").unwrap();
     let relations = provider.envelope().coordinator_relations.clone().unwrap();
+    let sites = relations.records.iter().map(|row| &row.metadata["site"]);
+    assert_eq!(
+        json!(sites.collect::<Vec<_>>()),
+        raw["dataset"]["metadata"]["site"]
+    );
     let rows: Vec<(String, Vec<String>)> = relations
         .records
         .iter()

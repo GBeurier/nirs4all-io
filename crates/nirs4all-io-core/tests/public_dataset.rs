@@ -765,3 +765,72 @@ fn public_array_dimensions_still_refuse_overflow_invalid_rank_and_invalid_dimens
         assert_eq!(normalize_dataset(&record).unwrap_err(), expected);
     }
 }
+
+#[test]
+fn metadata_columns_reach_the_package_and_do_not_change_other_records() {
+    use sha2::{Digest, Sha256};
+    let shared: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/dataset-metadata-v1.json"
+    ))
+    .unwrap();
+    let digest = |record: &Value| {
+        let bytes = dataset_content_bytes(record).unwrap();
+        json!(format!("{:x}", Sha256::digest(bytes)))
+    };
+    let mut record = shared["record"].clone();
+    assert_eq!(digest(&record), shared["content_sha256"]["without"]);
+    record["dataset"]["metadata"] = shared["metadata"].clone();
+    assert_eq!(digest(&record), shared["content_sha256"]["with"]);
+    let normalized = normalize_dataset(&record).unwrap();
+    assert_eq!(normalize_dataset(&normalized).unwrap(), normalized);
+
+    let package = matrix_dataset_package(&record, "spectra").unwrap();
+    let assembled = package.to_assembled();
+    for (partition, columns) in shared["package_columns"].as_object().unwrap() {
+        let frame = assembled.blocks[partition].metadata.as_ref().unwrap();
+        let names: Vec<_> = frame.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["sample_id", "origin_id", "batch", "site"]);
+        for (name, cells) in columns.as_object().unwrap() {
+            let column = frame.columns.iter().find(|c| &c.name == name).unwrap();
+            let found = column.values.iter().map(|cell| match cell {
+                nirs4all_io_core::materialize::Cell::Str(text) => json!(text),
+                nirs4all_io_core::materialize::Cell::Na => Value::Null,
+                other => panic!("{other:?} is no text"),
+            });
+            assert_eq!(&found.collect::<Value>(), cells, "{partition} {name}");
+        }
+    }
+    for case in shared["refused"].as_array().unwrap() {
+        record["dataset"]["metadata"] = case["metadata"].clone();
+        let error = normalize_dataset(&record).unwrap_err();
+        assert!(
+            error.contains(case["message"].as_str().unwrap()),
+            "{case}: {error}"
+        );
+    }
+}
+
+#[test]
+fn metadata_columns_follow_replay_relations_and_projections() {
+    let mut replay: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/runtime-u07-groups.json"
+    ))
+    .unwrap();
+    let count = replay["dataset"]["sample_ids"].as_array().unwrap().len();
+    let sites: Vec<_> = (0..count).map(|i| format!("site {i}")).collect();
+    replay["dataset"]["metadata"] = json!({ "site": sites });
+    let output = multimodal_runtime_input(&replay).unwrap();
+    let records = output["coordinator_relations"]["records"]
+        .as_array()
+        .unwrap();
+    for (record, site) in records.iter().zip(&sites) {
+        assert_eq!(record["metadata"]["site"], json!(site));
+    }
+    let mut packed = masked_ragged_input();
+    packed["dataset"]["metadata"] = json!({"site": ["n", null, "s"]});
+    let normalized = normalize_masked_ragged_dataset(&packed).unwrap();
+    assert_eq!(
+        normalized["dataset"]["metadata"],
+        packed["dataset"]["metadata"]
+    );
+}

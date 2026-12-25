@@ -9,7 +9,7 @@ use dag_ml_data::{
     TargetId, REPRESENTATION_SERIES_MV,
 };
 use nirs4all_io_core::public_dataset::{
-    group_hides_origins, normalize_dataset, normalize_masked_ragged_dataset,
+    group_hides_origins, metadata_row, normalize_dataset, normalize_masked_ragged_dataset,
 };
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
@@ -83,6 +83,7 @@ fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourcePro
                     normalized["origin_ids"][index].clone(),
                 ),
             ]);
+            metadata.extend(metadata_row(raw, index));
             if let Some(fold) = normalized["fold_ids"][index].as_str() {
                 metadata.insert("fold_id".into(), json!(fold));
             }

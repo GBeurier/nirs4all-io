@@ -31,6 +31,22 @@ DatasetSpec with a declared identity column and partition rules. IO
 materializes these memberships. The execution owner decides how to use them
 for fitting, selection and evaluation.
 
+## Metadata columns
+
+The `dataset` object of a public record can hold `metadata`, an object of named
+columns with one value for each sample ID, in the order of `sample_ids`:
+
+```json
+"metadata": {"site": ["north", "south", null]}
+```
+
+A value is a text or null. Write numbers, dates and booleans as text: `1`, `1.0`
+and `TRUE` have no spelling that all languages share. IO copies the columns to the
+relations of the rows. They are never features, groups or folds; a recipe can branch
+on them. These names are refused, because IO writes them itself: `sample_id`,
+`observation_id`, `origin_id`, `input_origin_id`, `group_id`, `independent_unit_id`,
+`repetition_id`, `partition`, `fold_id` and each name that starts with `io.`.
+
 ## Rebinding and validation
 
 1. Save the document used for the successful assembly. In a saved file recipe,

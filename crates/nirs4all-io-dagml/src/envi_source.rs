@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use dag_ml_data::{GroupId, RepetitionId, SampleId, SampleRelation, SourceId};
 use nirs4all_io::materialize::EnviRegionSource;
 use nirs4all_io_core::materialize::envi_region::EnviRegionRecipe;
+use nirs4all_io_core::public_dataset::metadata_row;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -95,6 +96,7 @@ pub(super) fn project_envi_cohort(
             ("input_origin_id".into(), origin.clone()),
             ("group_id".into(), json!(group_id)),
         ]);
+        relation.metadata.extend(metadata_row(raw, index));
         if let Some(fold) = cohort["fold_ids"][index].as_str() {
             relation.metadata.insert("fold_id".into(), json!(fold));
         }

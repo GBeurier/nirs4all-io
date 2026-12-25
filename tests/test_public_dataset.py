@@ -1,5 +1,7 @@
 """Public dataset identity, folds and host-array construction contracts."""
+import hashlib
 import json
+import pickle
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -8,6 +10,8 @@ import numpy as np
 import pytest
 import yaml
 
+from nirs4all_io import matrix_dataset_package
+from nirs4all_io.public_content import dataset_content_bytes
 from nirs4all_io.public_dataset import Dataset, dataset
 
 
@@ -66,3 +70,35 @@ def test_public_envelope_paths_and_json_yaml_keep_origin_and_folds(tmp_path: Pat
         for value in [path, str(path), text]:
             for load in loaders:
                 assert load(value).to_dict() == record
+
+
+def _with_metadata(shared: dict, metadata: object) -> dict:
+    record = deepcopy(shared["record"])
+    record["dataset"]["metadata"] = metadata
+    return record
+
+
+def test_metadata_columns_match_the_shared_record_and_package() -> None:
+    shared = json.loads((Path(__file__).parent / "fixtures/dataset-metadata-v1.json").read_text(encoding="utf-8"))
+    record = _with_metadata(shared, shared["metadata"])
+    for name, value in (("without", shared["record"]), ("with", record)):
+        assert hashlib.sha256(dataset_content_bytes(value)).hexdigest() == shared["content_sha256"][name]
+    assert "metadata" not in dataset(shared["record"]).to_dict()["dataset"]
+    ds = dataset(record)
+    assert ds.to_dict()["dataset"]["metadata"] == shared["metadata"]
+    assert pickle.loads(pickle.dumps(ds.multimodal)).metadata == ds.multimodal.metadata
+    assert ds.take(["d", "a"]).to_dict()["dataset"]["metadata"] == {"site": [None, "Site A"], "batch": ["2", "1"]}
+
+    blocks = matrix_dataset_package(record, "spectra").to_assembled().blocks
+    for partition, columns in shared["package_columns"].items():
+        frame = blocks[partition].metadata
+        for name, cells in columns.items():
+            assert [None if cell is None or cell != cell else cell for cell in frame[name]] == cells
+        assert [name for name in frame if name in columns] == sorted(columns)
+
+
+def test_metadata_columns_refuse_what_the_owner_refuses() -> None:
+    shared = json.loads((Path(__file__).parent / "fixtures/dataset-metadata-v1.json").read_text(encoding="utf-8"))
+    for case in shared["refused"]:
+        with pytest.raises(ValueError, match=case["message"]):
+            dataset(_with_metadata(shared, case["metadata"]))

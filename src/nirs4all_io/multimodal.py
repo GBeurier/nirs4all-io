@@ -147,6 +147,33 @@ def _experimental_labels(values: Any, size: int, label: str) -> tuple[str, ...] 
     return labels
 
 
+# Names that IO writes itself in the relation of a row, beside each ``io.*``.
+_RESERVED_METADATA = frozenset({
+    "sample_id", "observation_id", "origin_id", "input_origin_id", "group_id", "independent_unit_id",
+    "repetition_id", "partition", "fold_id",
+})
+
+
+def _metadata_columns(values: Any, size: int) -> Mapping[str, tuple[str | None, ...]] | None:
+    """Copy the text columns of a cohort: one text or None for each sample."""
+    if values is None:
+        return None
+    if not isinstance(values, Mapping) or not values:
+        raise ValueError("metadata must be an object with at least one named column")
+    columns: dict[str, tuple[str | None, ...]] = {}
+    for name, cells in values.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("metadata column names must be non-empty")
+        if name.startswith("io.") or name in _RESERVED_METADATA:
+            raise ValueError(f"metadata column {name!r} has a reserved name")
+        if isinstance(cells, (str, bytes, Mapping)) or len(cells) != size:
+            raise ValueError(f"metadata column {name!r} needs one value for each of the {size} samples")
+        if any(cell is not None and (not isinstance(cell, str) or not cell.strip()) for cell in cells):
+            raise ValueError(f"metadata column {name!r} accepts text or null; write numbers and booleans as text")
+        columns[name] = tuple(None if cell is None else str(cell) for cell in cells)
+    return MappingProxyType(columns)
+
+
 def _row_positions(values: Sequence[int], size: int) -> np.ndarray:
     indices = np.asarray(values)
     if indices.size == 0 and indices.ndim == 1:
@@ -518,6 +545,9 @@ class MultimodalDataset:
     repeated units require distinct repetition labels, and a unit cannot cross
     declared partitions. These identities are independent of ``groups`` and do
     not alter sample IDs or choose split, fit-influence or scoring policies.
+
+    ``metadata`` holds named text columns, one text or None for each sample. A
+    recipe can branch on them; they are never features.
     """
 
     def __init__(
@@ -535,6 +565,7 @@ class MultimodalDataset:
         repetition_ids: Sequence[str] | None = None,
         partitions: Sequence[str] | np.ndarray | None = None,
         name: str = "multimodal",
+        metadata: Mapping[str, Sequence[str | None]] | None = None,
     ) -> None:
         ids = _identities(sample_ids, "dataset sample_ids")
         if not sources:
@@ -661,6 +692,7 @@ class MultimodalDataset:
         self.groups = group_values
         self._independent_unit_ids = units
         self._repetition_ids = repetitions
+        self._metadata = _metadata_columns(metadata, len(ids))
         self.partitions = partition_values
         self.name = name
 
@@ -677,6 +709,11 @@ class MultimodalDataset:
         """Explicit repetitions within each experimental unit, never inferred."""
         return self._repetition_ids
 
+    @property
+    def metadata(self) -> Mapping[str, tuple[str | None, ...]] | None:
+        """Named text columns in the order of the sample IDs."""
+        return self._metadata
+
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
         """Persist host inputs without serializing the read-only mapping proxy."""
         # NumPy's older pickle protocols normalize byte order. Carry the target
@@ -686,6 +723,7 @@ class MultimodalDataset:
             self.target_names, self.target_mask, self.task_type, None if self.y is None else str(self.y.dtype),
             self.source_alignment,
             self.independent_unit_ids, self.repetition_ids,
+            None if self.metadata is None else dict(self.metadata),
         ))
 
     def source_values(
@@ -760,6 +798,7 @@ class MultimodalDataset:
             repetition_ids=None if self.repetition_ids is None else [self.repetition_ids[index] for index in positions],
             partitions=self.partitions[positions],
             name=self.name,
+            metadata=None if self.metadata is None else {name: [cells[index] for index in positions] for name, cells in self.metadata.items()},
         )
 
     def descriptors(self) -> list[dict[str, Any]]:
@@ -856,6 +895,7 @@ class MultimodalDataset:
             "partitions": _array_to_dict(self.partitions),
             **({"independent_unit_ids": list(self.independent_unit_ids)} if self.independent_unit_ids is not None else {}),
             **({"repetition_ids": list(self.repetition_ids)} if self.repetition_ids is not None else {}),
+            **({"metadata": {name: list(cells) for name, cells in self.metadata.items()}} if self.metadata is not None else {}),
         }
 
     @classmethod
@@ -891,7 +931,7 @@ class MultimodalDataset:
         """
         record = _closed_fields(
             payload, {"schema", "schema_version", "name", "sample_ids", "sources", "y", "groups", "partitions"},
-            "multimodal dataset", optional=frozenset({"target_names", "target_mask", "task_type", "source_alignment", "independent_unit_ids", "repetition_ids"}),
+            "multimodal dataset", optional=frozenset({"target_names", "target_mask", "task_type", "source_alignment", "independent_unit_ids", "repetition_ids", "metadata"}),
         )
         if record["schema"] != _JSON_SCHEMA or type(record["schema_version"]) is not int or record["schema_version"] != _JSON_SCHEMA_VERSION:
             raise ValueError("Unsupported multimodal dataset schema or schema_version; expected nirs4all.multimodal-dataset version 1")
@@ -899,6 +939,8 @@ class MultimodalDataset:
             raise ValueError("multimodal dataset.sample_ids must be an array")
         if record.get("target_names") is not None and not isinstance(record["target_names"], list):
             raise ValueError("multimodal dataset.target_names must be an array or null")
+        if "metadata" in record and (not isinstance(record["metadata"], dict) or any(not isinstance(cells, list) for cells in record["metadata"].values())):
+            raise ValueError("multimodal dataset.metadata must be an object of arrays")
         source_records = record["sources"]
         if not isinstance(source_records, list) or not source_records:
             raise ValueError("multimodal dataset.sources must be a non-empty array")
@@ -953,7 +995,7 @@ class MultimodalDataset:
             source_alignment=record.get("source_alignment", "strict"),
             groups=None if record["groups"] is None else _array_from_dict(record["groups"], "groups"),
             independent_unit_ids=record.get("independent_unit_ids"), repetition_ids=record.get("repetition_ids"),
-            partitions=_array_from_dict(record["partitions"], "partitions"),
+            partitions=_array_from_dict(record["partitions"], "partitions"), metadata=record.get("metadata"),
         )
 
 
@@ -980,12 +1022,13 @@ def _restore_dataset(
     target_names: Sequence[str], target_mask: np.ndarray | None, task_type: Literal["regression", "classification"] | None, target_dtype: str | None,
     source_alignment: Literal["strict", "left"],
     independent_unit_ids: Sequence[str] | None = None, repetition_ids: Sequence[str] | None = None,
+    metadata: Mapping[str, Sequence[str | None]] | None = None,
 ) -> MultimodalDataset:
     return MultimodalDataset(
         sources, sample_ids=sample_ids, y=None if y is None else np.asarray(y, dtype=target_dtype), groups=groups, partitions=partitions, name=name,
         target_names=target_names, target_mask=target_mask, task_type=task_type,
         source_alignment=source_alignment,
-        independent_unit_ids=independent_unit_ids, repetition_ids=repetition_ids,
+        independent_unit_ids=independent_unit_ids, repetition_ids=repetition_ids, metadata=metadata,
     )
 
 
