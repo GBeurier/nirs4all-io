@@ -12,6 +12,7 @@ generic-integer storage precedence (direct integer -> F32 rounding).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -173,12 +174,49 @@ def test_dense_matrix_and_masked_factories_and_their_refusals() -> None:
     assert _digests(package)[0].target_content_fingerprint != _digests(nio.matrix_dataset_package(_dataset(y=np.array([1.0, 0.0, 3.0, 4.0])), "nir"))[0].target_content_fingerprint
 
 
+def test_text_classes_share_one_codebook_and_the_package_bytes_of_rust() -> None:
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "public-text-classes.json").read_text(encoding="utf-8"))
+    package, _ = nio.masked_matrix_dataset_package(fixture["record"], "nir")
+    for name, block in package.to_assembled().blocks.items():
+        assert block.y_categorical == {"cereal": {"categories": fixture["classes"]}}
+        assert [None if np.isnan(code) else int(code) for code in block.y[:, 0]] == fixture["codes"][name]
+    assert package.manifest().root == fixture["manifest_root"]
+    assert _digests(package)[0].target_content_fingerprint == fixture["target_content_fingerprint"]
+    # pandas gives an object array, and a masked label may be None
+    record = json.loads(json.dumps(fixture["record"]))
+    record["dataset"]["y"]["dtype"], record["dataset"]["y"]["values"][4] = "object", None
+    assert nio.masked_matrix_dataset_package(record, "nir")[0].manifest().root == fixture["manifest_root"]
+
+
+@pytest.mark.parametrize(
+    ("y", "task", "message"),
+    [
+        (np.array([True, False, True, False]), "classification", "Class labels are text or int64. Write true/false as text, or as 0 and 1"),
+        (np.array(["a", 1, "a", "b"], dtype=object), "classification", "Class labels are text or int64. Write true/false as text, or as 0 and 1"),
+        (np.array(["a", "b", " ", "b"]), "classification", "Row s3 has an empty class label. Set target_mask to false if the label is missing"),
+        (np.array(["a", "b", "a", "b"]), "regression", "Text targets need task_type: classification"),
+        (np.array(["a", "b", "a", "b"]), None, "Text targets need task_type: classification"),
+    ],
+)
+def test_text_class_refusals_say_what_to_do(y: np.ndarray, task: str | None, message: str) -> None:
+    with pytest.raises(NumericContractError) as error:
+        nio.matrix_dataset_package(_dataset(y=y, task_type=task), "nir")
+    assert str(error.value) == message
+
+
+def test_each_text_target_has_its_own_codebook_and_numbers_as_text_stay_text() -> None:
+    y = np.array([["10", "b"], ["2", "a"], ["1", "b"], ["2", "c"]])
+    package, _ = nio.masked_matrix_dataset_package(_dataset(y=y, target_names=["n", "l"], task_type="classification"), "nir")
+    block = package.to_assembled().blocks["train"]
+    assert block.y_categorical == {"n": {"categories": ["1", "10", "2"]}, "l": {"categories": ["a", "b", "c"]}}
+    assert block.y.tolist() == [[1, 1], [2, 0], [0, 1]]
+
+
 def test_unsupported_public_shapes_and_types_refuse() -> None:
     with pytest.raises(NumericContractError, match="Unknown selected source"):
         nio.matrix_dataset_package(_dataset(), "missing")
-    for bad_y in (np.array(["a", "b", "a", "b"]), np.array([True, False, True, False])):
-        with pytest.raises(NumericContractError, match="Unsupported public target dtype"):
-            nio.matrix_dataset_package(_dataset(y=bad_y), "nir")
+    with pytest.raises(NumericContractError, match="Unsupported public target dtype"):
+        nio.matrix_dataset_package(_dataset(y=np.array([True, False, True, False])), "nir")
     with pytest.raises(NumericContractError, match="int64"):
         nio.matrix_dataset_package(_dataset(y=np.array([0.0, 1.0, 1.0, 0.0]), task_type="classification"), "nir")
     cube = Dataset.from_sources({"img": np.zeros((4, 2, 2, 3))}, sample_ids=IDS, y=np.arange(4.0), representations={"img": "rgb_image"})

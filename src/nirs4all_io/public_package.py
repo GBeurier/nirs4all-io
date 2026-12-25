@@ -8,8 +8,9 @@ Independent counterparts of the owner's ``matrix_dataset_package[_with_storage]`
 the tabular path (source-record dtype counts as a declaration, F64 by default). The
 actual sample/observation IDs, partitions, origins, groups, repetitions, declared fixed
 folds, original feature names, raw axes/units/coordinates and target masks are carried;
-primary IDs are never sanitized, folds are never generated, no label is invented and no
-encoder exists. Unsupported shapes, dtypes and source selections refuse explicitly.
+primary IDs are never sanitized, folds are never generated and no label is invented. Text
+classes become codes with their codebook. Unsupported shapes, dtypes and source selections
+refuse explicitly.
 
 The optional whole-dataset identity link of the receipt is computed only from the
 original record this module saw (process-local ``source_evidence``) and re-verified by
@@ -114,15 +115,17 @@ def _masked_cells(values: Any, flags: Any, shape: list[int], dtype: str) -> Any:
     """Replace every literally false mask cell of a target array by its canonical placeholder.
 
     Recursion follows the declared SHAPE (never ``isinstance(list)``): a false cell admits only ``null``, a bool
-    or a finite number (anything else refuses) and becomes ``false`` for a bool array, ``0.0`` for a float array
-    and ``0`` otherwise. Observed cells are returned unchanged and validate under their declared dtype later.
+    or a finite number, and a text in a text or object array (anything else refuses). It becomes ``""`` for a text
+    array, ``false`` for a bool array, ``0.0`` for a float array and ``0`` otherwise. Observed cells are returned
+    unchanged and validate under their declared dtype later.
     """
     if not shape:
         if flags is not False:
             return values
-        if not (values is None or type(values) is bool or (type(values) in (int, float) and math.isfinite(values))):
+        text = dtype.startswith("<U")
+        if not (values is None or type(values) is bool or (type(values) in (int, float) and math.isfinite(values)) or (type(values) is str and (text or dtype == "object"))):
             raise ValueError("Masked target storage requires null or finite numeric values")
-        return False if dtype == "bool" else 0.0 if dtype.startswith("float") else 0
+        return "" if text else False if dtype == "bool" else 0.0 if dtype.startswith("float") else 0
     if not isinstance(values, list) or not isinstance(flags, list) or len(values) != shape[0] or len(flags) != shape[0]:
         raise ValueError("Target mask mismatch")
     return [_masked_cells(value, flag, shape[1:], dtype) for value, flag in zip(values, flags, strict=True)]
@@ -151,6 +154,39 @@ def _masked_materialization(document: Any) -> Any:
     return working
 
 
+def _encode_text_classes(mm: MultimodalDataset) -> tuple[np.ndarray | None, dict[str, dict[str, Any]]]:
+    """``y`` with the class names replaced by int64 codes, and the codebook of each target.
+
+    The names of the observed training rows come first, then the other names, each part in code point order.
+    """
+    y = mm.y
+    if y is None or y.dtype.kind not in "bUO":
+        return y, {}
+    labels = "Class labels are text or int64. Write true/false as text, or as 0 and 1"
+    if mm.task_type != "classification":
+        if y.dtype.kind != "b" and any(isinstance(cell, str) for cell in y.flat):
+            raise NumericContractError("Text targets need task_type: classification")
+        return y, {}
+    if y.dtype.kind == "b":
+        raise NumericContractError(labels)
+    cells, observed = y.reshape(len(y), -1), np.asarray(mm.target_mask).reshape(len(y), -1)
+    codes = np.zeros(cells.shape, dtype=np.int64)
+    codebooks: dict[str, dict[str, Any]] = {}
+    for column, name in enumerate(mm.target_names):
+        rows = np.flatnonzero(observed[:, column])
+        for row in rows:
+            if not isinstance(cells[row, column], str):
+                raise NumericContractError(labels)
+            if not cells[row, column].strip():
+                raise NumericContractError(f"Row {mm.sample_ids[row]} has an empty class label. Set target_mask to false if the label is missing")
+        train = {str(cells[row, column]) for row in rows if mm.partitions[row] == "train"}
+        categories = sorted(train) + sorted({str(cells[row, column]) for row in rows} - train)
+        code = {label: position for position, label in enumerate(categories)}
+        codes[rows, column] = [code[cells[row, column]] for row in rows]
+        codebooks[name] = {"categories": categories}
+    return codes.reshape(y.shape), codebooks
+
+
 def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, origin: Any, options: NumericStorageOptions) -> AssembledDataset:
     mm = ds.multimodal
     source = mm.sources.get(source_id)
@@ -158,13 +194,13 @@ def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, o
         raise NumericContractError("Unknown selected source")
     if not isinstance(source, TensorSource) or source.values.ndim != 2 or source.values.dtype.kind not in "biuf" or not bool(np.all(source.presence_mask)):
         raise NumericContractError("Dense workflow requires a complete numeric rank-2 source")
-    y, mask = mm.y, mm.target_mask
+    (y, codebooks), mask = _encode_text_classes(mm), mm.target_mask
     classification = mm.task_type == "classification"
     if dense and (classification or (y is not None and y.ndim != 1)):
         raise NumericContractError("Dense regression requires one numeric target")
     if y is not None:
         if y.dtype.kind not in "fiu":
-            raise NumericContractError(f"Unsupported public target dtype {y.dtype}: bool/string/object targets need an existing codebook and no encoder is applied")
+            raise NumericContractError(f"Unsupported public target dtype {y.dtype}")
         if not allow_masked and not bool(np.all(mask)):
             raise NumericContractError("Matrix projection requires observed targets")
         if classification and ((y.ndim != 1 and not allow_masked) or y.dtype != np.int64):
@@ -250,7 +286,8 @@ def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, o
         if y64 is not None and y is not None:
             block.y = y64[rows]
             block.y_headers = list(mm.target_names)
-            block.y_source_dtype = y.dtype.name
+            block.y_source_dtype = None if codebooks else y.dtype.name
+            block.y_categorical = codebooks
         block.metadata = pd.DataFrame(frame)
         assembled.blocks[partition] = block
     train = [i for i, p in enumerate(partitions) if p == "train"]

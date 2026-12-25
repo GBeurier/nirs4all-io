@@ -552,13 +552,17 @@ fn normalize_masked_targets(
 ) -> DatasetResult<()> {
     if shape.is_empty() {
         if mask == &json!(false) {
+            let text = dtype.starts_with("<U");
             if !values.is_null()
                 && !values.is_boolean()
                 && !values.as_f64().is_some_and(f64::is_finite)
+                && !(values.is_string() && (text || dtype == "object"))
             {
                 return fail("Masked target storage requires null or finite numeric values");
             }
-            *values = if dtype == "bool" {
+            *values = if text {
+                json!("")
+            } else if dtype == "bool" {
                 json!(false)
             } else if dtype.starts_with("float") {
                 json!(0.0)
@@ -1453,7 +1457,7 @@ pub fn dense_dataset_package_with_storage(
 
 /// Explicit masked projection. Consumers must bind the returned observation
 /// mask to native fit/refit/scoring; zero storage at false cells is not truth.
-/// Int64 classification matrices retain independent named target columns;
+/// Classification matrices retain independent named target columns;
 /// consumers must select the corresponding column and mask for each classifier.
 pub fn masked_matrix_dataset_package(
     value: &Value,
@@ -1515,6 +1519,71 @@ fn integer_record_not_representable(
         })
 }
 
+/// Replace the class names in `y` by int64 codes, and return the codebook of each target.
+/// The names of the observed training rows come first, then the other names. Each part is
+/// in code point order, so the order of the rows and the locale of a host have no effect.
+fn encode_text_classes(raw: &mut Value) -> DatasetResult<indexmap::IndexMap<String, Value>> {
+    let mut codebooks = indexmap::IndexMap::new();
+    let dtype = raw["y"]["dtype"].as_str().unwrap_or_default();
+    if !dtype.starts_with("<U") && !["object", "bool"].contains(&dtype) {
+        return Ok(codebooks);
+    }
+    let labels = "Class labels are text or int64. Write true/false as text, or as 0 and 1";
+    let mut cells = Vec::new();
+    flatten(&raw["y"]["values"], &mut cells);
+    if raw["task_type"] != "classification" {
+        if cells.iter().any(Value::is_string) {
+            return fail("Text targets need task_type: classification");
+        }
+        return Ok(codebooks);
+    }
+    if dtype == "bool" {
+        return fail(labels);
+    }
+    let mut observed = Vec::new();
+    flatten(&raw["target_mask"]["values"], &mut observed);
+    let ids = strings(&raw["sample_ids"], true)?;
+    let names = strings(&raw["target_names"], true)?;
+    let mut codes = vec![0; cells.len()];
+    for (column, name) in names.iter().enumerate() {
+        let (mut train, mut other) = (BTreeSet::new(), BTreeSet::new());
+        let mut rows = Vec::new();
+        for (row, id) in ids.iter().enumerate() {
+            let position = row * names.len() + column;
+            if observed[position] == json!(false) {
+                continue;
+            }
+            let label = cells[position].as_str().ok_or(labels)?;
+            if label.trim().is_empty() {
+                return Err(format!("Row {id} has an empty class label. Set target_mask to false if the label is missing"));
+            }
+            if raw["partitions"]["values"][row] == "train" {
+                train.insert(label);
+            } else {
+                other.insert(label);
+            }
+            rows.push((position, label));
+        }
+        let categories: Vec<&str> = train
+            .iter()
+            .chain(other.difference(&train))
+            .copied()
+            .collect();
+        let code: BTreeMap<_, _> = categories.iter().zip(0_i64..).collect();
+        for (position, label) in rows {
+            codes[position] = code[&label];
+        }
+        codebooks.insert(name.clone(), json!({ "categories": categories }));
+    }
+    raw["y"]["values"] = if dimensions(&raw["y"]["shape"])?.len() == 1 {
+        json!(codes)
+    } else {
+        codes.chunks(names.len()).collect()
+    };
+    raw["y"]["dtype"] = json!("int64");
+    Ok(codebooks)
+}
+
 fn matrix_dataset_package_impl(
     value: &Value,
     source_id: &str,
@@ -1549,7 +1618,8 @@ fn matrix_dataset_package_impl(
             options.targets,
         )?;
     }
-    let normalized = normalize_dataset_with_storage(&materialization_input, options)?;
+    let mut normalized = normalize_dataset_with_storage(&materialization_input, options)?;
+    let codebooks = encode_text_classes(&mut normalized["dataset"])?;
     let raw = &normalized["dataset"];
     let source = raw["sources"]
         .as_array()
@@ -1822,6 +1892,7 @@ fn matrix_dataset_package_impl(
                 processings: vec![vec![]],
                 y,
                 y_headers: strings(&raw["target_names"], true)?,
+                y_categorical: codebooks.clone(),
                 metadata: Some(metadata),
                 ..Default::default()
             },

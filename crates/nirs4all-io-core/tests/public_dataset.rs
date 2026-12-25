@@ -735,6 +735,97 @@ fn masked_classifier_columns_preserve_independent_labels_and_observation_masks()
 }
 
 #[test]
+fn text_classes_share_one_codebook_and_the_package_bytes_of_python() {
+    use nirs4all_io_core::public_dataset::masked_matrix_dataset_package;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-text-classes.json"
+    ))
+    .unwrap();
+    let mut record = fixture["record"].clone();
+    let (package, _) = masked_matrix_dataset_package(&record, "nir").unwrap();
+    for (name, block) in package.to_assembled().blocks {
+        assert_eq!(
+            block.y_categorical["cereal"]["categories"],
+            fixture["classes"]
+        );
+        let y = block.y.unwrap();
+        let codes = y.data.iter().zip(&y.validity);
+        let codes: Vec<_> = codes
+            .map(|(code, seen)| seen.then_some(*code as i64))
+            .collect();
+        assert_eq!(json!(codes), fixture["codes"][&name]);
+    }
+    assert_eq!(package.manifest().root, fixture["manifest_root"]);
+    let (identity, ..) = package.executed_projection(&["nir".into()]).unwrap();
+    assert_eq!(
+        identity.target_content_fingerprint,
+        fixture["target_content_fingerprint"]
+    );
+    record["dataset"]["y"]["dtype"] = json!("object");
+    record["dataset"]["y"]["values"][4] = Value::Null;
+    let (package, _) = masked_matrix_dataset_package(&record, "nir").unwrap();
+    assert_eq!(package.manifest().root, fixture["manifest_root"]);
+}
+
+#[test]
+fn a_masked_text_label_is_not_read_in_a_v2_record() {
+    let mut record: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v2.json"
+    ))
+    .unwrap();
+    record["dataset"]["task_type"] = json!("classification");
+    record["dataset"]["y"] = json!({"dtype":"<U1","shape":[4,2],
+        "values":[["a","a long text"],["b","x"],["a","y"],[null,"x"]]});
+    let normalized = normalize_dataset(&record).unwrap();
+    assert_eq!(
+        normalized["dataset"]["y"]["values"],
+        json!([["a", ""], ["b", "x"], ["a", "y"], ["", "x"]])
+    );
+}
+
+#[test]
+fn text_class_refusals_say_what_to_do() {
+    let labels = "Class labels are text or int64. Write true/false as text, or as 0 and 1";
+    let empty = "Row c has an empty class label. Set target_mask to false if the label is missing";
+    let task = "Text targets need task_type: classification";
+    for (dtype, values, task_type, message) in [
+        (
+            "bool",
+            json!([true, false, true, false]),
+            json!("classification"),
+            labels,
+        ),
+        (
+            "object",
+            json!(["a", 1, "a", "b"]),
+            json!("classification"),
+            labels,
+        ),
+        (
+            "<U1",
+            json!(["a", "b", " ", "b"]),
+            json!("classification"),
+            empty,
+        ),
+        (
+            "<U1",
+            json!(["a", "b", "a", "b"]),
+            json!("regression"),
+            task,
+        ),
+        ("<U1", json!(["a", "b", "a", "b"]), Value::Null, task),
+    ] {
+        let mut record = input();
+        record["dataset"]["y"] = json!({"dtype":dtype,"shape":[4],"values":values});
+        record["dataset"]["task_type"] = task_type;
+        assert_eq!(
+            matrix_dataset_package(&record, "spectra").unwrap_err(),
+            message
+        );
+    }
+}
+
+#[test]
 fn large_declared_arrays_reach_values_mismatch_without_a_cell_count_cap() {
     let mut source = input();
     source["dataset"]["sources"][0]["array"]["shape"] = json!([10_000, 2048]);

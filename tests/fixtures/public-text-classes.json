@@ -1,0 +1,71 @@
+{
+  "about": "One record with text classes. Rust and Python must build the same package from it. The class order is written by hand: the observed training names in code point order, then the two names that only the test rows have.",
+  "record": {
+    "schema": "nirs4all.dataset.v1",
+    "schema_version": 1,
+    "origin_ids": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"],
+    "fold_ids": ["a", "b", "a", "b", "a", "b", null, null, null],
+    "dataset": {
+      "schema": "nirs4all.multimodal-dataset",
+      "schema_version": 1,
+      "name": "cereals",
+      "sample_ids": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"],
+      "source_alignment": "strict",
+      "sources": [
+        {
+          "name": "nir",
+          "sample_ids": ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"],
+          "representation_id": "signal_1d",
+          "axes": ["sample", "wavelength"],
+          "feature_names": null,
+          "axis_units": {
+            "wavelength": "nm"
+          },
+          "axis_coordinates": {
+            "wavelength": [900.0, 1000.0]
+          },
+          "array": {
+            "dtype": "float64",
+            "shape": [9, 2],
+            "values": [
+              [0.5, 0.0],
+              [1.5, 0.25],
+              [2.5, 1.0],
+              [3.5, 2.25],
+              [4.5, 4.0],
+              [5.5, 6.25],
+              [6.5, 9.0],
+              [7.5, 12.25],
+              [8.5, 16.0]
+            ]
+          }
+        }
+      ],
+      "y": {
+        "dtype": "<U8",
+        "shape": [9],
+        "values": ["épeautre", "orge", "blé", "orge", "withheld", "Avoine", "zea", "orge", "maïs"]
+      },
+      "target_names": ["cereal"],
+      "target_mask": {
+        "dtype": "bool",
+        "shape": [9],
+        "values": [true, true, true, true, false, true, true, true, true]
+      },
+      "task_type": "classification",
+      "groups": null,
+      "partitions": {
+        "dtype": "<U5",
+        "shape": [9],
+        "values": ["train", "train", "train", "train", "train", "train", "test", "test", "test"]
+      }
+    }
+  },
+  "classes": ["Avoine", "blé", "orge", "épeautre", "maïs", "zea"],
+  "codes": {
+    "train": [3, 2, 1, 2, null, 0],
+    "test": [5, 2, 4]
+  },
+  "manifest_root": "36633c17c3722dde287045a0e0d1a390424127024bfcae050b7f8be7cb95b75a",
+  "target_content_fingerprint": "dca4e16ae747eb4dae549a620e2b800a0dc7951fd8bc0d6da299a5dee4e578b4"
+}
