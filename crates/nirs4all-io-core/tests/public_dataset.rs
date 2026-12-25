@@ -276,6 +276,41 @@ fn origin_group_and_axis_failures_are_closed() {
     assert!(normalize_dataset(&value).is_err());
 }
 #[test]
+fn a_group_with_test_rows_is_accepted_with_a_warning_and_keeps_its_training_fold() {
+    let shared = |groups: [&str; 4]| {
+        let mut value = input();
+        value["dataset"]["partitions"]["values"] = json!(["train", "train", "train", "test"]);
+        value["fold_ids"] = json!(["0", "0", "1", null]);
+        value["dataset"]["groups"] = json!({"dtype":"<U1","shape":[4],"values":groups});
+        value["dataset"]["sources"][0]["representation_id"] = json!("tabular_numeric");
+        value["dataset"]["sources"][0]["axes"] = json!(["sample", "feature"]);
+        value["dataset"]["sources"][0]["axis_units"] = json!({});
+        value["dataset"]["sources"][0]["axis_coordinates"] = json!({});
+        value
+    };
+    let package = dense_dataset_package(&shared(["x", "x", "y", "x"]), "spectra").unwrap();
+    assert_eq!(package.warnings, ["1 group(s) are in both the training and the test partition. The folds keep each group together, but the test score measures new samples of known groups, not new groups."]);
+    let renamed = dense_dataset_package(&shared(["x", "x", "y", "z"]), "spectra").unwrap();
+    assert!(renamed.warnings.is_empty());
+    // The test row is in no fold, and the folds are those of the renamed group.
+    assert_eq!(package.folds, renamed.folds);
+    assert_eq!(
+        package.folds,
+        [(vec![2], vec![0, 1]), (vec![0, 1], vec![2])]
+    );
+
+    // Folds that cut the group in the training data, and one sample on both sides, stay refused.
+    let error = normalize_dataset(&shared(["x", "y", "x", "z"])).unwrap_err();
+    assert!(error.contains("group"), "{error}");
+    let mut origin = shared(["x", "x", "y", "x"]);
+    origin["origin_ids"][3] = json!("a");
+    assert!(normalize_dataset(&origin).unwrap_err().contains("origin"));
+    let mut unit = shared(["x", "x", "y", "x"]);
+    unit["dataset"]["independent_unit_ids"] = json!(["u", "v", "w", "u"]);
+    unit["dataset"]["repetition_ids"] = json!(["1", "1", "1", "2"]);
+    assert!(normalize_dataset(&unit).unwrap_err().contains("unit"));
+}
+#[test]
 fn missing_rows_require_explicit_left_alignment() {
     let mut value = input();
     let source = &mut value["dataset"]["sources"][0];

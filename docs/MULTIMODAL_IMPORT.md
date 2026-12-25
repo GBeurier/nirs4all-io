@@ -32,7 +32,9 @@ cells (including leading zeros). Metadata row order establishes canonical sample
 order. Source row/header sample order may differ; assembly joins by identity.
 Duplicate IDs, missing/extra source IDs, absent declared columns or rectangular
 shape defects refuse. Optional metadata `group` and `partition` declarations must
-be complete; partitions are `train` or `test`, and a group cannot cross them.
+be complete; partitions are `train` or `test`. A group can be in both: `warnings`
+then gives the number of shared groups, as the test score measures new samples of
+known groups.
 
 `caseId` is a nonblank descriptive identifier in native and WASM IO.
 Hosts can limit their published cases. For example, the Web laboratory
@@ -198,8 +200,9 @@ in a typed text column remains literal.
 
 Optional cohort roles are `group`, `partition`, acquisition `origin`,
 `independentUnit`, `repetition` and `fold`. Declared partitions are `train`,
-`test` or `predict`. Fold labels apply only to training samples, and groups,
-origins and independent units cannot cross declared partitions or folds.
+`test` or `predict`. Fold labels apply only to training samples. Origins and
+independent units cannot cross declared partitions or folds. Groups cannot cross
+folds; the `warnings` of the cohort count those in both `train` and `test`.
 Repeated independent units require distinct repetition labels. Acquisition
 origin is available in Rust DMD view metadata as `input_origin_id`; DMD's
 lineage field is reserved for observation lineage. A DMD projection requires

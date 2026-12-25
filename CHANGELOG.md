@@ -206,6 +206,11 @@
   distinct specimen and observation identities now requires a consumer with
   `set_identity_columns`. Use a compatible consumer or request
   `target="dataset_package"` to retain the complete declaration.
+- Accept a group that is in both the training and the test data of a multimodal
+  dataset, such as the same plants at a later date. It was refused. The test rows are
+  in no fold. In Rust, `warnings` of the loaded files or of the dataset package gives the
+  number of shared groups; in Python, nirs4all gives it at the run. An origin or an
+  independent unit in both, and folds that cut a group of the training data, stay refused.
 - Python `load((X, y, split))` accepts explicit `val` labels
   as a separate partition. Validation rows remain distinct from test rows.
 

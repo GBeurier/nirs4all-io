@@ -59,9 +59,12 @@ fn a_fold_cannot_separate_rows_linked_by_any_relation() {
 }
 
 #[test]
-fn a_held_out_partition_cannot_separate_them_either() {
+fn a_held_out_partition_cannot_separate_an_origin_or_a_unit_but_can_hold_a_known_group() {
     for held_out in ["test", "predict"] {
-        for row in 0..4 {
+        // s1 shares only its group with s2.
+        let known = [held_out, "train", "train", "train", "train"];
+        normalize_dataset(&record(known, [None; 5])).unwrap();
+        for row in 1..4 {
             let mut partitions = ["train"; 5];
             partitions[row] = held_out;
             let error = normalize_dataset(&record(partitions, [None; 5])).unwrap_err();

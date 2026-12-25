@@ -59,3 +59,15 @@ test('array dimensions still refuse unsafe products, invalid ranks and invalid d
   assert.throws(()=>normalizeDataset(record),/Invalid dtype\/shape/);
  }
 });
+
+test('a group can have test rows, but an origin or an independent unit cannot',()=>{
+ const shared=label=>{const value=read(),raw=value.dataset;value.origin_ids=['a','b','c','d'];value.fold_ids=['0','0','1',null];
+  raw.partitions={dtype:'<U5',shape:[4],values:['train','train','train','test']};raw.groups=null;delete raw.independent_unit_ids;delete raw.repetition_ids;
+  if(label==='group')raw.groups={dtype:'<U1',shape:[4],values:['x','x','y','x']};
+  if(label==='cut')raw.groups={dtype:'<U1',shape:[4],values:['x','y','x','z']};
+  if(label==='origin')value.origin_ids[3]='a';
+  if(label==='unit'){raw.independent_unit_ids=['x','y','z','x'];raw.repetition_ids=['1','1','1','2'];}
+  return value;};
+ assert.deepEqual(new Dataset(shared('group')).record.dataset.groups.values,['x','x','y','x']);
+ for(const label of ['cut','origin','unit'])assert.throws(()=>normalizeDataset(shared(label)),/cannot cross partitions or folds/);
+});

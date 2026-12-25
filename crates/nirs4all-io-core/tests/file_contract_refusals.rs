@@ -159,3 +159,39 @@ fn hyperspectral_manifest_rejects_unknown_fields_at_each_declared_level() {
         assert!(FileManifest::from_json(&manifest.replace(field, replacement)).is_err());
     }
 }
+
+#[test]
+fn a_group_can_have_test_rows_but_no_fold_origin_or_unit_can_be_cut() {
+    let assemble = |role: &str, rows: &str| {
+        let mut manifest: Value = serde_json::from_str(DECLARATION).unwrap();
+        manifest["metadata"]["partition"] = "set".into();
+        manifest["metadata"]["fold"] = "fold".into();
+        manifest["metadata"][role] = "label".into();
+        manifest["sources"].as_array_mut().unwrap().truncate(1);
+        let cohort = format!("id,y,set,fold,label\n{rows}");
+        let files = [
+            ("cohort.csv", cohort.as_str()),
+            ("meta.csv", "id,measure\nA,1\n"),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()));
+        assemble_file_manifest(
+            &FileManifest::from_json(&manifest.to_string()).unwrap(),
+            &BTreeMap::from(files),
+            &BTreeMap::new(),
+            TabularReadLimits::new(65536, 65536, 65536, 65536, 8192),
+            65536,
+            |_, _| -> Result<_, SpecError> { unreachable!("no hyperspectral source") },
+        )
+        .map(|dataset: FileDataset<Value>| dataset.cohort)
+    };
+    let shared = "A,1,train,0,x\nB,2,train,1,y\nC,3,test,,x\nD,4,predict,,y\n";
+    let cohort = assemble("group", shared).unwrap();
+    assert_eq!(cohort.warnings.len(), 1);
+    assert!(cohort.warnings[0].starts_with("1 group(s) are in both"));
+    let separate = shared.replace("C,3,test,,x", "C,3,test,,z");
+    assert!(assemble("group", &separate).unwrap().warnings.is_empty());
+    assert!(assemble("group", "A,1,train,0,x\nB,2,train,1,x\n").is_err());
+    for role in ["origin", "independentUnit"] {
+        assert!(assemble(role, shared).is_err(), "{role}");
+    }
+}

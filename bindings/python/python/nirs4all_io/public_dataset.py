@@ -86,7 +86,9 @@ class Dataset:
             if unit_values is None:
                 continue
             units: dict[Any, str | None] = {}
-            for unit, fold in zip(unit_values, self.fold_ids, strict=True):
+            for unit, partition, fold in zip(unit_values, self.multimodal.partitions, self.fold_ids, strict=True):
+                if label == "group" and partition != "train":
+                    continue  # A group can also have rows outside the training data, which are in no fold.
                 if unit in units and units[unit] != fold:
                     raise ValueError(f"A {label} cannot cross folds")
                 units[unit] = fold

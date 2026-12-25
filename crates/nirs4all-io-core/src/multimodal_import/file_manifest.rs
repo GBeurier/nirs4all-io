@@ -9,8 +9,9 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{
-    assemble_dense_source, decode_requests, distinct, err, numeric, order, roles, source_digest,
-    table, DecodedAsset, ImportedSource, SourceDeclaration, Table, TimeReference,
+    assemble_dense_source, decode_requests, distinct, err, numeric, order, roles,
+    shared_group_warning, source_digest, table, DecodedAsset, ImportedSource, SourceDeclaration,
+    Table, TimeReference,
 };
 use crate::canonical_json;
 use crate::materialize::envi::ENVI_CUBE_FORMAT;
@@ -222,6 +223,9 @@ pub struct FileCohort {
     pub repetition_ids: Option<Vec<String>>,
     pub fold_ids: Option<Vec<Option<String>>>,
     pub targets: Vec<FileTarget>,
+    /// Messages for the host to show. They are no part of the fingerprint.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Exact class labels or float64 values, with null only at missing positions.
@@ -1018,6 +1022,7 @@ fn materialize_cohort(
             })
         })
         .transpose()?;
+    let mut warnings = Vec::new();
     if let Some(partitions) = &partitions {
         if partitions
             .iter()
@@ -1033,12 +1038,18 @@ fn materialize_cohort(
         }) {
             return Err(err("only training samples can declare folds"));
         }
+        let groups = group_ids.as_ref();
+        warnings.extend(groups.and_then(|g| shared_group_warning(g, partitions)));
         for labels in [&group_ids, &origin_ids, &independent_unit_ids]
             .into_iter()
             .flatten()
         {
             let mut memberships = BTreeMap::new();
             for (row, label) in labels.iter().enumerate() {
+                // A group can also have rows outside the training data.
+                if partitions[row] != "train" && groups.is_some_and(|g| std::ptr::eq(g, labels)) {
+                    continue;
+                }
                 let membership = (
                     &partitions[row],
                     fold_ids.as_ref().and_then(|folds| folds[row].as_ref()),
@@ -1119,6 +1130,7 @@ fn materialize_cohort(
         repetition_ids,
         fold_ids,
         targets,
+        warnings,
     })
 }
 

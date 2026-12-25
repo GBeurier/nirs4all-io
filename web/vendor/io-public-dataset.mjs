@@ -106,7 +106,7 @@ export function normalizeDataset(input) {
   if(ids(out.origin_ids,false).length!==samples.length||!Array.isArray(out.fold_ids)||out.fold_ids.length!==samples.length||out.fold_ids.some(f=>f!==null&&(typeof f!=='string'||!f.trim())))error('Invalid origin/fold alignment');
   const membership=new Map();out.origin_ids.forEach((origin,i)=>{const p=raw.partitions.values[i],f=out.fold_ids[i];if(p!=='train'&&f!==null)error('Only training samples may declare folds');const state=JSON.stringify([p,f]);if(membership.has(origin)&&membership.get(origin)!==state)error('An origin cannot cross partitions or folds');membership.set(origin,state);});
   for(const label of ['groups','independent_unit_ids']) {
-    const values=label==='groups'?raw.groups?.values:raw[label];if(values){const seen=new Map();values.forEach((unit,i)=>{const key=JSON.stringify(unit),p=JSON.stringify([raw.partitions.values[i],out.fold_ids[i]]);if(seen.has(key)&&seen.get(key)!==p)error('A group/unit cannot cross partitions or folds');seen.set(key,p);});}
+    const values=label==='groups'?raw.groups?.values:raw[label];if(values){const seen=new Map();values.forEach((unit,i)=>{if(label==='groups'&&raw.partitions.values[i]!=='train')return;const key=JSON.stringify(unit),p=JSON.stringify([raw.partitions.values[i],out.fold_ids[i]]);if(seen.has(key)&&seen.get(key)!==p)error('A group/unit cannot cross partitions or folds');seen.set(key,p);});}
   }
   if(raw.independent_unit_ids){const seen=new Set();raw.independent_unit_ids.forEach((unit,i)=>{const pair=JSON.stringify([unit,raw.repetition_ids?.[i]??null]);if(seen.has(pair))error('Repeated units require distinct repetitions');seen.add(pair);});}
   return out;

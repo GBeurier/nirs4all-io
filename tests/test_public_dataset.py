@@ -29,6 +29,16 @@ def test_origins_and_user_groups_cannot_cross_folds() -> None:
         dataset({'spectra': [[1.], [2.]]}, y=[1., 2.], sample_ids=['a', 'b'], groups=['same', 'same'], fold_ids=['0', '1'])
 
 
+def test_a_group_with_test_rows_keeps_its_training_fold() -> None:
+    values = {'y': [1., 2., 3.], 'sample_ids': ['a', 'b', 'c'], 'partitions': ['train', 'train', 'test'], 'fold_ids': ['0', '1', None]}
+    ds = dataset({'spectra': [[1.], [2.], [3.]]}, groups=['same', 'other', 'same'], **values)
+    assert ds.fold_ids == ('0', '1', None)
+    with pytest.raises(ValueError, match='origin'):
+        dataset({'spectra': [[1.], [2.], [3.]]}, origin_ids=['same', 'other', 'same'], **values)
+    with pytest.raises(ValueError, match='independent unit|Independent unit'):
+        dataset({'spectra': [[1.], [2.], [3.]]}, independent_unit_ids=['same', 'other', 'same'], repetition_ids=['1', '1', '2'], **values)
+
+
 def test_envelope_refuses_unknowns_and_nonportable_storage() -> None:
     ds = dataset({'spectra': [[1.], [2.]]}, sample_ids=['a', 'b'])
     record = deepcopy(ds.to_dict())

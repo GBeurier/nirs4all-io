@@ -103,6 +103,21 @@ fn numeric_ids_are_exact_reordered_and_missing_dosage_is_preserved() {
     assert_eq!(assembled.sample_ids, ["001", "002"]);
     assert_eq!(assembled.sources[0].data, [0.0, 1.0, 2.0, 0.0]);
     assert_eq!(assembled.sources[0].validity, [1, 1, 1, 0]);
+    assert!(serde_json::to_value(&assembled)
+        .unwrap()
+        .get("warnings")
+        .is_none());
+    // The same group in both partitions gives a warning for the host.
+    let mut shared = files.clone();
+    shared.insert(
+        "meta.csv".into(),
+        b"sample_id,y,g,p\n001,1,a,train\n002,2,a,test\n".to_vec(),
+    );
+    let shared = assemble_multimodal_files(&manifest, &shared, &BTreeMap::new(), limits).unwrap();
+    assert_eq!(shared.group_ids.unwrap(), ["a", "a"]);
+    assert_eq!(shared.partitions.unwrap(), ["train", "test"]);
+    assert_eq!(shared.warnings.len(), 1);
+    assert!(shared.warnings[0].starts_with("1 group(s) are in both"));
     files.insert(
         "x.csv".into(),
         b"sample_id,m0,m1\n001,1,1\n001,2,2\n".to_vec(),

@@ -493,7 +493,8 @@ class MultimodalDataset:
     never imputed measurements. Existing rows retain their values and presence.
     ``partitions`` is an aligned sequence of ``train``, ``test`` or ``predict``;
     omitting it assigns every row to ``train``. Groups may repeat within a
-    partition but cannot cross a partition boundary. This container never
+    partition and across partitions: the test rows of a training group are new
+    samples of a known group. This container never
     chooses train/test membership, constructs folds, or fits transformations.
 
     ``y`` retains its sample-major rank: ``(n_samples,)`` or
@@ -632,15 +633,11 @@ class MultimodalDataset:
         if group_values is not None:
             if group_values.ndim != 1 or len(group_values) != len(ids):
                 raise ValueError("groups must have one group ID per dataset sample ID")
-            ownership: dict[Any, str] = {}
-            for group, partition in zip(group_values, partition_values, strict=True):
+            for group in group_values:
                 if not isinstance(group, (str, int, float, np.integer, np.floating)) or isinstance(group, (bool, np.bool_)):
                     raise ValueError("Group IDs must be non-empty strings or finite numbers")
                 if (isinstance(group, str) and not group.strip()) or (not isinstance(group, str) and not np.isfinite(group)):
                     raise ValueError("Group IDs must be non-empty strings or finite numbers")
-                previous = ownership.setdefault(group, str(partition))
-                if previous != partition:
-                    raise ValueError(f"Group {group!r} crosses partitions {previous!r} and {str(partition)!r}")
         units = _experimental_labels(independent_unit_ids, len(ids), "independent_unit_ids")
         repetitions = _experimental_labels(repetition_ids, len(ids), "repetition_ids")
         if repetitions is not None and units is None:

@@ -148,10 +148,14 @@ def test_nested_objects_are_not_mistaken_for_mixed_table_cells():
 
 
 @pytest.mark.parametrize("partitions", [["train", "test"], ["train", "predict"], ["test", "predict"]])
-def test_group_leakage_across_partitions_is_rejected(partitions):
+def test_a_group_can_be_in_two_partitions_but_an_independent_unit_cannot(partitions):
     source = TensorSource(np.ones((2, 3)), ["a", "b"], representation_id="signal_1d")
-    with pytest.raises(ValueError, match="crosses partitions"):
-        MultimodalDataset({"nir": source}, sample_ids=["a", "b"], groups=["plant", "plant"], partitions=partitions)
+    cohort = MultimodalDataset({"nir": source}, sample_ids=["a", "b"], groups=["plant", "plant"], partitions=partitions)
+    assert cohort.groups.tolist() == ["plant", "plant"]
+    assert cohort.partitions.tolist() == partitions
+    with pytest.raises(ValueError, match="Independent unit 'plant' crosses partitions"):
+        MultimodalDataset({"nir": source}, sample_ids=["a", "b"], independent_unit_ids=["plant", "plant"],
+                          repetition_ids=["1", "2"], partitions=partitions)
 
 
 @pytest.mark.parametrize("kwargs", [{"y": [1]}, {"partitions": ["train"]}, {"partitions": ["train", "val"]}, {"groups": ["a"]}, {"groups": ["a", None]}])
@@ -424,7 +428,6 @@ def test_json_realigns_each_explicit_source_identity(dataset):
         (("sources", 1, "array", "values", 0, 0, 0, 0), -1),
         (("sources", 2, "axis_coordinates", "time"), [0, 2, 1, 3, 4, 5]),
         (("sources", 3, "feature_names"), ["only-one"]),
-        (("groups", "values", 2), "plot-a"),
         (("groups", "dtype"), "<U1"),
         (("y", "dtype"), "bool"),
         (("y",), {"dtype": "object", "shape": [4], "values": [[1, 2], [1], [1], [1]]}),

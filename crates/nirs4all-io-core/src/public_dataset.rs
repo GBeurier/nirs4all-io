@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Fixed-size raw dataset transport. Identity alignment belongs to IO.
+use crate::multimodal_import::shared_group_warning;
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -974,6 +975,10 @@ fn normalize_dataset_record(
         if let Some(values) = values {
             let mut units = BTreeMap::new();
             for (i, unit) in values.iter().enumerate() {
+                // A group can also have rows outside the training data.
+                if label == "groups" && partitions[i] != "train" {
+                    continue;
+                }
                 let state = (partitions[i].clone(), folds[i].clone());
                 if units
                     .insert(unit.to_string(), state.clone())
@@ -1531,6 +1536,8 @@ fn matrix_dataset_package_impl(
     let dataset_content_identity = labelled_dataset_content_identity(value).ok();
     let not_representable =
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
+    let groups = raw["groups"]["values"].as_array().into_iter().flatten();
+    let groups: Vec<_> = groups.map(Value::to_string).collect();
     let mut assembled = AssembledDataset {
         name: raw["name"].as_str().unwrap().to_owned(),
         task_type: raw["task_type"].as_str().unwrap_or("regression").to_owned(),
@@ -1550,7 +1557,7 @@ fn matrix_dataset_package_impl(
                 .map(|_| "repetition_id".to_owned()),
         },
         aggregate: None,
-        warnings: vec![],
+        warnings: Vec::from_iter(shared_group_warning(&groups, &partitions)),
         audits: vec![
             json!({"source":normalized["schema"],"selected_source":source_id,"raw_projection_source":source,"raw_fold_assignments":normalized["fold_ids"],"owner_dataset_record":value,"dataset_content_identity":dataset_content_identity,"input_sample_ids":raw["sample_ids"],"raw_source_schema":public_source_schema_normalized(&normalized,source_id)?,"target_mask":raw["target_mask"],"target_names":raw["target_names"]}),
         ],

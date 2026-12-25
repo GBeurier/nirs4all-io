@@ -157,11 +157,28 @@ pub struct ImportedDataset {
     pub partitions: Option<Vec<String>>,
     pub alignment: Vec<Value>,
     pub provenance: Value,
+    /// Messages for the host to show. They are no part of the fingerprint.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 fn err(message: impl Into<String>) -> SpecError {
     SpecError::new(message)
 }
+
+/// Warn about groups that have rows in the training and in the test partition.
+pub(crate) fn shared_group_warning(groups: &[String], partitions: &[String]) -> Option<String> {
+    let of = |name| {
+        let rows = groups
+            .iter()
+            .zip(partitions)
+            .filter(move |row| row.1 == name);
+        rows.map(|row| row.0).collect::<BTreeSet<_>>()
+    };
+    let shared = of("train").intersection(&of("test")).count();
+    (shared > 0).then(|| format!("{shared} group(s) are in both the training and the test partition. The folds keep each group together, but the test score measures new samples of known groups, not new groups."))
+}
+
 fn source_digest(files: &BTreeMap<String, Vec<u8>>, name: &str) -> Result<String, SpecError> {
     let bytes = files
         .get(name)
@@ -539,6 +556,7 @@ pub fn assemble_multimodal_files(
         .as_ref()
         .map(|name| metadata.strings(name))
         .transpose()?;
+    let mut warnings = Vec::new();
     if let Some(parts) = &partitions {
         if parts
             .iter()
@@ -546,17 +564,7 @@ pub fn assemble_multimodal_files(
         {
             return Err(err("partitions must be explicitly train or test"));
         }
-        if let Some(groups) = &groups {
-            let mut seen = BTreeMap::new();
-            for (group, part) in groups.iter().zip(parts) {
-                if seen
-                    .insert(group, part)
-                    .is_some_and(|previous| previous != part)
-                {
-                    return Err(err("a declared group crosses train/test partitions"));
-                }
-            }
-        }
+        warnings.extend(groups.as_ref().and_then(|g| shared_group_warning(g, parts)));
     }
     distinct(
         &manifest
@@ -606,6 +614,7 @@ pub fn assemble_multimodal_files(
         partitions,
         alignment,
         provenance,
+        warnings: vec![],
     };
     let mut digest = std::io::BufWriter::new(Sha256::new());
     serde_json::to_writer(&mut digest, &result).map_err(|error| err(error.to_string()))?;
@@ -616,6 +625,7 @@ pub fn assemble_multimodal_files(
             .map_err(|error| err(error.to_string()))?
             .finalize()
     );
+    result.warnings = warnings;
     Ok(result)
 }
 
