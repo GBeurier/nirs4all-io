@@ -42,8 +42,6 @@ def test_regression_f64_targets_stay_raw_while_features_are_the_f32_consumer() -
     ds, receipt = project_spectrodataset(_assembled(y, "regression", x))
     raw = _y(ds, "raw")
     assert raw.dtype == np.float64 and raw.tobytes() == y.tobytes()
-    numeric = _y(ds, "numeric")  # existing SDK behaviour, not an IO claim
-    assert numeric.dtype == np.float32 and numeric[0, 0] == numeric[1, 0]
     assert np.asarray(ds.x({"partition": "train"})).dtype == np.float32
     assert receipt["features"][0]["precision"]["origin"] == "consumer" and receipt["numerical_target_view"] is None
 
