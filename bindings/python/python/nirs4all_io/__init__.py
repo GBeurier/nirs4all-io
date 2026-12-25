@@ -294,6 +294,9 @@ def detect_target_task(y: Any) -> tuple[str, float]:
     :func:`detect_task_type`; targets without a value give a confidence of 0.
     """
     values = np.asarray(y).ravel()
+    if values.dtype.kind in "iu":
+        # The rule counts distinct whole numbers. float64 would join those above 2**53.
+        values = np.unique(values, return_inverse=True)[1]
     if values.dtype.kind not in "OUS":
         return detect_task_type(values)
     cells = []

@@ -47,6 +47,8 @@ def test_refusals(tmp_path):
     (np.array(["0", "1", "0"]), "binary"),
     (np.array([0.5, 1.5, None, 2.5], dtype=object), "regression"),
     (np.array([[0.0], [1.0], [np.nan]]), "binary"),
+    (np.array([2**63 - 2, 2**63 - 1, 2**63 - 2]), "binary"),
+    (np.arange(5, 106), "regression"),
 ])
 def test_class_names_and_numbers(values, task):
     detected, confidence = nio.detect_target_task(values)
