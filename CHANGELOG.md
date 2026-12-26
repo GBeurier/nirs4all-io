@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- The record of a dataset has the partition `val`, as the files have. The training decides what these rows
+  are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
 - `name_samples` names the rows of a table: a column with another value in each row, or their
   numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
   `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.

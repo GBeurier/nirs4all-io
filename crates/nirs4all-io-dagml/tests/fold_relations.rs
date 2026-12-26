@@ -79,6 +79,23 @@ fn a_held_out_partition_cannot_separate_an_origin_or_a_unit_but_can_hold_a_known
 }
 
 #[test]
+fn the_validation_rows_are_a_partition_of_the_record_and_can_share_an_origin_with_the_training() {
+    let parts = ["train", "val", "train", "test", "val"];
+    let mut raw = record(parts, [None; 5]);
+    let error = normalize_dataset(&raw).unwrap_err();
+    assert!(error.contains("cannot cross partitions"), "{error}");
+    raw["dataset"]["partitions"]["values"][3] = json!("train");
+    let package = dense_dataset_package(&raw, "nir").unwrap();
+    let rows = package.partitions.iter();
+    let rows = rows.map(|(name, part)| (name.as_str(), part.n_samples));
+    assert_eq!(rows.collect::<Vec<_>>(), [("train", 3), ("val", 2)]);
+    let error = normalize_dataset(&record(parts, [None, Some("a"), None, None, None]));
+    assert!(error
+        .unwrap_err()
+        .contains("Only training samples can declare folds"));
+}
+
+#[test]
 fn the_three_relations_reach_dag_ml_and_their_union_is_the_block() {
     let mut raw = record(["train"; 5], [None; 5]);
     raw["dataset"]["metadata"] = json!({"site": ["n", "n", "s", "s", null]});

@@ -921,7 +921,7 @@ fn normalize_dataset_record(
     let partitions = strings(&raw["partitions"]["values"], false)?;
     if partitions
         .iter()
-        .any(|p| !["train", "test", "predict"].contains(&p.as_str()))
+        .any(|p| !["train", "test", "val", "predict"].contains(&p.as_str()))
     {
         return fail("Invalid partition");
     }
@@ -1044,12 +1044,18 @@ fn normalize_dataset_record(
     {
         return fail("Origin/fold alignment mismatch");
     }
+    // The run decides what the validation rows are. It refuses a training part without the
+    // other rows of an origin, so an origin can have rows in both here.
+    let side = |i: usize| match partitions[i].as_str() {
+        "val" => "train".to_owned(),
+        other => other.to_owned(),
+    };
     let mut membership = BTreeMap::new();
     for i in 0..ids.len() {
         if partitions[i] != "train" && !folds[i].is_null() {
             return fail("Only training samples can declare folds");
         }
-        let state = (partitions[i].clone(), folds[i].clone());
+        let state = (side(i), folds[i].clone());
         if membership
             .insert(origins[i].clone(), state.clone())
             .is_some_and(|old| old != state)
@@ -1070,7 +1076,7 @@ fn normalize_dataset_record(
                 if label == "groups" && partitions[i] != "train" {
                     continue;
                 }
-                let state = (partitions[i].clone(), folds[i].clone());
+                let state = (side(i), folds[i].clone());
                 if units
                     .insert(unit.to_string(), state.clone())
                     .is_some_and(|old| old != state)
@@ -1860,7 +1866,7 @@ fn matrix_dataset_package_impl(
                 })
         })
         .unwrap_or_else(|| (0..shape[1]).map(|i| format!("x{i}")).collect::<Vec<_>>());
-    for partition in ["train", "test", "predict"] {
+    for partition in ["train", "test", "val", "predict"] {
         let positions: Vec<usize> = (0..samples.len())
             .filter(|i| partitions[*i] == partition)
             .collect();

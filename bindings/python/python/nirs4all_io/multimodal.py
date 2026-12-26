@@ -522,8 +522,9 @@ class MultimodalDataset:
     source rows receive dtype-preserving placeholders (zero, empty string or
     None for object cells) and presence=False. These are storage placeholders,
     never imputed measurements. Existing rows retain their values and presence.
-    ``partitions`` is an aligned sequence of ``train``, ``test`` or ``predict``;
-    omitting it assigns every row to ``train``. Groups may repeat within a
+    ``partitions`` is an aligned sequence of ``train``, ``test``, ``val`` or
+    ``predict``; omitting it assigns every row to ``train``. The training decides
+    what the ``val`` rows are. Groups may repeat within a
     partition and across partitions: the test rows of a training group are new
     samples of a known group. This container never
     chooses train/test membership, constructs folds, or fits transformations.
@@ -547,7 +548,7 @@ class MultimodalDataset:
     ``independent_unit_ids`` and ``repetition_ids`` explicitly label experimental
     units and observations within each unit. They are copied, read-only tuples;
     repeated units require distinct repetition labels, and a unit cannot cross
-    declared partitions. These identities are independent of ``groups`` and do
+    declared partitions, except ``train`` and ``val``. These identities are independent of ``groups`` and do
     not alter sample IDs or choose split, fit-influence or scoring policies.
 
     ``metadata`` holds named text columns, one text or None for each sample. A
@@ -662,8 +663,8 @@ class MultimodalDataset:
         partition_values = _readonly(["train"] * len(ids) if partitions is None else partitions)
         if partition_values.ndim != 1 or len(partition_values) != len(ids):
             raise ValueError("partitions must have one label per dataset sample ID")
-        if any(value not in ("train", "test", "predict") for value in partition_values):
-            raise ValueError("partitions may contain only 'train', 'test' or 'predict'")
+        if any(value not in ("train", "test", "val", "predict") for value in partition_values):
+            raise ValueError("partitions may contain only 'train', 'test', 'val' or 'predict'")
         group_values = None if groups is None else _readonly(groups)
         if group_values is not None:
             if group_values.ndim != 1 or len(group_values) != len(ids):
@@ -684,7 +685,8 @@ class MultimodalDataset:
                 raise ValueError("Each independent unit/repetition pair must be unique")
             unit_partitions: dict[str, str] = {}
             for unit, partition in zip(units, partition_values, strict=True):
-                if unit_partitions.setdefault(unit, str(partition)) != partition:
+                side = "train" if partition == "val" else str(partition)
+                if unit_partitions.setdefault(unit, side) != side:
                     raise ValueError(f"Independent unit {unit!r} crosses partitions")
         self.sources: Mapping[str, TensorSource | RaggedSeriesSource] = MappingProxyType(aligned)
         self.sample_ids = ids
