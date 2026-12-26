@@ -1,8 +1,8 @@
 use nirs4all_io_core::public_dataset::{
     canonical_content_bytes, canonical_content_tree, dataset_content_bytes, declare_groups,
-    dense_dataset_package, join_sources, matrix_dataset_package, multimodal_runtime_input,
-    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema,
-    samples_without_target, u07_sources,
+    dense_dataset_package, is_row_number, join_sources, matrix_dataset_package,
+    multimodal_runtime_input, name_samples, normalize_dataset, normalize_masked_ragged_dataset,
+    public_source_schema, samples_without_target, u07_sources, validate_metadata,
 };
 use serde_json::{json, Value};
 fn input() -> Value {
@@ -669,6 +669,31 @@ fn metadata_columns_declare_the_groups_of_a_record() {
         let error = declare_groups(&mut record, &columns(&[column])).unwrap_err();
         assert!(error.contains(reason), "{error}");
     }
+}
+
+#[test]
+fn a_column_with_another_value_in_each_row_names_the_samples() {
+    let metadata = json!({
+        "leaf": ["l1", "l1", "l2"], "scan": [1, 2.0, "x"], "empty": ["a", null, "b"],
+        "partition": ["p", "q", "r"], "io.row": [1, 2, 3], "site": ["A", "B", "A"],
+    });
+    let named = |identity: &[&str]| {
+        let mut metadata = metadata.as_object().unwrap().clone();
+        let identity = identity.iter().map(|name| name.to_string());
+        let (names, mut reserved) = name_samples(&mut metadata, &Vec::from_iter(identity), 3);
+        reserved.sort();
+        assert_eq!(reserved, ["io.row", "partition"]);
+        validate_metadata(&json!(metadata), 3).unwrap();
+        names
+    };
+    assert_eq!(named(&["other", "leaf", "empty", "scan"]), ["1", "2", "x"]);
+    assert_eq!(named(&["partition"]), ["p", "q", "r"]);
+    let numbers = named(&["leaf"]);
+    assert_eq!(numbers, ["s0", "s1", "s2"]);
+    assert!(numbers.iter().all(|name| is_row_number(name)));
+    assert!(!["s", "s1a", "1", "S1"]
+        .iter()
+        .any(|name| is_row_number(name)));
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! Fixed-size raw dataset transport. Identity alignment belongs to IO.
 use crate::multimodal_import::shared_group_warning;
 use serde::{Serialize, Serializer};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Compiled IO-owned vocabulary for caller-composed dataset contracts.
@@ -58,6 +58,38 @@ const RESERVED_METADATA: &[&str] = &[
     "partition",
     "fold_id",
 ];
+/// Whether a metadata column has a name that a record keeps for its own columns.
+fn is_reserved(name: &str) -> bool {
+    name.starts_with("io.") || RESERVED_METADATA.contains(&name)
+}
+/// The letter before the number of a row without a name.
+const NUMBERED: char = 's';
+/// Whether this is the name of a row that has only its number, as `s12`.
+pub fn is_row_number(name: &str) -> bool {
+    name.strip_prefix(NUMBERED).is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+/// The names of the `rows` of a table: the values of the first of the columns `identity` that
+/// has another one in each row, else their numbers `s0`, `s1`. The columns that a record
+/// cannot hold leave `metadata`, and the second answer has their names.
+pub fn name_samples(
+    metadata: &mut Map<String, Value>,
+    identity: &[String],
+    rows: usize,
+) -> (Vec<String>, Vec<String>) {
+    let names = identity.iter().find_map(|column| {
+        let cells = metadata.get(column)?.as_array()?.iter().map(metadata_text);
+        let cells = cells.collect::<Option<Vec<_>>>()?;
+        let known = cells.iter().filter(|name| !name.trim().is_empty());
+        (cells.len() == rows && known.collect::<BTreeSet<_>>().len() == rows).then_some(cells)
+    });
+    let names = names.unwrap_or_else(|| (0..rows).map(|row| format!("{NUMBERED}{row}")).collect());
+    let reserved = metadata.keys().filter(|name| is_reserved(name)).cloned();
+    let reserved = reserved.collect::<Vec<_>>();
+    metadata.retain(|name, _| !reserved.contains(name));
+    (names, reserved)
+}
 /// Check the metadata columns of a cohort: one text, number, boolean or null for each sample.
 pub fn validate_metadata(value: &Value, samples: usize) -> DatasetResult<()> {
     let columns = value
@@ -68,7 +100,7 @@ pub fn validate_metadata(value: &Value, samples: usize) -> DatasetResult<()> {
         if name.trim().is_empty() {
             return fail("metadata column names must be non-empty");
         }
-        if name.starts_with("io.") || RESERVED_METADATA.contains(&name.as_str()) {
+        if is_reserved(name) {
             return fail(&format!(
                 "metadata column '{name}' has a reserved name; rename the column"
             ));

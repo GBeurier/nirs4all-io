@@ -323,6 +323,28 @@ fn projected_matrix_dataset(
     )
 }
 
+/// The names of the rows of a table, and the columns that a record cannot hold.
+#[pyfunction]
+fn name_samples(
+    metadata: &Bound<'_, PyAny>,
+    identity: Vec<String>,
+    rows: usize,
+) -> PyResult<(Vec<String>, Vec<String>)> {
+    let mut metadata: serde_json::Map<String, Value> =
+        depythonize(metadata).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(nirs4all_io_facade::core::public_dataset::name_samples(
+        &mut metadata,
+        &identity,
+        rows,
+    ))
+}
+
+/// Whether this is the name of a row that has only its number.
+#[pyfunction]
+fn is_row_number(name: &str) -> bool {
+    nirs4all_io_facade::core::public_dataset::is_row_number(name)
+}
+
 /// Normalize a version 3 masked packed series envelope as canonical JSON.
 #[pyfunction]
 fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
@@ -350,6 +372,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
+    m.add_function(wrap_pyfunction!(name_samples, m)?)?;
+    m.add_function(wrap_pyfunction!(is_row_number, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;
     m.add_function(wrap_pyfunction!(canonical_keys, m)?)?;
