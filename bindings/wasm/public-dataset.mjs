@@ -106,7 +106,7 @@ export function normalizeDataset(input) {
     s.array.values=samples.map(id=>lookup.has(id)?s.array.values[lookup.get(id)]:placeholder(shape.slice(1),s.array.dtype));
     s.array.shape[0]=samples.length;s.sample_ids=[...samples];s.presence_mask={dtype:'bool',shape:[samples.length],values:samples.map(id=>lookup.has(id)?mask[lookup.get(id)]:false)};
   }
-  if(!equal(array(raw.partitions),[samples.length])||ids(raw.partitions.values,false).some(p=>!['train','test','predict'].includes(p)))error('Invalid partition alignment');
+  if(!equal(array(raw.partitions),[samples.length])||ids(raw.partitions.values,false).some(p=>!['train','test','val','predict'].includes(p)))error('Invalid partition alignment');
   if(raw.groups!==null&&!equal(array(raw.groups),[samples.length]))error('Invalid group alignment');
   if(raw.y!==null){if(v2&&raw.target_mask!==undefined&&raw.target_mask!==null){if(!equal(array(raw.target_mask),raw.y.shape)||raw.target_mask.dtype!=='bool')error('Invalid target mask');raw.y.values=normalizeMaskedTargets(raw.y.values,raw.target_mask.values,raw.y.shape,raw.y.dtype);}const shape=array(raw.y);if(shape[0]!==samples.length||shape.length>2||(shape.length===2&&shape[1]===0))error('Invalid target alignment');raw.target_mask??={dtype:'bool',shape:[...shape],values:allTrue(shape)};if(!equal(array(raw.target_mask),shape)||raw.target_mask.dtype!=='bool')error('Invalid target mask');}
   else if(raw.target_mask!==undefined&&raw.target_mask!==null)error('Absent targets require absent mask');
@@ -116,9 +116,11 @@ export function normalizeDataset(input) {
   if(raw.repetition_ids!==undefined&&raw.independent_unit_ids===undefined)error('repetition_ids require independent_unit_ids');
   if(raw.metadata!==undefined)metadataColumns(raw.metadata,samples.length);
   if(ids(out.origin_ids,false).length!==samples.length||!Array.isArray(out.fold_ids)||out.fold_ids.length!==samples.length||out.fold_ids.some(f=>f!==null&&(typeof f!=='string'||!f.trim())))error('Invalid origin/fold alignment');
-  const membership=new Map();out.origin_ids.forEach((origin,i)=>{const p=raw.partitions.values[i],f=out.fold_ids[i];if(p!=='train'&&f!==null)error('Only training samples may declare folds');const state=JSON.stringify([p,f]);if(membership.has(origin)&&membership.get(origin)!==state)error('An origin cannot cross partitions or folds');membership.set(origin,state);});
+  // The training decides what the validation rows are, so an origin can have rows in both.
+  const side=i=>raw.partitions.values[i]==='val'?'train':raw.partitions.values[i];
+  const membership=new Map();out.origin_ids.forEach((origin,i)=>{const p=raw.partitions.values[i],f=out.fold_ids[i];if(p!=='train'&&f!==null)error('Only training samples may declare folds');const state=JSON.stringify([side(i),f]);if(membership.has(origin)&&membership.get(origin)!==state)error('An origin cannot cross partitions or folds');membership.set(origin,state);});
   for(const label of ['groups','independent_unit_ids']) {
-    const values=label==='groups'?raw.groups?.values:raw[label];if(values){const seen=new Map();values.forEach((unit,i)=>{if(label==='groups'&&raw.partitions.values[i]!=='train')return;const key=JSON.stringify(unit),p=JSON.stringify([raw.partitions.values[i],out.fold_ids[i]]);if(seen.has(key)&&seen.get(key)!==p)error('A group/unit cannot cross partitions or folds');seen.set(key,p);});}
+    const values=label==='groups'?raw.groups?.values:raw[label];if(values){const seen=new Map();values.forEach((unit,i)=>{if(label==='groups'&&raw.partitions.values[i]!=='train')return;const key=JSON.stringify(unit),p=JSON.stringify([side(i),out.fold_ids[i]]);if(seen.has(key)&&seen.get(key)!==p)error('A group/unit cannot cross partitions or folds');seen.set(key,p);});}
   }
   if(raw.independent_unit_ids){const seen=new Set();raw.independent_unit_ids.forEach((unit,i)=>{const pair=JSON.stringify([unit,raw.repetition_ids?.[i]??null]);if(seen.has(pair))error('Repeated units require distinct repetitions');seen.add(pair);});}
   return out;

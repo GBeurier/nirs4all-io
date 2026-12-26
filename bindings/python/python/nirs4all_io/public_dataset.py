@@ -31,7 +31,7 @@ def _portable_storage(values: np.ndarray, label: str) -> None:
 class Dataset:
     """IO-owned raw cohort; origins and folds are supplied, never generated.
 
-    Repeated origin IDs cannot cross partitions or folds. A fold label may be
+    Repeated origin IDs cannot cross partitions, except ``train`` and ``val``, or folds. A fold label may be
     null for a row outside CV. Origins default to the explicit sample IDs.
     """
 
@@ -78,7 +78,7 @@ class Dataset:
         for origin, partition, fold in zip(self.origin_ids, self.multimodal.partitions, self.fold_ids, strict=True):
             if partition != "train" and fold is not None:
                 raise ValueError("Only training samples may declare CV fold_ids")
-            membership = (str(partition), fold)
+            membership = ("train" if partition == "val" else str(partition), fold)
             if origin in assignments and assignments[origin] != membership:
                 raise ValueError("An origin cannot cross partitions or folds")
             assignments[origin] = membership

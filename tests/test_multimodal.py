@@ -158,7 +158,7 @@ def test_a_group_can_be_in_two_partitions_but_an_independent_unit_cannot(partiti
                           repetition_ids=["1", "2"], partitions=partitions)
 
 
-@pytest.mark.parametrize("kwargs", [{"y": [1]}, {"partitions": ["train"]}, {"partitions": ["train", "val"]}, {"groups": ["a"]}, {"groups": ["a", None]}])
+@pytest.mark.parametrize("kwargs", [{"y": [1]}, {"partitions": ["train"]}, {"partitions": ["train", "dev"]}, {"groups": ["a"]}, {"groups": ["a", None]}])
 def test_cohort_side_inputs_must_be_explicitly_aligned(kwargs):
     source = TensorSource(np.ones((2, 3)), ["a", "b"], representation_id="signal_1d")
     with pytest.raises(ValueError):
