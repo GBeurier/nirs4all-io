@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -15,12 +16,14 @@ from .multimodal import metadata_cells
 def target_cells(values: Any) -> np.ndarray:
     """The targets of rows as a table of numbers, or of numbers and text where None is a missing value.
 
-    A truth value is 0 or 1 and a date is its ISO text. An empty text and the text `nan` are missing.
+    A truth value is 0 or 1. An empty text and the text `nan` are missing. A `datetime.date` names a class by its text.
     """
     table = np.asarray(values)
     table = table.reshape(-1, 1) if table.ndim == 1 else table
     if table.ndim != 2:
         raise ValueError(f"Targets have one row for each sample and one column for each target, and not {table.ndim} dimensions")
+    if table.dtype.kind in "mM" or table.dtype == object and any(isinstance(cell, (datetime, timedelta, np.datetime64, np.timedelta64)) for cell in table.flat):
+        raise ValueError("A date with a time and a duration are no target. Write numbers to measure them, or the names of the classes as text, such as y.astype(str).")
     if table.dtype.kind in "iu" and table.size and (int(table.max()) > 2**53 or int(table.min()) < -(2**53)):
         raise ValueError("The targets have integers above 2**53, which a number of 64 bits rounds. Write names of classes as text, and declare the classification.")
     if table.dtype.kind in "biuf":

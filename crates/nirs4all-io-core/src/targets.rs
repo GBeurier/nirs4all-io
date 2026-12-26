@@ -112,8 +112,8 @@ fn list_unread(cells: &[(usize, usize, &str)], several: bool) -> String {
         .iter()
         .take(10)
         .map(|(row, column, text)| match several {
-            true => format!("row {row}, column {column}: {text:?}"),
-            false => format!("row {row}: {text:?}"),
+            true => format!("row {row}, column {column}: '{text}'"),
+            false => format!("row {row}: '{text}'"),
         });
     let shown = shown.collect::<Vec<_>>().join("; ");
     let more = match cells.len() {
@@ -275,7 +275,7 @@ mod tests {
         assert!(warned
             .warning
             .unwrap()
-            .starts_with("1 target cell(s) are not numbers (rows count from 0): row 1: \"<LOD\"."));
+            .starts_with("1 target cell(s) are not numbers (rows count from 0): row 1: '<LOD'."));
         // One name makes classes, unless missing targets are refused.
         assert_eq!(read(cells[0].clone(), &[], None).task, "binary");
         for task in [None, Some("regression")] {

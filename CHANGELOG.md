@@ -19,6 +19,7 @@
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
   make one class of two. Give such labels as text.
+  A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
 - `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
   copy can only train, has the target and the origin of its row, and is in no fold: its relation is
   an augmented one. Python: `dataset(..., copy_of=...)`.
