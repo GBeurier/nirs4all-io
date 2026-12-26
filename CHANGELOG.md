@@ -2,6 +2,14 @@
 
 ## [0.8.0] - Unreleased
 
+- Dataset configurations accept the short forms of the Python SDK in every language: `folder`
+  beside other keys, `files`, `sources` with one entry for each instrument, `variations`,
+  `val_x`, `val_y`, `val_group` and `target_column`. `usecols`, `index_col`, `skiprows` and
+  `nrows` act on delimited text and spreadsheets. `val` and `validation` are a partition of
+  their own.
+- `load` gives `findings`: the columns that a missing-value policy removed, the first text cell
+  among the spectra, and a first row that looks like a lost sample.
+- Python: a configuration can name `.npy`, `.npz` and `.mat` files, arrays and DataFrames.
 - Python: `parse_fold_file` and `fold_file_format` read the fold files that a configuration
   names, and `detect_target_task` gives the task of targets that can be class names.
 - **Breaking:** Python: a `SpectroDataset` receives the exact float64 values of the spectra,
