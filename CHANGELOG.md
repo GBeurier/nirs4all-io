@@ -2,6 +2,35 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust and Python: `read_targets` reads the targets of a dataset in one place: the numbers in a text,
+  the empty cells, the regression or classification that they mean, and the number of each class.
+  The classes of the training come first, in order, then the new ones. A text among the numbers of a
+  regression is a missing target, with a warning that names the rows, or a refusal on request.
+  Python: `target_cells` writes the cells of any table for it.
+- Rust and Python: `partition_columns` gives the columns of a file of a partition the order of the
+  training, `band_positions` reads the positions in the names of the columns, and `bands_in` gives
+  them in another unit. A unit that nobody declared is asked for by its name, `header_unit`.
+- Python: `load(target="spectrodataset")` gives the partitions in the order train, val, test,
+  predict, reads the columns of a partition by their names or positions with a warning for those
+  left out, and gives no unit when no file declares one. The argument `align` is gone, and so is the
+  way for a consumer without `set_identity_columns`. A source with several processings is refused
+  by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
+- A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
+  column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
+- Python: a target with integers above 2**53 is refused, because the number of the record would
+  make one class of two. Give such labels as text.
+  A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
+- Python: a date in a table of a configuration has the same text as in a record, `2024-01-31`. It
+  was `2024-01-31 00:00:00`, so a model did not find its groups again in new rows.
+- `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
+  copy can only train, has the target, the origin and the fold of its row, and is never validated: its
+  relation is an augmented one. Python: `dataset(..., copy_of=...)`.
+- The record of a dataset keeps the missing values of a source. `null` is a missing cell of a
+  `float32` or `float64` source, Python reads and writes it as NaN, and the package of the dataset
+  marks it as not valid. It was refused. An infinite value stays refused, and so does a missing target.
+- Python: `metadata_cells` writes a column of metadata as a record holds it. A date is its ISO text,
+  the same one from NumPy, pandas and `datetime`, and NaN, NaT and an empty text are None. A frame
+  given as a dataset writes its dates the same way: a midnight was `2024-01-31 00:00:00`.
 - Rust: `bands` gives new rows the columns of a training. `take_training_bands` finds them by
   their coordinates or names, puts them in the order of the training and leaves the others out,
   with a warning. It refuses a missing band by its name, a column half a band step or more from

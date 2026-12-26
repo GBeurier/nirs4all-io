@@ -228,8 +228,12 @@ fn nested(
     shape: &[usize],
     dtype: &str,
     storage: crate::materialize::NumericStorage,
+    missing: bool,
 ) -> DatasetResult<()> {
     if shape.is_empty() {
+        if missing && value.is_null() && dtype.starts_with("float") {
+            return Ok(());
+        }
         return cell_with_storage(value, dtype, storage);
     }
     let rows = value
@@ -239,16 +243,24 @@ fn nested(
         return fail("Array shape differs from values");
     }
     for row in rows {
-        nested(row, &shape[1..], dtype, storage)?;
+        nested(row, &shape[1..], dtype, storage, missing)?;
     }
     Ok(())
 }
 fn array(value: &Value) -> DatasetResult<Vec<usize>> {
-    array_with_storage(value, None)
+    array_with_storage(value, None, false)
+}
+/// The shape of the cells of a source. `null` is a missing cell of a float array.
+fn source_array(
+    value: &Value,
+    storage: Option<crate::materialize::NumericStorage>,
+) -> DatasetResult<Vec<usize>> {
+    array_with_storage(value, storage, true)
 }
 fn array_with_storage(
     value: &Value,
     storage: Option<crate::materialize::NumericStorage>,
+    missing: bool,
 ) -> DatasetResult<Vec<usize>> {
     closed(value, &["dtype", "shape", "values"], &[])?;
     let shape = dimensions(&value["shape"])?;
@@ -273,6 +285,7 @@ fn array_with_storage(
         } else {
             crate::materialize::NumericStorage::Float64
         }),
+        missing,
     )?;
     Ok(shape)
 }
@@ -282,7 +295,7 @@ fn round_storage(array: &mut Value) -> DatasetResult<()> {
             for row in rows {
                 round(row, dtype)?;
             }
-        } else {
+        } else if !value.is_null() {
             // Source validation precedes this normalization. Preserve original
             // scalars in owner_dataset_record, but expose the actual declared
             // float bits in the normalized source record.
@@ -678,7 +691,7 @@ fn normalize_dataset_record(
             "origin_ids",
             "fold_ids",
         ],
-        &[],
+        &["copy_of"],
     )?;
     let supported = if masked_ragged {
         std::slice::from_ref(&MASKED_RAGGED_DATASET_TYPE)
@@ -786,7 +799,7 @@ fn normalize_dataset_record(
         } else {
             None
         };
-        let shape = array_with_storage(&source["array"], selected)?;
+        let shape = source_array(&source["array"], selected)?;
         round_storage(&mut source["array"])?;
         let repr = source["representation_id"]
             .as_str()
@@ -959,7 +972,7 @@ fn normalize_dataset_record(
         } else {
             None
         };
-        let shape = array_with_storage(&raw["y"], selected)?;
+        let shape = array_with_storage(&raw["y"], selected, false)?;
         round_storage(&mut raw["y"])?;
         if shape[0] != ids.len() || shape.len() > 2 || (shape.len() == 2 && shape[1] == 0) {
             return fail("Target shape mismatch");
@@ -1044,6 +1057,7 @@ fn normalize_dataset_record(
     {
         return fail("Origin/fold alignment mismatch");
     }
+    let copies = check_copies(&out, &ids, &origins, &partitions)?;
     // The run decides what the validation rows are. It refuses a training part without the
     // other rows of an origin, so an origin can have rows in both here.
     let side = |i: usize| match partitions[i].as_str() {
@@ -1090,13 +1104,84 @@ fn normalize_dataset_record(
         let repetitions = out["dataset"]["repetition_ids"].as_array();
         let mut seen = BTreeSet::new();
         for (i, unit) in units.iter().enumerate() {
+            if copies.contains(&ids[i]) {
+                continue;
+            }
             let rep = repetitions.map(|r| r[i].clone()).unwrap_or(Value::Null);
             if !seen.insert((unit.to_string(), rep.to_string())) {
                 return fail("Repeated units need distinct repetition_ids");
             }
         }
     }
+    if copies.is_empty() {
+        out.as_object_mut().unwrap().remove("copy_of");
+    }
     Ok(out)
+}
+/// The rows of a normalized record that are copies, each with the row that it copies.
+pub fn copied_rows(normalized: &Value) -> BTreeMap<&str, &str> {
+    let rows = normalized["copy_of"].as_array().into_iter().flatten();
+    let ids = normalized["dataset"]["sample_ids"].as_array();
+    let rows = ids.into_iter().flatten().zip(rows);
+    rows.filter_map(|(id, row)| Some((id.as_str()?, row.as_str()?)))
+        .collect()
+}
+/// A copy trains with the row that it copies and has its target. It is never validated or tested.
+fn check_copies(
+    out: &Value,
+    ids: &[String],
+    origins: &[String],
+    partitions: &[String],
+) -> DatasetResult<BTreeSet<String>> {
+    let Some(rows) = out.get("copy_of") else {
+        return Ok(BTreeSet::new());
+    };
+    let rows = rows.as_array().filter(|rows| rows.len() == ids.len());
+    let rows = rows.ok_or("copy_of needs one sample ID or null for each sample")?;
+    let places = ids.iter().map(String::as_str).zip(0..);
+    let places = places.collect::<BTreeMap<_, usize>>();
+    let raw = &out["dataset"];
+    let mut copies = BTreeSet::new();
+    for (i, row) in rows.iter().enumerate().filter(|(_, row)| !row.is_null()) {
+        let id = &ids[i];
+        let copied = row.as_str().ok_or("copy_of needs sample IDs or null")?;
+        let place = places.get(copied).copied();
+        let place = place.ok_or_else(|| {
+            format!("`{id}` is a copy of `{copied}`, which is not a sample of the dataset")
+        })?;
+        if !rows[place].is_null() {
+            return Err(format!("`{id}` is a copy of `{copied}`, which is a copy too: name the row that was measured"));
+        }
+        if let Some(row) = [i, place]
+            .into_iter()
+            .find(|row| partitions[*row] != "train")
+        {
+            return Err(format!(
+                "`{id}` is a copy of `{copied}`, and a copy can only train a model: `{}` is in the partition `{}`",
+                ids[row], partitions[row]
+            ));
+        }
+        if origins[i] != origins[place] {
+            return Err(format!(
+                "`{id}` is a copy of `{copied}` and has another origin"
+            ));
+        }
+        if out["fold_ids"][i] != out["fold_ids"][place] {
+            return Err(format!(
+                "`{id}` is a copy of `{copied}` and has another fold: write the fold of the row"
+            ));
+        }
+        for field in ["y", "target_mask"] {
+            let values = &raw[field]["values"];
+            if values.is_array() && values[i] != values[place] {
+                return Err(format!(
+                    "`{id}` is a copy of `{copied}` and has another target"
+                ));
+            }
+        }
+        copies.insert(id.clone());
+    }
+    Ok(copies)
 }
 /// Whether an origin spans several values of `group_id`, which carries the
 /// groups or units. Such an origin still forbids separating its samples, so
@@ -1774,6 +1859,7 @@ fn matrix_dataset_package_impl(
     }
     let samples = strings(&raw["sample_ids"], true)?;
     let origins = strings(&normalized["origin_ids"], false)?;
+    let copies = copied_rows(&normalized);
     let partitions = strings(&raw["partitions"]["values"], false)?;
     let group_key = if !raw["groups"].is_null() {
         "group_id"
@@ -1877,6 +1963,9 @@ fn matrix_dataset_package_impl(
             .iter()
             .flat_map(|i| source["array"]["values"][*i].as_array().unwrap())
             .map(|value| {
+                if value.is_null() {
+                    return Ok(f64::NAN);
+                }
                 feature_precision
                     .dtype
                     .json_number(value, feature_precision.source_dtype.as_deref())
@@ -1973,6 +2062,13 @@ fn matrix_dataset_package_impl(
                     .collect(),
             ));
         }
+        if !copies.is_empty() {
+            let row = |i: &usize| copies.get(samples[*i].as_str()).copied();
+            columns.push(Column::text(
+                "io.copy_of",
+                positions.iter().map(|i| row(i).map(str::to_owned)),
+            ));
+        }
         if let Some(repetitions) = raw["repetition_ids"].as_array() {
             columns.push(Column::from_cells(
                 "repetition_id",
@@ -1994,7 +2090,7 @@ fn matrix_dataset_package_impl(
                 n_samples: positions.len(),
                 source_ids: vec![source_id.to_owned()],
                 x: vec![Matrix {
-                    validity: vec![true; x.len()],
+                    validity: x.iter().map(|value| !value.is_nan()).collect(),
                     precision:feature_precision.clone(),
                     data: x,
                     n_rows: positions.len(),
@@ -2022,6 +2118,8 @@ fn matrix_dataset_package_impl(
         .filter(|i| partitions[*i] == "train")
         .collect();
     let folds = &normalized["fold_ids"];
+    // A copy is in no list: it trains where the row that it copies trains.
+    let measured = |i: &usize| !copies.contains_key(samples[*i].as_str());
     let labels: BTreeSet<String> = train
         .iter()
         .filter_map(|i| folds[*i].as_str().map(str::to_owned))
@@ -2033,12 +2131,12 @@ fn matrix_dataset_package_impl(
         let validation: Vec<usize> = train
             .iter()
             .copied()
-            .filter(|i| folds[*i] == label)
+            .filter(|i| folds[*i] == label && measured(i))
             .collect();
         let fitting: Vec<usize> = train
             .iter()
             .copied()
-            .filter(|i| folds[*i] != label)
+            .filter(|i| folds[*i] != label && measured(i))
             .collect();
         assembled.folds.push((
             train
@@ -2112,7 +2210,7 @@ pub fn projected_matrix_dataset(
             return fail("Missing source rows require explicit native presence encoding");
         }
         let projection_ids = strings(&projection["sample_ids"], true)?;
-        let shape = array(&projection["array"])?;
+        let shape = source_array(&projection["array"], None)?;
         if shape.len() != 2
             || shape[1] == 0
             || shape[0] != ids.len()
@@ -2120,7 +2218,7 @@ pub fn projected_matrix_dataset(
             || projection_ids.iter().any(|id| !ids.contains(id))
             || !["float32", "float64"].contains(&projection["array"]["dtype"].as_str().unwrap())
         {
-            return fail("Native projection requires a complete finite float matrix with exact sample identities");
+            return fail("Native projection requires a float matrix with exact sample identities");
         }
         let columns = strings(&projection["feature_names"], true)?;
         if columns.len() != shape[1] {
@@ -2428,6 +2526,12 @@ pub fn materialize_spectral_projection(
         .as_array()
         .filter(|rows| rows.len() == cohort.len())
         .ok_or("Spectral projection row count differs from apply cohort")?;
+    if !projected_rows.iter().all(|row| {
+        let cells = row.as_array();
+        cells.is_some_and(|cells| cells.iter().all(Value::is_number))
+    }) {
+        return fail("Spectral projection requires a complete floating-point matrix for the apply cohort and grid");
+    }
     closed(projected_array, &["dtype", "shape", "values"], &[])?;
     let rows_by_id: BTreeMap<_, _> = projection_ids
         .iter()
@@ -2456,6 +2560,9 @@ pub fn materialize_spectral_projection(
             "source_alignment": "strict", "target_names": raw["target_names"], "task_type": raw["task_type"],
         },
     });
+    if let Some(copies) = normalized.get("copy_of") {
+        output["copy_of"] = subset(copies);
+    }
     let out = &mut output["dataset"];
     for field in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
         if let Some(values) = raw.get(field) {
@@ -2499,6 +2606,9 @@ pub fn materialize_spectral_projection(
     });
     if let Some(metadata) = output["dataset"].get("metadata") {
         relations["metadata"] = metadata.clone();
+    }
+    if let Some(copies) = output.get("copy_of") {
+        relations["copy_of"] = copies.clone();
     }
     let fingerprint = |bytes: Vec<u8>| format!("{:x}", Sha256::digest(bytes));
     let provenance = json!({

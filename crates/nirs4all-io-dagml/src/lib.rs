@@ -33,7 +33,7 @@ use dag_ml_data::{
     CoordinatorTargetBlock, CoordinatorTargetTable, CoordinatorTargetValue, DataError, DataPlan,
     DataPlanStep, DataPlanStepKind, DataView, DatasetSchema, FitScope, FoldSpec, GroupId,
     GroupKind, GroupSpec, MetadataFieldSpec, MetadataSchema, MetadataValueKind,
-    NumericFeatureBufferStore, NumericFeatureMatrixF64, ObservationId, RepetitionId,
+    NumericFeatureBufferStore, NumericFeatureMatrixF64, ObservationId, OriginId, RepetitionId,
     RepresentationId, RepresentationSpec, SampleId, SampleRelation, SampleRelationTable,
     SignalKind, SourceDescriptor, SourceGranularity, SourceId, TargetId,
     REPRESENTATION_FEATURE_BLOCK_SET, REPRESENTATION_SAMPLE_METADATA,
@@ -277,6 +277,13 @@ struct IdentityRow {
     repetition_id: Option<String>,
     source_ids: Vec<String>,
     metadata: BTreeMap<String, Value>,
+}
+
+impl IdentityRow {
+    /// The row that this one copies.
+    fn copy_of(&self) -> Option<&str> {
+        self.metadata.get("io.copy_of")?.as_str()
+    }
 }
 
 /// One IO-materialized, target-free feature cohort ready to be bound to a
@@ -1348,17 +1355,16 @@ fn build_dag_ml_data_parts(
                     .map(GroupId::new)
                     .transpose()
                     .map_err(err)?,
-                origin_id: None,
+                // Only a copy has an origin here. The origins of a record stay in the metadata.
+                origin_id: row.copy_of().map(OriginId::new).transpose().map_err(err)?,
                 repetition_id: row
                     .repetition_id
                     .as_ref()
                     .map(RepetitionId::new)
                     .transpose()
                     .map_err(err)?,
-                augmented: false,
+                augmented: row.copy_of().is_some(),
                 excluded: false,
-                // `origin_id` is intentionally None: v1 assembly has no
-                // augmentation-origin relation. No synthetic origin is made.
                 metadata: row.metadata.clone(),
                 tags: vec![format!("partition:{}", row.partition)],
                 augmentation: None,
@@ -2303,7 +2309,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_f64_and_false_mask_reach_existing_dmd_refusal() {
+    fn exact_f64_and_a_missing_cell_reach_the_blocks_of_dmd() {
         let mut block = base_block();
         block.x[0].data[0] = f64::from_bits(0x3ff0000000000001);
         block.x[0].data[1] = -0.0;
@@ -2338,11 +2344,8 @@ mod tests {
             0x8000000000000000
         );
         assert!(nullable.values[0][2].is_null());
-        assert!(provider
-            .feature_block_f64(selected)
-            .unwrap_err()
-            .to_string()
-            .contains("masked"));
+        let numbers = provider.feature_block_f64(selected).unwrap();
+        assert!(numbers.values[2].is_nan());
         let excluded = all_rows_view(&provider, &["S2"]);
         assert_eq!(
             provider.feature_block_f64(excluded).unwrap().values,

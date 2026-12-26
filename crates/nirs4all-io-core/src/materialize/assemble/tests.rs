@@ -304,6 +304,19 @@ fn remove_feature_only_drops_feature_columns() {
 }
 
 #[test]
+fn a_declared_policy_treats_a_text_among_the_spectra_as_missing() {
+    let y = "y\n10\n20\n30\n";
+    let load = |policy| assemble_xy(policy, "id;v\na;1\nb;2\nc;3\n", y).unwrap();
+    let block = &load("remove_feature").blocks["train"];
+    assert_eq!(block.feature_headers, vec![vec!["v".to_string()]]);
+    assert_eq!(block.x[0].data, vec![1.0, 2.0, 3.0]);
+    assert_eq!(load("replace").blocks["train"].x[0].data[0], 0.0);
+    assert_eq!(load("ignore").blocks["train"].feature_headers[0].len(), 2);
+    let one = assemble_xy("remove_sample", "w;v\n1;4\nbad;5\n3;6\n", y).unwrap();
+    assert_eq!(one.blocks["train"].x[0].data, vec![1.0, 4.0, 3.0, 6.0]);
+}
+
+#[test]
 fn auto_still_aborts_on_a_missing_feature() {
     let err = assemble_xy("auto", "w\n1\nNA\n3\n", "y\n10\n20\n30\n").unwrap_err();
     assert!(err.message.contains("First NA in column 'w' (row: 1)"));

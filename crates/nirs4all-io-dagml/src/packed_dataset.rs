@@ -43,6 +43,9 @@ impl SourceProvider {
 
 fn packed_provider(normalized: &Value, source_id: &SourceId) -> Result<SourceProvider, SpecError> {
     let raw = &normalized["dataset"];
+    if normalized.get("copy_of").is_some() {
+        return Err(err("a packed series has no rows that are copies of others"));
+    }
     let source = raw["sources"]
         .as_array()
         .unwrap()

@@ -69,22 +69,32 @@ class _Dataset:
         pass
 
 
-def test_the_caller_aligns_the_partitions_and_the_training_classes_come_first():
+def test_a_partition_gives_the_columns_of_the_training_and_the_training_classes_come_first():
     config = {
         "train_x": pd.DataFrame([[1.0, 2.0]], columns=["a", "b"]), "train_y": pd.DataFrame({"class": ["wheat"]}),
         "test_x": pd.DataFrame([[5.0, 4.0, 3.0]], columns=["c", "b", "a"]), "test_y": pd.DataFrame({"class": ["barley"]}),
     }
-    with pytest.raises(ValueError, match="layout differs"):
-        nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset)
-
-    def align(full, order):
-        headers = {part: full["blocks"][part]["feature_headers"][0] for part in order}
-        return {part: [(0, [names.index(name) for name in headers["train"]])] for part, names in headers.items()}
-
-    dataset = nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset, align=align)
+    with pytest.warns(UserWarning, match="left out"):
+        dataset = nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset)
     assert dataset.samples == [("train", [[1.0, 2.0]], ["a", "b"]), ("test", [[3.0, 4.0]], ["a", "b"])]
-    assert dataset.targets == [["wheat"], ["barley"]]
-    # A text among the numbers of one partition is for this caller to judge.
-    config |= {"train_y": pd.DataFrame({"class": [1.5]}), "test_y": pd.DataFrame({"class": ["<LOD"]})}
-    dataset = nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset, align=align)
-    assert dataset.targets == [[1.5], ["<LOD"]]
+    assert dataset.targets == [["wheat", "barley"]]
+    # The dataset judges a text among the numbers of one partition.
+    config |= {"train_y": pd.DataFrame({"class": [1.5]}), "test_y": pd.DataFrame({"class": ["<LOD"]}), "test_x": config["train_x"]}
+    assert nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset).targets == [[1.5, "<LOD"]]
+    with pytest.raises(ValueError, match="lacks 1 band"):
+        nio.load({**config, "test_x": pd.DataFrame([[1.0]], columns=["a"])}, target="spectrodataset", spectro_dataset_cls=_Dataset)
+
+
+def test_a_date_of_a_table_has_the_text_of_a_record() -> None:
+    days = pd.DataFrame({"day": pd.to_datetime(["2024-01-31", None]), "time": pd.to_datetime(["2024-01-31 14:30", "2024-01-31 15:00"])})
+    table = _blocks({"train_x": np.eye(2), "train_m": days})["train"].metadata
+    assert table["day"].tolist() == ["2024-01-31", None]
+    assert table["time"].tolist() == ["2024-01-31 14:30", "2024-01-31 15:00"]
+
+
+def test_arrays_without_column_names_give_no_headers():
+    data = pytest.importorskip("nirs4all.data")
+    x = np.arange(12.0).reshape(4, 3)
+    dataset = nio.load({"train_x": x, "train_y": x[:, 0], "test_x": x, "test_y": x[:, 0]}, target="spectrodataset")
+    assert isinstance(dataset, data.SpectroDataset)
+    assert dataset.headers(0) is None

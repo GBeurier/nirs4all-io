@@ -1,6 +1,8 @@
 //! New rows take the bands of a training: by coordinate, by name, or by position. Every cell of a
 //! column holds the number of its band in `NM`, so the values show which columns were read.
-use nirs4all_io_core::bands::{take_training_bands, training_columns};
+use nirs4all_io_core::bands::{
+    band_positions, bands_in, partition_columns, take_training_bands, training_columns, FileBands,
+};
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
 
@@ -263,4 +265,112 @@ fn other_forms_of_a_source_have_bands_too() {
     let (sample, warnings) = read(&image(&SHUFFLED), &image(&[0, 1, 3])).unwrap();
     assert_eq!(sample, json!([[[0, 1, 3], [0, 1, 3]]]));
     assert_eq!(warnings.len(), 1);
+}
+
+fn file(names: &[&str], removed: &[usize]) -> FileBands {
+    FileBands {
+        names: names.iter().map(|name| name.to_string()).collect(),
+        named: true,
+        unit: None,
+        removed: removed.to_vec(),
+    }
+}
+
+fn unnamed(removed: &[usize]) -> FileBands {
+    let places = ["0", "1", "2", "3", "4"];
+    FileBands {
+        named: false,
+        ..file(&places, removed)
+    }
+}
+
+#[test]
+fn a_test_file_gives_the_bands_of_the_training_file() {
+    let without = |gap: usize| NM.iter().enumerate().filter(move |(at, _)| *at != gap);
+    let short = without(3).map(|(_, name)| *name).collect::<Vec<_>>();
+    let turned = NM.iter().rev().copied().collect::<Vec<_>>();
+    let texts = NM.map(|name| format!("X{name}"));
+    let texts = texts.each_ref().map(String::as_str);
+    // The training, the other file, the columns that are read, and whether a warning says something.
+    let read = [
+        (file(&NM, &[]), file(&NM, &[]), vec![0, 1, 2, 3, 4], false),
+        (
+            file(&NM, &[]),
+            file(&turned, &[]),
+            vec![4, 3, 2, 1, 0],
+            false,
+        ),
+        (file(&NM, &[3]), file(&NM, &[3]), vec![0, 1, 2, 3], false),
+        (file(&NM, &[3]), file(&NM, &[]), vec![0, 1, 2, 4], false),
+        (file(&NM, &[3]), file(&turned, &[]), vec![4, 3, 2, 0], false),
+        (file(&NM, &[3]), file(&short, &[]), vec![0, 1, 2, 3], false),
+        (unnamed(&[3]), unnamed(&[]), vec![0, 1, 2, 4], false),
+        (unnamed(&[3]), unnamed(&[3]), vec![0, 1, 2, 3], false),
+        (file(&NM, &[3]), file(&texts, &[3]), vec![0, 1, 2, 3], false),
+        (
+            file(&NM, &[3]),
+            file(&["1", "2", "3", "4", "5"], &[3]),
+            vec![0, 1, 2, 3],
+            true,
+        ),
+        (unnamed(&[3]), file(&short, &[]), vec![0, 1, 2, 3], true),
+        (file(&NM, &[]), unnamed(&[]), vec![0, 1, 2, 3, 4], true),
+    ];
+    for (trained, given, expected, warns) in read {
+        let (columns, warnings) = partition_columns(&trained, &given, "test_x").unwrap();
+        assert_eq!(columns, expected, "{trained:?} {given:?}");
+        assert_eq!(warnings.is_empty(), !warns, "{warnings:?}");
+    }
+    let lacks = "lacks bands of the training data, because its na_policy removed them: 1100.";
+    let refused = [
+        (file(&NM, &[3]), file(&NM, &[1]), lacks),
+        (file(&NM, &[]), file(&NM, &[1]), lacks),
+        (unnamed(&[3]), unnamed(&[1]), "removed them: column 2."),
+        (
+            file(&NM, &[]),
+            file(&short, &[]),
+            "lacks 1 band(s) of the training data: 1300",
+        ),
+        (
+            file(&NM, &[]),
+            file(&["1050", "1150", "1250", "1350", "1450"], &[]),
+            "lacks",
+        ),
+        (
+            unnamed(&[]),
+            file(&short, &[]),
+            "has 4 columns and the training data has 5",
+        ),
+    ];
+    for (trained, given, message) in refused {
+        let error = partition_columns(&trained, &given, "test_x").unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn bands_are_given_in_a_declared_unit() {
+    let labels = ["1000", "2000_nm", "4e3 nm"].map(String::from);
+    assert_eq!(
+        bands_in(&labels, "nm", "nm").unwrap(),
+        [1000.0, 2000.0, 4000.0]
+    );
+    assert_eq!(
+        bands_in(&labels, "nm", "cm-1").unwrap(),
+        [10000.0, 5000.0, 2500.0]
+    );
+    assert_eq!(bands_in(&labels, "none", "nm").unwrap(), [0.0, 1.0, 2.0]);
+    assert_eq!(
+        band_positions(&["4000 cm-1", "-2"].map(String::from)),
+        Some(vec![4000.0, -2.0])
+    );
+    assert_eq!(band_positions(&["feature_852_nm".to_string()]), None);
+    for (labels, unit, message) in [
+        (["1000", "1100"], "text", "declare `header_unit`"),
+        (["1000", "0"], "cm-1", "above zero"),
+        (["1000", "x"], "nm", "not numbers in nm"),
+    ] {
+        let error = bands_in(&labels.map(String::from), unit, "nm").unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
 }

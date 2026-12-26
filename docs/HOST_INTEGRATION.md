@@ -49,13 +49,22 @@ and browser readers are listed in [Saving and reopening datasets](DATASET_EXCHAN
 ### SpectroDataset projection
 
 The adapter passes features, targets, metadata, fold assignments and configured
-repetition or aggregation settings to the SDK. Spectra, processings and numeric
+repetition or aggregation settings to the SDK. Spectra and numeric
 targets are the exact float64 values of the package, or float32 values after an
-explicit `float32` request. It preserves the
-`sample_index.observation_id` and `sample_index.group_id` declarations in the
-DatasetSpec. The adapter does not provide dedicated SpectroDataset fields for
-these relations. Expose a column as regular metadata to read it in that host.
-The Rust bridge uses the declared relations for identity-aligned output.
+explicit `float32` request. The partitions come in the order `train`, `val`,
+`test`, `predict`. Each one has the columns of the training, found by their names
+or their positions on the axis; a warning counts the columns that are left out,
+and a missing band is refused. The unit is the declared one, or `None`.
+
+`set_identity_columns` receives the metadata columns that `sample_index` names:
+`sample_id`, `observation_id`, `group_id` and `repetition_id`.
+
+A SpectroDataset has one matrix for each source. A source with several
+processings is refused: read it with `target="dataset_package"`.
+
+`read_targets`, `target_cells`, `band_positions` and `bands_in` give a host the
+rules for its own arrays: the task and the numbers of the classes, the missing
+cells of a target, and the bands of an axis in another unit.
 
 Declared weights appear as the `__sample_weight__` metadata column in the
 SpectroDataset projection. A consuming operation must explicitly use the weights.

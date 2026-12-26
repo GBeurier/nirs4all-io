@@ -123,9 +123,8 @@ sample_index:
 | `id` | ✅ | sample identity = a key column; requires `key` |
 
 > **Observation and group relations.** DatasetSpec retains both declarations
-> for the Rust IO–DMD bridge. The SpectroDataset adapter has no dedicated
-> fields for these relations. Select the corresponding column as regular
-> metadata to read it in that host. See the [projection contract](HOST_INTEGRATION.md#spectrodataset-projection).
+> for the Rust IO–DMD bridge, and gives their columns to the
+> `set_identity_columns` of a SpectroDataset. See the [projection contract](HOST_INTEGRATION.md#spectrodataset-projection).
 
 **`infer()` detects the sample-id automatically** ✅: it scores each column by id-like
 name (`sample_id`/`id`/`name`/`code`/`*_id`/…) + uniqueness + dtype, sets
@@ -202,8 +201,9 @@ A **variation** is a pre-computed transformation of a feature source's spectra
 (e.g. an SNV-applied or MSC-applied copy produced by a vendor tool), supplied as
 an additional file. Variations are **not** new samples (use `merge: concat_samples`),
 **not** repetitions (use `sample_index.repetition_id`), and **not** augmentations
-(those are pipeline-side). They populate the *processings* dimension of the
-parent feature source on the SpectroDataset:
+(those are pipeline-side). They populate the *processings* of the
+parent feature source in the dataset package. A SpectroDataset has one matrix for
+each source, and refuses them by name:
 
 ```yaml
 sources:
@@ -215,14 +215,13 @@ sources:
       - { name: msc, input: [msc_lot1.csv, msc_lot2.csv] }   # concat_samples-style
 ```
 
-Materialization rule: one `ds.add_features(<array>, ["<name>"], source=<idx>)`
-per variation on the parent source. The variation file must row-align with the
+The variation file must row-align with the
 parent (post-merge) and provide the same number of feature columns; column
 headers are matched by name when possible, else positionally. Joins or
 partitions that reorder the parent's rows propagate automatically to its
 variations (each source carries a hidden `__src_row_idx__` index column).
 
-`status: ✅` implemented end-to-end in `to_spectrodataset`.
+`status: ✅` in the dataset package, and refused by `to_spectrodataset`.
 
 ---
 
@@ -939,7 +938,7 @@ sources: [{ id: a, role: mixed, input: wide.csv, strict_columns: true,
 | Aggregation | repetition, aggregate (mean/median/vote/robust_mean) | — |
 | Formats | CSV-family, Parquet, NumPy array inputs and typed XLSX/XLSM | Vendor spectra use the named decoded-record API or a declared import profile. |
 | Weights | ✅ `role: weights` → `__sample_weight__` metadata column on the SpectroDataset | — |
-| Variations | ✅ pre-computed preprocessing variants (CSV/Parquet/...) attached to a feature source → named processings via `add_features()` | — |
+| Variations | ✅ pre-computed preprocessing variants (CSV/Parquet/...) attached to a feature source → named processings of the dataset package | — |
 | Identity relations for `dag-ml-data` | `sample_index.observation_id` / `group_id` are declared for the Rust `CoordinatorDataPlanEnvelope` bridge | See [SpectroDataset projection limits](HOST_INTEGRATION.md#spectrodataset-projection). |
 
 ---

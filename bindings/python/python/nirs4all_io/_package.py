@@ -167,6 +167,8 @@ class DatasetPackage:
         identity = full.get("identity") or {}
         self.identity = dict(identity.get("provenance") or {})
         self.row_position_fallback = _row_position_fallback(full)
+        # What the loader saw in the files, by source: removed columns, a text among the spectra, a first row that looks like a sample.
+        self.findings: dict[str, dict[str, Any]] = dict(full.get("findings") or {})
 
     def manifest(self) -> PayloadManifest:
         entries: list[PayloadManifestEntry] = []

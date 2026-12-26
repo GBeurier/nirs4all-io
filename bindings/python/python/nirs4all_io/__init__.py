@@ -20,7 +20,7 @@ import glob
 import json
 import os
 import warnings
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -29,7 +29,7 @@ import numpy as np
 
 from ._adapter import to_spectrodataset
 from ._assembled import require_assembled_dataset
-from ._native import __version__, assembled_full, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
+from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
@@ -47,10 +47,11 @@ from ._package import (
     repr_ids,
 )
 from .dataset_facade import to_masked_matrix_regression, to_matrix_regression
-from .multimodal import MultimodalDataset, TensorSource
+from .multimodal import MultimodalDataset, TensorSource, metadata_cells
 from .provider import DataProvider, ProviderBatches
 from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
+from .targets import read_targets, target_cells
 
 __all__ = [
     "canonical_keys",
@@ -63,6 +64,11 @@ __all__ = [
     "dataset",
     "name_samples",
     "is_row_number",
+    "metadata_cells",
+    "read_targets",
+    "target_cells",
+    "band_positions",
+    "bands_in",
     "normalize_masked_ragged_dataset_json",
     "to_matrix_regression",
     "projected_matrix_dataset",
@@ -425,12 +431,12 @@ def load(
     base_dir: str | Path | None = None,
     spectro_dataset_cls: type | None = None,
     limits: dict[str, int] | str | None = None,
-    align: Callable[[dict[str, Any], list[str]], dict[str, list[tuple[int, list[int]]]]] | None = None,
 ) -> Any:
     """Materialize ``input``.
 
     It returns what the files hold: training and test spectra of different widths
-    stay different. ``DatasetConfigs.from_io`` of the Python SDK checks the alignment.
+    stay different. A ``SpectroDataset`` takes the bands of the training file from each
+    of them by their names, and refuses a file that lacks one.
 
     Args:
         input: A path (``str`` or :class:`~pathlib.Path`), a list of files, or a
@@ -447,11 +453,6 @@ def load(
             the ``"spectrodataset"`` adapter without nirs4all installed.
         limits: Host read/decompression/shape budgets; omitted fields use defaults.
             ``"unlimited"`` is an explicit trusted-input opt-out.
-        align: For ``"spectrodataset"``, chooses the columns of each partition. It takes
-            the assembled ``dict`` and the names of its partitions, and returns for each
-            one the ``(source, columns)`` pairs that go to the dataset, in the order of
-            the first partition. The dataset takes the partitions in the order of the result, and targets
-            that are text in one partition only. By default, the partitions must hold the same columns.
 
     Returns:
         The assembled summary ``dict`` or a ``SpectroDataset``.
@@ -460,7 +461,7 @@ def load(
         if target in {"dataset_package", "package"}:
             return input
         if target == "spectrodataset":
-            return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls, align=align)
+            return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls)
         if target == "assembled":
             return input.to_assembled()
     from ._inputs import array_files, array_payload, keep_missing_cells, names_array_file, take_tables, yaml_config
@@ -476,7 +477,7 @@ def load(
         if target in {"dataset_package", "package"}:
             return DatasetPackage(full)
         if target == "spectrodataset":
-            return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls, align=align)
+            return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls)
         raise ValueError(f"unknown target {target!r}")
     input, config_base, limits = yaml_config(input, limits)
     native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
@@ -506,7 +507,7 @@ def load(
         return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
     if target == "spectrodataset":
         full = assembled_full(native_input, conventions, name, storage=_SPECTRODATASET_STORAGE, **load_options)
-        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls, align=align)
+        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls)
     if target in {"dag-ml-data", "dag_ml_data"}:
         raise NotImplementedError(
             "target 'dag-ml-data' is not exposed by the Python pyo3 binding; use the Rust bridge crate "

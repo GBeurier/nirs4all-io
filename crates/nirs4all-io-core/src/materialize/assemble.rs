@@ -24,6 +24,7 @@ use block::encode_categorical;
 use block::{assemble_block, slice_block};
 use missing::{
     apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_in_spectra,
+    text_to_missing,
 };
 #[cfg(test)]
 use partitions::mask_from_index_lists;
@@ -1307,6 +1308,11 @@ fn build_source_table(
     }) {
         let cell = serde_json::json!({"column": column, "row": row, "text": text});
         findings.insert("text_in_features".into(), cell);
+        if !matches!(na.policy, NaPolicy::Auto | NaPolicy::Abort) {
+            text_to_missing(&mut df, &before, |column, row| {
+                numeric_scope.decimal(column, row)
+            });
+        }
     }
     let first_row = first_row_kind(source, spec, sources, &df, &before, &numeric_scope);
     if first_row == FirstRow::Sample && !before.is_empty() {
