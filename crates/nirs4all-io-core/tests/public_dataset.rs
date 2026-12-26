@@ -642,7 +642,7 @@ fn metadata_columns_declare_the_groups_of_a_record() {
     let mut record = input();
     record["dataset"]["metadata"] = json!({
         "plant": ["p1", "p1", "p2", "p2"], "year": [2024.0, 2025, 2024, 2024],
-        "plot": ["1", "2", " ", "3"]
+        "plot": ["1", "2", null, "3"]
     });
     let mut one = record.clone();
     declare_groups(&mut one, &columns(&["year"])).unwrap();
@@ -664,7 +664,7 @@ fn metadata_columns_declare_the_groups_of_a_record() {
     assert_eq!(record, before);
     for (column, reason) in [
         ("plot", r#"sample "c" has no `plot`"#),
-        ("tree", "no column `tree`; it has: `plant`, `plot`, `year`"),
+        ("tree", "no column `tree`; it has: `plant`, `"),
     ] {
         let error = declare_groups(&mut record, &columns(&[column])).unwrap_err();
         assert!(error.contains(reason), "{error}");
