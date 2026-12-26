@@ -11,6 +11,7 @@
 //! The facade crate (`nirs4all-io`) owns all file IO and feeds neutral
 //! descriptions into this core (D-R4).
 
+pub mod bands;
 pub mod canonical_json;
 pub mod conventions;
 pub mod infer;

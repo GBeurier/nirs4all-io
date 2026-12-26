@@ -7,6 +7,12 @@
   marks it as not valid. It was refused. An infinite value stays refused, and so does a missing target.
 - Python: `metadata_cells` writes a column of metadata as a record holds it. A date is its ISO text,
   the same one from NumPy, pandas and `datetime`, and NaN, NaT and an empty text are None.
+- Rust: `bands` gives new rows the columns of a training. `take_training_bands` finds them by
+  their coordinates or names, puts them in the order of the training and leaves the others out,
+  with a warning. It refuses a missing band by its name, a column half a band step or more from
+  its band, and another unit. Columns without names are read by position, with a
+  warning when the training has names.
+  `training_columns` gives the places of the columns alone.
 - The record of a dataset has the partition `val`, as the files have. The training decides what these rows
   are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
 - `name_samples` names the rows of a table: a column with another value in each row, or their
