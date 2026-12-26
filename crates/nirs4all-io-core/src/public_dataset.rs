@@ -50,8 +50,6 @@ fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
 }
 /// Names that IO writes itself in the relation of a row, beside each `io.*`.
 const RESERVED_METADATA: &[&str] = &[
-    "sample_id",
-    "observation_id",
     "origin_id",
     "input_origin_id",
     "group_id",
@@ -60,7 +58,7 @@ const RESERVED_METADATA: &[&str] = &[
     "partition",
     "fold_id",
 ];
-/// Check the text columns of a cohort: one text or null for each sample.
+/// Check the metadata columns of a cohort: one text, number, boolean or null for each sample.
 pub fn validate_metadata(value: &Value, samples: usize) -> DatasetResult<()> {
     let columns = value
         .as_object()
@@ -71,25 +69,47 @@ pub fn validate_metadata(value: &Value, samples: usize) -> DatasetResult<()> {
             return fail("metadata column names must be non-empty");
         }
         if name.starts_with("io.") || RESERVED_METADATA.contains(&name.as_str()) {
-            return fail(&format!("metadata column '{name}' has a reserved name"));
+            return fail(&format!(
+                "metadata column '{name}' has a reserved name; rename the column"
+            ));
         }
         let cells = cells.as_array().filter(|cells| cells.len() == samples);
         let cells = cells.ok_or_else(|| {
             format!("metadata column '{name}' needs one value for each of the {samples} samples")
         })?;
-        let text = |cell: &Value| cell.as_str().is_some_and(|text| !text.trim().is_empty());
-        if !cells.iter().all(|cell| cell.is_null() || text(cell)) {
+        let known = |cell: &Value| match cell {
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Array(_) | Value::Object(_) => false,
+            _ => true,
+        };
+        if !cells.iter().all(known) {
             return fail(&format!(
-                "metadata column '{name}' accepts text or null; write numbers and booleans as text"
+                "metadata column '{name}' accepts text, numbers, booleans or null; an empty text is null"
             ));
         }
     }
     Ok(())
 }
-/// The metadata of one sample of a normalized dataset object.
+/// The text of a metadata cell, which names a group; none for null. A number has the shortest
+/// text that gives it back, and `2` and `2.0` are one number: `2`.
+pub fn metadata_text(cell: &Value) -> Option<String> {
+    match cell {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => {
+            let whole = number.as_f64().filter(|value| value.fract() == 0.0);
+            match whole.filter(|value| number.is_f64() && value.abs() < 9_007_199_254_740_992.0) {
+                Some(value) => Some((value as i64).to_string()),
+                None => Some(number.to_string()),
+            }
+        }
+        other => Some(other.to_string()),
+    }
+}
+/// The metadata of one sample of a normalized dataset object, as text or null.
 pub fn metadata_row(raw: &Value, index: usize) -> impl Iterator<Item = (String, Value)> + '_ {
     let columns = raw["metadata"].as_object().into_iter().flatten();
-    columns.map(move |(name, cells)| (name.clone(), cells[index].clone()))
+    columns.map(move |(name, cells)| (name.clone(), json!(metadata_text(&cells[index]))))
 }
 fn dimensions(value: &Value) -> DatasetResult<Vec<usize>> {
     let shape = value.as_array().ok_or("Shape array required")?;
@@ -1637,6 +1657,11 @@ fn matrix_dataset_package_impl(
     } else {
         "origin_id"
     };
+    // A column of the user keeps its name.
+    let sample_key = match raw["metadata"].get("sample_id") {
+        Some(_) => "io.sample_id",
+        None => "sample_id",
+    };
     let dataset_content_identity = labelled_dataset_content_identity(value).ok();
     let not_representable =
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
@@ -1653,8 +1678,8 @@ fn matrix_dataset_package_impl(
         repetition: None,
         identity: IdentityProvenance {
             source_ids: vec![source_id.to_owned()],
-            sample_id: Some("sample_id".to_owned()),
-            observation_id: Some("sample_id".to_owned()),
+            sample_id: Some(sample_key.to_owned()),
+            observation_id: Some(sample_key.to_owned()),
             group_id: Some(group_key.to_owned()),
             repetition_id: raw
                 .get("repetition_ids")
@@ -1781,7 +1806,7 @@ fn matrix_dataset_package_impl(
         };
         let mut columns = vec![
             Column::from_cells(
-                "sample_id",
+                sample_key,
                 positions
                     .iter()
                     .map(|i| Cell::Str(samples[*i].clone()))
@@ -1842,7 +1867,7 @@ fn matrix_dataset_package_impl(
         }
         let named: BTreeMap<_, _> = raw["metadata"].as_object().into_iter().flatten().collect();
         for (name, cells) in named {
-            let cell = |i: &usize| cells[*i].as_str().map_or(Cell::Na, |v| Cell::Str(v.into()));
+            let cell = |i: &usize| metadata_text(&cells[*i]).map_or(Cell::Na, Cell::Str);
             columns.push(Column::from_cells(
                 name,
                 positions.iter().map(cell).collect(),

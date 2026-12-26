@@ -187,7 +187,7 @@
      ""
     ]
    },
-   "message": "text or null"
+   "message": "text, numbers, booleans or null"
   },
   {
    "metadata": {
@@ -195,10 +195,12 @@
      "x",
      "x",
      "x",
-     1
+     [
+      1
+     ]
     ]
    },
-   "message": "text or null"
+   "message": "text, numbers, booleans or null"
   },
   {
    "metadata": {
@@ -206,32 +208,12 @@
      "x",
      "x",
      "x",
-     true
+     {
+      "a": true
+     }
     ]
    },
-   "message": "text or null"
-  },
-  {
-   "metadata": {
-    "sample_id": [
-     "x",
-     "x",
-     "x",
-     "x"
-    ]
-   },
-   "message": "reserved name"
-  },
-  {
-   "metadata": {
-    "observation_id": [
-     "x",
-     "x",
-     "x",
-     "x"
-    ]
-   },
-   "message": "reserved name"
+   "message": "text, numbers, booleans or null"
   },
   {
    "metadata": {

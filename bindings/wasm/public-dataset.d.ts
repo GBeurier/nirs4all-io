@@ -2,8 +2,8 @@ export type NestedArray<T> = T | NestedArray<T>[];
 export interface ArrayRecord<T=number|string|boolean|null> {dtype:string;shape:number[];values:NestedArray<T>;}
 export interface TensorSourceRecord {name:string;sample_ids:string[];representation_id:string;axes:string[];feature_names:string[]|null;axis_units:Record<string,string|null>;axis_coordinates:Record<string,(number|string)[]>;array:ArrayRecord;presence_mask?:ArrayRecord<boolean>;}
 export interface RaggedSeriesSourceRecord {source_kind:'ragged_series';name:string;sample_ids:string[];representation_id:'series_mv';axes:['sample','time','variable'];array:ArrayRecord<number>;offsets:ArrayRecord<number>;time_coordinates:ArrayRecord<number>|null;channel_names:string[]|null;time_unit:string|null;presence_mask:ArrayRecord<boolean>;}
-/** Named text columns, one text or null for each sample. */
-export type MetadataColumns = Record<string,(string|null)[]>;
+/** Named columns, one text, number, boolean or null for each sample. */
+export type MetadataColumns = Record<string,(string|number|boolean|null)[]>;
 export interface MultimodalDatasetRecord {schema:'nirs4all.multimodal-dataset';schema_version:1;name:string;sample_ids:string[];source_alignment?:'strict'|'left';sources:(TensorSourceRecord|RaggedSeriesSourceRecord)[];y:ArrayRecord|null;target_names?:string[];target_mask?:ArrayRecord<boolean>|null;task_type?:'regression'|'classification'|null;groups:ArrayRecord|null;partitions:ArrayRecord<string>;independent_unit_ids?:string[];repetition_ids?:string[];metadata?:MetadataColumns;}
 export interface DatasetRecord {schema:'nirs4all.dataset.v1'|'nirs4all.dataset.v2';schema_version:1|2;dataset:MultimodalDatasetRecord;origin_ids:string[];fold_ids:(string|null)[];}
 export interface SourceSchema {representation_id:string;input_shape:number[];dtype:string;identity:string;}

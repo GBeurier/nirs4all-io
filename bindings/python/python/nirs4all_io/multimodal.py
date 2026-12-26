@@ -149,28 +149,29 @@ def _experimental_labels(values: Any, size: int, label: str) -> tuple[str, ...] 
 
 # Names that IO writes itself in the relation of a row, beside each ``io.*``.
 _RESERVED_METADATA = frozenset({
-    "sample_id", "observation_id", "origin_id", "input_origin_id", "group_id", "independent_unit_id",
-    "repetition_id", "partition", "fold_id",
+    "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id", "partition", "fold_id",
 })
 
 
-def _metadata_columns(values: Any, size: int) -> Mapping[str, tuple[str | None, ...]] | None:
-    """Copy the text columns of a cohort: one text or None for each sample."""
+def _metadata_columns(values: Any, size: int) -> Mapping[str, tuple[str | float | bool | None, ...]] | None:
+    """Copy the metadata columns of a cohort: one text, number, boolean or None for each sample."""
     if values is None:
         return None
     if not isinstance(values, Mapping) or not values:
         raise ValueError("metadata must be an object with at least one named column")
-    columns: dict[str, tuple[str | None, ...]] = {}
+    columns: dict[str, tuple[str | float | bool | None, ...]] = {}
     for name, cells in values.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("metadata column names must be non-empty")
         if name.startswith("io.") or name in _RESERVED_METADATA:
-            raise ValueError(f"metadata column {name!r} has a reserved name")
+            raise ValueError(f"metadata column {name!r} has a reserved name; rename the column")
         if isinstance(cells, (str, bytes, Mapping)) or len(cells) != size:
             raise ValueError(f"metadata column {name!r} needs one value for each of the {size} samples")
-        if any(cell is not None and (not isinstance(cell, str) or not cell.strip()) for cell in cells):
-            raise ValueError(f"metadata column {name!r} accepts text or null; write numbers and booleans as text")
-        columns[name] = tuple(None if cell is None else str(cell) for cell in cells)
+        copied = [cell.item() if isinstance(cell, np.generic) else cell for cell in cells]
+        if any(isinstance(cell, str) and not cell.strip() or not isinstance(cell, (str, bool, int, float, type(None)))
+               or isinstance(cell, float) and not isfinite(cell) for cell in copied):
+            raise ValueError(f"metadata column {name!r} accepts text, numbers, booleans or null; an empty text is null")
+        columns[name] = tuple(copied)
     return MappingProxyType(columns)
 
 
@@ -565,7 +566,7 @@ class MultimodalDataset:
         repetition_ids: Sequence[str] | None = None,
         partitions: Sequence[str] | np.ndarray | None = None,
         name: str = "multimodal",
-        metadata: Mapping[str, Sequence[str | None]] | None = None,
+        metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,
     ) -> None:
         ids = _identities(sample_ids, "dataset sample_ids")
         if not sources:
@@ -1022,7 +1023,7 @@ def _restore_dataset(
     target_names: Sequence[str], target_mask: np.ndarray | None, task_type: Literal["regression", "classification"] | None, target_dtype: str | None,
     source_alignment: Literal["strict", "left"],
     independent_unit_ids: Sequence[str] | None = None, repetition_ids: Sequence[str] | None = None,
-    metadata: Mapping[str, Sequence[str | None]] | None = None,
+    metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,
 ) -> MultimodalDataset:
     return MultimodalDataset(
         sources, sample_ids=sample_ids, y=None if y is None else np.asarray(y, dtype=target_dtype), groups=groups, partitions=partitions, name=name,

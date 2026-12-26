@@ -24,14 +24,14 @@ function closed(x, required, optional=[]) {
 }
 function ids(x, unique=true) { if (!Array.isArray(x)||x.some(s=>typeof s!=='string'||!s.trim())||(unique&&new Set(x).size!==x.length)) error('Nonempty distinct string identities required'); return x; }
 // Names that IO writes itself in the relation of a row, beside each `io.*`.
-const RESERVED_METADATA = ['sample_id','observation_id','origin_id','input_origin_id','group_id','independent_unit_id','repetition_id','partition','fold_id'];
+const RESERVED_METADATA = ['origin_id','input_origin_id','group_id','independent_unit_id','repetition_id','partition','fold_id'];
 function metadataColumns(columns,size) {
   if(columns===null||Array.isArray(columns)||typeof columns!=='object'||!Object.keys(columns).length)error('metadata must be an object with at least one named column');
   for(const [name,cells] of Object.entries(columns)) {
     if(!name.trim())error('metadata column names must be non-empty');
-    if(name.startsWith('io.')||RESERVED_METADATA.includes(name))error(`metadata column '${name}' has a reserved name`);
+    if(name.startsWith('io.')||RESERVED_METADATA.includes(name))error(`metadata column '${name}' has a reserved name; rename the column`);
     if(!Array.isArray(cells)||cells.length!==size)error(`metadata column '${name}' needs one value for each of the ${size} samples`);
-    if(Array.from(cells).some(cell=>cell!==null&&(typeof cell!=='string'||!cell.trim())))error(`metadata column '${name}' accepts text or null; write numbers and booleans as text`);
+    if(Array.from(cells).some(cell=>cell!==null&&typeof cell!=='boolean'&&!Number.isFinite(cell)&&(typeof cell!=='string'||!cell.trim())))error(`metadata column '${name}' accepts text, numbers, booleans or null; an empty text is null`);
   }
 }
 function scalar(x,dtype) {

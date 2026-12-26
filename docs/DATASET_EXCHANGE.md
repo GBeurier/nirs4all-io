@@ -40,12 +40,12 @@ columns with one value for each sample ID, in the order of `sample_ids`:
 "metadata": {"site": ["north", "south", null]}
 ```
 
-A value is a text or null. Write numbers, dates and booleans as text: `1`, `1.0`
-and `TRUE` have no spelling that all languages share. IO copies the columns to the
-relations of the rows. They are never features, groups or folds; a recipe can branch
-on them. These names are refused, because IO writes them itself: `sample_id`,
-`observation_id`, `origin_id`, `input_origin_id`, `group_id`, `independent_unit_id`,
-`repetition_id`, `partition`, `fold_id` and each name that starts with `io.`.
+A value is a text, a number, a boolean or null. The record keeps it as it is, and the
+relations of the rows hold its text: `true`, `0.5`, and `2` for `2` and `2.0`. Write dates
+as text. The columns are never features, groups or folds; a recipe can branch
+on them. These names are refused, because IO writes them itself: `origin_id`,
+`input_origin_id`, `group_id`, `independent_unit_id`, `repetition_id`, `partition`, `fold_id`
+and each name that starts with `io.`.
 
 ## Text classes
 

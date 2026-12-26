@@ -47,6 +47,12 @@
   is refused with the list of its signals. Inference reads the same default signal.
 - Python: a `SpectroDataset` receives the `id` of each source in `source_ids`, in the order
   of its blocks. nirs4all 1.11 reads new data with several sources by these names.
+- `metadata` of a public dataset accepts numbers and booleans beside text and null, and a
+  column named `sample_id` or `observation_id`. The relations hold their text: `2` and `2.0`
+  both give `2`. When a column is named `sample_id`, IO writes its own identity in
+  `io.sample_id`. Other datasets keep their bytes and fingerprints.
+- `reshape_repetitions` puts the repetitions of each sample side by side, for `rep_to_sources`
+  and `rep_to_pp`: one row for each sample and one source for each repetition.
 - Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
 - Use the DAG-ML Data 0.4 series in the Rust crates and the Python extras.
 - `infer` no longer proposes a spectral band as the target when the names of the bands

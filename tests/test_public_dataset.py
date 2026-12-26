@@ -97,6 +97,16 @@ def test_metadata_columns_match_the_shared_record_and_package() -> None:
         assert [name for name in frame if name in columns] == sorted(columns)
 
 
+def test_metadata_numbers_and_booleans_keep_their_type() -> None:
+    shared = json.loads((Path(__file__).parent / "fixtures/dataset-metadata-v1.json").read_text(encoding="utf-8"))
+    cells = {"sample_id": [1, 2, 1, 2], "dose": [0.5, None, 2.0, 1e300], "dry": [True, False, None, True]}
+    kept = dataset(_with_metadata(shared, cells)).to_dict()["dataset"]["metadata"]
+    assert kept == cells
+    assert [type(cell) for cell in kept["dry"]] == [bool, bool, type(None), bool]
+    with pytest.raises(ValueError, match="an empty text is null"):
+        dataset(_with_metadata(shared, {"dose": [float("nan"), 1.0, 2.0, 3.0]}))
+
+
 def test_metadata_columns_refuse_what_the_owner_refuses() -> None:
     shared = json.loads((Path(__file__).parent / "fixtures/dataset-metadata-v1.json").read_text(encoding="utf-8"))
     for case in shared["refused"]:
