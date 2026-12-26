@@ -656,19 +656,27 @@ fn metadata_columns_declare_the_groups_of_a_record() {
     assert_eq!(group[0], r#"["p1","2024"]"#);
     assert_eq!(group[2], group[3]);
     normalize_dataset(&two).unwrap();
+    // Nobody knows the group of a row without a value.
+    let mut gap = record.clone();
+    gap["dataset"]["partitions"]["values"] = json!(["train", "train", "train", "test"]);
+    let told = declare_groups(&mut gap, &columns(&["plot"])).unwrap();
+    assert!(
+        told[0].starts_with("1 of 4 rows have no `plot`"),
+        "{told:?}"
+    );
+    let labels = json!(["1", "2", "train rows without plot", "3"]);
+    assert_eq!(gap["dataset"]["groups"]["values"], labels);
     // The same groups under other names stay as the record has them.
     record["dataset"]["groups"] =
         json!({"dtype": "<U1", "shape": [4], "values": ["a", "a", "b", "b"]});
     let before = record.clone();
     declare_groups(&mut record, &columns(&["plant"])).unwrap();
     assert_eq!(record, before);
-    for (column, reason) in [
-        ("plot", r#"sample "c" has no `plot`"#),
-        ("tree", "no column `tree`; it has: `plant`, `"),
-    ] {
-        let error = declare_groups(&mut record, &columns(&[column])).unwrap_err();
-        assert!(error.contains(reason), "{error}");
-    }
+    let error = declare_groups(&mut record, &columns(&["tree"])).unwrap_err();
+    assert!(
+        error.contains("no column `tree`; it has: `plant`, `"),
+        "{error}"
+    );
 }
 
 #[test]

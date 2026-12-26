@@ -1096,10 +1096,16 @@ fn complete_mask(value: &Value) -> bool {
 }
 /// Write the groups of the metadata `columns` in a record. With several columns, a group is a
 /// combination of their values. Groups that the record already has must be the same ones.
-pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<()> {
+///
+/// Nobody knows the group of a row without a value: the rows of one partition without it are
+/// one group, and a text for the user gives their number.
+pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<Vec<String>> {
     let data = &mut record["dataset"];
     let names = data["sample_ids"].as_array().cloned().unwrap_or_default();
+    let part = data["partitions"]["values"].as_array();
+    let part = |row: usize| part.and_then(|parts| parts.get(row)?.as_str());
     let mut labels = vec![Vec::new(); names.len()];
+    let mut warnings = Vec::new();
     for column in columns {
         let values = data["metadata"][column].as_array();
         let values = values.filter(|values| values.len() == names.len());
@@ -1109,9 +1115,19 @@ pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<(
             let known = known.collect::<Vec<_>>().join(", ");
             format!("the metadata of the dataset has no column `{column}`; it has: {known}")
         })?;
-        for ((label, value), name) in labels.iter_mut().zip(values).zip(&names) {
+        let mut unknown = 0;
+        for (row, (label, value)) in labels.iter_mut().zip(values).enumerate() {
             let text = metadata_text(value).filter(|text| !text.trim().is_empty());
-            label.push(text.ok_or_else(|| format!("sample {name} has no `{column}`"))?);
+            label.push(text.unwrap_or_else(|| {
+                unknown += 1;
+                format!("{} rows without {column}", part(row).unwrap_or("all"))
+            }));
+        }
+        if unknown > 0 {
+            warnings.push(format!(
+                "{unknown} of {} rows have no `{column}`, so their group is unknown. The folds keep them together as one group, but can separate them from the rows of their true group. Fill in the values, or remove these rows",
+                names.len()
+            ));
         }
     }
     let labels = labels.into_iter().map(|mut label| match label.len() {
@@ -1129,7 +1145,7 @@ pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<(
                 "the dataset has other groups than those of these columns; keep one of them",
             );
         }
-        return Ok(());
+        return Ok(warnings);
     }
     let width = labels.iter().map(|label| label.chars().count()).max();
     data["groups"] = json!({
@@ -1137,7 +1153,7 @@ pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<(
         "shape": [labels.len()],
         "values": labels,
     });
-    Ok(())
+    Ok(warnings)
 }
 fn mask_true(shape: &[usize]) -> Value {
     if shape.is_empty() {

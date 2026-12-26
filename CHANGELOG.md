@@ -4,7 +4,8 @@
 
 - Rust: the public dataset record has the operations that Core did itself. `join_sources` makes
   one matrix of all sources, `declare_groups` writes the groups of metadata columns, and
-  `samples_without_target` names the samples without a value for a target.
+  `samples_without_target` names the samples without a value for a target. The rows of one
+  partition without a value in a column are one group, and `declare_groups` returns a warning.
 - A metadata column of a dataset record is text in every partition, also in one without any
   value for it. `emit` refused such a dataset: "metadata layout differs".
 - Dataset configurations accept the short forms of the Python SDK in every language: `folder`
