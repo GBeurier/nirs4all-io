@@ -15,6 +15,10 @@
   left out, and gives no unit when no file declares one. The argument `align` is gone, and so is the
   way for a consumer without `set_identity_columns`. A source with several processings is refused
   by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
+- A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
+  column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
+- Python: a target with integers above 2**53 is refused, because the number of the record would
+  make one class of two. Give such labels as text.
 - `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
   copy can only train, has the target and the origin of its row, and is in no fold: its relation is
   an augmented one. Python: `dataset(..., copy_of=...)`.

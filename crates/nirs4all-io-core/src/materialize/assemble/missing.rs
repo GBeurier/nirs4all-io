@@ -121,15 +121,33 @@ pub(super) fn text_in_spectra(
         .find_map(|column| {
             let mut cells = column.values.iter().enumerate();
             cells.find_map(|(row, cell)| {
-                let Cell::Str(text) = cell else { return None };
-                let number = numeric_view(text, decimal(&column.name, row));
-                number
-                    .trim()
-                    .parse::<f64>()
-                    .err()
-                    .map(|_| (column.name.clone(), row, text.chars().take(40).collect()))
+                let text = text_of(cell, decimal(&column.name, row))?;
+                Some((column.name.clone(), row, text.chars().take(40).collect()))
             })
         })
+}
+
+/// The text of a cell that is no number.
+fn text_of(cell: &Cell, decimal: char) -> Option<&str> {
+    let Cell::Str(text) = cell else { return None };
+    let number = numeric_view(text, decimal);
+    number.trim().parse::<f64>().is_err().then_some(text)
+}
+
+/// Make a text among the spectra a missing cell, so that a declared policy treats it as one.
+pub(super) fn text_to_missing(
+    df: &mut Frame,
+    bands: &[String],
+    decimal: impl Fn(&str, usize) -> char,
+) {
+    let bands: HashSet<&String> = bands.iter().collect();
+    for column in df.columns.iter_mut().filter(|c| bands.contains(&c.name)) {
+        for (row, cell) in column.values.iter_mut().enumerate() {
+            if text_of(cell, decimal(&column.name, row)).is_some() {
+                *cell = Cell::Na;
+            }
+        }
+    }
 }
 
 /// The columns that a policy removed: position among the columns before, and name.
