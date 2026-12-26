@@ -1,0 +1,895 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+//! The record of a dataset, from the rows that a host holds: what its user declared about them,
+//! without the values of the matrices.
+//!
+//! [`DatasetRows::record`] is the one place with the rules of the names of the samples, of the
+//! partitions, of the targets, of the groups and of the folds. The host keeps its matrices. It
+//! puts the rows that [`DatasetRecord::rows`] lists in the sources of the record.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::bands::band_positions;
+use crate::public_dataset::name_samples;
+use crate::pyfmt::{py_repr_str, py_str_scalar};
+use crate::targets::{read_targets, ReadTargets, TargetColumn};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The partitions whose rows a recipe trains on, scores or predicts.
+const PARTITIONS: [&str; 4] = ["train", "val", "test", "predict"];
+/// The largest whole number up to which a number of 64 bits holds all of them.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// What a user declared about the rows of a dataset. A cell is a number, a truth value, a text or null.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DatasetRows {
+    pub name: String,
+    pub sources: Vec<RowSource>,
+    pub partitions: Partitions,
+    /// The name of each row, copies included. Their own numbers count as no names.
+    pub sample_ids: Option<Vec<Value>>,
+    /// The cells of each target. The last partitions can have none.
+    pub targets: Vec<Vec<Value>>,
+    /// The cells of each metadata column. The last partitions can have none.
+    pub metadata: Map<String, Value>,
+    /// The last rows are copies: the row that each one copies.
+    pub copies: Vec<usize>,
+    /// The names of the training rows and of the validation rows of each fold.
+    pub folds: Vec<(Vec<Value>, Vec<Value>)>,
+    /// `regression`, `binary`, `multiclass` or `classification`. Without it, the models decide.
+    pub task_type: Option<String>,
+    /// Refuse a text among the numbers of a regression, instead of reading it as a missing value.
+    pub refuse_missing: bool,
+    pub identity: IdentityColumns,
+    /// The metadata column of the groups that every fold keeps whole. By default the `group_id`.
+    pub groups: Option<String>,
+    /// The metadata column whose rows count once in the scores.
+    pub independent_unit_ids: Option<String>,
+    /// The metadata column that names the sample of each scan.
+    pub repetition: Option<String>,
+    pub aggregate: Option<RowAggregate>,
+}
+
+/// One matrix, which stays with the host.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RowSource {
+    pub name: Option<String>,
+    /// Its rows and its columns.
+    pub shape: (usize, usize),
+    pub headers: Option<Vec<String>>,
+    /// The declared unit of the headers.
+    pub unit: Option<String>,
+    /// The signal that the user or the file declared.
+    pub signal: Option<String>,
+}
+
+/// The metadata columns with an identity.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdentityColumns {
+    pub sample_id: Option<String>,
+    pub observation_id: Option<String>,
+    pub group_id: Option<String>,
+    pub repetition_id: Option<String>,
+}
+
+/// How the predictions of the rows with one value in `column` are joined.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RowAggregate {
+    pub column: String,
+    /// `mean`, `median` or `vote`. By default the vote of classes and the mean of amounts.
+    pub method: Option<String>,
+    pub exclude_outliers: bool,
+}
+
+/// The partition of each row, or the rows of each partition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Partitions {
+    /// One name for each row.
+    Named(Vec<String>),
+    /// The rows go by partition, in the order of the partitions. The other rows are left out.
+    Chosen(IndexMap<String, Chosen>),
+}
+
+impl Default for Partitions {
+    fn default() -> Self {
+        Self::Chosen(IndexMap::new())
+    }
+}
+
+/// The rows of a partition: their positions, or the number of the first ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Chosen {
+    First(i64),
+    Rows(Vec<usize>),
+}
+
+/// The record of a dataset and what a run reads beside it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DatasetRecord {
+    /// The `dataset` of a run, with its `repetition`, its `aggregate` and its `folds` if it has
+    /// some, and with `row_numbers`, the numbers of its rows, when the record leaves rows out.
+    /// The `values` of its sources are null: the host writes them.
+    pub item: Value,
+    /// The rows of the matrices that the record has, in its order. None for all of them.
+    pub rows: Option<Vec<usize>>,
+    /// The rows of the partitions with another name, which a transfer method reads.
+    pub apart: IndexMap<String, Vec<usize>>,
+    /// The cells of a target that count as missing.
+    pub target_warning: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+/// The rows of `partitions` in a table of `count` rows, in the order of the partitions.
+///
+/// A `train` alone leaves the rows after its last one for `test`. No partition at all makes all the
+/// rows training rows.
+///
+/// # Errors
+/// When a partition names rows that the table does not have, when two partitions have a common row,
+/// and when a `val` has no rows, no training rows beside it or no targets.
+pub fn partition_rows(
+    partitions: &IndexMap<String, Chosen>,
+    count: usize,
+    targets: bool,
+) -> Result<IndexMap<String, Vec<usize>>> {
+    if partitions.is_empty() {
+        return Ok([("train".to_string(), (0..count).collect())].into());
+    }
+    let mut chosen = IndexMap::new();
+    for (name, rows) in partitions {
+        let rows = match rows {
+            Chosen::First(number) => match usize::try_from(*number) {
+                Ok(number) if number <= count => (0..number).collect(),
+                _ => return Err(format!("Invalid partition size for '{name}': {number}")),
+            },
+            Chosen::Rows(rows) => rows.clone(),
+        };
+        if let Some(row) = rows.iter().find(|row| **row >= count) {
+            return Err(format!(
+                "The partition '{name}' has the row {row}, and the last row is {}",
+                count.saturating_sub(1)
+            ));
+        }
+        chosen.insert(name.clone(), rows);
+    }
+    let empty = |name: &str| chosen.get(name).is_none_or(Vec::is_empty);
+    if chosen.contains_key("val") {
+        if empty("train") || empty("val") || !targets {
+            return Err("A declared validation partition requires nonempty training and validation rows with targets".into());
+        }
+    } else if chosen.contains_key("train") && !chosen.contains_key("test") {
+        let next = chosen["train"].iter().max().map_or(0, |last| last + 1);
+        chosen.insert("test".into(), (next..count).collect());
+    }
+    let mut seen = BTreeSet::new();
+    if !chosen.values().flatten().all(|row| seen.insert(*row)) {
+        return Err("A source row occurs more than once in the partition selectors. Use unique, disjoint rows for train and test, and for any declared validation partition.".into());
+    }
+    Ok(chosen)
+}
+
+/// The cells of a metadata column, all of one kind: numbers, truth values or text. A column with
+/// text beside numbers is text, and whole numbers beside others are decimal numbers. A blank text and
+/// `nan`, which NumPy writes for a missing text, are null.
+pub fn metadata_column(cells: &[Value]) -> Vec<Value> {
+    let blank = |cell: &Value| cell.as_str().is_some_and(|text| text.trim().is_empty());
+    let known = || {
+        let cells = cells.iter();
+        cells.filter(|cell| !cell.is_null() && !blank(cell))
+    };
+    let number = |cell: &Value| cell.is_number();
+    let one_kind =
+        known().all(number) || known().all(Value::is_boolean) || known().all(Value::is_string);
+    let decimal = one_kind && known().any(Value::is_f64);
+    let cells = cells.iter().map(|cell| match cell {
+        Value::Null => Value::Null,
+        cell if blank(cell) => Value::Null,
+        Value::Number(_) if decimal => json!(cell.as_f64()),
+        cell if one_kind => cell.clone(),
+        cell => Value::String(py_str_scalar(cell)),
+    });
+    let missing = |cell: &Value| matches!(cell.as_str(), Some("nan" | "NaN"));
+    cells
+        .map(|cell| if missing(&cell) { Value::Null } else { cell })
+        .collect()
+}
+
+/// The sample or the group of each row, and a warning for the training rows that have none.
+///
+/// Nobody knows the group of a row without a label. The rows of one partition without it are one
+/// block, or each one is alone under the name that `alone` gives.
+pub fn block_labels(
+    cells: &[Value],
+    name: &str,
+    partitions: &[&str],
+    alone: Option<&[String]>,
+) -> (Vec<String>, Option<String>) {
+    let label = |(row, cell): (usize, &Value)| match (cell, alone) {
+        (Value::Null, Some(names)) => format!("{} without {name}", names[row]),
+        (Value::Null, None) => format!("{} rows without {name}", partitions[row]),
+        _ => py_str_scalar(cell),
+    };
+    let labels = cells.iter().enumerate().map(label).collect();
+    let training = cells.iter().zip(partitions);
+    let training = training.filter(|(_, part)| **part == "train");
+    let training = training.map(|(cell, _)| cell.is_null()).collect::<Vec<_>>();
+    let unknown = training.iter().filter(|unknown| **unknown).count();
+    let warning = (unknown > 0).then(|| {
+        format!(
+            "{unknown} of {} training rows have no label in {}, so their sample or group is unknown. The folds keep them together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
+            training.len(),
+            py_repr_str(name)
+        )
+    });
+    (labels, warning)
+}
+
+/// A warning when a name of `column` is in the training rows and in other rows. Each row is a sample of
+/// its own when no partition has a name twice, and the same name can still be in two partitions.
+fn shared_names(cells: &[Value], column: &str, partitions: &[String]) -> Option<String> {
+    let mut sides = [BTreeSet::new(), BTreeSet::new()];
+    let named = cells.iter().zip(partitions);
+    for (cell, part) in named.filter(|(cell, _)| !cell.is_null()) {
+        sides[usize::from(part == "train")].insert(py_str_scalar(cell));
+    }
+    let shared = sides[0].intersection(&sides[1]).count();
+    (shared > 0).then(|| {
+        format!(
+            "{shared} name(s) of {} are in the training data and in the test or validation data. If they are the same samples, the scores are too good. If the numbers restart in each file, the scores are right.",
+            py_repr_str(column)
+        )
+    })
+}
+
+/// The `groups` of a record with a label for the rows that have none, by the rule of
+/// [`block_labels`], and its warning. `data` is the `dataset` of the record. None when each row has one.
+pub fn complete_groups(data: &Value) -> Option<(Value, Option<String>)> {
+    let empty = |cell: &Value| {
+        cell.as_str()
+            .map_or(cell.is_null(), |cell| cell.trim().is_empty())
+    };
+    let cells = data["groups"]["values"].as_array()?;
+    if !cells.iter().any(empty) {
+        return None;
+    }
+    let parts = data["partitions"]["values"].as_array();
+    let parts = parts.filter(|parts| parts.len() == cells.len())?.iter();
+    let parts = parts.map(|part| fold_partition(part.as_str().unwrap_or_default()));
+    let known = |cell: &Value| (!empty(cell)).then(|| cell.clone());
+    let cells = cells.iter().map(|cell| known(cell).unwrap_or_default());
+    let (cells, parts) = (cells.collect::<Vec<_>>(), parts.collect::<Vec<_>>());
+    let (labels, warning) = block_labels(&cells, "groups", &parts, None);
+    Some((text_array(&labels), warning))
+}
+
+/// The validation rows and the training rows are one partition for the samples and the groups.
+fn fold_partition(partition: &str) -> &str {
+    match partition {
+        "val" => "train",
+        other => other,
+    }
+}
+
+/// An array of text of the record.
+fn text_array(texts: &[String]) -> Value {
+    json!({"dtype": text_type(texts), "shape": [texts.len()], "values": texts})
+}
+
+fn text_type(texts: &[String]) -> String {
+    let width = texts.iter().map(|text| text.chars().count()).max();
+    format!("<U{}", width.unwrap_or_default().max(1))
+}
+
+/// The columns that `cells` has at `rows`.
+fn take<T: Clone>(cells: &[T], rows: &[usize]) -> Vec<T> {
+    rows.iter().map(|row| cells[*row].clone()).collect()
+}
+
+/// One value for each row: all the columns of a table, read row by row.
+fn by_row(columns: &[Vec<Value>]) -> Value {
+    match columns {
+        [cells] => json!(cells),
+        _ => {
+            let rows = 0..columns[0].len();
+            let row = |row: usize| columns.iter().map(|cells| &cells[row]).collect::<Vec<_>>();
+            json!(rows.map(row).collect::<Vec<_>>())
+        }
+    }
+}
+
+/// Read the cells of a target: numbers, or a column with text.
+fn target_column(cells: &[Value]) -> TargetColumn {
+    match cells.iter().any(Value::is_string) {
+        true => {
+            let text = |cell: &Value| (!cell.is_null()).then(|| py_str_scalar(cell));
+            TargetColumn::of_texts(cells.iter().map(text).collect())
+        }
+        false => TargetColumn::of_numbers(cells.iter().map(number).collect()),
+    }
+}
+
+fn number(cell: &Value) -> f64 {
+    match cell {
+        Value::Bool(cell) => f64::from(*cell),
+        cell => cell.as_f64().unwrap_or(f64::NAN),
+    }
+}
+
+/// The `y` of a record and its mask, from the cells of each target. Class labels are whole numbers
+/// or text. Without a task, numbers are measured values. A masked cell holds 0 or an empty text.
+fn target_values(columns: &[Vec<Value>], classes: bool) -> Result<(Value, Value, bool)> {
+    let cells = || columns.iter().flatten().filter(|cell| !cell.is_null());
+    let several = columns.len() > 1;
+    let numbers = cells().all(|cell| !cell.is_string());
+    let whole = numbers && cells().all(|cell| number(cell).fract() == 0.0);
+    let too_large = |cell: &Value| match cell.as_i64() {
+        Some(cell) => cell.unsigned_abs() > EXACT as u64,
+        None => number(cell).abs() > EXACT,
+    };
+    if numbers
+        && (cells().any(|cell| !cell.is_f64() && too_large(cell))
+            || classes && whole && cells().any(too_large))
+    {
+        return Err("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.".into());
+    }
+    let (dtype, write): (String, fn(&Value) -> Value) = match (numbers, classes) {
+        (true, false) => ("float64".into(), |cell| match cell {
+            Value::Null => json!(0.0),
+            cell => json!(number(cell)),
+        }),
+        (true, true) if whole => ("int64".into(), |cell| match cell {
+            Value::Null => json!(0),
+            cell => json!(number(cell) as i64),
+        }),
+        _ => {
+            let texts = cells().map(py_str_scalar).collect::<Vec<_>>();
+            (text_type(&texts), |cell| match cell {
+                Value::Null => json!(""),
+                cell => json!(py_str_scalar(cell)),
+            })
+        }
+    };
+    let rows = columns[0].len();
+    let shape = if several {
+        vec![rows, columns.len()]
+    } else {
+        vec![rows]
+    };
+    let written = |write: &dyn Fn(&Value) -> Value| {
+        let columns = columns
+            .iter()
+            .map(|cells| cells.iter().map(write).collect());
+        by_row(&columns.collect::<Vec<Vec<Value>>>())
+    };
+    let known = columns.iter().flatten().all(|cell| !cell.is_null());
+    Ok((
+        json!({"dtype": dtype, "shape": shape, "values": written(&write)}),
+        json!({"dtype": "bool", "shape": shape, "values": written(&|cell| json!(!cell.is_null()))}),
+        known,
+    ))
+}
+
+/// The targets of a record whose class labels are written as decimal numbers: whole numbers, or
+/// their text. A record of a classification has no other labels.
+pub fn write_class_labels(record: &mut Value) -> Result<()> {
+    let data = &mut record["dataset"];
+    let decimal = data["y"]["dtype"]
+        .as_str()
+        .is_some_and(|dtype| dtype.starts_with("float") || dtype.starts_with("<f"));
+    if data["task_type"] != "classification" || !decimal {
+        return Ok(());
+    }
+    let several = data["y"]["shape"]
+        .as_array()
+        .is_some_and(|shape| shape.len() > 1);
+    let (cells, masks) = (
+        data["y"]["values"].as_array(),
+        data["target_mask"]["values"].as_array(),
+    );
+    let cells = cells.ok_or("The targets of a record are an array")?;
+    let mask = |row: usize| masks.and_then(|masks| masks.get(row));
+    let width = data["y"]["shape"][1].as_u64().unwrap_or(1) as usize;
+    let mut columns = vec![Vec::with_capacity(cells.len()); if several { width } else { 1 }];
+    for (row, cell) in cells.iter().enumerate() {
+        for (column, values) in columns.iter_mut().enumerate() {
+            let (cell, seen) = match several {
+                true => (&cell[column], mask(row).map(|mask| &mask[column])),
+                false => (cell, mask(row)),
+            };
+            let hidden = seen.is_some_and(|seen| seen == &json!(false));
+            values.push(if hidden { Value::Null } else { cell.clone() });
+        }
+    }
+    data["y"] = target_values(&columns, true)?.0;
+    Ok(())
+}
+
+impl DatasetRows {
+    /// The declared `sample_id` column when it names specimens, which can have several scans, and not
+    /// rows. The rows without metadata say nothing.
+    pub fn specimen_column(&self) -> Option<&String> {
+        let column = self.identity.sample_id.as_ref()?;
+        if self.identity.observation_id.as_ref() == Some(column) {
+            return None;
+        }
+        let Partitions::Named(partitions) = &self.partitions else {
+            return None;
+        };
+        let mut seen = BTreeSet::new();
+        let mut cells = self
+            .metadata
+            .get(column)?
+            .as_array()?
+            .iter()
+            .zip(partitions);
+        let repeated = cells.any(|(cell, part)| !seen.insert((part, cell.to_string())));
+        (self.identity.observation_id.is_some() || repeated).then_some(column)
+    }
+
+    /// The name of each row that is no copy, whether the user gave them, and the metadata columns
+    /// that the record keeps for itself, which leave `metadata`.
+    ///
+    /// # Errors
+    /// When the names are not one for each row.
+    pub fn names(
+        &self,
+        metadata: &mut Map<String, Value>,
+        measured: usize,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        let identity = [&self.identity.observation_id, &self.identity.sample_id];
+        let identity = identity.into_iter().flatten().cloned();
+        let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
+        let (names, reserved) = name_samples(metadata, &identity, measured);
+        Ok(match self.own_names(measured)? {
+            Some(own) => (
+                own[..measured].iter().map(py_str_scalar).collect(),
+                reserved,
+            ),
+            None => (names, reserved),
+        })
+    }
+
+    /// The number of rows of the matrices, which all have the same.
+    fn count(&self) -> Result<usize> {
+        let counts = self
+            .sources
+            .iter()
+            .map(|source| source.shape.0)
+            .collect::<Vec<_>>();
+        match counts.first() {
+            None => Err("No features available: add samples first".into()),
+            Some(first) if counts.iter().all(|count| count == first) => Ok(*first),
+            _ => Err(format!(
+                "All sources of X must have the same number of rows, got {counts:?}"
+            )),
+        }
+    }
+
+    /// Put the rows in the order of their partitions and name the partition of each one. Returns the
+    /// rows of the matrices in that order, or None for all of them in their own.
+    ///
+    /// # Errors
+    /// Those of [`partition_rows`], and when the targets or the metadata have other rows than the matrices.
+    pub fn place(&mut self) -> Result<Option<Vec<usize>>> {
+        let count = self.count()?;
+        let chosen = match &self.partitions {
+            Partitions::Named(names) if names.len() == count => return Ok(None),
+            Partitions::Named(names) => {
+                return Err(format!(
+                    "{count} samples need one partition each, got {}",
+                    names.len()
+                ));
+            }
+            Partitions::Chosen(chosen) => partition_rows(chosen, count, !self.targets.is_empty())?,
+        };
+        if self.targets.iter().any(|cells| cells.len() != count) {
+            return Err("X and y must have the same number of rows".into());
+        }
+        if let Some((name, _)) = self
+            .metadata
+            .iter()
+            .find(|(_, cells)| cells.as_array().map(Vec::len) != Some(count))
+        {
+            return Err(format!("the metadata column '{name}' must hold one value for each of the {count} rows of X"));
+        }
+        let rows = chosen.values().flatten().copied().collect::<Vec<_>>();
+        let names = chosen
+            .iter()
+            .flat_map(|(name, rows)| std::iter::repeat_n(name.clone(), rows.len()));
+        self.partitions = Partitions::Named(names.collect());
+        for cells in &mut self.targets {
+            *cells = take(cells, &rows);
+        }
+        for cells in self.metadata.values_mut().filter_map(Value::as_array_mut) {
+            *cells = take(cells, &rows);
+        }
+        if let Some(names) = &mut self.sample_ids {
+            *names = take(names, &rows);
+        }
+        Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
+    }
+
+    /// Refuse a column that cannot be paired with the rows: a partition has all its cells or none.
+    /// Give the rows of the last partitions without any a missing value.
+    fn complete(cells: &mut Vec<Value>, name: &str, partitions: &[String]) -> Result<()> {
+        let mut parts = IndexMap::<&str, (usize, usize)>::new();
+        for (row, part) in partitions.iter().enumerate() {
+            let (rows, paired) = parts.entry(part).or_default();
+            *rows += 1;
+            *paired += usize::from(row < cells.len());
+        }
+        let cut = |(rows, paired): &(usize, usize)| *paired > 0 && paired < rows;
+        if cells.len() > partitions.len() || parts.values().any(cut) {
+            let sizes = parts.values().map(|(rows, _)| rows.to_string());
+            return Err(format!(
+                "The {name} have {} rows for {} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order.",
+                cells.len(),
+                sizes.collect::<Vec<_>>().join(" + ")
+            ));
+        }
+        cells.resize(partitions.len(), Value::Null);
+        Ok(())
+    }
+
+    /// The task that the user declared, as a name of [`read_targets`].
+    fn task(&self) -> Result<(Option<&'static str>, Option<bool>)> {
+        Ok(match self.task_type.as_deref() {
+            None => (None, None),
+            Some("regression") => (Some("regression"), Some(false)),
+            Some("binary") => (Some("binary"), Some(true)),
+            Some("multiclass" | "classification") => (Some("multiclass"), Some(true)),
+            Some(other) => return Err(format!("Unknown task_type '{other}': write 'regression', 'binary', 'multiclass' or 'classification'")),
+        })
+    }
+
+    /// Write the targets in `data`. Returns the task that they show and a warning, or None without targets.
+    fn write_targets(
+        &mut self,
+        data: &mut Value,
+        partitions: &[String],
+    ) -> Result<Option<ReadTargets>> {
+        let (task, classes) = self.task()?;
+        data["task_type"] = match classes {
+            None => Value::Null,
+            Some(true) => json!("classification"),
+            Some(false) => json!("regression"),
+        };
+        self.targets.retain(|cells| !cells.is_empty());
+        if self.targets.is_empty() {
+            return Ok(None);
+        }
+        let given = self.targets[0].len();
+        let columns = self
+            .targets
+            .iter()
+            .map(|cells| target_column(cells))
+            .collect::<Vec<_>>();
+        let trained = (0..given.min(partitions.len())).filter(|row| partitions[*row] == "train");
+        let read = read_targets(
+            &columns,
+            &trained.collect::<Vec<_>>(),
+            task,
+            self.refuse_missing,
+        )?;
+        if classes == Some(false) {
+            self.targets = read
+                .columns
+                .iter()
+                .map(|cells| cells.iter().map(|cell| json!(cell)).collect())
+                .collect();
+        }
+        for cells in &mut self.targets {
+            for cell in cells.iter_mut() {
+                if cell.as_str().is_some_and(crate::targets::is_missing_target) {
+                    *cell = Value::Null;
+                }
+            }
+            Self::complete(cells, "targets", partitions)?;
+        }
+        Ok(Some(read))
+    }
+
+    /// The columns of each source, as a record describes them, without its rows: their positions in the
+    /// declared unit, or their names.
+    pub fn source_bands(&self) -> Vec<Value> {
+        let named = self.sources.iter().all(|source| source.name.is_some());
+        let source = |(number, source): (usize, &RowSource)| {
+            let name = match &source.name {
+                _ if self.sources.len() == 1 => "spectra".into(),
+                Some(name) if named => name.clone(),
+                _ => format!("source_{number}"),
+            };
+            let headers = source.headers.as_deref().unwrap_or_default();
+            let unit = source
+                .unit
+                .as_deref()
+                .filter(|unit| ["nm", "cm-1"].contains(unit));
+            let positions = unit
+                .and_then(|_| band_positions(headers))
+                .filter(|positions| !positions.is_empty());
+            let distinct = || headers.iter().collect::<BTreeSet<_>>().len() == headers.len();
+            let names =
+                !headers.is_empty() && headers.iter().all(|name| !name.is_empty()) && distinct();
+            let (units, coordinates) = match &positions {
+                Some(positions) => (json!({"feature": unit}), json!({"feature": positions})),
+                None => (json!({}), json!({})),
+            };
+            json!({
+                "name": name, "axes": ["sample", "feature"], "shape": [null, source.shape.1],
+                "axis_units": units, "axis_coordinates": coordinates,
+                "feature_names": (positions.is_none() && names).then_some(headers),
+            })
+        };
+        self.sources.iter().enumerate().map(source).collect()
+    }
+
+    fn write_sources(&self, ids: &[String]) -> Vec<Value> {
+        let mut sources = self.source_bands();
+        for source in &mut sources {
+            let columns = source["shape"][1].take();
+            source
+                .as_object_mut()
+                .map(|source| source.shift_remove("shape"));
+            source["representation_id"] = json!("tabular_numeric");
+            source["sample_ids"] = json!(ids);
+            source["presence_mask"] =
+                json!({"dtype": "bool", "shape": [ids.len()], "values": vec![true; ids.len()]});
+            source["array"] =
+                json!({"dtype": "float64", "shape": [ids.len(), columns], "values": null});
+        }
+        sources
+    }
+
+    /// The record of these rows.
+    ///
+    /// # Errors
+    /// When the rows of the sources, of the targets and of the metadata cannot be paired, when a
+    /// setting names a column that the metadata does not have, and the errors of [`partition_rows`]
+    /// and [`read_targets`].
+    pub fn record(mut self) -> Result<DatasetRecord> {
+        let mut order = self.place()?;
+        for cells in self.metadata.values_mut() {
+            *cells = json!(metadata_column(
+                cells
+                    .as_array()
+                    .ok_or("A metadata column is a list of cells")?
+            ));
+        }
+        let repetition = self
+            .repetition
+            .clone()
+            .or_else(|| self.specimen_column().cloned());
+        let Partitions::Named(mut partitions) = std::mem::take(&mut self.partitions) else {
+            return Err("One partition for each row required".into());
+        };
+        let measured = partitions.len().checked_sub(self.copies.len());
+        let measured = measured.ok_or("The dataset has more copies than rows")?;
+        partitions.truncate(measured);
+
+        let mut data = json!({
+            "schema": "nirs4all.multimodal-dataset", "schema_version": 1, "source_alignment": "strict",
+            "name": self.name, "groups": null, "y": null, "target_names": [], "target_mask": null,
+        });
+        let read = self.write_targets(&mut data, &partitions)?;
+        for cells in self.metadata.values_mut() {
+            let cells = cells
+                .as_array_mut()
+                .ok_or("A metadata column is a list of cells")?;
+            Self::complete(cells, "metadata", &partitions)?;
+        }
+        let mut metadata = self.metadata.clone();
+        let (ids, reserved) = self.names(&mut metadata, measured)?;
+        let mut warnings = reserved
+            .iter()
+            .map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."))
+            .collect::<Vec<_>>();
+
+        let column = |name: &String| {
+            let cells = self.metadata.get(name).and_then(Value::as_array);
+            cells.ok_or_else(|| {
+                let known = self.metadata.keys().cloned().collect::<Vec<_>>().join(", ");
+                let known = if known.is_empty() { "none" } else { &known };
+                format!("The dataset has no metadata column `{name}`. Its columns: {known}.")
+            })
+        };
+        let parts = partitions
+            .iter()
+            .map(|part| fold_partition(part))
+            .collect::<Vec<_>>();
+        let mut origins = match &repetition {
+            None => None,
+            Some(name) => Some(block_labels(column(name)?, name, &parts, Some(&ids)).0),
+        };
+        if let (None, Some(name)) = (&repetition, &self.identity.sample_id) {
+            warnings.extend(shared_names(column(name)?, name, &partitions));
+        }
+        let mut labels = |name: Option<&String>, alone: Option<&[String]>| -> Result<_> {
+            let Some(name) = name else { return Ok(None) };
+            let (labels, warning) = block_labels(column(name)?, name, &parts, alone);
+            warnings.extend(warning);
+            Ok(Some(labels))
+        };
+        let mut groups = labels(
+            self.groups.as_ref().or(self.identity.group_id.as_ref()),
+            None,
+        )?;
+        let mut units = labels(self.independent_unit_ids.as_ref(), Some(&ids))?;
+
+        // A transfer method names the rows of another partition. No fold and no score has them.
+        let mut apart = BTreeMap::<String, Vec<usize>>::new();
+        let mut kept = Vec::with_capacity(measured);
+        for (row, part) in partitions.iter().enumerate() {
+            match PARTITIONS.contains(&part.as_str()) {
+                true => kept.push(row),
+                false => apart.entry(part.clone()).or_default().push(row),
+            }
+        }
+        let mut copy_of = vec![Value::Null; kept.len()];
+        let mut names = take(&ids, &kept);
+        let known = names.iter().cloned().collect::<BTreeSet<_>>();
+        let mut every = kept.clone();
+        for (number, row) in self.copies.iter().enumerate() {
+            if *row >= measured {
+                return Err(format!("The copy {number} copies the row {row}, and the last row that is no copy is {}", measured.saturating_sub(1)));
+            }
+            let name = format!("{}:copy{number}", ids[*row]);
+            if known.contains(&name) {
+                return Err(format!(
+                    "The sample name {} is the one that a copy of a row gets: write another one.",
+                    py_repr_str(&name)
+                ));
+            }
+            copy_of.push(json!(ids[*row]));
+            names.push(name);
+            every.push(*row);
+        }
+        let ids = names;
+        if !apart.is_empty() || !self.copies.is_empty() {
+            partitions = take(&partitions, &every);
+            for labels in [&mut origins, &mut groups, &mut units]
+                .into_iter()
+                .flatten()
+            {
+                *labels = take(labels, &every);
+            }
+            for cells in metadata.values_mut().filter_map(Value::as_array_mut) {
+                *cells = take(cells, &every);
+            }
+            for cells in &mut self.targets {
+                *cells = take(cells, &every);
+            }
+        }
+        let rows = kept
+            .iter()
+            .copied()
+            .chain(measured..measured + self.copies.len());
+        let rows = rows.collect::<Vec<_>>();
+        order = match order {
+            Some(order) => Some(take(&order, &rows)),
+            None => (!apart.is_empty()).then(|| rows.clone()),
+        };
+
+        let mut version = 1;
+        if !self.targets.is_empty() {
+            let classes = data["task_type"] == "classification";
+            let (y, mask, known) = target_values(&self.targets, classes)?;
+            version = if known { 1 } else { 2 };
+            data["target_names"] = match self.targets.len() {
+                1 => json!(["y"]),
+                count => (0..count).map(|column| format!("y{column}")).collect(),
+            };
+            (data["y"], data["target_mask"]) = (y, mask);
+        }
+        data["sources"] = json!(self.write_sources(&ids));
+        data["partitions"] = text_array(&partitions);
+        if let Some(groups) = groups {
+            data["groups"] = text_array(&groups);
+        }
+        if let Some(units) = units {
+            data["independent_unit_ids"] = json!(units);
+            data["repetition_ids"] = json!(ids);
+        }
+        if !metadata.is_empty() {
+            data["metadata"] = Value::Object(metadata);
+        }
+        let origins = origins.unwrap_or_else(|| {
+            let own = ids.iter().zip(&copy_of);
+            own.map(|(name, row)| row.as_str().unwrap_or(name).to_string())
+                .collect()
+        });
+        let folds = self.write_folds(&rows, &ids)?;
+        data["sample_ids"] = json!(ids);
+        let mut record = json!({
+            "schema": format!("nirs4all.dataset.v{version}"), "schema_version": version, "dataset": data,
+            "origin_ids": origins, "fold_ids": vec![Value::Null; ids.len()],
+        });
+        if !self.copies.is_empty() {
+            record["copy_of"] = json!(copy_of);
+        }
+        let mut item = json!({"dataset": record});
+        if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
+            item["row_numbers"] = json!(rows);
+        }
+        if let Some(repetition) = repetition {
+            item["repetition"] = json!(repetition);
+        }
+        if let Some(aggregate) = &self.aggregate {
+            let task = self.task()?.0.or(read.as_ref().map(|read| read.task));
+            let usual = if task.is_none_or(|task| task == "regression") {
+                "mean"
+            } else {
+                "vote"
+            };
+            item["aggregate"] = json!({
+                "column": aggregate.column, "method": aggregate.method.as_deref().unwrap_or(usual),
+                "exclude_outliers": aggregate.exclude_outliers,
+            });
+        }
+        if !folds.is_empty() {
+            item["folds"] = json!(folds);
+        }
+        Ok(DatasetRecord {
+            item,
+            rows: order,
+            apart: apart.into_iter().collect(),
+            target_warning: read.and_then(|read| read.warning),
+            warnings,
+        })
+    }
+
+    /// The names that the user gave to the rows, copies included, or None when they only count the rows.
+    fn own_names(&self, measured: usize) -> Result<Option<Vec<Value>>> {
+        let Some(names) = &self.sample_ids else {
+            return Ok(None);
+        };
+        let count = measured + self.copies.len();
+        if names.len() != count {
+            return Err(format!(
+                "{count} samples need one sample id each, got {}",
+                names.len()
+            ));
+        }
+        let counted = names[..measured]
+            .iter()
+            .enumerate()
+            .all(|(row, name)| name.as_u64() == Some(row as u64));
+        Ok((!counted).then(|| names.clone()))
+    }
+
+    /// The declared folds with the names of the record. A fold without validation rows is left out.
+    fn write_folds(&self, rows: &[usize], ids: &[String]) -> Result<Vec<Value>> {
+        let given = self.sample_ids.as_deref();
+        let given =
+            |row: &usize| given.map_or_else(|| row.to_string(), |names| names[*row].to_string());
+        let names = rows.iter().map(given).zip(ids).collect::<HashMap<_, _>>();
+        let folds = self
+            .folds
+            .iter()
+            .filter(|(_, held)| !held.is_empty())
+            .enumerate();
+        let folds = folds.map(|(number, (train, held))| {
+            let known = |row: &Value| names.get(&row.to_string());
+            let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
+            if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
+                let count = lost.map(Value::to_string).collect::<BTreeSet<_>>().len();
+                return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: `set_folds` takes the sample numbers of the dataset."));
+            }
+            let named = |rows: &[Value]| rows.iter().filter_map(known).collect::<Vec<_>>();
+            Ok(json!({"fold_id": format!("fold{number}"), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
+        });
+        folds.collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "dataset_rows_tests.rs"]
+mod tests;

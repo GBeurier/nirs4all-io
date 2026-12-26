@@ -2,6 +2,14 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust and Python: one function writes the record of a dataset for a training. In Rust, `load_rows` reads files, a
+  configuration or tables of the host, and `dataset_rows::DatasetRows` takes what a host says about its
+  rows: the sources, the rows of each partition, the targets, the columns of metadata, the
+  repetition, the groups, the folds and the copies. Its `record` gives the record and the warnings, with the rules on
+  sample names, missing targets, classes, groups and folds in one place. The numbers of the
+  sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
+  `metadata_columns` and `dataset_item`.
+- A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
 - Rust: `bands::unchecked_bands` says nothing about a training whose labels only count its columns.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
 - Rust: `training_record` edits a dataset record before a training: it adds the rows of another
@@ -21,6 +29,7 @@
   by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
 - A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
+  A date among the spectra is treated the same way. The Python oracle has the same rule.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
   make one class of two. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.

@@ -42,6 +42,8 @@ All functions are re-exported from `nirs4all_io`.
 | `to_dataset_package` | `to_dataset_package(input, *, conventions=None, base_dir=None, name=None)` | a target-agnostic `DatasetPackage` |
 | `describe_dataset_package` | `describe_dataset_package(input, *, conventions=None, base_dir=None, name=None, canonical=False)` | package summary dict or canonical JSON |
 | `to_spectrodataset` | `to_spectrodataset(full, *, spectro_dataset_cls=None)` | a `SpectroDataset` |
+| `load_rows` | `load_rows(input, *, conventions=None, name=None, base_dir=None, limits=None)` | `(rows, matrices)`: what the files declare about the rows, and one float64 matrix for each source |
+| `dataset_item` | `dataset_item(rows, matrices, *, targets_read=False)` | the record of a training, with its folds and its aggregation. `rows` comes from `load_rows` or from `source_rows`, `target_columns` and `metadata_columns` for arrays |
 
 **Inputs** (`input`) accept a `str` path, a `pathlib.Path`, a sequence of either
 (file list), or a `dict` (a spec). `validate` additionally accepts a JSON string.

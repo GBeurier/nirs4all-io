@@ -13,6 +13,7 @@ pub mod envi;
 pub mod envi_region;
 pub mod folds;
 pub mod frame;
+mod full_wire;
 pub mod hyperspectral;
 pub mod join;
 pub mod loaders;

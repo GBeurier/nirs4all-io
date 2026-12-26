@@ -1045,7 +1045,7 @@ pub struct AggregateSpec {
 }
 
 impl AggregateSpec {
-    fn from_value(d: Option<&Value>) -> Result<Option<Self>, SpecError> {
+    pub(crate) fn from_value(d: Option<&Value>) -> Result<Option<Self>, SpecError> {
         let Some(d) = d.filter(|v| !v.is_null()) else {
             return Ok(None);
         };
