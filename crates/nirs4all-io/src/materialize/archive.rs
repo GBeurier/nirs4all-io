@@ -60,15 +60,8 @@ pub(crate) fn is_xz(path: &Path) -> bool {
     ends_with(path, &[".xz", ".txz"])
 }
 
-/// No reader of bzip2 is part of IO.
-pub(crate) fn refuse_bzip2(path: &Path) -> Result<(), SpecError> {
-    if ends_with(path, &[".bz2", ".tbz2"]) {
-        return Err(SpecError::new(format!(
-            "bzip2 files are not supported: decompress {} with `bunzip2`, or save it as .gz or .xz",
-            path.display()
-        )));
-    }
-    Ok(())
+pub(crate) fn is_bzip2(path: &Path) -> bool {
+    ends_with(path, &[".bz2", ".tbz2"])
 }
 
 /// The names and the contents of the files of a tar archive, in its order. It knows the

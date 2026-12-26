@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Tables in tar archives, in `.xz` files and in workbooks of Excel 97 to 2003. The archives
-//! were written by the standard library of Python 3 (`tarfile`, `lzma`).
+//! were written by the standard library of Python 3 (`tarfile`, `lzma`, `bz2`).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,8 @@ fn a_table_is_read_from_a_tar_archive_and_from_an_xz_file() {
         "gnu_long_name.tar.gz",
         "posix_long_name.tar.xz",
         "spectra.csv.xz",
+        "one.tar.bz2",
+        "spectra.csv.bz2",
     ] {
         let frame = read_table(&fixture(name), &params(json!({}))).unwrap();
         assert_eq!(frame.column_names(), ["1000", "1005", "protein"], "{name}");
@@ -68,8 +70,6 @@ fn a_file_that_cannot_be_read_says_what_to_do() {
         let read = read_table_with_limits(path, &params(json!({})), limits);
         read.unwrap_err().message
     };
-    let error = refused(&fixture("two.tar.bz2"), LoadLimits::default());
-    assert!(error.contains("bunzip2"), "{error}");
     let folder = tempfile::tempdir().unwrap();
     let whole = std::fs::read(fixture("one.tar")).unwrap();
     let short = folder.path().join("short.tar");
@@ -84,8 +84,10 @@ fn a_file_that_cannot_be_read_says_what_to_do() {
         max_decoded_file_bytes: 20,
         ..LoadLimits::default()
     };
-    let error = refused(&fixture("spectra.csv.xz"), limits);
-    assert!(error.contains("load limit exceeded"), "{error}");
+    for name in ["spectra.csv.xz", "spectra.csv.bz2"] {
+        let error = refused(&fixture(name), limits);
+        assert!(error.contains("load limit exceeded"), "{error}");
+    }
 }
 
 /// One record of a workbook: its type, the length of its content and its content.

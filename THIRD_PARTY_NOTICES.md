@@ -52,6 +52,8 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `flate2` | `MIT OR Apache-2.0` | https://github.com/rust-lang/flate2-rs |
 | `zip` | `MIT` | https://github.com/zip-rs/zip2 |
 | `calamine`, `quick-xml` (also through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
+| `bzip2` | `MIT OR Apache-2.0` | https://github.com/trifectatechfoundation/bzip2-rs |
+| `libbz2-rs-sys` (through `bzip2`) | `bzip2-1.0.6` | https://github.com/trifectatechfoundation/libbzip2-rs |
 | `lzma-rs` | `MIT` | https://github.com/gendx/lzma-rs |
 | `crc`, `crc-catalog` (through `lzma-rs`) | `MIT OR Apache-2.0` | https://github.com/mrhooray/crc-rs, https://github.com/akhilles/crc-catalog |
 | `encoding_rs` (through `calamine`) | `MIT AND BSD-3-Clause` selected from `(Apache-2.0 OR MIT) AND BSD-3-Clause` | https://github.com/hsivonen/encoding_rs |
@@ -70,6 +72,7 @@ it deliberately contains no timestamp, UUID, or local build path.
 - `LICENSES/BSD-3-Clause.txt` — BSD-3-Clause
 - `LICENSES/MIT.txt` — MIT
 - `LICENSES/Unicode-3.0.txt` — Unicode-3.0
+- `LICENSES/bzip2-1.0.6.txt` — libbz2-rs-sys
 - `LICENSES/Zlib-foldhash.txt` — foldhash
 - `LICENSES/Zlib.txt` — zlib-rs
 

@@ -352,9 +352,9 @@ or `cm-1`) if there is one, cm-1 if the axis reaches beyond 3000, and nm
 otherwise. It cannot recognize a short wavenumber axis: 700 to 1700 cm-1 is
 proposed in nm.
 
-The native loader reads delimited text (also in `.gz` and `.xz`), `.xlsx`, `.xlsm`, `.xls`,
-Parquet, and one of these files in a `.zip`, `.tar`, `.tar.gz` or `.tar.xz`. It refuses other
-binary files, and bzip2 files: decompress them with `bunzip2`. The
+The native loader reads delimited text (also in `.gz`, `.bz2` and `.xz`), `.xlsx`, `.xlsm`, `.xls`,
+Parquet, and one of these files in a `.zip`, `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`. It
+refuses other binary files. The
 Python binding reads `.npy`, `.npz` (`key`) and `.mat` (`variable`) files that a configuration
 names, with NumPy and SciPy. A MATLAB 7.3 file also needs h5py. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
 `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on

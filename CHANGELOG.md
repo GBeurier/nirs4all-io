@@ -39,8 +39,8 @@
   `training_columns` gives the places of the columns alone.
 - The record of a dataset has the partition `val`, as the files have. The training decides what these rows
   are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
-- IO reads `.xls` workbooks, files in `.xz`, and one file of a `.tar`, `.tar.gz` or `.tar.xz`:
-  `member` chooses it, as in a `.zip`. A bzip2 file is refused with what to do.
+- IO reads `.xls` workbooks, files in `.bz2` and `.xz`, and one file of a `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`:
+  `member` chooses it, as in a `.zip`.
 - Python: a configuration can name a MATLAB 7.3 file, which h5py reads.
   Several sources can each read an array of one `.npz` or `.mat` file. This was refused.
 - `name_samples` names the rows of a table: a column with another value in each row, or their

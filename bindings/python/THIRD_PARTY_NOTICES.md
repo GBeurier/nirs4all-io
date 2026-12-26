@@ -68,6 +68,7 @@ it deliberately contains no timestamp, UUID, or local build path.
 - `LICENSES/BSD-3-Clause.txt` — BSD-3-Clause
 - `LICENSES/MIT.txt` — MIT
 - `LICENSES/Unicode-3.0.txt` — Unicode-3.0
+- `LICENSES/bzip2-1.0.6.txt` — libbz2-rs-sys
 - `LICENSES/Zlib-foldhash.txt` — foldhash
 - `LICENSES/Zlib.txt` — zlib-rs
 

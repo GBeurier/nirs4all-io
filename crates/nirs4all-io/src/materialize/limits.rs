@@ -9,7 +9,7 @@ use nirs4all_io_core::spec::SpecError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::archive::{is_archive, is_gzip, is_xz, is_zip, refuse_bzip2, select_entry, tar_files};
+use super::archive::{is_archive, is_bzip2, is_gzip, is_xz, is_zip, select_entry, tar_files};
 
 /// Compatibility-oriented ceilings, not a promise that the host has enough RAM.
 /// Application hosts should tighten them; trusted batch hosts may raise each
@@ -258,8 +258,7 @@ impl ReadBudget {
     }
 
     fn read_decompressed(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
-        refuse_bzip2(path)?;
-        let compressed = is_gzip(path) || is_xz(path);
+        let compressed = is_gzip(path) || is_bzip2(path) || is_xz(path);
         let raw = self.read_raw_with_allowance(
             path,
             if compressed {
@@ -271,6 +270,10 @@ impl ReadBudget {
         if is_gzip(path) {
             let content = flate2::read::GzDecoder::new(raw.as_slice());
             return read_bounded(content, self.decoded_allowance(), "gzip decoded bytes");
+        }
+        if is_bzip2(path) {
+            let content = bzip2::read::MultiBzDecoder::new(raw.as_slice());
+            return read_bounded(content, self.decoded_allowance(), "bzip2 decoded bytes");
         }
         if is_xz(path) {
             return self.unpack_xz(path, &raw);
