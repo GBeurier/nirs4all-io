@@ -83,3 +83,10 @@ def test_a_partition_gives_the_columns_of_the_training_and_the_training_classes_
     assert nio.load(config, target="spectrodataset", spectro_dataset_cls=_Dataset).targets == [[1.5, "<LOD"]]
     with pytest.raises(ValueError, match="lacks 1 band"):
         nio.load({**config, "test_x": pd.DataFrame([[1.0]], columns=["a"])}, target="spectrodataset", spectro_dataset_cls=_Dataset)
+
+
+def test_a_date_of_a_table_has_the_text_of_a_record() -> None:
+    days = pd.DataFrame({"day": pd.to_datetime(["2024-01-31", None]), "time": pd.to_datetime(["2024-01-31 14:30", "2024-01-31 15:00"])})
+    table = _blocks({"train_x": np.eye(2), "train_m": days})["train"].metadata
+    assert table["day"].tolist() == ["2024-01-31", None]
+    assert table["time"].tolist() == ["2024-01-31 14:30", "2024-01-31 15:00"]

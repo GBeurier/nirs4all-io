@@ -20,6 +20,8 @@
 - Python: a target with integers above 2**53 is refused, because the number of the record would
   make one class of two. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
+- Python: a date in a table of a configuration has the same text as in a record, `2024-01-31`. It
+  was `2024-01-31 00:00:00`, so a model did not find its groups again in new rows.
 - `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
   copy can only train, has the target and the origin of its row, and is in no fold: its relation is
   an augmented one. Python: `dataset(..., copy_of=...)`.
