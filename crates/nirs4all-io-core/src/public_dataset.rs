@@ -1626,7 +1626,15 @@ fn matrix_dataset_package_impl(
             options.targets,
         )?;
     }
+    let as_given = options.features.is_none()
+        && options.targets.is_none()
+        && materialization_input["dataset"]["y"] == value["dataset"]["y"];
     let mut normalized = normalize_dataset_record(materialization_input, options, false)?;
+    let dataset_content_identity = if as_given {
+        content_identity(normalized.clone()).ok()
+    } else {
+        labelled_dataset_content_identity(value).ok()
+    };
     let codebooks = encode_text_classes(&mut normalized["dataset"])?;
     let raw = &normalized["dataset"];
     let source = raw["sources"]
@@ -1663,7 +1671,6 @@ fn matrix_dataset_package_impl(
         Some(_) => "io.sample_id",
         None => "sample_id",
     };
-    let dataset_content_identity = labelled_dataset_content_identity(value).ok();
     let not_representable =
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
     let groups = raw["groups"]["values"].as_array().into_iter().flatten();
@@ -1868,11 +1875,8 @@ fn matrix_dataset_package_impl(
         }
         let named: BTreeMap<_, _> = raw["metadata"].as_object().into_iter().flatten().collect();
         for (name, cells) in named {
-            let cell = |i: &usize| metadata_text(&cells[*i]).map_or(Cell::Na, Cell::Str);
-            columns.push(Column::from_cells(
-                name,
-                positions.iter().map(cell).collect(),
-            ));
+            let texts = positions.iter().map(|i| metadata_text(&cells[*i]));
+            columns.push(Column::text(name, texts));
         }
         let metadata = Frame::from_columns(columns, "text");
         assembled.blocks.insert(
@@ -2058,9 +2062,14 @@ pub fn labelled_dataset_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
     dataset_content_bytes(value)
 }
 pub fn labelled_dataset_content_identity(value: &Value) -> DatasetResult<Value> {
+    content_identity(normalize_dataset(value)?)
+}
+
+fn content_identity(normalized: Value) -> DatasetResult<Value> {
     use sha2::{Digest, Sha256};
+    let bytes = dataset_content_bytes_normalized(normalized)?;
     Ok(
-        json!({"profile":"nirs4all.io.dataset-content.v1","algorithm":"sha256","fingerprint":format!("{:x}",Sha256::digest(labelled_dataset_content_bytes(value)?))}),
+        json!({"profile":"nirs4all.io.dataset-content.v1","algorithm":"sha256","fingerprint":format!("{:x}",Sha256::digest(bytes))}),
     )
 }
 

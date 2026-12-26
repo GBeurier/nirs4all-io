@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- A metadata column of a dataset record is text in every partition, also in one without any
+  value for it. `emit` refused such a dataset: "metadata layout differs".
 - Dataset configurations accept the short forms of the Python SDK in every language: `folder`
   beside other keys, `files`, `sources` with one entry for each instrument, `variations`,
   `val_x`, `val_y`, `val_group` and `target_column`. `usecols`, `index_col`, `skiprows` and
