@@ -220,6 +220,129 @@ pub fn training_columns(
     ))
 }
 
+/// The columns of a source in the file of a partition, before a policy for missing values removed some.
+#[derive(Debug, Clone, Default)]
+pub struct FileBands {
+    pub names: Vec<String>,
+    /// Whether the file names its columns. Without a row of names, `names` only counts them.
+    pub named: bool,
+    /// The unit that the user or the file declared.
+    pub unit: Option<String>,
+    /// The places of the removed columns.
+    pub removed: Vec<usize>,
+}
+
+impl FileBands {
+    fn kept(&self) -> Vec<usize> {
+        let places = 0..self.names.len();
+        places.filter(|at| !self.removed.contains(at)).collect()
+    }
+
+    /// The `public_source_schema` of these columns.
+    fn schema(&self, source: &str, columns: &[usize]) -> Value {
+        let names = columns.iter().map(|at| &self.names[*at]);
+        let unit = self.unit.as_deref();
+        let unit = unit.filter(|unit| matches!(*unit, "nm" | "cm-1"));
+        json!({
+            "name": source, "axes": ["sample", "feature"], "shape": [null, columns.len()],
+            "feature_names": self.named.then(|| names.collect::<Vec<_>>()),
+            "axis_units": unit.map_or(json!({}), |unit| json!({"feature": unit})), "axis_coordinates": {},
+        })
+    }
+}
+
+/// The columns of a validation or test file that hold the bands of the training file, in their order,
+/// and what the user has to know. They are counted among the columns that are left in the file.
+///
+/// The rule is the one of [`training_columns`]. Files with as many columns are compared before the
+/// policy for missing values, so columns without a name keep their places.
+///
+/// # Errors
+/// Those of [`training_columns`], and when the policy removed a band of the training from the file.
+pub fn partition_columns(
+    trained: &FileBands,
+    given: &FileBands,
+    source: &str,
+) -> DatasetResult<(Vec<usize>, Vec<String>)> {
+    let every = (0..given.names.len()).collect::<Vec<_>>();
+    let kept = trained.kept();
+    let same_width = trained.names.len() == given.names.len();
+    let compared = if same_width { &every } else { &kept };
+    let (mut columns, warnings) = training_columns(
+        &given.schema(source, &every),
+        &trained.schema(source, compared),
+    )?;
+    if columns.len() != compared.len() {
+        return Err(format!(
+            "the source `{source}` has {} columns and the training data has {}, without a name that says which ones are the same",
+            columns.len(), kept.len()
+        ));
+    }
+    if same_width {
+        columns = kept.iter().map(|at| columns[*at]).collect();
+    }
+    let removed = columns.iter().filter(|at| given.removed.contains(at));
+    let name = |at: &usize| match given.named {
+        true => given.names[*at].clone(),
+        false => format!("column {}", at + 1),
+    };
+    let removed = removed.map(name).collect::<Vec<_>>();
+    if !removed.is_empty() {
+        let removed = removed.iter().map(String::as_str).collect::<Vec<_>>();
+        return Err(format!(
+            "the source `{source}` lacks bands of the training data, because its na_policy removed them: {}. Use another na_policy, for example 'remove_sample' or 'replace', or remove these bands from the training data too",
+            listed(&removed)
+        ));
+    }
+    let left = given.kept();
+    let places = columns
+        .iter()
+        .map(|at| left.binary_search(at).unwrap_or_default());
+    Ok((places.collect(), warnings))
+}
+
+/// The numbers of labels such as `1000`, `852.78_nm` or `4000 cm-1`, or `None` when one is no number.
+pub fn band_positions(labels: &[String]) -> Option<Vec<f64>> {
+    let position = |label: &String| {
+        let text = label.trim().to_lowercase();
+        let units = ["nm", "µm", "μm", "um", "cm-1", "cm1", "cm⁻¹"];
+        let text = units
+            .iter()
+            .find_map(|unit| text.strip_suffix(unit))
+            .unwrap_or(&text);
+        let text = text.trim_end();
+        number(text.strip_suffix(['_', '-']).unwrap_or(text))
+    };
+    labels
+        .iter()
+        .map(position)
+        .collect::<Option<Vec<_>>>()
+        .filter(|found| !found.is_empty())
+}
+
+/// The bands of a source in `wanted`, `nm` or `cm-1`. Columns that the user declared without an axis
+/// (`none` or `index`) are counted from 0.
+///
+/// # Errors
+/// When `unit` is not the one of an axis, and when a label is not a number above zero.
+pub fn bands_in(labels: &[String], unit: &str, wanted: &str) -> DatasetResult<Vec<f64>> {
+    if matches!(unit, "none" | "index") {
+        return Ok((0..labels.len()).map(|column| column as f64).collect());
+    }
+    if !matches!(unit, "nm" | "cm-1") {
+        return Err(format!(
+            "the unit of the bands is not declared, so they cannot be given in {wanted}: declare `header_unit`, \"nm\" for wavelengths or \"cm-1\" for wavenumbers"
+        ));
+    }
+    let bands = band_positions(labels);
+    let bands = bands.ok_or_else(|| format!("the names of the bands are not numbers in {unit}"))?;
+    if bands.iter().any(|band| *band <= 0.0) {
+        return Err(format!("the bands in {unit} must be above zero"));
+    }
+    let other = |band: f64| if unit == wanted { band } else { 1e7 / band };
+    Ok(bands.into_iter().map(other).collect())
+}
+
 /// Keep `columns` of the last axis, in this order.
 fn take_columns(values: &mut Value, axes_before: usize, columns: &[usize]) {
     let Some(cells) = values.as_array_mut() else {
