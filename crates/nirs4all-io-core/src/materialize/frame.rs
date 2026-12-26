@@ -471,6 +471,18 @@ impl Column {
             .collect::<HashSet<_>>()
             .len()
     }
+    /// A column of text, also when no cell has a value.
+    pub fn text(name: &str, cells: impl Iterator<Item = Option<String>>) -> Column {
+        Column {
+            numeric_text: vec![],
+            names: vec![],
+            source_dtype: None,
+            name: name.into(),
+            dtype: ColDtype::String,
+            numeric_kind: NumericKind::NonNumeric,
+            values: cells.map(|cell| cell.map_or(Cell::Na, Cell::Str)).collect(),
+        }
+    }
     /// Build a column from cells, inferring the pandas dtype: object if any
     /// string; bool if all-bool; int64 if all-int and no NA; else float64
     /// (with int/bool→float and NA→NaN promotion, as pandas does on a join/concat).
