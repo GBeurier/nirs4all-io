@@ -259,6 +259,42 @@ def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
     assert is_row_number("s2") and not is_row_number("a")
 
 
+def test_a_copy_names_the_row_that_it_copies():
+    x, names = [[1.0], [1.1], [2.0]], ["a", "a:0", "b"]
+    copies = nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, "a", None])
+    record = copies.to_dict()
+    assert record["copy_of"] == [None, "a", None] and record["origin_ids"] == ["a", "a", "b"]
+    assert nio.dataset(record).to_dict() == record
+    assert "copy_of" not in copies.take(["a", "b"]).to_dict()
+    with pytest.raises(ValueError, match="cannot tell a copy"):
+        copies.to_matrix_regression("spectra")
+    for row, partitions in (("c", None), ("a:0", None), ("a", ["test", "test", "train"])):
+        with pytest.raises(ValueError, match="can only train a model"):
+            nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, row, None], partitions=partitions)
+    with pytest.raises(ValueError, match="write the fold of the row"):
+        nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, "a", None], fold_ids=["0", None, "1"])
+
+
+def test_a_date_has_one_text_whatever_library_holds_it():
+    from datetime import date, datetime, timezone
+
+    import numpy as np
+    import pandas as pd
+    from nirs4all_io import metadata_cells
+
+    days = [date(2024, 1, 31), datetime(2024, 1, 31), np.datetime64("2024-01-31", "ns"), pd.Timestamp("2024-01-31")]
+    assert metadata_cells(days) == ["2024-01-31"] * 4
+    times = [datetime(2024, 1, 31, 14, 30), np.datetime64("2024-01-31T14:30:00", "s"), pd.Timestamp("2024-01-31 14:30")]
+    assert metadata_cells(times) == ["2024-01-31 14:30"] * 3
+    frame = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "day": pd.Series(days, dtype=object), "read": pd.to_datetime(["2024-01-31"] * 4)})
+    read = nio.load({"train_x": frame[["x"]], "train_m": frame[["day", "read"]]}, target="dataset_package").to_assembled()
+    assert [list(read.blocks["train"].metadata[name]) for name in ("day", "read")] == [["2024-01-31"] * 4] * 2
+    assert metadata_cells([datetime(2024, 1, 31, 14, tzinfo=timezone.utc)]) == ["2024-01-31 14:00:00+00:00"]
+    assert metadata_cells([None, np.nan, pd.NaT, np.datetime64("NaT"), " "]) == [None] * 5
+    kept = metadata_cells(np.array([3, 4])) + metadata_cells([np.float64(0.5), True, "a"])
+    assert kept == [3, 4, 0.5, True, "a"] and [type(cell) for cell in kept] == [int, int, float, bool, str]
+
+
 def test_projected_matrix_uses_native_owner_and_preserves_masks():
     import json
     from pathlib import Path
@@ -973,7 +1009,20 @@ def test_an_absent_row_can_hold_nan():
     record = nio.Dataset.from_sources({"image": source}, sample_ids=ids, y=[1.0, 2.0, 3.0], source_alignment="left").to_dict()
     assert record["dataset"]["sources"][0]["array"]["values"][1] == [[0.0, 0.0], [0.0, 0.0]]
     assert record["dataset"]["sources"][0]["array"]["values"][2] == images[2].tolist()
-    images[0, 0, 0] = np.nan
+    images[0, 0, 0] = np.inf
     source = nio.TensorSource(images, ids, representation_id="gray_image", presence_mask=np.array([True, False, True]))
-    with pytest.raises(ValueError, match="finite source"):
+    with pytest.raises(ValueError, match="1 infinite value"):
         nio.Dataset.from_sources({"image": source}, sample_ids=ids, source_alignment="left")
+
+
+def test_a_missing_cell_of_a_source_is_null_in_the_public_record():
+    x = [[1.0, np.nan], [3.0, 4.0]]
+    record = nio.dataset({"spectra": x}, y=[1.0, 2.0], sample_ids=["a", "b"]).to_dict()
+    assert record["dataset"]["sources"][0]["array"]["values"] == [[1.0, None], [3.0, 4.0]]
+    restored = nio.dataset(json.loads(json.dumps(record, allow_nan=False)))
+    np.testing.assert_array_equal(restored.multimodal.sources["spectra"].values, x)
+    assert restored.to_dict() == record
+    with pytest.raises(ValueError, match="1 infinite value"):
+        nio.dataset({"spectra": [[1.0, np.inf]]}, sample_ids=["a"])
+    with pytest.raises(ValueError, match="target_mask is required"):
+        nio.dataset({"spectra": [[1.0]]}, y=[np.nan], sample_ids=["a"])

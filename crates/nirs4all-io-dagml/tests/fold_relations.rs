@@ -96,6 +96,33 @@ fn the_validation_rows_are_a_partition_of_the_record_and_can_share_an_origin_wit
 }
 
 #[test]
+fn a_copy_is_an_augmented_row_of_the_row_that_it_copies() {
+    let mut raw = record(["train"; 5], [None; 5]);
+    raw["dataset"]["y"]["values"][1] = json!(3.0);
+    raw["copy_of"] = json!([null, "s3", null, null, null]);
+    let package = dense_dataset_package(&raw, "nir").unwrap();
+    let provider = PackageProvider::from_package_source(&package, "nir").unwrap();
+    let relations = provider.envelope().coordinator_relations.clone().unwrap();
+    let rows = relations.records.iter().map(|row| {
+        let origin = row.origin_sample_id.as_ref().map(ToString::to_string);
+        (row.sample_id.to_string(), row.is_augmented, origin)
+    });
+    let row =
+        |id: &str, copied: Option<&str>| (id.into(), copied.is_some(), copied.map(String::from));
+    let expected = [
+        ("s1", None),
+        ("s2", Some("s3")),
+        ("s3", None),
+        ("s4", None),
+        ("s5", None),
+    ];
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        expected.map(|(id, copied)| row(id, copied))
+    );
+}
+
+#[test]
 fn the_three_relations_reach_dag_ml_and_their_union_is_the_block() {
     let mut raw = record(["train"; 5], [None; 5]);
     raw["dataset"]["metadata"] = json!({"site": ["n", "n", "s", "s", null]});

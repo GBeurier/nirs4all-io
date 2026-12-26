@@ -16,7 +16,11 @@ from .ragged import RaggedSeriesSource
 def _portable_storage(values: np.ndarray, label: str) -> None:
     if values.dtype.kind not in "biufUO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8):
         raise ValueError(f"Public dataset has unsupported {label} dtype")
-    if values.dtype.kind == "f" and not np.isfinite(values).all():
+    if label == "source" and values.dtype.kind == "f":
+        infinite = int(np.isinf(values).sum())
+        if infinite:
+            raise ValueError(f"A source of the dataset has {infinite} infinite value(s). NaN is a missing value; replace the infinite ones")
+    elif values.dtype.kind == "f" and not np.isfinite(values).all():
         raise ValueError(f"Public dataset transport requires finite {label} values")
     if values.dtype.kind in "iu" and np.any(np.abs(values.astype(object)) > 2**53 - 1):
         raise ValueError("Public dataset integers must be exactly representable in JavaScript")
@@ -28,27 +32,45 @@ def _portable_storage(values: np.ndarray, label: str) -> None:
                 raise ValueError("Public dataset integers must be exactly representable in JavaScript")
 
 
+def _missing_cells(dataset: Any, missing: Any, other: Any) -> Any:
+    """Write ``other`` for each cell ``missing`` in the float arrays of the sources."""
+    def convert(cells: Any) -> Any:
+        return [convert(cell) for cell in cells] if isinstance(cells, list) else other if cells == missing else cells
+
+    if not isinstance(dataset, Mapping) or not isinstance(dataset.get("sources"), list):
+        return dataset
+    sources = []
+    for source in dataset["sources"]:
+        array = source.get("array") if isinstance(source, Mapping) and source.get("source_kind") != "ragged_series" else None
+        if isinstance(array, Mapping) and array.get("dtype") in ("float32", "float64"):
+            source = {**source, "array": {**array, "values": convert(array.get("values"))}}
+        sources.append(source)
+    return {**dataset, "sources": sources}
+
+
 class Dataset:
     """IO-owned raw cohort; origins and folds are supplied, never generated.
 
     Repeated origin IDs cannot cross partitions, except ``train`` and ``val``, or folds. A fold label may be
     null for a row outside CV. Origins default to the explicit sample IDs.
+    ``copy_of`` names the row that each row copies, or None. A copy only trains, with that row.
     """
 
     multimodal: MultimodalDataset
     origin_ids: tuple[str, ...]
     fold_ids: tuple[str | None, ...]
+    copy_of: tuple[str | None, ...] | None
 
     def __init__(self, definition: Any, *, origin_ids: Sequence[str] | None = None,
-                 fold_ids: Sequence[str | None] | None = None) -> None:
+                 fold_ids: Sequence[str | None] | None = None, copy_of: Sequence[str | None] | None = None) -> None:
         definition = load_dataset_document(definition)
         if isinstance(definition, Mapping) and definition.get("schema") == "nirs4all.dataset.v3":
             raise ValueError("Masked ragged datasets require normalize_masked_ragged_dataset_json")
         if isinstance(definition, Mapping) and definition.get("schema") in ("nirs4all.dataset.v1", "nirs4all.dataset.v2"):
-            if origin_ids is not None or fold_ids is not None:
+            if origin_ids is not None or fold_ids is not None or copy_of is not None:
                 raise ValueError("Dataset options cannot override an envelope")
             parsed = type(self).from_dict(definition)
-            self.multimodal, self.origin_ids, self.fold_ids = parsed.multimodal, parsed.origin_ids, parsed.fold_ids
+            self.multimodal, self.origin_ids, self.fold_ids, self.copy_of = parsed.multimodal, parsed.origin_ids, parsed.fold_ids, parsed.copy_of
             self.schema_version = parsed.schema_version
             return
         self.multimodal = load_multimodal_definition(definition)
@@ -68,12 +90,27 @@ class Dataset:
             if values is not None:
                 _portable_storage(values[self.multimodal.target_mask] if label == "target" and self.multimodal.target_mask is not None else values, label)
         ids = self.multimodal.sample_ids
+        self.copy_of = None if copy_of is None or all(row is None for row in copy_of) else tuple(copy_of)
+        if self.copy_of is not None:
+            if len(self.copy_of) != len(ids):
+                raise ValueError("copy_of must contain one sample ID or None per sample")
+            parts = dict(zip(ids, self.multimodal.partitions, strict=True))
+            measured = {name for name, row in zip(ids, self.copy_of, strict=True) if row is None}
+            for name, row in zip(ids, self.copy_of, strict=True):
+                if row is not None and (row not in measured or parts[name] != "train" or parts[row] != "train"):
+                    raise ValueError(f"'{name}' is a copy of '{row}': a copy can only train a model, with a row of the dataset that is not a copy")
+            if origin_ids is None:
+                origin_ids = [row or name for name, row in zip(ids, self.copy_of, strict=True)]
         self.origin_ids = tuple(ids if origin_ids is None else origin_ids)
         self.fold_ids = tuple([None] * len(ids) if fold_ids is None else fold_ids)
         if len(self.origin_ids) != len(ids) or any(not isinstance(x, str) or not x.strip() for x in self.origin_ids):
             raise ValueError("origin_ids must contain one nonempty string per sample")
         if len(self.fold_ids) != len(ids) or any(x is not None and (not isinstance(x, str) or not x.strip()) for x in self.fold_ids):
             raise ValueError("fold_ids must contain one nonempty string or null per sample")
+        folds = dict(zip(ids, self.fold_ids, strict=True))
+        for name, row in zip(ids, self.copy_of or (), strict=self.copy_of is not None):
+            if row is not None and folds[name] != folds[row]:
+                raise ValueError(f"'{name}' is a copy of '{row}' and has another fold: write the fold of the row")
         assignments: dict[str, tuple[str, str | None]] = {}
         for origin, partition, fold in zip(self.origin_ids, self.multimodal.partitions, self.fold_ids, strict=True):
             if partition != "train" and fold is not None:
@@ -100,7 +137,8 @@ class Dataset:
                      axis_coordinates: Mapping[str, Any] | None = None,
                      feature_names: Mapping[str, Any] | None = None,
                      origin_ids: Sequence[str] | None = None,
-                     fold_ids: Sequence[str | None] | None = None, **options: Any) -> Dataset:
+                     fold_ids: Sequence[str | None] | None = None,
+                     copy_of: Sequence[str | None] | None = None, **options: Any) -> Dataset:
         """Construct named host arrays through existing IO tensor validation.
 
         Numeric matrices default to tabular_numeric (spectra/nir to signal_1d).
@@ -122,7 +160,7 @@ class Dataset:
         if y is None and options.get("partitions") is None:
             options["partitions"] = ["predict"] * len(sample_ids)
         return cls(MultimodalDataset(built, sample_ids=sample_ids, y=y, **options),
-                   origin_ids=origin_ids, fold_ids=fold_ids)
+                   origin_ids=origin_ids, fold_ids=fold_ids, copy_of=copy_of)
 
     @property
     def sample_ids(self) -> tuple[str, ...]:
@@ -130,7 +168,7 @@ class Dataset:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> Dataset:
-        if set(value) != {"schema", "schema_version", "dataset", "origin_ids", "fold_ids"}:
+        if set(value) - {"copy_of"} != {"schema", "schema_version", "dataset", "origin_ids", "fold_ids"}:
             raise ValueError("Dataset envelope has invalid fields")
         if type(value["schema_version"]) is not int or (value["schema"], value["schema_version"]) not in (("nirs4all.dataset.v1", 1), ("nirs4all.dataset.v2", 2)):
             raise ValueError("Unsupported public dataset schema")
@@ -138,7 +176,7 @@ class Dataset:
             raise ValueError("origin_ids and fold_ids must be arrays")
         if value["schema_version"] == 1 and any(source.get("source_kind") == "ragged_series" for source in value["dataset"]["sources"]):
             raise ValueError("Ragged sources require public dataset v2")
-        raw = deepcopy(value["dataset"])
+        raw = _missing_cells(deepcopy(value["dataset"]), None, {"nonfinite": "nan"})
         if value["schema_version"] == 2 and raw["y"] is not None and raw.get("target_mask") is not None:
             dtype = str(raw["y"]["dtype"])
             text = dtype.startswith("<U")
@@ -158,14 +196,15 @@ class Dataset:
                     return blank
                 return values
             raw["y"]["values"] = masked(raw["y"]["values"], raw["target_mask"]["values"])
-        result = cls(raw, origin_ids=value["origin_ids"], fold_ids=value["fold_ids"])
+        result = cls(raw, origin_ids=value["origin_ids"], fold_ids=value["fold_ids"], copy_of=value.get("copy_of"))
         if value["schema_version"] == 1 and result.multimodal.y is not None:
             _portable_storage(result.multimodal.y, "target")
         result.schema_version = value["schema_version"]
         return result
 
     def to_dict(self) -> dict[str, Any]:
-        raw = self.multimodal.to_dict()
+        # A missing cell of a source is null in the record.
+        raw = _missing_cells(self.multimodal.to_dict(), {"nonfinite": "nan"}, None)
         for source, tensor in zip(raw["sources"], self.multimodal.sources.values(), strict=True):
             if source.get("source_kind") == "ragged_series":
                 continue
@@ -178,24 +217,33 @@ class Dataset:
             target = np.array(self.multimodal.y, copy=True)
             target[~self.multimodal.target_mask] = "" if target.dtype.kind == "U" else 0
             raw["y"]["values"] = target.tolist()
+        copies = {} if self.copy_of is None else {"copy_of": list(self.copy_of)}
         return {"schema": f"nirs4all.dataset.v{self.schema_version}", "schema_version": self.schema_version,
-                "dataset": raw, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}
+                "dataset": raw, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids), **copies}
 
     def take(self, sample_ids: Sequence[str]) -> Dataset:
         positions = {sample: i for i, sample in enumerate(self.sample_ids)}
         selected = self.multimodal.take(sample_ids)
         result = type(self)(selected, origin_ids=[self.origin_ids[positions[s]] for s in sample_ids],
-                            fold_ids=[self.fold_ids[positions[s]] for s in sample_ids])
+                            fold_ids=[self.fold_ids[positions[s]] for s in sample_ids],
+                            copy_of=None if self.copy_of is None else [self.copy_of[positions[s]] for s in sample_ids])
         result.schema_version = self.schema_version
         return result
 
+    def _without_copies(self) -> None:
+        if self.copy_of is not None:
+            raise ValueError("These arrays cannot tell a copy from a measured row. Take the rows that are no copies first")
+
     def to_dense_regression(self, source_id: str) -> dict[str, Any]:
+        self._without_copies()
         return {**to_dense_regression(self.multimodal, source_id=source_id), "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}
 
     def to_masked_matrix_regression(self, source_id: str) -> dict[str, Any]:
+        self._without_copies()
         return {**to_masked_matrix_regression(self.multimodal, source_id=source_id), "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}
 
     def to_matrix_regression(self, source_id: str) -> dict[str, Any]:
+        self._without_copies()
         return {**to_matrix_regression(self.multimodal, source_id=source_id), "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}
 
 

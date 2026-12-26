@@ -68,6 +68,9 @@ pub fn reshape_repetitions(
     let refuse = |reason: String| format!("`{step}`: {reason}");
     let options = read(step, options).map_err(refuse)?;
     let mut record = normalize_dataset(value)?;
+    if record.get("copy_of").is_some() {
+        return Err(refuse("some rows of the dataset are copies of others, and a copy is no scan: make the copies after this step, with `sample_augmentation`".into()));
+    }
     let mut warnings = Vec::new();
     let samples = Samples::of(&record, options.column.as_deref()).map_err(refuse)?;
     let (samples, count) = samples

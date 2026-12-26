@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ._native import resolved_load_limits
+from .multimodal import metadata_cells
 
 
 _ARRAY_FILES = (".npy", ".npz", ".mat")
@@ -181,8 +182,8 @@ def _cell(value: Any) -> Any:
     """Give a cell of a DataFrame a type that the native reader knows."""
     if value is None or value is pd.NaT or value is pd.NA or isinstance(value, float) and math.isnan(value):
         return None
-    value = value.item() if isinstance(value, np.generic) else value
-    return value if isinstance(value, (bool, int, float, str)) else str(value)
+    value = value.item() if isinstance(value, np.generic) and not isinstance(value, np.datetime64) else value
+    return value if isinstance(value, (bool, int, float, str)) else metadata_cells([value])[0]
 
 
 def _table(value: Any, name: str) -> dict[str, Any]:
