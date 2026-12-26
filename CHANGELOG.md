@@ -2,6 +2,9 @@
 
 ## [0.8.0] - Unreleased
 
+- `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
+  copy can only train, has the target and the origin of its row, and is in no fold: its relation is
+  an augmented one. Python: `dataset(..., copy_of=...)`.
 - The record of a dataset keeps the missing values of a source. `null` is a missing cell of a
   `float32` or `float64` source, Python reads and writes it as NaN, and the package of the dataset
   marks it as not valid. It was refused. An infinite value stays refused, and so does a missing target.

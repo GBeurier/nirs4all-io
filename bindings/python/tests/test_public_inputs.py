@@ -259,6 +259,20 @@ def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
     assert is_row_number("s2") and not is_row_number("a")
 
 
+def test_a_copy_names_the_row_that_it_copies():
+    x, names = [[1.0], [1.1], [2.0]], ["a", "a:0", "b"]
+    copies = nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, "a", None])
+    record = copies.to_dict()
+    assert record["copy_of"] == [None, "a", None] and record["origin_ids"] == ["a", "a", "b"]
+    assert nio.dataset(record).to_dict() == record
+    assert "copy_of" not in copies.take(["a", "b"]).to_dict()
+    with pytest.raises(ValueError, match="cannot tell a copy"):
+        copies.to_matrix_regression("spectra")
+    for row, partitions in (("c", None), ("a:0", None), ("a", ["test", "test", "train"])):
+        with pytest.raises(ValueError, match="can only train a model"):
+            nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, row, None], partitions=partitions)
+
+
 def test_a_date_has_one_text_whatever_library_holds_it():
     from datetime import date, datetime, timezone
 

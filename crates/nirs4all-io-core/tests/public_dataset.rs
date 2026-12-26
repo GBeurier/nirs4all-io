@@ -1,11 +1,12 @@
 use nirs4all_io_core::public_dataset::{
-    absent_samples, canonical_content_bytes, canonical_content_tree, dataset_content_bytes,
-    declare_groups, dense_dataset_package, is_row_number, is_table, join_sources,
-    matrix_dataset_package, multimodal_runtime_input, name_samples, normalize_dataset,
-    normalize_masked_ragged_dataset, public_source_schema, samples_without_target, u07_sources,
-    validate_metadata,
+    absent_samples, canonical_content_bytes, canonical_content_tree, copied_rows,
+    dataset_content_bytes, declare_groups, dense_dataset_package, is_row_number, is_table,
+    join_sources, matrix_dataset_package, multimodal_runtime_input, name_samples,
+    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema,
+    samples_without_target, u07_sources, validate_metadata,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 fn input() -> Value {
     json!({"schema":"nirs4all.dataset.v1","schema_version":1,"origin_ids":["a","b","c","d"],"fold_ids":["0","0","1","1"],"dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,"name":"public","sample_ids":["a","b","c","d"],"source_alignment":"strict","sources":[{"name":"spectra","sample_ids":["d","c","b","a"],"representation_id":"signal_1d","axes":["sample","wavelength"],"feature_names":null,"axis_units":{"wavelength":"nm"},"axis_coordinates":{"wavelength":[900,1000]},"array":{"dtype":"float64","shape":[4,2],"values":[[7.0,8.0],[5.0,6.0],[3.0,4.0],[1.0,2.0]]}}],"y":{"dtype":"float64","shape":[4],"values":[1.0,2.0,3.0,4.0]},"groups":null,"partitions":{"dtype":"<U5","shape":[4],"values":["train","train","train","train"]}}})
 }
@@ -1123,6 +1124,55 @@ fn metadata_columns_follow_replay_relations_and_projections() {
 
 /// A missing cell stays missing in the record, in its identity, in the matrix of all sources
 /// and in the package. It is never a zero.
+#[test]
+fn a_copy_trains_with_the_row_that_it_copies_and_is_in_no_fold() {
+    let mut value = input();
+    value["origin_ids"] = json!(["a", "b", "a", "d"]);
+    value["fold_ids"] = json!(["0", "0", "0", "1"]);
+    value["dataset"]["y"]["values"] = json!([1.0, 2.0, 1.0, 4.0]);
+    let plain = normalize_dataset(&value).unwrap();
+    value["copy_of"] = json!([null, null, null, null]);
+    assert_eq!(normalize_dataset(&value).unwrap(), plain);
+    value["copy_of"] = json!([null, null, "a", null]);
+    let record = normalize_dataset(&value).unwrap();
+    assert_eq!(copied_rows(&record), BTreeMap::from([("c", "a")]));
+    assert_ne!(
+        dataset_content_bytes(&value).unwrap(),
+        dataset_content_bytes(&plain).unwrap()
+    );
+    let package = matrix_dataset_package(&value, "spectra").unwrap();
+    assert_eq!(
+        package.folds,
+        [(vec![3], vec![0, 1]), (vec![0, 1], vec![3])]
+    );
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut other = value.clone();
+        change(&mut other);
+        normalize_dataset(&other).unwrap_err()
+    };
+    for (change, reason) in [
+        (
+            json!([null, null, "z", null]),
+            "not a sample of the dataset",
+        ),
+        (json!([null, "c", "a", null]), "a copy too"),
+        (json!([null, null, "b", null]), "another origin"),
+        (json!([null, null, "a"]), "one sample ID or null"),
+    ] {
+        let error = refused(&|record| record["copy_of"] = change.clone());
+        assert!(error.contains(reason), "{error}");
+    }
+    let error = refused(&|record| record["dataset"]["y"]["values"][2] = json!(9.0));
+    assert!(error.contains("another target"), "{error}");
+    let error = refused(&|record| {
+        record["fold_ids"] = json!([null, null, null, null]);
+        for row in [0, 2] {
+            record["dataset"]["partitions"]["values"][row] = json!("test");
+        }
+    });
+    assert!(error.contains("can only train a model"), "{error}");
+}
+
 #[test]
 fn a_missing_cell_of_a_source_stays_missing() {
     let mut value = input();
