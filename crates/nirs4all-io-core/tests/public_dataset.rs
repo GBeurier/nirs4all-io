@@ -1122,8 +1122,6 @@ fn metadata_columns_follow_replay_relations_and_projections() {
     );
 }
 
-/// A missing cell stays missing in the record, in its identity, in the matrix of all sources
-/// and in the package. It is never a zero.
 #[test]
 fn a_copy_trains_with_the_row_that_it_copies_and_is_in_no_fold() {
     let mut value = input();
@@ -1164,6 +1162,8 @@ fn a_copy_trains_with_the_row_that_it_copies_and_is_in_no_fold() {
     }
     let error = refused(&|record| record["dataset"]["y"]["values"][2] = json!(9.0));
     assert!(error.contains("another target"), "{error}");
+    let error = refused(&|record| record["fold_ids"][2] = Value::Null);
+    assert!(error.contains("write the fold of the row"), "{error}");
     let error = refused(&|record| {
         record["fold_ids"] = json!([null, null, null, null]);
         for row in [0, 2] {
@@ -1173,6 +1173,8 @@ fn a_copy_trains_with_the_row_that_it_copies_and_is_in_no_fold() {
     assert!(error.contains("can only train a model"), "{error}");
 }
 
+/// A missing cell stays missing in the record, in its identity, in the matrix of all sources
+/// and in the package. It is never a zero.
 #[test]
 fn a_missing_cell_of_a_source_stays_missing() {
     let mut value = input();

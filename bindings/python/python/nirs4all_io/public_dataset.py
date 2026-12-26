@@ -94,9 +94,10 @@ class Dataset:
         if self.copy_of is not None:
             if len(self.copy_of) != len(ids):
                 raise ValueError("copy_of must contain one sample ID or None per sample")
+            parts = dict(zip(ids, self.multimodal.partitions, strict=True))
             measured = {name for name, row in zip(ids, self.copy_of, strict=True) if row is None}
-            for name, row, partition in zip(ids, self.copy_of, self.multimodal.partitions, strict=True):
-                if row is not None and (row not in measured or partition != "train"):
+            for name, row in zip(ids, self.copy_of, strict=True):
+                if row is not None and (row not in measured or parts[name] != "train" or parts[row] != "train"):
                     raise ValueError(f"'{name}' is a copy of '{row}': a copy can only train a model, with a row of the dataset that is not a copy")
             if origin_ids is None:
                 origin_ids = [row or name for name, row in zip(ids, self.copy_of, strict=True)]
@@ -106,6 +107,10 @@ class Dataset:
             raise ValueError("origin_ids must contain one nonempty string per sample")
         if len(self.fold_ids) != len(ids) or any(x is not None and (not isinstance(x, str) or not x.strip()) for x in self.fold_ids):
             raise ValueError("fold_ids must contain one nonempty string or null per sample")
+        folds = dict(zip(ids, self.fold_ids, strict=True))
+        for name, row in zip(ids, self.copy_of or (), strict=self.copy_of is not None):
+            if row is not None and folds[name] != folds[row]:
+                raise ValueError(f"'{name}' is a copy of '{row}' and has another fold: write the fold of the row")
         assignments: dict[str, tuple[str, str | None]] = {}
         for origin, partition, fold in zip(self.origin_ids, self.multimodal.partitions, self.fold_ids, strict=True):
             if partition != "train" and fold is not None:

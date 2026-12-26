@@ -1166,6 +1166,11 @@ fn check_copies(
                 "`{id}` is a copy of `{copied}` and has another origin"
             ));
         }
+        if out["fold_ids"][i] != out["fold_ids"][place] {
+            return Err(format!(
+                "`{id}` is a copy of `{copied}` and has another fold: write the fold of the row"
+            ));
+        }
         for field in ["y", "target_mask"] {
             let values = &raw[field]["values"];
             if values.is_array() && values[i] != values[place] {

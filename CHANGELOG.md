@@ -3,13 +3,14 @@
 ## [0.8.0] - Unreleased
 
 - `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
-  copy can only train, has the target and the origin of its row, and is in no fold: its relation is
-  an augmented one. Python: `dataset(..., copy_of=...)`.
+  copy can only train, has the target, the origin and the fold of its row, and is never validated: its
+  relation is an augmented one. Python: `dataset(..., copy_of=...)`.
 - The record of a dataset keeps the missing values of a source. `null` is a missing cell of a
   `float32` or `float64` source, Python reads and writes it as NaN, and the package of the dataset
   marks it as not valid. It was refused. An infinite value stays refused, and so does a missing target.
 - Python: `metadata_cells` writes a column of metadata as a record holds it. A date is its ISO text,
-  the same one from NumPy, pandas and `datetime`, and NaN, NaT and an empty text are None.
+  the same one from NumPy, pandas and `datetime`, and NaN, NaT and an empty text are None. A frame
+  given as a dataset writes its dates the same way: a midnight was `2024-01-31 00:00:00`.
 - Rust: `bands` gives new rows the columns of a training. `take_training_bands` finds them by
   their coordinates or names, puts them in the order of the training and leaves the others out,
   with a warning. It refuses a missing band by its name, a column half a band step or more from
