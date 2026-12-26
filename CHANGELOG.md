@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- Python: `parse_fold_file` and `fold_file_format` read the fold files that a configuration
+  names, and `detect_target_task` gives the task of targets that can be class names.
 - **Breaking:** Python: a `SpectroDataset` receives the exact float64 values of the spectra,
   the processings and the targets, from files and from arrays. IO rounded the spectra to
   float32 before the SDK had them, and refused an explicit `float64` request. nirs4all 1.11
