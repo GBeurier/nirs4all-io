@@ -2,6 +2,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust: the public dataset record has the operations that Core did itself. `join_sources` makes
+  one matrix of all sources, `declare_groups` writes the groups of metadata columns, and
+  `samples_without_target` names the samples without a value for a target.
 - Dataset configurations accept the short forms of the Python SDK in every language: `folder`
   beside other keys, `files`, `sources` with one entry for each instrument, `variations`,
   `val_x`, `val_y`, `val_group` and `target_column`. `usecols`, `index_col`, `skiprows` and

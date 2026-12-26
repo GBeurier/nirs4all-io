@@ -1077,6 +1077,68 @@ pub fn group_hides_origins(normalized: &Value) -> bool {
         .zip(groups)
         .any(|(origin, group)| *first.entry(origin.as_str()).or_insert(group) != group)
 }
+/// The samples of a normalized dataset object without a value for one of its targets.
+pub fn samples_without_target(raw: &Value) -> Vec<&str> {
+    let masks = raw["target_mask"]["values"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    let samples = raw["sample_ids"].as_array().into_iter().flatten();
+    let hidden = samples.zip(masks).filter(|(_, mask)| !complete_mask(mask));
+    hidden.filter_map(|(id, _)| id.as_str()).collect()
+}
+fn complete_mask(value: &Value) -> bool {
+    value.as_bool().unwrap_or_else(|| {
+        value
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(complete_mask))
+    })
+}
+/// Write the groups of the metadata `columns` in a record. With several columns, a group is a
+/// combination of their values. Groups that the record already has must be the same ones.
+pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<()> {
+    let data = &mut record["dataset"];
+    let names = data["sample_ids"].as_array().cloned().unwrap_or_default();
+    let mut labels = vec![Vec::new(); names.len()];
+    for column in columns {
+        let values = data["metadata"][column].as_array();
+        let values = values.filter(|values| values.len() == names.len());
+        let values = values.ok_or_else(|| {
+            let known = data["metadata"].as_object().into_iter().flatten();
+            let known = known.map(|(name, _)| format!("`{name}`"));
+            let known = known.collect::<Vec<_>>().join(", ");
+            format!("the metadata of the dataset has no column `{column}`; it has: {known}")
+        })?;
+        for ((label, value), name) in labels.iter_mut().zip(values).zip(&names) {
+            let text = metadata_text(value).filter(|text| !text.trim().is_empty());
+            label.push(text.ok_or_else(|| format!("sample {name} has no `{column}`"))?);
+        }
+    }
+    let labels = labels.into_iter().map(|mut label| match label.len() {
+        1 => label.remove(0),
+        _ => json!(label).to_string(),
+    });
+    let labels = labels.collect::<Vec<_>>();
+    if let Some(declared) = data["groups"]["values"].as_array() {
+        let declared = declared.iter().map(Value::to_string).collect::<Vec<_>>();
+        let pairs = declared.iter().zip(&labels).collect::<BTreeSet<_>>();
+        let known = declared.iter().collect::<BTreeSet<_>>().len();
+        let named = labels.iter().collect::<BTreeSet<_>>().len();
+        if known != pairs.len() || named != pairs.len() {
+            return fail(
+                "the dataset has other groups than those of these columns; keep one of them",
+            );
+        }
+        return Ok(());
+    }
+    let width = labels.iter().map(|label| label.chars().count()).max();
+    data["groups"] = json!({
+        "dtype": format!("<U{}", width.unwrap_or_default()),
+        "shape": [labels.len()],
+        "values": labels,
+    });
+    Ok(())
+}
 fn mask_true(shape: &[usize]) -> Value {
     if shape.is_empty() {
         json!(true)
@@ -1703,13 +1765,6 @@ fn matrix_dataset_package_impl(
     } else {
         Some(dimensions(&raw["y"]["shape"])?)
     };
-    fn complete_mask(value: &Value) -> bool {
-        value.as_bool().unwrap_or_else(|| {
-            value
-                .as_array()
-                .is_some_and(|rows| rows.iter().all(complete_mask))
-        })
-    }
     if !allow_masked && !raw["y"].is_null() && !complete_mask(&raw["target_mask"]["values"]) {
         return fail("Matrix projection requires observed targets");
     }
@@ -2051,6 +2106,70 @@ pub fn projected_matrix_dataset(
         "array":{"dtype":"float64","shape":[ids.len(),features.len()],"values":rows},
         "presence_mask":{"dtype":"bool","shape":[ids.len()],"values":vec![true;ids.len()]}}]);
     Ok((normalize_dataset(&normalized)?, provenance))
+}
+
+/// The number of columns of a source with one row of numbers for each sample.
+pub fn source_width(source: &Value) -> DatasetResult<usize> {
+    let shape = source["array"]["shape"].as_array();
+    match shape.map(Vec::as_slice) {
+        Some([_, columns]) if source["source_kind"] != "ragged_series" => {
+            Ok(columns.as_u64().unwrap_or_default() as usize)
+        }
+        _ => Err(format!(
+            "the source {} has no fixed row of numbers for each sample; name the source to read with `source_id`, or use a multimodal pipeline",
+            source["name"]
+        )),
+    }
+}
+/// The projection of a source that keeps its columns as they are.
+pub fn unchanged_projection(source: &Value) -> DatasetResult<Value> {
+    let width = source_width(source)?;
+    let names = match &source["feature_names"] {
+        Value::Null => json!((0..width).map(|i| format!("x{i}")).collect::<Vec<_>>()),
+        names => names.clone(),
+    };
+    Ok(json!({
+        "source_id": source["name"], "sample_ids": source["sample_ids"],
+        "array": source["array"], "feature_names": names, "presence_encoded": false,
+    }))
+}
+/// The sources of a normalized record as one matrix, joined by sample. Each sample needs a
+/// row in every source.
+pub fn join_sources(record: &Value) -> DatasetResult<Value> {
+    let raw = &record["dataset"];
+    let sources = raw["sources"]
+        .as_array()
+        .ok_or("the dataset has no source")?;
+    let mut projections = Vec::with_capacity(sources.len());
+    for source in sources {
+        let present = source["presence_mask"]["values"].as_array();
+        let absent = present
+            .into_iter()
+            .flatten()
+            .zip(raw["sample_ids"].as_array().into_iter().flatten());
+        let absent = absent.filter(|(present, _)| **present != true);
+        let absent = absent.filter_map(|(_, id)| id.as_str()).collect::<Vec<_>>();
+        if !absent.is_empty() {
+            let shown = absent
+                .iter()
+                .take(10)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "the source {} has no row for {} sample(s): {shown}; leave these samples or this source out, or use a multimodal pipeline",
+                source["name"],
+                absent.len()
+            ));
+        }
+        let mut projection = unchanged_projection(source)?;
+        let dtype = projection["array"]["dtype"].as_str().unwrap_or_default();
+        if dtype.contains("int") {
+            projection["array"]["dtype"] = json!("float64");
+        }
+        projections.push(projection);
+    }
+    Ok(projected_matrix_dataset(record, &projections)?.0)
 }
 
 /// Label the unchanged tagged-binary64 owner preimage without adding a prefix.

@@ -1,7 +1,8 @@
 use nirs4all_io_core::public_dataset::{
-    canonical_content_bytes, canonical_content_tree, dataset_content_bytes, dense_dataset_package,
-    matrix_dataset_package, multimodal_runtime_input, normalize_dataset,
-    normalize_masked_ragged_dataset, public_source_schema, u07_sources,
+    canonical_content_bytes, canonical_content_tree, dataset_content_bytes, declare_groups,
+    dense_dataset_package, join_sources, matrix_dataset_package, multimodal_runtime_input,
+    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema,
+    samples_without_target, u07_sources,
 };
 use serde_json::{json, Value};
 fn input() -> Value {
@@ -628,6 +629,90 @@ fn projected_native_features_join_by_identity_and_refuse_unencoded_presence() {
     assert!(masked_matrix_dataset_package(&record, "native_features").is_ok());
     projections[0]["sample_ids"] = json!(["d", "c", "b", "foreign"]);
     assert!(projected_matrix_dataset(&value, &projections).is_err());
+}
+
+#[test]
+fn metadata_columns_declare_the_groups_of_a_record() {
+    let columns = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut record = input();
+    record["dataset"]["metadata"] = json!({
+        "plant": ["p1", "p1", "p2", "p2"], "year": [2024.0, 2025, 2024, 2024],
+        "plot": ["1", "2", " ", "3"]
+    });
+    let mut one = record.clone();
+    declare_groups(&mut one, &columns(&["year"])).unwrap();
+    let groups = json!({"dtype": "<U4", "shape": [4], "values": ["2024", "2025", "2024", "2024"]});
+    assert_eq!(one["dataset"]["groups"], groups);
+    let error = declare_groups(&mut one, &columns(&["plant"])).unwrap_err();
+    assert!(error.contains("other groups"), "{error}");
+    let mut two = record.clone();
+    declare_groups(&mut two, &columns(&["plant", "year"])).unwrap();
+    let group = &two["dataset"]["groups"]["values"];
+    assert_eq!(group[0], r#"["p1","2024"]"#);
+    assert_eq!(group[2], group[3]);
+    normalize_dataset(&two).unwrap();
+    // The same groups under other names stay as the record has them.
+    record["dataset"]["groups"] =
+        json!({"dtype": "<U1", "shape": [4], "values": ["a", "a", "b", "b"]});
+    let before = record.clone();
+    declare_groups(&mut record, &columns(&["plant"])).unwrap();
+    assert_eq!(record, before);
+    for (column, reason) in [
+        ("plot", r#"sample "c" has no `plot`"#),
+        ("tree", "no column `tree`; it has: `plant`, `plot`, `year`"),
+    ] {
+        let error = declare_groups(&mut record, &columns(&[column])).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn sources_join_by_sample_into_one_matrix() {
+    let mut record = input();
+    record["schema"] = json!("nirs4all.dataset.v2");
+    record["schema_version"] = json!(2);
+    record["dataset"]["source_alignment"] = json!("left");
+    let mut counts = record["dataset"]["sources"][0].clone();
+    counts["name"] = json!("counts");
+    counts["sample_ids"] = json!(["a", "b", "c", "d"]);
+    counts["axis_coordinates"] = json!({});
+    counts["axis_units"] = json!({});
+    counts["array"] = json!({"dtype":"int64","shape":[4,2],"values":[[1,2],[3,4],[5,6],[7,8]]});
+    record["dataset"]["sources"]
+        .as_array_mut()
+        .unwrap()
+        .push(counts);
+    let joined = join_sources(&normalize_dataset(&record).unwrap()).unwrap();
+    let [source] = joined["dataset"]["sources"].as_array().unwrap().as_slice() else {
+        panic!("one source")
+    };
+    assert_eq!(source["array"]["dtype"], "float64");
+    assert_eq!(source["array"]["values"][1], json!([3.0, 4.0, 3.0, 4.0]));
+    assert_eq!(source["feature_names"][2], "counts:x0");
+    let counts = &mut record["dataset"]["sources"][1];
+    counts["sample_ids"] = json!(["a", "b", "d"]);
+    counts["array"] = json!({"dtype":"int64","shape":[3,2],"values":[[1,2],[3,4],[7,8]]});
+    let error = join_sources(&normalize_dataset(&record).unwrap()).unwrap_err();
+    assert!(
+        error.contains(r#""counts" has no row for 1 sample(s): c"#),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_record_names_its_samples_without_a_target() {
+    let mut raw = input()["dataset"].take();
+    assert!(samples_without_target(&raw).is_empty());
+    raw["target_mask"] =
+        json!({"values": [[true, true], [true, false], [false, false], [true, true]]});
+    assert_eq!(samples_without_target(&raw), ["b", "c"]);
+    raw["target_mask"] = json!({"values": [true, false, true, true]});
+    assert_eq!(samples_without_target(&raw), ["b"]);
 }
 
 #[test]
