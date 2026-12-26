@@ -25,12 +25,12 @@ use nirs4all_io_core::spec::enums::PartitionBy;
 use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 
-use super::archive::is_zip;
+use super::archive::is_archive;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
     decode_parquet_columns, decode_workbook, is_parquet_path, is_spreadsheet_path,
-    read_source_bytes, read_zip_member,
+    read_archive_member, read_source_bytes,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -232,7 +232,7 @@ fn gather_sources(
     }
     let mut out: Vec<InMemorySource> = Vec::with_capacity(inputs.len());
     for (name, (path, members)) in inputs {
-        let payload = if is_zip(&path) {
+        let payload = if is_archive(&path) {
             archive_payload(&path, members, budget)?
         } else {
             let parquet_columns = parquet_projections
@@ -255,17 +255,17 @@ fn variation_params(source: &LoadingParams, variation: &LoadingParams) -> Loadin
     }
 }
 
-/// The members of a ZIP archive that its sources read, each decoded by its own
+/// The members of an archive that its sources read, each decoded by its own
 /// extension. The archive is read once.
 fn archive_payload(
     path: &Path,
     members: Vec<Option<Value>>,
     budget: &mut ReadBudget,
 ) -> Result<SourcePayload, SpecError> {
-    let raw = budget.read_raw(path)?;
+    let raw = budget.read_archive(path)?;
     let mut payloads = Vec::with_capacity(members.len());
     for member in members {
-        let (entry, bytes) = read_zip_member(path, &raw, member.as_ref(), budget)?;
+        let (entry, bytes) = read_archive_member(path, &raw, member.as_ref(), budget)?;
         payloads.push((member, decode_payload(&entry, bytes, None, budget)?));
     }
     if payloads.len() == 1 {

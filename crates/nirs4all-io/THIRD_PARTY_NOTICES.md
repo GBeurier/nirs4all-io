@@ -51,7 +51,9 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `glob` | `MIT OR Apache-2.0` | https://github.com/rust-lang/glob |
 | `flate2` | `MIT OR Apache-2.0` | https://github.com/rust-lang/flate2-rs |
 | `zip` | `MIT` | https://github.com/zip-rs/zip2 |
-| `calamine`, `quick-xml` (through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
+| `calamine`, `quick-xml` (also through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
+| `lzma-rs` | `MIT` | https://github.com/gendx/lzma-rs |
+| `crc`, `crc-catalog` (through `lzma-rs`) | `MIT OR Apache-2.0` | https://github.com/mrhooray/crc-rs, https://github.com/akhilles/crc-catalog |
 | `encoding_rs` (through `calamine`) | `MIT AND BSD-3-Clause` selected from `(Apache-2.0 OR MIT) AND BSD-3-Clause` | https://github.com/hsivonen/encoding_rs |
 | `byteorder` (through `calamine`) | `Unlicense OR MIT` | https://github.com/BurntSushi/byteorder |
 | `codepage`, `atoi_simd`, `fast-float2`, `simdutf8`, `scopeguard`, `debug_unsafe`, `multiversion_no_op`, `core_detect` (through `calamine`) | `MIT OR Apache-2.0` | https://crates.io |

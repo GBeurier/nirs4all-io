@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-//! Which entry of a ZIP archive a source reads.
+//! Which entry of a ZIP or tar archive a source reads.
 //!
 //! `params.format.member` names it. Without a name, the archive is read only
 //! when one entry can be the data: a table must never be taken from another
@@ -35,9 +35,128 @@ fn contains(list: &str, word: &str) -> bool {
     list.split(' ').any(|known| known == word)
 }
 
+fn ends_with(path: &Path, endings: &[&str]) -> bool {
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    endings.iter().any(|ending| name.ends_with(ending))
+}
+
 pub(crate) fn is_zip(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    ends_with(path, &[".zip"])
+}
+
+/// A file that holds others: the source reads one of them.
+pub(crate) fn is_archive(path: &Path) -> bool {
+    let tar = [
+        ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2",
+    ];
+    is_zip(path) || ends_with(path, &tar)
+}
+
+pub(crate) fn is_gzip(path: &Path) -> bool {
+    ends_with(path, &[".gz", ".tgz"])
+}
+
+pub(crate) fn is_xz(path: &Path) -> bool {
+    ends_with(path, &[".xz", ".txz"])
+}
+
+/// No reader of bzip2 is part of IO.
+pub(crate) fn refuse_bzip2(path: &Path) -> Result<(), SpecError> {
+    if ends_with(path, &[".bz2", ".tbz2"]) {
+        return Err(SpecError::new(format!(
+            "bzip2 files are not supported: decompress {} with `bunzip2`, or save it as .gz or .xz",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// The names and the contents of the files of a tar archive, in its order. It knows the
+/// long names of GNU tar and of POSIX (`path` of a `x` header).
+pub(crate) fn tar_files<'a>(
+    path: &Path,
+    raw: &'a [u8],
+) -> Result<Vec<(String, &'a [u8])>, SpecError> {
+    const BLOCK: usize = 512;
+    let broken =
+        |reason: &str| SpecError::new(format!("tar open failed for {}: {reason}", path.display()));
+    let text = |field: &[u8]| {
+        let end = field.iter().position(|byte| *byte == 0);
+        String::from_utf8_lossy(&field[..end.unwrap_or(field.len())]).into_owned()
+    };
+    let number = |field: &[u8]| {
+        // GNU tar writes a size of 8 GiB or more as a binary number.
+        if field[0] & 0x80 != 0 {
+            let digits = field[1..].iter();
+            return digits.fold(Some(usize::from(field[0] & 0x7f)), |number, byte| {
+                number?.checked_mul(256)?.checked_add(usize::from(*byte))
+            });
+        }
+        let digits = text(field);
+        usize::from_str_radix(digits.trim(), 8).ok()
+    };
+    let (mut files, mut at, mut long) = (Vec::new(), 0, None);
+    while let Some(header) = raw.get(at..at + BLOCK) {
+        if header.iter().all(|byte| *byte == 0) {
+            break;
+        }
+        // The checksum counts its own eight bytes as spaces.
+        let sum = header.iter().enumerate();
+        let sum = sum.map(|(at, byte)| {
+            if (148..156).contains(&at) {
+                32
+            } else {
+                usize::from(*byte)
+            }
+        });
+        if number(&header[148..156]) != Some(sum.sum()) {
+            return Err(broken("a header is not one of a tar archive"));
+        }
+        let size = number(&header[124..136]).ok_or_else(|| broken("a file has no size"))?;
+        let first = at + BLOCK;
+        let content = first.checked_add(size).and_then(|end| raw.get(first..end));
+        let content = content.ok_or_else(|| broken("it ends in the middle of a file"))?;
+        at = first + size.next_multiple_of(BLOCK);
+        match header[156] {
+            b'L' => long = Some(text(content)),
+            b'x' => long = pax_path(content).or(long),
+            // A folder has a name that ends with `/`, as in a ZIP archive.
+            b'0' | 0 | b'5' | b'7' => {
+                let (name, prefix) = (text(&header[..100]), text(&header[345..500]));
+                let posix = &header[257..263] == b"ustar\0" && !prefix.is_empty();
+                let name = if posix {
+                    format!("{prefix}/{name}")
+                } else {
+                    name
+                };
+                let mut name = long.take().unwrap_or(name);
+                if header[156] == b'5' && !name.ends_with('/') {
+                    name.push('/');
+                }
+                files.push((name, content));
+            }
+            b'K' | b'g' => {}
+            _ => long = None,
+        }
+    }
+    if files.is_empty() && at == 0 {
+        return Err(broken("it is empty"));
+    }
+    Ok(files)
+}
+
+/// The `path` of the records `<length> <key>=<value>\n` of a POSIX header.
+fn pax_path(mut records: &[u8]) -> Option<String> {
+    let mut path = None;
+    while let Some(space) = records.iter().position(|byte| *byte == b' ') {
+        let length: usize = std::str::from_utf8(&records[..space]).ok()?.parse().ok()?;
+        let record = records.get(space + 1..length.checked_sub(1)?)?;
+        if let Some(value) = record.strip_prefix(b"path=") {
+            path = Some(String::from_utf8_lossy(value).into_owned());
+        }
+        records = records.get(length..)?;
+    }
+    path
 }
 
 fn is_hidden(name: &str) -> bool {

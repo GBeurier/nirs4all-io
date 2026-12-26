@@ -35,7 +35,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ProjectionMask;
 use serde_json::Value;
 
-use super::archive::is_zip;
+use super::archive::is_archive;
 use super::frame::{Cell, Column, Frame};
 use super::limits::{limit_error, LoadLimits, ReadBudget};
 
@@ -51,12 +51,11 @@ fn check_envi_header(path: &Path, header: &Path, bytes: &[u8]) -> Result<(), Spe
     Ok(())
 }
 
-/// Content of a file that is no ZIP archive, for the decoder of its extension.
+/// Content of a file that is no archive, for the decoder of its extension.
 pub(crate) fn read_source_bytes(
     path: &Path,
     budget: &mut ReadBudget,
 ) -> Result<Vec<u8>, SpecError> {
-    refuse_xls(path)?;
     if is_spreadsheet_path(path) || is_parquet_path(path) {
         return budget.read_raw(path);
     }
@@ -113,18 +112,17 @@ fn check_tabular_bytes(path: &Path, bytes: &[u8]) -> Result<(), SpecError> {
     Ok(())
 }
 
-/// The member of a ZIP archive that `params` names, or the only one that can be
+/// The member of an archive that `params` names, or the only one that can be
 /// the data: its path (the archive, then the member) and its content. The caller
 /// decodes it by its own extension.
-pub(crate) fn read_zip_member(
+pub(crate) fn read_archive_member(
     path: &Path,
     raw: &[u8],
     member: Option<&Value>,
     budget: &mut ReadBudget,
 ) -> Result<(PathBuf, Vec<u8>), SpecError> {
-    let (name, bytes) = budget.zip_member(path, raw, member)?;
+    let (name, bytes) = budget.archive_member(path, raw, member)?;
     let entry = path.join(name);
-    refuse_xls(&entry)?;
     check_tabular_bytes(&entry, &bytes)?;
     Ok((entry, bytes))
 }
@@ -150,18 +148,59 @@ pub(crate) fn is_spreadsheet_path(path: &Path) -> bool {
     )
 }
 
-fn refuse_xls(path: &Path) -> Result<(), SpecError> {
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
-    {
-        return Err(SpecError::new(format!(
-            "legacy .xls workbooks are not supported: save {} as .xlsx or export the sheet as CSV",
+fn is_xls(path: &Path) -> bool {
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
+}
+
+/// The sheets of a workbook of Excel 97 to 2003. A number without decimals is an integer, as in
+/// a `.xlsx` file, and a date is its text.
+fn decode_xls(
+    path: &Path,
+    raw: &[u8],
+    budget: &mut ReadBudget,
+) -> Result<Vec<Sheet<SheetCell>>, SpecError> {
+    use calamine::{Data, Reader, Xls};
+    let failed = |error: calamine::XlsError| {
+        SpecError::new(format!(
+            "spreadsheet read failed for {}: {error}",
             path.display()
-        )));
+        ))
+    };
+    let mut workbook: Xls<_> = Xls::new(std::io::Cursor::new(raw)).map_err(failed)?;
+    let mut sheets = Vec::new();
+    for name in workbook.sheet_names() {
+        let cells = workbook.worksheet_range(&name).map_err(failed)?;
+        let Some((height, width)) = cells.end().map(|(row, col)| (row + 1, col + 1)) else {
+            sheets.push((name, Vec::new()));
+            continue;
+        };
+        // An empty cell takes the memory of a full one.
+        budget.charge_decoded(u64::from(height) * u64::from(width))?;
+        let mut rows = vec![vec![SheetCell::Cell(Cell::Na); width as usize]; height as usize];
+        let (top, left) = cells.start().unwrap_or_default();
+        for (row, col, cell) in cells.used_cells() {
+            let (row, col) = (row + top as usize, col + left as usize);
+            rows[row][col] = match cell {
+                Data::Int(value) => SheetCell::IntegerLexeme(value.to_string()),
+                Data::Float(value) if value.fract() == 0.0 && value.abs() < 1e15 => {
+                    SheetCell::IntegerLexeme(format!("{value}"))
+                }
+                Data::Float(value) => SheetCell::Cell(Cell::Float(*value)),
+                Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => {
+                    SheetCell::Cell(Cell::Str(text.clone()))
+                }
+                Data::Bool(value) => SheetCell::Cell(Cell::Bool(*value)),
+                Data::DateTime(date) => SheetCell::Cell(match date.as_datetime() {
+                    Some(date) => Cell::Str(date.to_string()),
+                    None => Cell::Float(date.as_f64()),
+                }),
+                Data::Error(_) | Data::Empty => SheetCell::Cell(Cell::Na),
+            };
+        }
+        sheets.push((name, rows));
     }
-    Ok(())
+    Ok(sheets)
 }
 
 /// Decode physical cells through Formats, retaining IO's sparse-grid guard.
@@ -170,6 +209,9 @@ pub(crate) fn decode_workbook(
     raw: &[u8],
     budget: &mut ReadBudget,
 ) -> Result<Vec<Sheet<SheetCell>>, SpecError> {
+    if is_xls(path) {
+        return decode_xls(path, raw, budget);
+    }
     let workbook =
         decode_xlsx_cells(raw, &path.to_string_lossy(), budget.xlsx_limits()).map_err(|error| {
             match error {
@@ -734,10 +776,10 @@ pub fn read_table_with_limits(
     limits: LoadLimits,
 ) -> Result<Frame, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
-    let (path, bytes) = if is_zip(path) {
-        let raw = budget.read_raw(path)?;
+    let (path, bytes) = if is_archive(path) {
+        let raw = budget.read_archive(path)?;
         let member = params.format.values.get("member");
-        read_zip_member(path, &raw, member, &mut budget)?
+        read_archive_member(path, &raw, member, &mut budget)?
     } else {
         (path.to_path_buf(), read_source_bytes(path, &mut budget)?)
     };

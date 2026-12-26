@@ -343,7 +343,7 @@ params:
     columns: null              # Parquet
     variable: null             # MATLAB/.npz
     key: null                  # .npz
-    member: null               # .zip: name of the file to read, such as data/x.csv
+    member: null               # .zip, .tar: name of the file to read, such as data/x.csv
     signal: null               # vendor records: name of the signal to load
 ```
 
@@ -353,10 +353,11 @@ or `cm-1`) if there is one, cm-1 if the axis reaches beyond 3000, and nm
 otherwise. It cannot recognize a short wavenumber axis: 700 to 1700 cm-1 is
 proposed in nm.
 
-The native loader reads delimited text (also in `.gz`), `.xlsx`, `.xlsm`, Parquet,
-and one of these files in a `.zip`. It refuses other binary files. The
+The native loader reads delimited text (also in `.gz` and `.xz`), `.xlsx`, `.xlsm`, `.xls`,
+Parquet, and one of these files in a `.zip`, `.tar`, `.tar.gz` or `.tar.xz`. It refuses other
+binary files, and bzip2 files: decompress them with `bunzip2`. The
 Python binding reads `.npy`, `.npz` (`key`) and `.mat` (`variable`) files that a configuration
-names, with NumPy and SciPy. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
+names, with NumPy and SciPy. A MATLAB 7.3 file also needs h5py. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
 `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
 Parquet. A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the
@@ -372,7 +373,7 @@ show. They are `removed_columns` (position and name) of the `width` columns when
 is `remove_feature`, the first `text_in_features` (a text cell among the spectra is
 a missing value), and `first_row_looks_like_a_sample`.
 
-`member` names the file to read in a `.zip`: its full name in the archive, or its
+`member` names the file to read in a `.zip` or a tar archive: its full name in the archive, or its
 position from 0. It can stand in `format` or beside the other parameters, so a
 legacy dict names it in its `*_params`:
 
@@ -381,14 +382,14 @@ legacy dict names it in its `*_params`:
   train_y: data.zip, train_y_params: { member: targets/cal.csv } }
 ```
 
-Without `member`, a `.zip` is read only when one of its files can be the data.
+Without `member`, an archive is read only when one of its files can be the data.
 Files that cannot are folders, hidden files, documentation (`README*`, `LICENSE`,
 `CHANGELOG` and similar names, `.md`, `.pdf`, `.html`, images), descriptions in
 `.json`, `.xml`, `.yaml`, `.toml` or `.ini`, and files after the first one whose
 extension belongs to no format of the
 [nirs4all-formats catalogue](https://github.com/GBeurier/nirs4all-formats/blob/main/docs/SUPPORTED_FORMATS.md).
 An archive with several data files is refused, and the message lists them. For
-other files, `member` has no effect. Tar archives are not read.
+other files, `member` has no effect.
 
 Native IO refuses explicit `mean` and `median` fill methods at spec admission,
 including under inactive `ignore` or drop policies and without missing data.
@@ -747,9 +748,9 @@ Beside `sources`, write parameters in `params` or in the source, and filters in 
 
 | Input | Extensions | Status | Entry point |
 |---|---|---|---|
-| Delimited text | `.csv`, `.tsv`, `.txt`; gzip or ZIP containers | ✅ | Native table loader |
+| Delimited text | `.csv`, `.tsv`, `.txt`; `.gz` or `.xz` beside it, or in a `.zip`, `.tar`, `.tar.gz` or `.tar.xz` | ✅ | Native table loader |
 | Parquet | `.parquet`, `.pq` | ✅ | Native table loader |
-| Excel | `.xlsx`, `.xlsm` | ✅ | Native typed cells via Formats. Select the worksheet with `format.sheet_name`, or `sheet_name` beside it. Legacy `.xls` is refused. |
+| Excel | `.xlsx`, `.xlsm`, `.xls` | ✅ | Native typed cells via Formats. Select the worksheet with `format.sheet_name`, or `sheet_name` beside it. |
 | Arrays and DataFrames | In-memory values | ✅ | Python binding, as `(X, y)`, `{X, y, metadata}` or where a configuration names a file (`train_x: X`). Decode an array file before passing its values to IO. |
 | Vendor spectroscopy records | Supported Formats extensions | 🟡 | Decode with Formats, then use the [named-record API](API.md#rust-named-spectral-records). |
 

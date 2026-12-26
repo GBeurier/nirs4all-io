@@ -137,11 +137,6 @@ fn refuses_unknown_worksheets_and_unsupported_options() {
         err.contains(r#"worksheet "absent" not found; available: ["spectra", "refs"]"#),
         "{err}"
     );
-    let err = read_error("legacy.xls", &LoadingParams::default());
-    assert!(
-        err.contains("legacy .xls workbooks are not supported"),
-        "{err}"
-    );
     for (option, value) in [
         ("columns", json!([0])),
         ("skiprows", json!([0])),
