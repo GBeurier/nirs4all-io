@@ -3,8 +3,7 @@
 //!
 //! Supports csv-nirs4all (columns of TRAIN ids, val = complement),
 //! csv-assignment (a `fold` column of VAL membership, train = complement),
-//! JSON (`[{train, val|test}]`) and TXT (alternating train/val lines). YAML
-//! lands with the PyYAML-1.1 shim.
+//! JSON and YAML (`[{train, val|test}]`) and TXT (alternating train/val lines).
 //!
 //! This is the pure, fs-free parser: it consumes already-read text plus a
 //! resolved format. The facade reads the file and infers the format from the
@@ -28,9 +27,9 @@ pub fn parse_fold_str(text: &str, fmt: &str) -> Result<Vec<Fold>, SpecError> {
             &crate::canonical_json::parse_json_value(text)
                 .map_err(|e| SpecError::new(format!("fold JSON: {e}")))?,
         ),
-        "yaml" | "yml" => Err(SpecError::new(
-            "YAML fold files land with the PyYAML-1.1 shim; use CSV/JSON/TXT for now",
-        )),
+        "yaml" | "yml" => parse_json(
+            &yaml_serde::from_str(text).map_err(|e| SpecError::new(format!("fold YAML: {e}")))?,
+        ),
         "txt" => parse_txt(text),
         other => Err(SpecError::new(format!(
             "unsupported fold-file format: {other:?}"
@@ -250,6 +249,13 @@ mod tests {
     }
 
     #[test]
+    fn yaml_has_the_entries_of_json() {
+        let block = "- train: [0, 1, 2]\n  val:\n    - 3\n- {train: [3], test: [0, 1, 2]}\n";
+        let expected = vec![(vec![0, 1, 2], vec![3]), (vec![3], vec![0, 1, 2])];
+        assert_eq!(parse_fold_str(block, "yaml").unwrap(), expected);
+    }
+
+    #[test]
     fn txt_alternating() {
         let folds = parse_fold_str("0,1,2\n3,4\n", "txt").unwrap();
         assert_eq!(folds, vec![(vec![0, 1, 2], vec![3, 4])]);
@@ -267,6 +273,10 @@ mod strict_fold_parser_tests {
             ("json", r#"[{"train":[1.0],"val":[5]}]"#),
             ("json", r#"[{"train":["1"],"val":[5]}]"#),
             ("json", r#"[{"train":1,"val":[5]}]"#),
+            ("yaml", "- {train: [yes], val: [5]}"),
+            ("yaml", "- {train: [1.0], val: [5]}"),
+            ("yaml", "- {train: ['1'], val: [5]}"),
+            ("yaml", "train: [1]"),
             ("txt", "1.0\n5\n"),
             ("csv", "fold_0\n1.0\n"),
             ("csv", "sample_id,fold\n1.0,0\n5,1\n"),

@@ -13,6 +13,7 @@
   `declare_groups` writes the groups of metadata columns, and
   `samples_without_target` names the samples without a value for a target. The rows of one
   partition without a value in a column are one group, and `declare_groups` returns a warning.
+- Rust: a file of folds can be YAML, with the entries of the JSON form. It was refused.
 - A metadata column of a dataset record is text in every partition, also in one without any
   value for it. `emit` refused such a dataset: "metadata layout differs".
 - Python: `dataset` accepts a source whose absent rows hold NaN. The record has zeros there.
