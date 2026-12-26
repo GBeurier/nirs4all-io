@@ -1,8 +1,8 @@
 use nirs4all_io_core::public_dataset::{
-    canonical_content_bytes, canonical_content_tree, dataset_content_bytes, declare_groups,
-    dense_dataset_package, join_sources, matrix_dataset_package, multimodal_runtime_input,
-    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema,
-    samples_without_target, u07_sources,
+    absent_samples, canonical_content_bytes, canonical_content_tree, dataset_content_bytes,
+    declare_groups, dense_dataset_package, is_table, join_sources, matrix_dataset_package,
+    multimodal_runtime_input, normalize_dataset, normalize_masked_ragged_dataset,
+    public_source_schema, samples_without_target, u07_sources,
 };
 use serde_json::{json, Value};
 fn input() -> Value {
@@ -695,7 +695,7 @@ fn sources_join_by_sample_into_one_matrix() {
         .as_array_mut()
         .unwrap()
         .push(counts);
-    let joined = join_sources(&normalize_dataset(&record).unwrap()).unwrap();
+    let joined = join_sources(&normalize_dataset(&record).unwrap(), false).unwrap();
     let [source] = joined["dataset"]["sources"].as_array().unwrap().as_slice() else {
         panic!("one source")
     };
@@ -705,11 +705,70 @@ fn sources_join_by_sample_into_one_matrix() {
     let counts = &mut record["dataset"]["sources"][1];
     counts["sample_ids"] = json!(["a", "b", "d"]);
     counts["array"] = json!({"dtype":"int64","shape":[3,2],"values":[[1,2],[3,4],[7,8]]});
-    let error = join_sources(&normalize_dataset(&record).unwrap()).unwrap_err();
+    let record = normalize_dataset(&record).unwrap();
+    let error = join_sources(&record, false).unwrap_err();
     assert!(
         error.contains(r#""counts" has no row for 1 sample(s): c"#),
         "{error}"
     );
+    assert_eq!(absent_samples(&record["dataset"]["sources"][1]), ["c"]);
+    // One more column for each source.
+    let joined = join_sources(&record, true).unwrap();
+    let source = &joined["dataset"]["sources"][0];
+    let names = [
+        "spectra:presence",
+        "counts:x0",
+        "counts:x1",
+        "counts:presence",
+    ];
+    assert_eq!(source["feature_names"].as_array().unwrap()[2..], names);
+    assert_eq!(
+        source["array"]["values"][1],
+        json!([3.0, 4.0, 1.0, 3.0, 4.0, 1.0])
+    );
+    assert_eq!(
+        source["array"]["values"][2],
+        json!([5.0, 6.0, 1.0, 0.0, 0.0, 0.0])
+    );
+}
+
+#[test]
+fn images_and_tables_join_as_rows_of_numbers() {
+    let mut record = input();
+    let raw = &mut record["dataset"];
+    raw["sources"] = json!([
+        {"name": "image", "sample_ids": ["a", "b", "c", "d"], "representation_id": "gray_image",
+         "axes": ["sample", "height", "width"], "feature_names": null, "axis_units": {}, "axis_coordinates": {},
+         "array": {"dtype": "float64", "shape": [4, 2, 2],
+                   "values": [[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]], [[9.0, 10.0], [11.0, 12.0]], [[0.0, 0.0], [0.0, 0.0]]]}},
+        {"name": "site", "sample_ids": ["a", "b", "c", "d"], "representation_id": "tabular_mixed",
+         "axes": ["sample", "column"], "feature_names": ["age", "soil"], "axis_units": {}, "axis_coordinates": {},
+         "array": {"dtype": "object", "shape": [4, 2], "values": [[1.5, "clay"], [2, null], [3, "2"], [4, true]]}},
+    ]);
+    let record = normalize_dataset(&record).unwrap();
+    let sources = record["dataset"]["sources"].as_array().unwrap();
+    assert_eq!(
+        sources.iter().map(is_table).collect::<Vec<_>>(),
+        [false, true]
+    );
+    let joined = join_sources(&record, false).unwrap();
+    let source = &joined["dataset"]["sources"][0];
+    assert_eq!(
+        source["array"]["values"],
+        json!([
+            [1.0, 2.0, 3.0, 4.0, 1.5, 0.0],
+            [5.0, 6.0, 7.0, 8.0, 2.0, 0.0],
+            [9.0, 10.0, 11.0, 12.0, 3.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 4.0, 0.0]
+        ])
+    );
+    // A word, a cell without a value and the text of a number are three things.
+    let words = &joined["dataset"]["metadata"];
+    assert_eq!(
+        words["site:soil"],
+        json!([r#""clay""#, "null", r#""2""#, "true"])
+    );
+    assert!(words.get("site:age").is_none());
 }
 
 #[test]
