@@ -368,14 +368,19 @@ fn load_spec_and_package(
     Ok((spec, package))
 }
 
-/// Keep the missing cells of the tables of the host, unless the configuration declares a policy.
+/// Keep the missing cells of the tables in memory, unless the configuration declares a policy.
+/// Their name is `<key>`, and a table that the host read from a file has the name of the file.
 fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
     use nirs4all_io_core::spec::enums::NaPolicy;
 
     if spec.params.na.policy != NaPolicy::Auto {
         return;
     }
-    let is_table = |input: &Value| tables.iter().any(|table| input == table.name.as_str());
+    let names = tables.iter().map(|table| table.name.as_str());
+    let names = names
+        .filter(|name| name.starts_with('<'))
+        .collect::<Vec<_>>();
+    let is_table = |input: &Value| names.iter().any(|name| input == name);
     for source in &mut spec.sources {
         let given = source
             .input
