@@ -2,7 +2,7 @@
 //! column holds the number of its band in `NM`, so the values show which columns were read.
 use nirs4all_io_core::bands::{
     band_positions, bands_in, in_unit, partition_columns, take_training_bands, training_columns,
-    FileBands,
+    unchecked_bands, FileBands,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
@@ -219,6 +219,13 @@ fn columns_without_a_label_are_read_by_position() {
     }
     for new in [bare(&ALL), named(&["x0", "x1", "x2", "x3", "x4"], &ALL)] {
         assert_eq!(read(&new, &bare(&ALL)).unwrap(), (json!(ALL), vec![]));
+    }
+    // A training whose labels count the columns has no band to check.
+    let counts = at(&[0.0, 1.0, 2.0, 3.0, 4.0], json!("index"), &ALL);
+    for trained in [&counts, &named(&["x0", "x1", "x2", "x3", "x4"], &ALL)] {
+        assert_eq!(read(&bare(&ALL), trained).unwrap(), (json!(ALL), vec![]));
+        let schema = public_source_schema(trained, "nir").unwrap();
+        assert_eq!(unchecked_bands("nir", &schema), None);
     }
     // Names that count the columns leave the coordinates of the new rows.
     let schema = |record: &Value| public_source_schema(record, "nir").unwrap();

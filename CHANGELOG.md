@@ -10,6 +10,7 @@
   sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
   `metadata_columns` and `dataset_item`.
 - A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
+- Rust: `bands::unchecked_bands` says nothing about a training whose labels only count its columns.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
 - Rust: `training_record` edits a dataset record before a training: it adds the rows of another
   record, renames the rows of a partition or takes them out, writes the target that an undeclared task learns, and cuts a target into classes.
