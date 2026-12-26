@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+//! Edits of a dataset record before a training: which rows it has, and what its target is.
+//! The caller decides; these functions write the record.
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use serde_json::{json, Map, Value};
+
+use crate::bands::take_training_bands;
+use crate::infer::detect_target_task;
+use crate::public_dataset::{
+    is_row_number, metadata_text, normalize_dataset, public_source_schema, DatasetResult,
+};
+
+/// The partition of each sample. A dataset without partitions gives nothing.
+pub fn partitions(record: &Value) -> impl Iterator<Item = &str> {
+    let given = &record["dataset"]["partitions"];
+    let values = given.as_array().or_else(|| given["values"].as_array());
+    let values = values.into_iter().flatten();
+    values.map(|value| value.as_str().unwrap_or_default())
+}
+
+/// Give the rows of the partition `from` to the partition `to`.
+pub fn rename_partition(record: &mut Value, from: &str, to: &str) {
+    let values = record["dataset"]["partitions"]["values"].as_array_mut();
+    for value in values.into_iter().flatten().filter(|value| *value == from) {
+        *value = json!(to);
+    }
+}
+
+/// Take the rows of a partition out of the record.
+pub fn leave_out_partition(record: &mut Value, partition: &str) {
+    let kept = partitions(record).map(|part| part != partition);
+    let kept = kept.collect::<Vec<_>>();
+    let ids = record["dataset"]["sample_ids"].as_array();
+    let ids = ids.into_iter().flatten().filter_map(Value::as_str);
+    let left = ids.zip(&kept).filter(|(_, kept)| !**kept);
+    let left = left
+        .map(|(id, _)| id.to_owned())
+        .collect::<HashSet<String>>();
+    for key in ["origin_ids", "fold_ids", "copy_of"] {
+        keep(record.get_mut(key), &kept);
+    }
+    let raw = &mut record["dataset"];
+    for key in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
+        keep(raw.get_mut(key), &kept);
+    }
+    for key in ["y", "target_mask", "groups", "partitions"] {
+        keep_array(raw.get_mut(key), &kept);
+    }
+    let columns = raw.get_mut("metadata").and_then(Value::as_object_mut);
+    for column in columns.into_iter().flat_map(|columns| columns.values_mut()) {
+        keep(Some(column), &kept);
+    }
+    for source in raw["sources"].as_array_mut().into_iter().flatten() {
+        // A source can have fewer samples than the dataset, in another order.
+        let ids = source["sample_ids"].as_array().into_iter().flatten();
+        let kept = ids.map(|id| id.as_str().is_none_or(|id| !left.contains(id)));
+        let kept = kept.collect::<Vec<_>>();
+        keep(source.get_mut("sample_ids"), &kept);
+        keep_array(source.get_mut("presence_mask"), &kept);
+        let offsets = source["offsets"]["values"].as_array();
+        let offsets = offsets.into_iter().flatten().filter_map(Value::as_u64);
+        let offsets = offsets.collect::<Vec<_>>();
+        if offsets.is_empty() {
+            keep_array(source.get_mut("array"), &kept);
+            continue;
+        }
+        // Series of different lengths, one after the other.
+        let lengths = offsets.windows(2).map(|ends| ends[1] - ends[0]);
+        let lengths = lengths.zip(&kept).collect::<Vec<_>>();
+        let points = lengths
+            .iter()
+            .flat_map(|(length, kept)| (0..*length).map(|_| **kept));
+        let points = points.collect::<Vec<_>>();
+        for key in ["array", "time_coordinates", "value_validity"] {
+            keep_array(source.get_mut(key), &points);
+        }
+        let mut ends = vec![0];
+        for (length, _) in lengths.iter().filter(|(_, kept)| **kept) {
+            ends.push(ends[ends.len() - 1] + length);
+        }
+        source["offsets"]["shape"] = json!([ends.len()]);
+        source["offsets"]["values"] = json!(ends);
+    }
+}
+
+/// Keep some of the values of a list. An absent field stays absent.
+fn keep(values: Option<&mut Value>, kept: &[bool]) {
+    if let Some(values) = values.and_then(Value::as_array_mut) {
+        let mut kept = kept.iter();
+        values.retain(|_| kept.next().is_none_or(|kept| *kept));
+    }
+}
+
+fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
+    if let Some(array) = array.filter(|array| array.is_object()) {
+        keep(array.get_mut("values"), kept);
+        array["shape"][0] = json!(array["values"].as_array().map_or(0, Vec::len));
+    }
+}
+
+/// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
+/// and take its bands. A row without a group or a unit is one by itself, and a metadata column
+/// that one side lacks is empty there. Rows that have only a number, as `s0`, get the name of
+/// `label` before it. Returns the names of the new rows.
+///
+/// # Errors
+/// When a name is in both records, and when the sources or the targets do not match.
+pub fn append_rows(
+    record: &mut Value,
+    rows: &Value,
+    partition: &str,
+    label: &str,
+    warnings: &mut Vec<String>,
+) -> DatasetResult<Vec<String>> {
+    let fail = |detail: String| Err(format!("`{label}`: {detail}"));
+    let mut whole = normalize_dataset(record)?;
+    let mut rows = normalize_dataset(rows).map_err(|error| format!("`{label}`: {error}"))?;
+    let ids = |record: &Value| {
+        let ids = record["dataset"]["sample_ids"].as_array().into_iter();
+        let ids = ids.flatten().filter_map(Value::as_str);
+        ids.map(String::from).collect::<Vec<_>>()
+    };
+    let known = ids(&whole);
+    let mut names = ids(&rows);
+    if names.iter().all(|name| is_row_number(name)) {
+        let named = |name: &str| format!("{label}:{name}");
+        let origins = rows["origin_ids"].as_array_mut().into_iter().flatten();
+        for origin in origins.filter(|origin| origin.as_str().is_some_and(is_row_number)) {
+            *origin = json!(named(origin.as_str().unwrap_or_default()));
+        }
+        names = names.iter().map(|name| named(name)).collect();
+    }
+    let taken = known.iter().collect::<HashSet<_>>();
+    if let Some(name) = names.iter().find(|name| taken.contains(name)) {
+        return fail(format!("the row `{name}` is also in the dataset"));
+    }
+    let sources = whole["dataset"]["sources"].as_array().into_iter().flatten();
+    let sources = sources.map(|source| source["name"].as_str().unwrap_or_default());
+    let schemas = sources.map(|name| Ok((name.into(), public_source_schema(&whole, name)?)));
+    let schemas = schemas.collect::<DatasetResult<Vec<(String, _)>>>()?;
+    let version = [&whole, &rows].map(|record| record["schema_version"].as_u64());
+    if version[0] < version[1] {
+        whole["schema"] = rows["schema"].take();
+        whole["schema_version"] = json!(version[1]);
+    }
+    for key in ["origin_ids", "fold_ids"] {
+        extend(&mut whole[key], &mut rows[key]);
+    }
+    if !rows["copy_of"].is_null() {
+        return fail("it has copies of rows".into());
+    }
+    if !whole["copy_of"].is_null() {
+        extend(
+            &mut whole["copy_of"],
+            &mut json!(vec![Value::Null; names.len()]),
+        );
+    }
+
+    let (data, more) = (&mut whole["dataset"], &mut rows["dataset"]);
+    let sources = data["sources"].as_array().map_or(0, Vec::len);
+    let given = more["sources"].as_array_mut().ok_or("no source")?;
+    if given.len() != sources {
+        return fail(format!(
+            "it has {} sources, and the dataset has {sources}",
+            given.len()
+        ));
+    }
+    for (name, schema) in schemas {
+        let own = whole["dataset"]["sources"]
+            .as_array_mut()
+            .into_iter()
+            .flatten();
+        let own = own
+            .into_iter()
+            .find(|source| source["name"] == name.as_str());
+        let new = match given.len() {
+            1 => given.first_mut(),
+            _ => given
+                .iter_mut()
+                .find(|source| source["name"] == name.as_str()),
+        };
+        let (Some(own), Some(new)) = (own, new) else {
+            return fail(format!("it has no source `{name}`"));
+        };
+        let told = take_training_bands(new, &schema);
+        warnings.extend(told.map_err(|error| format!("`{label}`: {error}"))?);
+        let form = |source: &Value| {
+            let shape = source["array"]["shape"].as_array().cloned();
+            let shape = shape.unwrap_or_default().into_iter().skip(1);
+            let times = source["time_coordinates"].is_null();
+            (
+                source["representation_id"].clone(),
+                shape.collect::<Vec<_>>(),
+                times,
+            )
+        };
+        if form(own) != form(new) {
+            return fail(format!(
+                "the source `{name}` has another shape than in the dataset"
+            ));
+        }
+        own["sample_ids"] = json!(known.iter().chain(&names).collect::<Vec<_>>());
+        extend_array(&mut own["presence_mask"], &mut new["presence_mask"])?;
+        if own["offsets"].is_object() {
+            let first = own["array"]["shape"][0].as_u64().unwrap_or_default();
+            let ends = new["offsets"]["values"].as_array().into_iter().flatten();
+            let ends = ends.skip(1).filter_map(Value::as_u64);
+            let ends = ends.map(|end| json!(first + end)).collect::<Vec<_>>();
+            extend(&mut own["offsets"]["values"], &mut json!(ends));
+            own["offsets"]["shape"] = json!([known.len() + names.len() + 1]);
+            if !own["time_coordinates"].is_null() {
+                extend_array(&mut own["time_coordinates"], &mut new["time_coordinates"])?;
+            }
+        }
+        extend_array(&mut own["array"], &mut new["array"])?;
+    }
+
+    let data = &mut whole["dataset"];
+    let tail = |y: &Value| {
+        (
+            y["shape"].as_array().map(|shape| shape[1..].to_vec()),
+            text(y),
+        )
+    };
+    if tail(&data["y"]) != tail(&more["y"]) {
+        return fail("its target differs from that of the dataset".into());
+    }
+    if !data["y"].is_null() {
+        extend_array(&mut data["y"], &mut more["y"])?;
+        extend_array(&mut data["target_mask"], &mut more["target_mask"])?;
+    }
+    for key in ["groups", "independent_unit_ids", "repetition_ids"] {
+        let labels = |values: &mut Value, names: &[String]| {
+            let given = match values.is_object() {
+                true => values["values"].take(),
+                false => values.take(),
+            };
+            let given = given
+                .as_array()
+                .map(|labels| labels.iter().map(metadata_text));
+            let own = names.iter().map(|name| Some(format!("sample {name}")));
+            given.map_or_else(|| own.collect(), Iterator::collect::<Vec<_>>)
+        };
+        if data[key].is_null() && more[key].is_null() {
+            continue;
+        }
+        let mut labelled = labels(&mut data[key], &known);
+        labelled.extend(labels(&mut more[key], &names));
+        data[key] = match key {
+            "groups" => {
+                json!({"dtype": "object", "shape": [labelled.len()], "values": labelled})
+            }
+            _ => json!(labelled),
+        };
+    }
+    let mut placed =
+        json!({"dtype": "<U7", "shape": [names.len()], "values": vec![partition; names.len()]});
+    extend_array(&mut data["partitions"], &mut placed)?;
+    let columns = [&*data, &*more].map(|data| data["metadata"].as_object().cloned());
+    if columns.iter().any(Option::is_some) {
+        let [own, new] = columns.map(Option::unwrap_or_default);
+        let every = own
+            .keys()
+            .chain(new.keys().filter(|name| !own.contains_key(*name)));
+        let column = |name: &String| {
+            let cells = |columns: &Map<String, Value>, rows: usize| match columns.get(name) {
+                Some(Value::Array(cells)) => cells.clone(),
+                _ => vec![Value::Null; rows],
+            };
+            let mut cells_of_all = cells(&own, known.len());
+            cells_of_all.extend(cells(&new, names.len()));
+            (name.clone(), Value::Array(cells_of_all))
+        };
+        data["metadata"] = every.map(column).collect::<Map<_, _>>().into();
+    }
+    extend(&mut data["sample_ids"], &mut json!(names));
+    *record = whole;
+    Ok(names)
+}
+
+fn extend(values: &mut Value, more: &mut Value) {
+    if let (Some(values), Some(more)) = (values.as_array_mut(), more.as_array_mut()) {
+        values.append(more);
+    }
+}
+
+fn text(array: &Value) -> bool {
+    let dtype = array["dtype"].as_str().unwrap_or_default();
+    dtype == "object" || dtype.starts_with("<U")
+}
+
+/// Add the rows of an array to another one with the same other dimensions.
+fn extend_array(array: &mut Value, more: &mut Value) -> DatasetResult<()> {
+    if array["dtype"] != more["dtype"] {
+        let dtype = match text(array) {
+            true => "object",
+            false => "float64",
+        };
+        array["dtype"] = json!(dtype);
+    }
+    let rows = [&*array, &*more].map(|array| array["shape"][0].as_u64());
+    let [Some(own), Some(new)] = rows else {
+        return Err("an array has no shape".into());
+    };
+    extend(&mut array["values"], &mut more["values"]);
+    array["shape"][0] = json!(own + new);
+    Ok(())
+}
+
+/// Whether the dataset has targets and does not say what they are.
+pub fn is_task_undeclared(record: &Value) -> bool {
+    let data = &record["dataset"];
+    data["task_type"].is_null() && !data["y"].is_null()
+}
+
+/// The number of a cell, NaN when it is not one, and its text.
+type TargetCell = (f64, Option<String>);
+
+/// The target of a record without a declared task: its cells by column, as numbers and as
+/// text. A cell without a value is `(NaN, None)`.
+pub struct UndeclaredTarget {
+    names: Vec<String>,
+    columns: Vec<Vec<TargetCell>>,
+    vector: bool,
+    /// The rows that a model learns from.
+    training: Vec<bool>,
+    ids: Vec<String>,
+}
+
+impl UndeclaredTarget {
+    pub fn read(record: &Value) -> DatasetResult<Self> {
+        let data = &record["dataset"];
+        let rows = data["y"]["values"].as_array();
+        let rows = rows.ok_or("the targets of the dataset have no values")?;
+        let mask = data["target_mask"]["values"].as_array();
+        let row = |(at, row): (usize, &Value)| match row {
+            Value::Array(cells) => {
+                let cell = |(column, value)| cell(value, mask.map(|mask| &mask[at][column]));
+                cells.iter().enumerate().map(cell).collect()
+            }
+            value => vec![cell(value, mask.map(|mask| &mask[at]))],
+        };
+        let vector = !rows.iter().any(Value::is_array);
+        let rows = Vec::from_iter(rows.iter().enumerate().map(row));
+        let width = rows.first().map_or(0, Vec::len);
+        if rows.iter().any(|row: &Vec<_>| row.len() != width) {
+            return Err("the rows of the target have different numbers of columns".into());
+        }
+        let column = |at: usize| rows.iter().map(|row| row[at].clone()).collect();
+        let names = data["target_names"].as_array().into_iter().flatten();
+        let names = Vec::from_iter(names.map(|name| name.as_str().unwrap_or_default().into()));
+        let partitions = partitions(record).map(|part| part == "train");
+        let ids = data["sample_ids"].as_array().into_iter().flatten();
+        Ok(Self {
+            names: match names.len() == width {
+                true => names,
+                false => (0..width).map(|at| format!("y{at}")).collect(),
+            },
+            columns: (0..width).map(column).collect(),
+            vector,
+            training: partitions
+                .chain(std::iter::repeat(true))
+                .take(rows.len())
+                .collect(),
+            ids: Vec::from_iter(ids.map(|id| id.as_str().unwrap_or_default().into())),
+        })
+    }
+
+    /// The task that the values look like, for each column: `regression`, `binary` or
+    /// `multiclass`.
+    pub fn tasks(&self) -> Vec<&'static str> {
+        let columns = self.columns.iter();
+        columns.map(|column| detect_target_task(column).0).collect()
+    }
+
+    /// Whether no cell is a text.
+    pub fn is_numeric(&self) -> bool {
+        let mut cells = self.columns.iter().flatten();
+        cells.all(|(_, text)| text.is_none())
+    }
+
+    /// Whether the numbers can be those of classes: they are whole, or they look like classes.
+    pub fn can_be_classes(&self) -> bool {
+        let mut cells = self.columns.iter().flatten();
+        let whole = cells.all(|(number, _)| number.is_nan() || number.fract() == 0.0);
+        whole || !self.is_numeric() || !self.tasks().contains(&"regression")
+    }
+
+    /// Write the task of the dataset, with the target that it learns: the measured values, or
+    /// the classes.
+    ///
+    /// # Errors
+    /// For a classification, when the target has measured values. For a regression, when its
+    /// texts are numbers with a comma or a space.
+    pub fn declare(
+        mut self,
+        record: &mut Value,
+        classification: bool,
+        warnings: &mut Vec<String>,
+    ) -> DatasetResult<()> {
+        if !classification {
+            self.number(warnings)?;
+            self.write(record, "float64", |(number, _)| json!(number));
+            record["dataset"]["task_type"] = "regression".into();
+            return Ok(());
+        }
+        if !self.can_be_classes() {
+            return Err("the target has measured values, not classes".into());
+        }
+        let mut cells = self.columns.iter().flatten();
+        let whole = cells.all(|(number, _)| number.is_nan() || number.fract() == 0.0);
+        if whole && self.is_numeric() {
+            self.write(record, "int64", |(number, _)| match number.is_nan() {
+                true => json!(0),
+                false => json!(*number as i64),
+            });
+        } else {
+            self.write(record, "object", |(number, text)| match text {
+                Some(text) => json!(text),
+                None if number.is_nan() => Value::Null,
+                None => json!(number.to_string()),
+            });
+        }
+        record["dataset"]["task_type"] = "classification".into();
+        Ok(())
+    }
+
+    /// Make measured values of the cells. A column of names has the numbers of its names, in
+    /// their order.
+    fn number(&mut self, warnings: &mut Vec<String>) -> DatasetResult<()> {
+        for (name, column) in self.names.iter().zip(&mut self.columns) {
+            let texts = column.iter().filter(|(number, _)| number.is_nan());
+            let texts = Vec::from_iter(texts.filter_map(|(_, text)| text.as_deref()));
+            let Some(first) = texts.first() else { continue };
+            if texts.len() < column.iter().filter(|cell| is_observed(cell)).count() {
+                let at = |(number, text): &TargetCell| number.is_nan() && text.is_some();
+                let at = column.iter().position(at).and_then(|row| self.ids.get(row));
+                let sample = at.map_or(String::new(), |id| format!(" of the sample `{id}`"));
+                warnings.push(format!(
+                    "the target `{name}` has {} cells that are no number, the first one is `{first}`{sample}: they count as missing",
+                    texts.len()
+                ));
+                continue;
+            }
+            let joined = |text: &&str| {
+                let digits = text.chars().filter(|c| !matches!(c, ' ' | ','));
+                digits.collect::<String>().parse::<f64>().is_ok()
+            };
+            if texts.iter().all(joined) {
+                return Err(format!(
+                    "the values of the target `{name}` are numbers with a comma or a space, such as '{first}', and would be read as class names. Write a decimal point and no thousands separator, as in 1234.5"
+                ));
+            }
+            // The names of the training rows come first, as `read_targets` numbers the classes.
+            let known = column.iter().zip(&self.training);
+            let known = known.filter_map(|((_, text), train)| text.clone().filter(|_| *train));
+            let known = BTreeSet::from_iter(known);
+            let every = BTreeSet::from_iter(column.iter().filter_map(|(_, text)| text.clone()));
+            let labels = Vec::from_iter(known.iter().chain(every.difference(&known)));
+            let shown = labels.iter().take(3).map(|label| label.as_str());
+            let shown = shown.collect::<Vec<_>>().join(", ");
+            let more = if labels.len() > 3 { ", ..." } else { "" };
+            warnings.push(format!(
+                "the target `{name}` has class names ({shown}{more}) and the model is a regressor. It learns the numbers of the names, 0, 1, 2..., as quantities, and the scores are errors on these numbers. For a classification, use a classifier: for PLS-DA, PLSDA of n4m.roles"
+            ));
+            let places = labels.into_iter().zip(0_u32..).collect::<BTreeMap<_, _>>();
+            for (number, text) in column.iter_mut() {
+                let place = text.as_ref().and_then(|text| places.get(text));
+                *number = place.map_or(f64::NAN, |place| f64::from(*place));
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, record: &mut Value, dtype: &str, value: impl Fn(&TargetCell) -> Value) {
+        let table = |value: &dyn Fn(&TargetCell) -> Value| match self.vector {
+            true => self.columns[0].iter().map(value).collect::<Value>(),
+            false => {
+                let rows = 0..self.training.len();
+                let row = |at: usize| self.columns.iter().map(|one| value(&one[at])).collect();
+                rows.map(row).collect::<Vec<Value>>().into()
+            }
+        };
+        let data = &mut record["dataset"];
+        let shape = data["y"]["shape"].clone();
+        data["y"] = json!({"dtype": dtype, "shape": shape, "values": table(&value)});
+        let observed = |cell: &TargetCell| json!(!value(cell).is_null() && is_observed(cell));
+        let mut cells = self.columns.iter().flatten();
+        if cells.any(|cell| observed(cell) != true) {
+            data["target_mask"] =
+                json!({"dtype": "bool", "shape": shape, "values": table(&observed)});
+        }
+    }
+}
+
+fn is_observed((number, text): &TargetCell) -> bool {
+    !number.is_nan() || text.is_some()
+}
+
+fn cell(value: &Value, observed: Option<&Value>) -> TargetCell {
+    if observed == Some(&json!(false)) {
+        return (f64::NAN, None);
+    }
+    match value {
+        Value::Number(number) => (number.as_f64().unwrap_or(f64::NAN), None),
+        Value::String(text) => match text.trim() {
+            "" => (f64::NAN, None),
+            trimmed => match trimmed.parse::<f64>().ok().filter(|n| n.is_finite()) {
+                Some(number) => (number, Some(text.clone())),
+                None => (f64::NAN, Some(text.clone())),
+            },
+        },
+        _ => (f64::NAN, None),
+    }
+}
+
+/// Cut the measured target of a record into classes. The class of a value is the number of
+/// points that are not above it. `points` rise, with one list for every column or one for each.
+///
+/// # Errors
+/// When the target of the dataset already has classes, or without a list of points.
+pub fn cut_targets(record: &mut Value, points: &[Vec<f64>]) -> DatasetResult<()> {
+    let data = &mut record["dataset"];
+    if data["task_type"] == "classification" {
+        return Err("the target of the dataset already has classes".into());
+    }
+    let every = points.first().ok_or("the cut of the target has no point")?;
+    for row in data["y"]["values"].as_array_mut().into_iter().flatten() {
+        let cells = match row {
+            Value::Array(cells) => cells.as_mut_slice(),
+            cell => std::slice::from_mut(cell),
+        };
+        for (column, cell) in cells.iter_mut().enumerate() {
+            let points = points.get(column).unwrap_or(every);
+            if let Some(value) = cell.as_f64() {
+                *cell = points.partition_point(|point| *point <= value).into();
+            }
+        }
+    }
+    data["y"]["dtype"] = "int64".into();
+    data["task_type"] = "classification".into();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(y: Value, dtype: &str) -> Value {
+        let rows = y.as_array().unwrap();
+        let shape = match rows[0].as_array() {
+            Some(cells) => json!([rows.len(), cells.len()]),
+            None => json!([rows.len()]),
+        };
+        let mut train = vec!["train"; rows.len()];
+        *train.last_mut().unwrap() = "test";
+        json!({"dataset": {
+            "y": {"dtype": dtype, "shape": shape, "values": y},
+            "partitions": {"dtype": "<U5", "shape": [train.len()], "values": train},
+        }})
+    }
+
+    fn declared(y: Value, dtype: &str, classes: bool) -> Result<(Value, Vec<String>), String> {
+        let (mut record, mut warnings) = (record(y, dtype), Vec::new());
+        let target = UndeclaredTarget::read(&record).unwrap();
+        target.declare(&mut record, classes, &mut warnings)?;
+        Ok((record["dataset"].take(), warnings))
+    }
+
+    #[test]
+    fn a_task_learns_the_measured_values_or_the_classes() {
+        let y = json!([28.0, 29.0, 28.0, 31.0]);
+        let (data, _) = declared(y.clone(), "float64", false).unwrap();
+        assert_eq!(data["task_type"], "regression");
+        assert_eq!(data["y"]["values"], y);
+        let (data, _) = declared(y, "float64", true).unwrap();
+        assert_eq!(data["task_type"], "classification");
+        assert_eq!(data["y"]["dtype"], "int64");
+        assert_eq!(data["y"]["values"], json!([28, 29, 28, 31]));
+        let measured = declared(json!([1.25, 2.5, 3.125, 4.0625]), "float64", true);
+        assert!(measured.unwrap_err().contains("measured values"));
+    }
+
+    #[test]
+    fn a_regression_learns_numbers_beside_the_numbers_of_names() {
+        // `a` is only in the test row, so it comes after the names of the training rows.
+        let y = json!([["28.5", "low"], ["29", "high"], ["n/a", "low"], ["31", "a"]]);
+        let (data, warnings) = declared(y, "object", false).unwrap();
+        let expected = json!([[28.5, 1.0], [29.0, 0.0], [null, 1.0], [31.0, 2.0]]);
+        assert_eq!(data["y"]["values"], expected);
+        let mask = json!([[true, true], [true, true], [false, true], [true, true]]);
+        assert_eq!(data["target_mask"]["values"], mask);
+        assert!(warnings[0].contains("the first one is `n/a`"));
+        assert!(warnings[1].contains("class names (high, low, a)"));
+    }
+
+    #[test]
+    fn a_number_with_a_comma_is_not_a_class() {
+        let refused = declared(json!(["1,5", "2,5"]), "<U3", false).unwrap_err();
+        assert!(refused.contains("such as '1,5'"), "{refused}");
+    }
+
+    #[test]
+    fn a_value_on_a_point_is_in_the_class_above_it() {
+        let mut one = record(json!([1.0, 2.0, null, 3.5]), "float64");
+        cut_targets(&mut one, &[vec![2.0, 3.0]]).unwrap();
+        assert_eq!(one["dataset"]["y"]["values"], json!([0, 1, null, 2]));
+        assert!(cut_targets(&mut one, &[vec![2.0]]).is_err());
+        let mut two = record(json!([[1.0, 1.0], [2.0, 9.0]]), "float64");
+        cut_targets(&mut two, &[vec![2.0], vec![1.0, 5.0]]).unwrap();
+        assert_eq!(two["dataset"]["y"]["values"], json!([[0, 1], [1, 2]]));
+    }
+
+    fn cohort(ids: &[&str], wavelengths: [f64; 2], x: Value, y: Value) -> Value {
+        let rows = ids.len();
+        json!({"schema": "nirs4all.dataset.v1", "schema_version": 1,
+            "origin_ids": ids, "fold_ids": vec![Value::Null; rows],
+            "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "d",
+                "sample_ids": ids, "y": y, "groups": null,
+                "partitions": {"dtype": "<U5", "shape": [rows], "values": vec!["train"; rows]},
+                "sources": [{"name": "nir", "sample_ids": ids, "representation_id": "signal_1d",
+                    "axes": ["sample", "wavelength"], "feature_names": null,
+                    "axis_units": {"wavelength": "nm"},
+                    "axis_coordinates": {"wavelength": wavelengths},
+                    "array": {"dtype": "float64", "shape": [rows, 2], "values": x}}]}})
+    }
+
+    #[test]
+    fn rows_of_another_record_take_the_bands_and_the_columns_of_the_dataset() {
+        let y = json!({"dtype": "float64", "shape": [2], "values": [1.0, 2.0]});
+        let x = json!([[1.0, 2.0], [3.0, 4.0]]);
+        let mut data = cohort(&["a", "b"], [1000.0, 1100.0], x, y);
+        data["dataset"]["metadata"] = json!({"site": ["x", "y"]});
+        let y = json!({"dtype": "int64", "shape": [1], "values": [3]});
+        let mut more = cohort(&["s0"], [1100.0, 1000.0], json!([[6.0, 5.0]]), y);
+        more["dataset"]["groups"] = json!({"dtype": "<U1", "shape": [1], "values": ["g"]});
+        let mut told = Vec::new();
+        let names = append_rows(&mut data, &more, "train", "score", &mut told).unwrap();
+        assert_eq!(names, ["score:s0"]);
+        let found = &normalize_dataset(&data).unwrap()["dataset"];
+        assert_eq!(found["sample_ids"], json!(["a", "b", "score:s0"]));
+        let x = json!([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+        assert_eq!(found["sources"][0]["array"]["values"], x);
+        assert_eq!(found["y"]["values"], json!([1.0, 2.0, 3.0]));
+        assert_eq!(
+            found["groups"]["values"],
+            json!(["sample a", "sample b", "g"])
+        );
+        assert_eq!(found["metadata"]["site"], json!(["x", "y", null]));
+        more["dataset"]["sample_ids"] = json!(["a"]);
+        more["dataset"]["sources"][0]["sample_ids"] = json!(["a"]);
+        let error = append_rows(&mut data, &more, "test", "winner", &mut told).unwrap_err();
+        assert_eq!(error, "`winner`: the row `a` is also in the dataset");
+    }
+
+    /// The rows leave every field, also a source with other samples and series of other lengths.
+    #[test]
+    fn the_rows_of_a_partition_leave_the_record() {
+        let mut data = json!({
+            "origin_ids": ["a", "b", "c"], "fold_ids": [null, "f", null],
+            "dataset": {
+                "sample_ids": ["a", "b", "c"],
+                "y": {"shape": [3], "values": [1, 2, 3]},
+                "partitions": {"shape": [3], "values": ["train", "val", "test"]},
+                "metadata": {"site": ["x", "y", "z"]},
+                "sources": [
+                    {"sample_ids": ["b", "a"], "array": {"shape": [2, 1], "values": [[20], [10]]}},
+                    {"sample_ids": ["a", "b", "c"], "offsets": {"shape": [4], "values": [0, 2, 3, 5]},
+                        "array": {"shape": [5], "values": [1, 2, 3, 4, 5]}},
+                ],
+            },
+        });
+        leave_out_partition(&mut data, "val");
+        rename_partition(&mut data, "test", "train");
+        assert_eq!(
+            data,
+            json!({
+                "origin_ids": ["a", "c"], "fold_ids": [null, null],
+                "dataset": {
+                    "sample_ids": ["a", "c"],
+                    "y": {"shape": [2], "values": [1, 3]},
+                    "partitions": {"shape": [2], "values": ["train", "train"]},
+                    "metadata": {"site": ["x", "z"]},
+                    "sources": [
+                        {"sample_ids": ["a"], "array": {"shape": [1, 1], "values": [[10]]}},
+                        {"sample_ids": ["a", "c"], "offsets": {"shape": [3], "values": [0, 2, 4]},
+                            "array": {"shape": [4], "values": [1, 2, 4, 5]}},
+                    ],
+                },
+            })
+        );
+    }
+}

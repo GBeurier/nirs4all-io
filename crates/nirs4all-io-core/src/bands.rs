@@ -391,8 +391,23 @@ pub fn bands_in(labels: &[String], unit: &str, wanted: &str) -> DatasetResult<Ve
     if bands.iter().any(|band| *band <= 0.0) {
         return Err(format!("the bands in {unit} must be above zero"));
     }
-    let other = |band: f64| if unit == wanted { band } else { 1e7 / band };
-    Ok(bands.into_iter().map(other).collect())
+    in_unit(&bands, unit, wanted).ok_or_else(|| format!("bands cannot be given in {wanted}"))
+}
+
+/// The positions of an axis in another unit: `nm`, `um` or `cm-1`. None for another unit.
+pub fn in_unit(positions: &[f64], unit: &str, wanted: &str) -> Option<Vec<f64>> {
+    let nm = |unit: &str, position: f64| match unit {
+        "nm" => Some(position),
+        "um" => Some(position * 1e3),
+        "cm-1" => Some(1e7 / position),
+        _ => None,
+    };
+    let positions = positions.iter().map(|position| match wanted {
+        _ if unit == wanted => nm(unit, *position).and(Some(*position)),
+        "um" => Some(nm(unit, *position)? / 1e3),
+        _ => nm(wanted, nm(unit, *position)?), // The way back from nm is the same.
+    });
+    positions.collect()
 }
 
 /// Keep `columns` of the last axis, in this order.
