@@ -287,8 +287,8 @@ def test_a_date_has_one_text_whatever_library_holds_it():
     times = [datetime(2024, 1, 31, 14, 30), np.datetime64("2024-01-31T14:30:00", "s"), pd.Timestamp("2024-01-31 14:30")]
     assert metadata_cells(times) == ["2024-01-31 14:30"] * 3
     frame = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "day": pd.Series(days, dtype=object), "read": pd.to_datetime(["2024-01-31"] * 4)})
-    spec = nio.load({"train_x": frame[["x"]], "train_m": frame[["day", "read"]]}, target="assembled").metadata
-    assert [list(spec[name]) for name in ("day", "read")] == [["2024-01-31"] * 4] * 2
+    read = nio.load({"train_x": frame[["x"]], "train_m": frame[["day", "read"]]}, target="dataset_package").to_assembled()
+    assert [list(read.blocks["train"].metadata[name]) for name in ("day", "read")] == [["2024-01-31"] * 4] * 2
     assert metadata_cells([datetime(2024, 1, 31, 14, tzinfo=timezone.utc)]) == ["2024-01-31 14:00:00+00:00"]
     assert metadata_cells([None, np.nan, pd.NaT, np.datetime64("NaT"), " "]) == [None] * 5
     kept = metadata_cells(np.array([3, 4])) + metadata_cells([np.float64(0.5), True, "a"])
