@@ -2,6 +2,9 @@
 
 ## [0.8.0] - Unreleased
 
+- `name_samples` names the rows of a table: a column with another value in each row, or their
+  numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
+  `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.
 - Rust: the public dataset record has the operations that Core did itself. `join_sources` makes
   one matrix of all sources, with a column of presence for each one when samples lack a source.
   An image or a series becomes one row, and the words of a table become metadata.

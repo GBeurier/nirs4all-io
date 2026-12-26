@@ -246,6 +246,19 @@ def test_public_v2_ragged_masked_transport_and_matrix_projection():
             Dataset.from_dict(wrong)
 
 
+def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
+    from nirs4all_io import is_row_number, name_samples
+
+    metadata = {"leaf": ["a", "b", "c"], "plant": ["p", "p", "q"], "fold_id": ["0", "1", "0"]}
+    with pytest.warns(UserWarning, match="`fold_id` is left out"):
+        names, kept = name_samples(metadata, ["plant", "leaf"], 3)
+    assert names == ["a", "b", "c"]
+    assert kept == {"leaf": ["a", "b", "c"], "plant": ["p", "p", "q"]}
+    numbers, _ = name_samples({"plant": metadata["plant"]}, ["plant", "leaf"], 3)
+    assert numbers == ["s0", "s1", "s2"]
+    assert is_row_number("s2") and not is_row_number("a")
+
+
 def test_projected_matrix_uses_native_owner_and_preserves_masks():
     import json
     from pathlib import Path
