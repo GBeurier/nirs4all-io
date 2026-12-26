@@ -5,6 +5,8 @@
 - The record of a dataset keeps the missing values of a source. `null` is a missing cell of a
   `float32` or `float64` source, Python reads and writes it as NaN, and the package of the dataset
   marks it as not valid. It was refused. An infinite value stays refused, and so does a missing target.
+- Python: `metadata_cells` writes a column of metadata as a record holds it. A date is its ISO text,
+  the same one from NumPy, pandas and `datetime`, and NaN, NaT and an empty text are None.
 - The record of a dataset has the partition `val`, as the files have. The training decides what these rows
   are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
 - `name_samples` names the rows of a table: a column with another value in each row, or their

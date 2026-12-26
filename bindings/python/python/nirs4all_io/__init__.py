@@ -47,7 +47,7 @@ from ._package import (
     repr_ids,
 )
 from .dataset_facade import to_masked_matrix_regression, to_matrix_regression
-from .multimodal import MultimodalDataset, TensorSource
+from .multimodal import MultimodalDataset, TensorSource, metadata_cells
 from .provider import DataProvider, ProviderBatches
 from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
@@ -63,6 +63,7 @@ __all__ = [
     "dataset",
     "name_samples",
     "is_row_number",
+    "metadata_cells",
     "normalize_masked_ragged_dataset_json",
     "to_matrix_regression",
     "projected_matrix_dataset",
