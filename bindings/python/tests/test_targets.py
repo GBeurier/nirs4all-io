@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+"""Python gives the cells of a target to the rules of the core, and the bands of an axis."""
+import datetime
+
+import numpy as np
+import pytest
+
+import nirs4all_io as nio
+
+
+@pytest.mark.parametrize("cells, expected", [
+    ([True, False], [1, 0]), (np.array([b"a", b"b"]), ["a", "b"]), (["a", "", "nan", None], ["a", None, None, None]),
+    ([1, "a", 2.5], [1, "a", 2.5]), ([datetime.date(2024, 1, 31), None], ["2024-01-31", None]), (np.array(["2024-01-31"], "M8[D]"), ["2024-01-31"]),
+])
+def test_cells_are_numbers_text_or_none(cells, expected):
+    table = nio.target_cells(np.asarray(cells, dtype=None if isinstance(cells, np.ndarray) or isinstance(cells[0], bool) else object))
+    assert table.shape == (len(cells), 1) and table[:, 0].tolist() == expected
+
+
+def test_numbers_and_missing_numbers_stay_an_array_of_numbers():
+    table = nio.target_cells(np.array([1.5, None], dtype=object))
+    assert table.dtype == float and np.isnan(table[1, 0])
+    assert nio.target_cells(np.arange(6, dtype=np.float32).reshape(3, 2)).dtype == np.float32
+    with pytest.raises(ValueError, match="3 dimensions"):
+        nio.target_cells(np.zeros((2, 2, 2)))
+
+
+def test_the_training_gives_the_task_and_the_first_classes():
+    numbers, task, warning = nio.read_targets(["c", "a", "b", None], trained=[0, 1])
+    assert (task, warning) == ("binary", None)
+    np.testing.assert_array_equal(numbers, [[1], [0], [2], [np.nan]])
+    numbers, task, _ = nio.read_targets(np.array([[1.5, 2.5], [3.25, 4.0]]))
+    assert task == "regression"
+    np.testing.assert_array_equal(numbers, [[1.5, 2.5], [3.25, 4.0]])
+    numbers, _, warning = nio.read_targets(["1.5", "<LOD"], task="regression")
+    assert np.isnan(numbers[1, 0]) and "row 1: \"<LOD\"" in warning
+    with pytest.raises(ValueError, match="abort"):
+        nio.read_targets(["1.5", "<LOD"], task="regression", refuse_missing=True)
+
+
+def test_bands_in_another_unit():
+    assert nio.bands_in(["1000", "2000_nm"], "nm", "cm-1") == [10000.0, 5000.0]
+    assert nio.band_positions(["fat"]) is None
+    with pytest.raises(ValueError, match="declare `header_unit`"):
+        nio.bands_in(["1000"], "text", "nm")

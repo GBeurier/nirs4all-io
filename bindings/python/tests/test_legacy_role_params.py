@@ -24,7 +24,7 @@ def test_headerless_role_params_keep_first_targets_and_metadata(tmp_path):
         # Headerless metadata receives source-qualified column identities.
         assert dataset.metadata_columns == ["train_m__0", "test_m__0"]
         column = dataset.metadata_columns.index(f"{partition}_m__0")
-        assert dataset.metadata({"partition": partition})[0, column] == "first"
+        assert dataset.metadata({"partition": partition}).iloc[0, column] == "first"
 
 
 
@@ -146,14 +146,15 @@ def test_native_target_duplicate_native_names_keep_combined_labels(tmp_path, cas
 
 
 @pytest.mark.parametrize("train_header,test_header", [("a","b"),("train_y__0","test_y__0")])
-def test_native_target_different_literal_labels_still_refuse_adapter(tmp_path, train_header, test_header):
+def test_native_target_different_literal_labels_are_paired_by_position_with_a_warning(tmp_path, train_header, test_header):
     spec = _native_target_pair(tmp_path,"x0;x1\n",train_header+"\n101\n102\n103\n",test_header+"\n201\n202\n203\n")
     assembled = nio.load(spec,target="dataset_package").to_assembled()
     assert assembled.blocks["train"].y_headers == [train_header]
     assert assembled.blocks["test"].y_headers == [test_header]
     np.testing.assert_array_equal(assembled.blocks["test"].y[:,0],[201,202,203])
-    with pytest.raises(ValueError,match="target.*layout"):
-        nio.load(spec,target="spectrodataset",spectro_dataset_cls=_NativeTargetRecorder)
+    with pytest.warns(UserWarning,match="paired by position"):
+        record = nio.load(spec,target="spectrodataset",spectro_dataset_cls=_NativeTargetRecorder)
+    np.testing.assert_array_equal(record.targets[:,0],[101,102,103,201,202,203])
 
 
 def test_native_target_final_export_collision_refuses_before_category_overwrite(tmp_path):
@@ -342,5 +343,5 @@ def test_native_target_duplicate_sources_in_two_partitions_still_refuse_adapter(
     assert assembled.blocks["train"].y_headers == ["y", "tb__y"]
     assert assembled.blocks["test"].y_headers == ["y", "eb__y"]
     np.testing.assert_array_equal(assembled.blocks["test"].y, [[201,211],[202,212],[203,213]])
-    with pytest.raises(ValueError, match="target.*layout"):
+    with pytest.raises(ValueError, match="The test data has the targets"):
         nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)

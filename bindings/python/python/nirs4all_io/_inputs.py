@@ -12,7 +12,6 @@ import pandas as pd
 
 from ._native import resolved_load_limits
 
-
 _ARRAY_FILES = (".npy", ".npz", ".mat")
 
 

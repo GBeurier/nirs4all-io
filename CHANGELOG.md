@@ -2,6 +2,19 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust and Python: `read_targets` reads the targets of a dataset in one place: the numbers in a text,
+  the empty cells, the regression or classification that they mean, and the number of each class.
+  The classes of the training come first, in order, then the new ones. A text among the numbers of a
+  regression is a missing target, with a warning that names the rows, or a refusal on request.
+  Python: `target_cells` writes the cells of any table for it.
+- Rust and Python: `partition_columns` gives the columns of a file of a partition the order of the
+  training, `band_positions` reads the positions in the names of the columns, and `bands_in` gives
+  them in another unit. A unit that nobody declared is asked for by its name, `header_unit`.
+- Python: `load(target="spectrodataset")` gives the partitions in the order train, val, test,
+  predict, reads the columns of a partition by their names or positions with a warning for those
+  left out, and gives no unit when no file declares one. The argument `align` is gone, and so is the
+  way for a consumer without `set_identity_columns`. A source with several processings is refused
+  by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
 - `copy_of` of a dataset record, optional, gives for each row the row that it copies, or `null`. A
   copy can only train, has the target and the origin of its row, and is in no fold: its relation is
   an augmented one. Python: `dataset(..., copy_of=...)`.

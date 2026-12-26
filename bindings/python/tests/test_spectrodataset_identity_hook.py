@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 """Identity roles bind the exact columns emitted by the IO materializer."""
 
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +9,9 @@ import pytest
 import nirs4all_io as nio
 
 
-class _Consumer:
+class _IdentityConsumer:
     def __init__(self, name):
+        self.calls = []
         self.samples = []
         self.metadata = None
         self.targets = None
@@ -27,12 +27,6 @@ class _Consumer:
 
     def set_task_type(self, *args, **kwargs):
         pass
-
-
-class _IdentityConsumer(_Consumer):
-    def __init__(self, name):
-        super().__init__(name)
-        self.calls = []
 
     def set_identity_columns(self, **columns):
         assert self.metadata is not None
@@ -83,59 +77,23 @@ def test_identity_hook_retains_roles_join_names_and_partition_order(declared_sou
     projected = nio.load(package, target="spectrodataset", spectro_dataset_cls=_IdentityConsumer)
 
     assert projected.calls == [expected]
-    assert [part for part, _ in projected.samples] == ["train", "test", "val"]
+    assert [part for part, _ in projected.samples] == ["train", "val", "test"]
     assert projected.metadata.to_dict(orient="list") == {
-        "obs": ["t-9", "h-1", "v-10", "v-2"],
-        "sid": ["st", "sh", "sv", "sv"],
-        "batch": ["left-t", "left-h", "left-v", "left-v"],
-        "batch__lab": ["lot-t", "lot-h", "lot-v", "lot-v"],
-        "scan": [1, 1, 1, 2],
+        "obs": ["t-9", "v-10", "v-2", "h-1"],
+        "sid": ["st", "sv", "sv", "sh"],
+        "batch": ["left-t", "left-v", "left-v", "left-h"],
+        "batch__lab": ["lot-t", "lot-v", "lot-v", "lot-h"],
+        "scan": [1, 1, 2, 1],
     }
-    np.testing.assert_array_equal(np.concatenate([x.ravel() for _, x in projected.samples]), [12, 13, 11, 14])
-    np.testing.assert_array_equal(projected.targets.ravel(), [2.25, 3.25, 1.25, 4.25])
+    np.testing.assert_array_equal(np.concatenate([x.ravel() for _, x in projected.samples]), [12, 11, 14, 13])
+    np.testing.assert_array_equal(projected.targets.ravel(), [2.25, 1.25, 4.25, 3.25])
 
 
-class _NonCallableIdentityConsumer(_Consumer):
-    set_identity_columns = False
-
-
-@pytest.mark.parametrize("required_role", ["group_id", "observation_id"])
-@pytest.mark.parametrize("consumer", [_Consumer, _NonCallableIdentityConsumer])
-def test_older_consumer_refuses_unbound_grouping_constraints(declared_sources, required_role, consumer):
-    identity = {"by": "id", "key": "sid"}
-    if required_role == "group_id":
-        identity.update(key="obs", observation_id="obs", group_id="batch__lab")
-    else:
-        identity["observation_id"] = "obs"
-    declared_sources["sample_index"] = identity
-
-    package = nio.load(declared_sources, target="dataset_package")
-    assert package.identity[required_role] == identity[required_role]
-    with pytest.raises(ValueError, match="callable set_identity_columns"):
-        nio.load(package, target="spectrodataset", spectro_dataset_cls=consumer)
-
-
-@pytest.mark.parametrize("same_observation_column", [False, True])
-def test_older_consumer_warns_once_and_preserves_unique_sample_metadata(declared_sources, same_observation_column):
-    identity = {"by": "id", "key": "obs"}
-    if same_observation_column:
-        identity["observation_id"] = "obs"
-    declared_sources["sample_index"] = identity
-    with pytest.warns(RuntimeWarning, match="does not support set_identity_columns") as warnings_seen:
-        projected = nio.load(declared_sources, target="spectrodataset", spectro_dataset_cls=_Consumer)
-    assert len(warnings_seen) == 1
-    assert projected.metadata["sid"].tolist() == ["st", "sh", "sv", "sv"]
-    assert projected.metadata["obs"].tolist() == ["t-9", "h-1", "v-10", "v-2"]
-
-
-@pytest.mark.parametrize("consumer", [_Consumer, _IdentityConsumer])
-def test_unqualified_metadata_does_not_call_or_warn_about_identity(declared_sources, consumer):
+def test_metadata_without_a_declared_identity_does_not_call_the_hook(declared_sources):
     del declared_sources["sample_index"]
-    with warnings.catch_warnings(record=True) as seen:
-        projected = nio.load(declared_sources, target="spectrodataset", spectro_dataset_cls=consumer)
-    assert not any("set_identity_columns" in str(item.message) for item in seen)
-    assert not getattr(projected, "calls", [])
-    assert projected.metadata["sid"].tolist() == ["st", "sh", "sv", "sv"]
+    projected = nio.load(declared_sources, target="spectrodataset", spectro_dataset_cls=_IdentityConsumer)
+    assert not projected.calls
+    assert projected.metadata["sid"].tolist() == ["st", "sv", "sv", "sh"]
 
 
 def test_duplicate_projected_column_is_refused_before_the_setter(declared_sources):
