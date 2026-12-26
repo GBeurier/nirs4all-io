@@ -977,3 +977,16 @@ def test_an_absent_row_can_hold_nan():
     source = nio.TensorSource(images, ids, representation_id="gray_image", presence_mask=np.array([True, False, True]))
     with pytest.raises(ValueError, match="finite source"):
         nio.Dataset.from_sources({"image": source}, sample_ids=ids, source_alignment="left")
+
+
+def test_a_missing_cell_of_a_source_is_null_in_the_public_record():
+    x = [[1.0, np.nan], [3.0, 4.0]]
+    record = nio.dataset({"spectra": x}, y=[1.0, 2.0], sample_ids=["a", "b"]).to_dict()
+    assert record["dataset"]["sources"][0]["array"]["values"] == [[1.0, None], [3.0, 4.0]]
+    restored = nio.dataset(json.loads(json.dumps(record, allow_nan=False)))
+    np.testing.assert_array_equal(restored.multimodal.sources["spectra"].values, x)
+    assert restored.to_dict() == record
+    with pytest.raises(ValueError, match="1 infinite value"):
+        nio.dataset({"spectra": [[1.0, np.inf]]}, sample_ids=["a"])
+    with pytest.raises(ValueError, match="finite target"):
+        nio.dataset({"spectra": [[1.0]]}, y=[np.nan], sample_ids=["a"])

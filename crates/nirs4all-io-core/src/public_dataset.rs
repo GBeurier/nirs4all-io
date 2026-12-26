@@ -228,8 +228,12 @@ fn nested(
     shape: &[usize],
     dtype: &str,
     storage: crate::materialize::NumericStorage,
+    missing: bool,
 ) -> DatasetResult<()> {
     if shape.is_empty() {
+        if missing && value.is_null() && dtype.starts_with("float") {
+            return Ok(());
+        }
         return cell_with_storage(value, dtype, storage);
     }
     let rows = value
@@ -239,16 +243,24 @@ fn nested(
         return fail("Array shape differs from values");
     }
     for row in rows {
-        nested(row, &shape[1..], dtype, storage)?;
+        nested(row, &shape[1..], dtype, storage, missing)?;
     }
     Ok(())
 }
 fn array(value: &Value) -> DatasetResult<Vec<usize>> {
-    array_with_storage(value, None)
+    array_with_storage(value, None, false)
+}
+/// The shape of the cells of a source. `null` is a missing cell of a float array.
+fn source_array(
+    value: &Value,
+    storage: Option<crate::materialize::NumericStorage>,
+) -> DatasetResult<Vec<usize>> {
+    array_with_storage(value, storage, true)
 }
 fn array_with_storage(
     value: &Value,
     storage: Option<crate::materialize::NumericStorage>,
+    missing: bool,
 ) -> DatasetResult<Vec<usize>> {
     closed(value, &["dtype", "shape", "values"], &[])?;
     let shape = dimensions(&value["shape"])?;
@@ -273,6 +285,7 @@ fn array_with_storage(
         } else {
             crate::materialize::NumericStorage::Float64
         }),
+        missing,
     )?;
     Ok(shape)
 }
@@ -282,7 +295,7 @@ fn round_storage(array: &mut Value) -> DatasetResult<()> {
             for row in rows {
                 round(row, dtype)?;
             }
-        } else {
+        } else if !value.is_null() {
             // Source validation precedes this normalization. Preserve original
             // scalars in owner_dataset_record, but expose the actual declared
             // float bits in the normalized source record.
@@ -786,7 +799,7 @@ fn normalize_dataset_record(
         } else {
             None
         };
-        let shape = array_with_storage(&source["array"], selected)?;
+        let shape = source_array(&source["array"], selected)?;
         round_storage(&mut source["array"])?;
         let repr = source["representation_id"]
             .as_str()
@@ -959,7 +972,7 @@ fn normalize_dataset_record(
         } else {
             None
         };
-        let shape = array_with_storage(&raw["y"], selected)?;
+        let shape = array_with_storage(&raw["y"], selected, false)?;
         round_storage(&mut raw["y"])?;
         if shape[0] != ids.len() || shape.len() > 2 || (shape.len() == 2 && shape[1] == 0) {
             return fail("Target shape mismatch");
@@ -1877,6 +1890,9 @@ fn matrix_dataset_package_impl(
             .iter()
             .flat_map(|i| source["array"]["values"][*i].as_array().unwrap())
             .map(|value| {
+                if value.is_null() {
+                    return Ok(f64::NAN);
+                }
                 feature_precision
                     .dtype
                     .json_number(value, feature_precision.source_dtype.as_deref())
@@ -1994,7 +2010,7 @@ fn matrix_dataset_package_impl(
                 n_samples: positions.len(),
                 source_ids: vec![source_id.to_owned()],
                 x: vec![Matrix {
-                    validity: vec![true; x.len()],
+                    validity: x.iter().map(|value| !value.is_nan()).collect(),
                     precision:feature_precision.clone(),
                     data: x,
                     n_rows: positions.len(),
@@ -2112,7 +2128,7 @@ pub fn projected_matrix_dataset(
             return fail("Missing source rows require explicit native presence encoding");
         }
         let projection_ids = strings(&projection["sample_ids"], true)?;
-        let shape = array(&projection["array"])?;
+        let shape = source_array(&projection["array"], None)?;
         if shape.len() != 2
             || shape[1] == 0
             || shape[0] != ids.len()
@@ -2120,7 +2136,7 @@ pub fn projected_matrix_dataset(
             || projection_ids.iter().any(|id| !ids.contains(id))
             || !["float32", "float64"].contains(&projection["array"]["dtype"].as_str().unwrap())
         {
-            return fail("Native projection requires a complete finite float matrix with exact sample identities");
+            return fail("Native projection requires a float matrix with exact sample identities");
         }
         let columns = strings(&projection["feature_names"], true)?;
         if columns.len() != shape[1] {

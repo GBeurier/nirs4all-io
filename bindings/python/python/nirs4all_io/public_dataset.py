@@ -16,7 +16,11 @@ from .ragged import RaggedSeriesSource
 def _portable_storage(values: np.ndarray, label: str) -> None:
     if values.dtype.kind not in "biufUO" or (values.dtype.kind == "f" and values.dtype.itemsize > 8):
         raise ValueError(f"Public dataset has unsupported {label} dtype")
-    if values.dtype.kind == "f" and not np.isfinite(values).all():
+    if label == "source" and values.dtype.kind == "f":
+        infinite = int(np.isinf(values).sum())
+        if infinite:
+            raise ValueError(f"A source of the dataset has {infinite} infinite value(s). NaN is a missing value; replace the infinite ones")
+    elif values.dtype.kind == "f" and not np.isfinite(values).all():
         raise ValueError(f"Public dataset transport requires finite {label} values")
     if values.dtype.kind in "iu" and np.any(np.abs(values.astype(object)) > 2**53 - 1):
         raise ValueError("Public dataset integers must be exactly representable in JavaScript")
@@ -26,6 +30,22 @@ def _portable_storage(values: np.ndarray, label: str) -> None:
                 raise ValueError(f"Public dataset transport requires finite {label} values")
             if isinstance(cell, (int, float, np.integer, np.floating)) and float(cell).is_integer() and abs(float(cell)) > 2**53 - 1:
                 raise ValueError("Public dataset integers must be exactly representable in JavaScript")
+
+
+def _missing_cells(dataset: Any, missing: Any, other: Any) -> Any:
+    """Write ``other`` for each cell ``missing`` in the float arrays of the sources."""
+    def convert(cells: Any) -> Any:
+        return [convert(cell) for cell in cells] if isinstance(cells, list) else other if cells == missing else cells
+
+    if not isinstance(dataset, Mapping) or not isinstance(dataset.get("sources"), list):
+        return dataset
+    sources = []
+    for source in dataset["sources"]:
+        array = source.get("array") if isinstance(source, Mapping) and source.get("source_kind") != "ragged_series" else None
+        if isinstance(array, Mapping) and array.get("dtype") in ("float32", "float64"):
+            source = {**source, "array": {**array, "values": convert(array.get("values"))}}
+        sources.append(source)
+    return {**dataset, "sources": sources}
 
 
 class Dataset:
@@ -138,7 +158,7 @@ class Dataset:
             raise ValueError("origin_ids and fold_ids must be arrays")
         if value["schema_version"] == 1 and any(source.get("source_kind") == "ragged_series" for source in value["dataset"]["sources"]):
             raise ValueError("Ragged sources require public dataset v2")
-        raw = deepcopy(value["dataset"])
+        raw = _missing_cells(deepcopy(value["dataset"]), None, {"nonfinite": "nan"})
         if value["schema_version"] == 2 and raw["y"] is not None and raw.get("target_mask") is not None:
             dtype = str(raw["y"]["dtype"])
             text = dtype.startswith("<U")
@@ -165,7 +185,8 @@ class Dataset:
         return result
 
     def to_dict(self) -> dict[str, Any]:
-        raw = self.multimodal.to_dict()
+        # A missing cell of a source is null in the record.
+        raw = _missing_cells(self.multimodal.to_dict(), {"nonfinite": "nan"}, None)
         for source, tensor in zip(raw["sources"], self.multimodal.sources.values(), strict=True):
             if source.get("source_kind") == "ragged_series":
                 continue

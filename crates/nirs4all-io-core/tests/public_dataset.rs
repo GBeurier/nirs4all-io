@@ -1120,3 +1120,32 @@ fn metadata_columns_follow_replay_relations_and_projections() {
         packed["dataset"]["metadata"]
     );
 }
+
+/// A missing cell stays missing in the record, in its identity, in the matrix of all sources
+/// and in the package. It is never a zero.
+#[test]
+fn a_missing_cell_of_a_source_stays_missing() {
+    let mut value = input();
+    value["dataset"]["sources"][0]["array"]["values"][2][1] = Value::Null;
+    let record = normalize_dataset(&value).unwrap();
+    let rows = json!([[1.0, 2.0], [3.0, null], [5.0, 6.0], [7.0, 8.0]]);
+    let cells = |record: &Value| record["dataset"]["sources"][0]["array"]["values"].clone();
+    assert_eq!(cells(&record), rows);
+    assert_eq!(cells(&join_sources(&value, false).unwrap()), rows);
+    let mut zero = value.clone();
+    zero["dataset"]["sources"][0]["array"]["values"][2][1] = json!(0.0);
+    assert_ne!(
+        dataset_content_bytes(&value).unwrap(),
+        dataset_content_bytes(&zero).unwrap()
+    );
+    let package = matrix_dataset_package(&value, "spectra").unwrap();
+    let x = &package.to_assembled().blocks["train"].x[0];
+    let expected = [true, true, true, false, true, true, true, true];
+    assert_eq!(x.validity, expected);
+    // A target, a group and a source of whole numbers have no missing cell.
+    let mut target = input();
+    target["dataset"]["y"]["values"][0] = Value::Null;
+    assert!(normalize_dataset(&target).is_err());
+    value["dataset"]["sources"][0]["array"]["dtype"] = json!("int64");
+    assert!(normalize_dataset(&value).is_err());
+}
