@@ -1035,6 +1035,23 @@ fn metadata_columns_reach_the_package_and_do_not_change_other_records() {
             assert_eq!(&found.collect::<Value>(), cells, "{partition} {name}");
         }
     }
+    // A partition without any value has the same columns as the others.
+    let partitions = record["dataset"]["partitions"]["values"].as_array();
+    let known = partitions.unwrap().iter();
+    let known = known.map(|name| {
+        if name == "train" {
+            json!("a")
+        } else {
+            Value::Null
+        }
+    });
+    record["dataset"]["metadata"] = json!({"site": known.collect::<Vec<_>>()});
+    let package = matrix_dataset_package(&record, "spectra").unwrap();
+    assert!(package.to_assembled().blocks.len() > 1);
+    for block in package.to_assembled().blocks.values() {
+        let site = block.metadata.as_ref().unwrap().columns.last().unwrap();
+        assert!(!site.is_numeric_dtype());
+    }
     for case in shared["refused"].as_array().unwrap() {
         record["dataset"]["metadata"] = case["metadata"].clone();
         let error = normalize_dataset(&record).unwrap_err();
