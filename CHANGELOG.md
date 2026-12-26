@@ -5,8 +5,11 @@
 - Rust: `bands` gives new rows the columns of a training. `take_training_bands` finds them by
   their coordinates or names, puts them in the order of the training and leaves the others out,
   with a warning. It refuses a missing band by its name, a column half a band step or more from
-  its band, and another unit, unless the numbers are the same: this gives a warning. Columns without names are read by position, with a warning when
-  the training has names. `training_columns` gives the places of the columns alone.
+  its band, and another unit, unless the numbers are the same: this gives a warning. Columns
+  without names are read by position, with a warning when the training has names.
+  `training_columns` gives the places of the columns alone.
+- The record of a dataset has the partition `val`, as the files have. The training decides what these rows
+  are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
 - `name_samples` names the rows of a table: a column with another value in each row, or their
   numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
   `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.
@@ -16,6 +19,7 @@
   `declare_groups` writes the groups of metadata columns, and
   `samples_without_target` names the samples without a value for a target. The rows of one
   partition without a value in a column are one group, and `declare_groups` returns a warning.
+- Rust: a file of folds can be YAML, with the entries of the JSON form. It was refused.
 - A metadata column of a dataset record is text in every partition, also in one without any
   value for it. `emit` refused such a dataset: "metadata layout differs".
 - Python: `dataset` accepts a source whose absent rows hold NaN. The record has zeros there.
