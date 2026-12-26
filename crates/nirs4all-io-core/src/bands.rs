@@ -113,11 +113,12 @@ fn listed(bands: &[&str]) -> String {
 }
 
 /// What to say about the rows of `source`, whose columns have no label, when the training with the
-/// `public_source_schema` `trained` has bands.
+/// `public_source_schema` `trained` has bands. Labels that count the columns name no band.
 pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
-    let coordinates = band_axis(trained).map(|axis| &trained["axis_coordinates"][axis]);
-    let labelled = coordinates.is_some_and(|c| !c.is_null()) || !trained["feature_names"].is_null();
-    labelled.then(|| {
+    let coordinates = band_axis(trained).and_then(|axis| texts(&trained["axis_coordinates"][axis]));
+    let names = texts(&trained["feature_names"]);
+    let mut labels = [coordinates, names].into_iter().flatten();
+    labels.any(|labels| !counted(&labels)).then(|| {
         format!("cannot check the bands of `{source}`, whose columns have no names: {BY_POSITION}")
     })
 }
