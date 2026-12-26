@@ -118,7 +118,7 @@ def _file_bands(full: dict[str, Any], part: str, source: int) -> _Bands:
     # A first row that looks like a sample names no bands, unless the user declares that it does.
     sample = found.get("first_row_looks_like_a_sample")
     declared = any(axis.get("unit") is not None for axis in block["feature_axes"][source])
-    named = not counted and (sample is None or sample["declared"])
+    named = (declared or not counted) and (sample is None or sample["declared"])
     return names, named, block["header_units"][source] if declared and named else None, sorted(removed)
 
 
