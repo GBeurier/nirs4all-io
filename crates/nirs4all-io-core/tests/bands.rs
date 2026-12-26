@@ -143,17 +143,11 @@ fn a_missing_or_other_band_is_refused_by_name() {
 fn units_must_agree() {
     let axis = [1000.0, 1100.0];
     let trained = at(&axis, json!("nm"), &[0, 1]);
-    let other = at(&[10000.0, 9091.0], json!("cm-1"), &[0, 1]);
-    let error = read(&other, &trained).unwrap_err();
+    let error = read(&at(&axis, json!("cm-1"), &[0, 1]), &trained).unwrap_err();
     assert!(
         error.contains("are in cm-1, and those of the training data in nm"),
         "{error}"
     );
-    // The same numbers: one of the two units is wrong.
-    let same = at(&axis, json!("cm-1"), &[1, 0]);
-    let (row, warnings) = read(&same, &trained).unwrap();
-    assert_eq!((row, warnings.len()), (json!([0, 1]), 1));
-    assert!(warnings[0].contains("in cm-1 and not in nm"));
 }
 
 #[test]

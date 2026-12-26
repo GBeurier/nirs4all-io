@@ -120,21 +120,10 @@ pub fn training_columns(
         texts(&given["axis_coordinates"][axis]),
         texts(&trained["axis_coordinates"][trained_axis]),
     ];
-    let mut warnings = Vec::new();
     if let [Value::String(new), Value::String(old)] = units {
-        // The same numbers in two units mean that one of the two declarations is wrong.
-        let [new_keys, old_keys] = positions.each_ref().map(|labels| {
-            let labels = labels.iter().flatten().map(|label| key(label));
-            labels.collect::<BTreeSet<_>>()
-        });
-        if new != old && (old_keys.is_empty() || !old_keys.is_subset(&new_keys)) {
+        if new != old {
             return Err(format!(
                 "the bands of the source `{source}` are in {new}, and those of the training data in {old}: give them in {old}"
-            ));
-        }
-        if new != old {
-            warnings.push(format!(
-                "the bands of the source `{source}` have the numbers of the training data, in {new} and not in {old}: they are read as the same bands, so check which unit is right"
             ));
         }
     }
@@ -178,7 +167,7 @@ pub fn training_columns(
             left.len(),
             listed(&left)
         );
-        warnings.extend((!left.is_empty()).then_some(warning));
+        let warnings = Vec::from_iter((!left.is_empty()).then_some(warning));
         return Ok((columns, warnings));
     }
     let axes = numbers(new).zip(numbers(old));
