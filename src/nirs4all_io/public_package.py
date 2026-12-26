@@ -38,7 +38,7 @@ from .public_content import ContentNotRepresentableError, canonical_content_byte
 from .public_dataset import Dataset
 from .public_dataset import dataset as public_dataset
 
-_PARTITIONS = ("train", "test", "predict")
+_PARTITIONS = ("train", "test", "val", "predict")
 
 
 def _render_identity(value: Any) -> str:
