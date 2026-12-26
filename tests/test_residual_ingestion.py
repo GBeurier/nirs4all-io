@@ -507,11 +507,11 @@ def test_residual_retained_zero_sign_survives_row_removal_and_text_concat(tmp_pa
         spec["sources"][0].update(input=["b.csv", "a.csv"] if reverse else ["a.csv", "b.csv"], merge="concat_samples")
     package = _package(tmp_path, files, spec)
     block = _matrix(package)
-    offset = 2 if concat and reverse else 0
+    offset = 1 if concat and reverse else 0  # `abc` is no number: its row leaves too
     raw = bytes.fromhex(block["data_bytes_hex"])
     assert raw[offset * 16:offset * 16 + 8].hex() == "0000000000000080"
     assert block["validity"][offset * 2:offset * 2 + 2] == [True, True]
-    assert package.partitions["train"].n_samples == (4 if concat else 2)
+    assert package.partitions["train"].n_samples == (3 if concat else 2)
 
 
 @pytest.mark.parametrize("concat", [False, True])

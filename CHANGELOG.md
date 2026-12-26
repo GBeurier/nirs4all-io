@@ -29,6 +29,7 @@
   by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
 - A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
+  A date among the spectra is treated the same way. The Python oracle has the same rule.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
   make one class of two. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.

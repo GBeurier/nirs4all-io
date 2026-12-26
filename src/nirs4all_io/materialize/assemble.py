@@ -30,6 +30,7 @@ from ..spec.selectors import AutoSelector, RestSelector
 from .join import JoinError, _typed_key, concat_features, concat_samples, join_tables, merge_by_key
 from .loaders import (
     _COMMA_PAIR,
+    NumericRefusal,
     apply_na_policy,
     coerce_numeric,
     effective_params,
@@ -557,6 +558,8 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
     # only when that policy is explicitly requested.
     if source.role is Role.METADATA and na.policy is not NaPolicy.REMOVE_SAMPLE:
         na = replace(na, policy=NaPolicy.IGNORE)
+    if na.policy in (NaPolicy.REMOVE_SAMPLE, NaPolicy.REMOVE_FEATURE, NaPolicy.REPLACE):
+        df = _text_to_missing(df, [c for c, role in roles.items() if role == "features"], numeric_scope)
     df, roles, remove_rows = _apply_role_na_policy(df, roles, na)
     # numeric roles keep their original CSV text until conversion: decimal underflow refuses, large integers stay exact
     # (a refusal is deferred to the surviving selected rows: see ``refuse_numeric_cells`` in ``_assemble_block``)
@@ -981,6 +984,34 @@ def _refuse_unknown_names(spec: DatasetSpec, blocks: dict[str, PartitionBlock]) 
 
 def _has_role(table: SourceTable, role: str) -> bool:
     return any(r == role for r in table.roles.values())
+
+
+def _text_to_missing(df: pd.DataFrame, bands: list[str], numeric_scope: Any) -> pd.DataFrame:
+    """Make a text or a date among the spectra a missing cell, so that a declared policy treats it as one."""
+
+    def is_text(cell: Any, decimal: str) -> bool:
+        if cell is None or cell is pd.NA or cell is pd.NaT or isinstance(cell, (int, float, np.number, np.bool_, NumericRefusal)):
+            return False
+        if not isinstance(cell, str):
+            return True
+        try:
+            float(cell.replace(decimal, ".") if decimal != "." else cell)
+        except ValueError:
+            return True
+        return "_" in cell
+
+    out = df
+    for column in bands:
+        if df[column].dtype.kind in "fiub":
+            continue
+        entry = _scope_entry(numeric_scope, column)
+        cells = df[column].astype(object).tolist()
+        decimals = [entry] * len(cells) if isinstance(entry, str) else entry
+        text = [is_text(cell, decimal) for cell, decimal in zip(cells, decimals, strict=True)]
+        if any(text):
+            out = df.copy() if out is df else out
+            out[column] = pd.Series([np.nan if gone else cell for gone, cell in zip(text, cells, strict=True)], index=df.index, dtype=object)
+    return out
 
 
 def _apply_role_na_policy(df: pd.DataFrame, roles: dict[str, str], na: NaConfig) -> tuple[pd.DataFrame, dict[str, str], np.ndarray | None]:
