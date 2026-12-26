@@ -125,7 +125,11 @@ fn header_unit_none_reads_a_first_row_of_numbers_as_a_sample() {
         .n_rows
     };
     assert_eq!(rows("0.51,0.52,0.57\n0.41,0.42,0.47\n"), 2);
+    // Samples whose steps are equal at the last decimal.
+    assert_eq!(rows("0.41,0.42,0.44\n0.43,0.44,0.45\n"), 2);
+    assert_eq!(rows("0.41,0.42,0.43\n"), 1);
     assert_eq!(rows("0,1,2\n0.41,0.42,0.47\n"), 1);
+    assert_eq!(rows("1,2,3\n1.41,1.42,2.47\n"), 1);
     // Wavelengths that are rounded to one decimal.
     assert_eq!(rows("1000.1,1000.4,1000.8\n0.41,0.42,0.47\n"), 1);
     assert_eq!(rows("a,b,c\n0.41,0.42,0.47\n"), 1);
@@ -142,12 +146,17 @@ fn header_unit_none_of_the_spectra_holds_for_the_files_beside_them() {
     };
     let x = write("x.csv", "0.51,0.52,0.57\n0.41,0.42,0.47\n0.31,0.33,0.38\n");
     let bands = write("b.csv", "1000,1010,1020\n1,2,4\n2,3,5\n3,4,6\n");
+    let warned = std::cell::Cell::new(0);
     let rows = |x: &str, y: &str, options: Value| {
         let config = json!({"train_x": x, "train_y": y, "global_params": {"delimiter": ","}, "train_x_params": {"header_unit": "none"}, "train_y_params": options});
         let spec = nirs4all_io_core::spec::normalize::normalize_to_spec_dict(&config).unwrap();
         let spec = nirs4all_io_core::spec::DatasetSpec::from_value(&spec).unwrap();
         nirs4all_io::materialize::assemble(&spec, folder.path())
-            .map(|dataset| dataset.blocks["train"].n_samples)
+            .map(|dataset| {
+                let by_count = |text: &&String| text.contains("because the spectra have 3 rows");
+                warned.set(warned.get() + dataset.warnings.iter().filter(by_count).count());
+                dataset.blocks["train"].n_samples
+            })
             .map_err(|error| error.message)
     };
     let numbers = write("n.csv", "29.5\n30.1\n31.7\n");
@@ -160,6 +169,8 @@ fn header_unit_none_of_the_spectra_holds_for_the_files_beside_them() {
     for y in [&numbers, &pandas, &named] {
         assert_eq!(rows(&bands, y, json!({})), Ok(3), "{y}");
     }
+    // The class names once, and the `0` of pandas beside each file of spectra.
+    assert_eq!(warned.take(), 3);
     // A row more is a measured value, and a declared header row is obeyed.
     let longer = write("l.csv", "28.5\n29.5\n30.1\n31.7\n");
     assert!(rows(&bands, &longer, json!({}))

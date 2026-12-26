@@ -724,7 +724,11 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
     let missing = MissingMarkers::declared(params);
     let records = &kept_rows(records, params)?;
     let numbers = |cell: &C| sheet_cell_text(&cell.clone().into());
-    let first: Vec<String> = records.iter().take(1).flatten().map(numbers).collect();
+    let first: Vec<Vec<String>> = records
+        .iter()
+        .take(50)
+        .map(|row| row.iter().map(numbers).collect())
+        .collect();
     let has_header = reads_header(params, &first, '.') && !records.is_empty();
     let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
@@ -878,23 +882,50 @@ fn kept_rows<C: Clone>(
     Ok(records.iter().skip(first).take(count).cloned().collect())
 }
 
-fn first_record(bytes: &[u8], delimiter: char) -> Result<Vec<String>, SpecError> {
-    let line = dialect_records(bytes, delimiter as u8, false);
-    let line = line.first().map_or(&[][..], |(_, line)| line);
-    Ok(read_delimited_records(line, delimiter, false, None)?
-        .into_iter()
-        .next()
-        .unwrap_or_default())
+fn first_records(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<String>>, SpecError> {
+    let lines = dialect_records(bytes, delimiter as u8, false);
+    let records = lines.iter().map(|(_, line)| {
+        let record = read_delimited_records(line, delimiter, false, None)?;
+        Ok(record.into_iter().next().unwrap_or_default())
+    });
+    records.collect()
 }
 
-/// Whether the first row names the columns. `header_unit: none` declares that the
-/// spectra have no axis: a first row of numbers is then a sample, unless its steps
-/// are equal, as the numbers of columns are.
-fn reads_header(params: &LoadingParams, first: &[String], decimal: char) -> bool {
+/// Whether the first of `rows` names the columns. `header_unit: none` declares that the
+/// spectra have no axis: a first row of numbers is then a sample, unless it counts the
+/// columns, or has equal steps and lies away from the cells below.
+fn reads_header(params: &LoadingParams, rows: &[Vec<String>], decimal: char) -> bool {
     params.has_header.unwrap_or_else(|| {
-        params.header_unit != Some(HeaderUnit::None)
-            || header_numbers(first, decimal).is_none_or(|row| has_equal_steps(first, &row))
+        let (Some((first, below)), Some(HeaderUnit::None)) =
+            (rows.split_first(), params.header_unit)
+        else {
+            return true;
+        };
+        let Some(row) = header_numbers(first, decimal) else {
+            return true;
+        };
+        let counts =
+            |from: usize| row.len() > 2 && (from..).zip(&row).all(|(n, value)| *value == n as f64);
+        let cells = below.iter().flatten().filter_map(|cell| {
+            let number = super::frame::numeric_view(cell, decimal);
+            super::numeric::checked_decimal_f64(number.trim()).ok()
+        });
+        !below.is_empty()
+            && (counts(0)
+                || counts(1)
+                || has_equal_steps(first, &row) && !lies_among(row.clone(), cells))
     })
+}
+
+/// Whether the median of a row lies in the range of `cells`, or one range beside it.
+fn lies_among(mut row: Vec<f64>, cells: impl Iterator<Item = f64>) -> bool {
+    let cells = cells.filter(|value| value.is_finite());
+    let (low, high) = cells.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+        (low.min(value), high.max(value))
+    });
+    row.sort_by(f64::total_cmp);
+    let median = (row[row.len() / 2] + row[(row.len() - 1) / 2]) / 2.0;
+    low <= high && low - (high - low) <= median && median <= high + (high - low)
 }
 
 /// The numbers of a header row, or `None` if one name is not a number.
@@ -936,7 +967,7 @@ fn has_equal_steps(names: &[String], row: &[f64]) -> bool {
 /// numbers, their median lies near the cells below them and, for spectra, they do
 /// not rise or fall steadily as an axis does.
 pub(crate) fn header_looks_like_a_row(frame: &Frame, spectra: bool, decimal: char) -> bool {
-    let Some(mut row) = header_numbers(&frame.column_names(), decimal) else {
+    let Some(row) = header_numbers(&frame.column_names(), decimal) else {
         return false;
     };
     let rises = |row: &[f64]| row.len() > 1 && row.windows(2).all(|pair| pair[0] < pair[1]);
@@ -947,17 +978,9 @@ pub(crate) fn header_looks_like_a_row(frame: &Frame, spectra: bool, decimal: cha
     // A hundred rows show the range of the values.
     let cells = frame.columns.iter().flat_map(|column| {
         let cells = column.values.iter().take(100);
-        cells
-            .map(|cell| cell.to_numeric())
-            .filter(|v| v.is_finite())
+        cells.map(|cell| cell.to_numeric())
     });
-    let (low, high) = cells.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
-        (low.min(value), high.max(value))
-    });
-    row.sort_by(f64::total_cmp);
-    let middle = row.len() / 2;
-    let median = (row[middle] + row[(row.len() - 1) / 2]) / 2.0;
-    low <= high && low - (high - low) <= median && median <= high + (high - low)
+    lies_among(row, cells)
 }
 
 /// Keep the columns of `usecols` and leave out those of `index_col`. Both take a
@@ -1416,7 +1439,7 @@ pub(crate) fn read_table_bytes_for_keys(
         .unwrap_or('.');
     let missing = MissingMarkers::declared(params);
     let bytes = &without_skipped_lines(bytes, params)?;
-    let has_header = reads_header(params, &first_record(bytes, delimiter)?, decimal);
+    let has_header = reads_header(params, &first_records(bytes, delimiter)?, decimal);
     let mut records = read_delimited_records(bytes, delimiter, has_header, limits)?;
     if let Some(rows) = row_count(params, "nrows")? {
         records.truncate(rows.saturating_add(usize::from(has_header)));

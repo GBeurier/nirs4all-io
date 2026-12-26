@@ -1409,9 +1409,13 @@ fn read_beside_spectra(
     if rows + 1 == expected && positions(spectra) || rows == expected + 1 {
         source.params.has_header = Some(rows > expected);
         let mut other_seen = Vec::new();
-        let other = read(&source, &mut other_seen)?;
+        let mut other = read(&source, &mut other_seen)?;
         if other.df.n_rows == expected && positions(&other) {
             audits.append(&mut other_seen);
+            let chosen = serde_json::json!({"has_header": rows > expected, "rows": expected});
+            other
+                .findings
+                .insert("header_from_row_count".into(), chosen);
             return Ok(other);
         }
     }
@@ -1758,6 +1762,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         .map(|(id, table)| (id.clone(), Value::Object(table.findings.clone())))
         .collect();
     warn_removed_columns(&assembled.findings, &mut assembled.warnings);
+    warn_headers_from_row_counts(&assembled.findings, &mut assembled.warnings);
     refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
     attach_folds(
@@ -1799,6 +1804,23 @@ fn warn_targets_among_spectra(
                     both.len(),
                 ));
             }
+        }
+    }
+}
+
+/// Warn when the number of spectra decided whether a file has a header row.
+fn warn_headers_from_row_counts(findings: &IndexMap<String, Value>, warnings: &mut Vec<String>) {
+    for (source, found) in findings {
+        if let Some(chosen) = found.get("header_from_row_count") {
+            let (read, other) = match chosen["has_header"] == true {
+                true => ("column names", "false"),
+                false => ("a sample", "true"),
+            };
+            warnings.push(format!(
+                "source '{source}': its first row is read as {read}, because the spectra have {} rows; \
+                 declare has_header: {other} if this is wrong",
+                chosen["rows"],
+            ));
         }
     }
 }
