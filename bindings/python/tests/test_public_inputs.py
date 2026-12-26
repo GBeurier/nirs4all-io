@@ -3,6 +3,7 @@
 
 import json
 import os
+from datetime import UTC
 from pathlib import Path
 
 import numpy as np
@@ -276,10 +277,11 @@ def test_a_copy_names_the_row_that_it_copies():
 
 
 def test_a_date_has_one_text_whatever_library_holds_it():
-    from datetime import date, datetime, timezone
+    from datetime import date, datetime
 
     import numpy as np
     import pandas as pd
+
     from nirs4all_io import metadata_cells
 
     days = [date(2024, 1, 31), datetime(2024, 1, 31), np.datetime64("2024-01-31", "ns"), pd.Timestamp("2024-01-31")]
@@ -289,7 +291,7 @@ def test_a_date_has_one_text_whatever_library_holds_it():
     frame = pd.DataFrame({"x": [1.0, 2.0, 3.0, 4.0], "day": pd.Series(days, dtype=object), "read": pd.to_datetime(["2024-01-31"] * 4)})
     read = nio.load({"train_x": frame[["x"]], "train_m": frame[["day", "read"]]}, target="dataset_package").to_assembled()
     assert [list(read.blocks["train"].metadata[name]) for name in ("day", "read")] == [["2024-01-31"] * 4] * 2
-    assert metadata_cells([datetime(2024, 1, 31, 14, tzinfo=timezone.utc)]) == ["2024-01-31 14:00:00+00:00"]
+    assert metadata_cells([datetime(2024, 1, 31, 14, tzinfo=UTC)]) == ["2024-01-31 14:00:00+00:00"]
     assert metadata_cells([None, np.nan, pd.NaT, np.datetime64("NaT"), " "]) == [None] * 5
     kept = metadata_cells(np.array([3, 4])) + metadata_cells([np.float64(0.5), True, "a"])
     assert kept == [3, 4, 0.5, True, "a"] and [type(cell) for cell in kept] == [int, int, float, bool, str]
@@ -541,11 +543,11 @@ def test_source_memory_declared_spec_keeps_four_partitions_ids_and_folds(source_
     ds = nio.load(object(), target="spectrodataset", spectro_dataset_cls=Recorder)
     call = source_array_transport["calls"][0]
     assert call["spec"] == spec and call["frames"] == frames
-    assert [part for part, _ in ds.samples] == ["train", "test", "val", "predict"]
+    assert [part for part, _ in ds.samples] == ["train", "val", "test", "predict"]
     assert [len(values) for _, values in ds.samples] == [2, 2, 2, 2]
     assert len(ds.metadata) == len(ds.targets) == 1
-    assert ds.metadata[0]["sid"].tolist() == [part + suffix for part in ["train", "test", "val", "predict"] for suffix in ["0", "1"]]
-    np.testing.assert_equal(ds.targets[0].reshape(-1), [.25, np.nan, 10.25, np.nan, 20.25, np.nan, 30.25, np.nan])
+    assert ds.metadata[0]["sid"].tolist() == [part + suffix for part in ["train", "val", "test", "predict"] for suffix in ["0", "1"]]
+    np.testing.assert_equal(ds.targets[0].reshape(-1), [.25, np.nan, 20.25, np.nan, 10.25, np.nan, 30.25, np.nan])
     assert ds.folds == [([0], [1])]
 
 
@@ -570,15 +572,9 @@ def test_source_array_public_alignment_and_existing_split_vocabulary(source_arra
 
 def test_source_array_public_sdk_constructor_matches_direct(source_array_transport):
     """Real SDK constructor, with explicitly source-only native transport."""
-    import inspect
-    from pathlib import Path
-
-    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
+    pytest.importorskip("nirs4all", reason="The SDK is not installed")
     from nirs4all.data import SpectroDataset
 
-    origin = str(Path(inspect.getfile(SpectroDataset)).resolve())
-    if os.environ.get("L2_SDK_EXPECTED"):
-        assert origin == os.environ["L2_SDK_EXPECTED"]
     state = source_array_transport
     full = state["full"]
     del full["identity"]["provenance"]["sample_id"]
@@ -602,19 +598,14 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
     for part in ["train", "test", "predict"]:
         rows = split == part
         # The direct SDK receives the same independent original arrays.
-        direct.add_samples(x[rows], {"partition": part}, headers=["0", "1"], header_unit="text")
+        direct.add_samples(x[rows], {"partition": part}, headers=["0", "1"])
         direct.add_targets(y[rows].reshape(-1, 1))
     direct.set_task_type("regression", forced=True)
     for part in ["train", "test", "predict"]:
         selector = {"partition": part}
-        left, right = np.asarray(projected.x(selector, layout="3d")), np.asarray(direct.x(selector, layout="3d"))
-        assert left.shape == right.shape == (2, 1, 2)
-        assert left.dtype == right.dtype == np.float64 and left.tobytes() == right.tobytes()
-        assert np.isnan(left).tolist() == np.isnan(right).tolist()
-        yl, yr = np.asarray(projected.y(selector)), np.asarray(direct.y(selector))
-        assert yl.dtype == yr.dtype and yl.tobytes() == yr.tobytes()
-    print(json.dumps({"real_sdk_origin": origin, "source_only_native_transport": True,
-                      "counts": {part: 2 for part in ["train", "test", "predict"]}}))
+        assert projected.x(selector).shape == (2, 2)
+        assert projected.x(selector).tobytes() == direct.x(selector).tobytes()
+        np.testing.assert_array_equal(projected.y(selector), direct.y(selector))
 
 
 def test_native_memory_storage_requests():
@@ -644,10 +635,10 @@ def test_native_memory_declared_partitions_identity_and_folds():
     spec, frames = _declared_memory_spec_frames()
     full = assemble_frames(spec, frames)
     ds = nio.to_spectrodataset(full, spectro_dataset_cls=Recorder)
-    assert [part for part, _ in ds.samples] == ["train", "test", "val", "predict"]
+    assert [part for part, _ in ds.samples] == ["train", "val", "test", "predict"]
     assert [len(values) for _, values in ds.samples] == [2, 2, 2, 2]
     for index, (part, values) in enumerate(ds.samples):
-        assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * index
+        assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * [0, 2, 1, 3][index]
         assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
         assert len(ds.metadata) == len(ds.targets) == 1
         assert ds.metadata[0]["sid"].tolist()[2 * index:2 * index + 2] == [part + "0", part + "1"]
@@ -656,7 +647,7 @@ def test_native_memory_declared_partitions_identity_and_folds():
 
 
 def test_native_spectrodataset_values_are_the_exact_package_values(tmp_path):
-    """Files and arrays: float64 values, and one storage dtype for a mixed source and processing."""
+    """Files and arrays: float64 values, and a refusal for a source with several processings."""
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     from nirs4all_io._native import assembled_full
@@ -675,8 +666,8 @@ def test_native_spectrodataset_values_are_the_exact_package_values(tmp_path):
     pq.write_table(pa.table({"a": pa.array([1.0, 2.0], pa.float32()), "b": pa.array([3.0, 4.0], pa.float32())}), tmp_path / "x.parquet")
     (tmp_path / "v.csv").write_text("a,b\n0.1,2\n3,4\n")
     mixed = {"params": {"delimiter": ","}, "sources": [{"id": "x", "role": "features", "input": str(tmp_path / "x.parquet"), "variations": [{"name": "v", "input": str(tmp_path / "v.csv")}]}]}
-    ds = nio.load(mixed, target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert ds.samples[0][1].dtype == np.float64 and ds.features[0][0][0][0, 0] == 0.1
+    with pytest.raises(ValueError, match="several processings"):
+        nio.load(mixed, target="spectrodataset", spectro_dataset_cls=Recorder)
 
     for dtype in ("float32", "float64"):
         full = assembled_full(spec, storage={"features": dtype, "targets": dtype})

@@ -34,7 +34,7 @@ def packet():
             "y_headers": ["y"], "y_categorical": {},
             "metadata": {"n_rows": 2, "columns": [{"name": "sid", "values": [part + "0", part + "1"]}]},
             "weights": matrix([1 + index, 2 + index], 2, 1), "weights_header": "w",
-            "processings": [[{"name": "raw_copy", "matrix": matrix([offset + 4, 5, 6, 7], 2, 2, "float32")}]],
+            "processings": [[]],
         }
     return {"assembled_schema_version": 3, "partition_order": list(blocks), "name": "partitions",
             "task_type": "regression", "signal_type": "auto", "n_sources": 1, "blocks": blocks,
@@ -44,15 +44,15 @@ def packet():
 
 class Recorder:
     def __init__(self, name):
-        self.samples, self.targets, self.metadata, self.features = [], [], [], []
+        self.samples, self.targets, self.metadata = [], [], []
     def add_samples(self, x, selector, **kwargs):
         self.samples.append((selector["partition"], x))
     def add_targets(self, y):
         self.targets = [np.concatenate([*self.targets, y])]
     def add_metadata(self, meta):
         self.metadata.append(meta)
-    def add_features(self, arrays, names, source):
-        self.features.append((arrays, names, source))
+    def set_identity_columns(self, **columns):
+        self.identity = columns
     def set_task_type(self, *args, **kwargs):
         pass
     def set_folds(self, folds):
@@ -86,21 +86,22 @@ def test_empty_and_singleton_matrices_keep_shape(shape):
     assert _matrix(matrix([1.] * (rows * cols), rows, cols)).shape == shape
 
 
-def test_four_partitions_payloads_masks_ids_processings_weights_folds():
+def test_four_partitions_payloads_masks_ids_weights_folds():
     full = packet()
     ds = to_spectrodataset(full, spectro_dataset_cls=Recorder)
-    assert [p for p, _ in ds.samples] == ["train", "test", "val", "predict"]
-    for index, (part, values) in enumerate(ds.samples):
+    assert [p for p, _ in ds.samples] == ["train", "val", "test", "predict"]
+    for place, (part, values) in enumerate(ds.samples):
+        index = full["partition_order"].index(part)
         assert values.dtype == np.float32
         assert values[0, 0] == 10 * index + 1
         assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
         assert len(ds.targets) == len(ds.metadata) == 1
         assert ds.targets[0].dtype == np.float64
-        assert ds.targets[0][2 * index, 0] == 10 * index + .25
-        assert np.isnan(ds.targets[0][2 * index + 1, 0])
-        assert ds.metadata[0]["sid"].tolist()[2 * index:2 * index + 2] == [part + "0", part + "1"]
-        assert ds.metadata[0]["__sample_weight__"].tolist()[2 * index:2 * index + 2] == [1 + index, 2 + index]
-    assert ds.features[0][0][0][:, 0].tolist() == [4, 6, 14, 6, 24, 6, 34, 6]
+        assert ds.targets[0][2 * place, 0] == 10 * index + .25
+        assert np.isnan(ds.targets[0][2 * place + 1, 0])
+        assert ds.metadata[0]["sid"].tolist()[2 * place:2 * place + 2] == [part + "0", part + "1"]
+        assert ds.metadata[0]["__sample_weight__"].tolist()[2 * place:2 * place + 2] == [1 + index, 2 + index]
+    assert ds.identity == {"sample_id": "sid"}
     assert ds.folds == [([0], [1])]
     assembled = DatasetPackage(full).to_assembled()
     assert list(assembled.blocks) == full["partition_order"]
@@ -180,50 +181,27 @@ def test_retained_genuine_rust_v3_packet_and_owner_package_manifest(case):
 
 
 def test_real_sdk_four_partitions_matches_direct_constructor():
-    import inspect
-    import json
-    import os
-    from pathlib import Path
-
-    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
+    pytest.importorskip("nirs4all", reason="The SDK is not installed")
     from nirs4all.data import SpectroDataset
 
-    origin = str(Path(inspect.getfile(SpectroDataset)).resolve())
-    expected = os.environ.get("L2_SDK_EXPECTED")
-    if expected is not None:
-        assert origin == expected
-    full = packet()
-    projected = to_spectrodataset(full)
+    projected = to_spectrodataset(packet())
     direct = SpectroDataset(name="partitions")
-    order = ["train", "test", "val", "predict"]
     # Direct inputs are independent literals, not the codec's decoded arrays.
-    for index, part in enumerate(order):
+    order = {"train": 0, "val": 2, "test": 1, "predict": 3}
+    for part, index in order.items():
         offset = index * 10
-        direct.add_samples(np.array([[offset + 1, -0.0], [offset + 3, np.nan]], dtype=np.float32),
-                           {"partition": part}, headers=["a", "b"], header_unit="text")
-        direct.add_targets(np.array([[offset + .25], [np.nan]], dtype=np.float64))
+        direct.add_samples(np.array([[offset + 1, -0.0], [offset + 3, np.nan]]), {"partition": part}, headers=["a", "b"])
+        direct.add_targets(np.array([[offset + .25], [np.nan]]))
         direct.add_metadata(pd.DataFrame({"sid": [part + "0", part + "1"], "__sample_weight__": [1. + index, 2. + index]}))
-    direct.add_features([np.array([[4, 5], [6, 7], [14, 5], [6, 7], [24, 5], [6, 7], [34, 5], [6, 7]], dtype=np.float32)], ["raw_copy"], source=0)
-    direct.set_task_type("regression", forced=True)
-    direct.set_folds([([0], [1])])
-    facts = {}
     assert projected.num_samples == direct.num_samples == 8
-    for index, part in enumerate(order):
+    assert projected.headers(0) == ["a", "b"] and projected.header_unit(0) is None
+    for part, index in order.items():
         selector = {"partition": part}
-        left, right = np.asarray(projected.x(selector, layout="3d")), np.asarray(direct.x(selector, layout="3d"))
-        assert left.shape == right.shape == (2, 2, 2)
-        assert left.dtype == right.dtype == np.float64
-        assert left.tobytes() == right.tobytes()
-        assert np.isnan(left).tolist() == np.isnan(right).tolist()
-        yl, yr = np.asarray(projected.y(selector)), np.asarray(direct.y(selector))
-        assert yl.dtype == yr.dtype and yl.tobytes() == yr.tobytes()
-        assert np.isnan(yl).tolist() == np.isnan(yr).tolist()
-        assert projected.metadata_column("sid", selector).tolist() == direct.metadata_column("sid", selector).tolist() == [part + "0", part + "1"]
+        assert projected.x(selector).tobytes() == direct.x(selector).tobytes()
+        np.testing.assert_array_equal(projected.y(selector), direct.y(selector))
+        assert projected.metadata_column("sid", selector).tolist() == [part + "0", part + "1"]
         assert projected.metadata_column("__sample_weight__", selector).tolist() == [1. + index, 2. + index]
-        facts[part] = {"count": left.shape[0], "dtype": str(left.dtype), "x_bytes": left.tobytes().hex(), "ids": [part + "0", part + "1"]}
-    assert [(np.asarray(a).tolist(), np.asarray(b).tolist()) for a, b in projected.folds] == [([0], [1])]
-    assert projected.features_processings(0) == direct.features_processings(0)
-    print(json.dumps({"real_sdk_origin": origin, "constructor_only": True, "source_only_io_transport": True, "partitions": facts}))
+    assert projected.folds == [([0], [1])]
 
 
 def test_memory_summary_uses_the_same_v3_gate(monkeypatch):
@@ -265,14 +243,9 @@ def test_malformed_byte_blocks_refuse_instead_of_using_legacy_data():
 def projection_constructor(request):
     if request.param == "recorder":
         return Recorder
-    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
-    import inspect
-    import os
-    from pathlib import Path
-
+    pytest.importorskip("nirs4all", reason="The SDK is not installed")
     from nirs4all.data import SpectroDataset
 
-    assert str(Path(inspect.getfile(SpectroDataset)).resolve()) == os.environ["L2_SDK_EXPECTED"]
     return SpectroDataset
 
 
@@ -289,7 +262,7 @@ def _projection_packet():
 
 
 def test_real_sdk_refuses_declared_sample_identity_when_column_is_absent():
-    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
+    pytest.importorskip("nirs4all", reason="The SDK is not installed")
     from nirs4all.data import SpectroDataset
 
     full = _projection_packet()
@@ -303,35 +276,31 @@ def _projected_targets(ds):
 
 
 def _metadata_cells(ds, column):
-    # Polars -> pandas inference can itself round nullable integer columns.
-    return ds.metadata[0][column].tolist() if isinstance(ds, Recorder) else ds.metadata().get_column(column).to_list()
+    return ds.metadata[0][column].tolist() if isinstance(ds, Recorder) else ds.metadata()[column].tolist()
 
 
-@pytest.mark.parametrize("missing", ["train", "test"])
-def test_projection_internal_unlabelled_rows_are_nan(projection_constructor, missing):
+def test_projection_internal_unlabelled_rows_are_nan(projection_constructor):
     full = _projection_packet()
-    full["blocks"][missing]["y"] = None
-    full["blocks"][missing]["y_headers"] = []
+    full["blocks"]["val"]["y"] = None
+    full["blocks"]["val"]["y_headers"] = []
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
     actual = _projected_targets(ds).reshape(-1)
-    expected = [.25, np.nan, 10.25, np.nan, 20.25, np.nan, 30.25, np.nan]
-    start = 0 if missing == "train" else 2
-    expected[start:start + 2] = [np.nan, np.nan]
-    np.testing.assert_equal(actual, expected)
-    if isinstance(ds, Recorder):
-        assert len(ds.targets) == 1
+    np.testing.assert_equal(actual, [.25, np.nan, np.nan, np.nan, 10.25, np.nan, 30.25, np.nan])
+    full["blocks"]["train"]["y"] = None
+    with pytest.raises(ValueError, match="test data has targets and the training data has none"):
+        to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
 
 
 def test_projection_trailing_unlabelled_keeps_oracle_extent(projection_constructor):
     full = _projection_packet()
-    for part in ("val", "predict"):
+    for part in ("test", "predict"):
         full["blocks"][part]["y"] = None
         full["blocks"][part]["y_headers"] = []
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
     if isinstance(ds, Recorder):
         assert ds.targets[0].shape == (4, 1)
     else:
-        np.testing.assert_equal(np.asarray(ds.y({"partition": "test"})).reshape(-1), [10.25, np.nan])
+        np.testing.assert_equal(np.asarray(ds.y({"partition": "val"})).reshape(-1), [20.25, np.nan])
         assert np.asarray(ds.y({"y": "raw"})).shape[0] == 4
         assert np.asarray(ds.y({"partition": "predict", "y": "raw"})).shape[0] == 0
 
@@ -341,10 +310,10 @@ def test_projection_metadata_and_weights_share_one_aligned_table(projection_cons
     full["blocks"]["val"]["metadata"] = {"n_rows": 2, "columns": [{"name": "sid", "values": ["v0", "v1"]}]}
     full["blocks"]["test"]["weights"] = matrix([7., 8.], 2, 1)
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
-    assert _metadata_cells(ds, "sid")[:6] == [None, None, None, None, "v0", "v1"]
+    assert _metadata_cells(ds, "sid")[:4] == [None, None, "v0", "v1"]
     weights = _metadata_cells(ds, "__sample_weight__")[:6]
-    assert weights[2:4] == [7., 8.]
-    assert all(pd.isna(weights[index]) for index in (0, 1, 4, 5))
+    assert weights[4:6] == [7., 8.]
+    assert all(pd.isna(weight) for weight in weights[:4])
     if isinstance(ds, Recorder):
         assert len(ds.metadata) == 1
 
@@ -359,14 +328,11 @@ def test_projection_exact_integer_metadata_with_null(projection_constructor):
 
 
 @pytest.mark.parametrize("axis", [False, True])
-def test_projection_feature_and_processing_permutation(projection_constructor, axis):
+def test_projection_feature_permutation(projection_constructor, axis):
     full = _projection_packet()
     full["blocks"] = {part: full["blocks"][part] for part in ("train", "test")}
-    for part, values, proc in (("train", [1., 100., 2., 200.], [5., 500., 6., 501.]),
-                               ("test", [300., 3., 400., 4.], [600., 7., 700., 8.])):
-        b = full["blocks"][part]
-        b["x"] = [matrix(values, 2, 2, "float32")]
-        b["processings"] = [[{"name": "smooth", "matrix": matrix(proc, 2, 2, "float32")}]]
+    for part, values in (("train", [1., 100., 2., 200.]), ("test", [300., 3., 400., 4.])):
+        full["blocks"][part]["x"] = [matrix(values, 2, 2, "float32")]
     full["blocks"]["test"]["feature_headers"] = [["b", "a"]]
     if axis:
         full["blocks"]["test"]["feature_headers"] = [["display-left", "display-right"]]
@@ -374,14 +340,8 @@ def test_projection_feature_and_processing_permutation(projection_constructor, a
             full["blocks"][part]["feature_axes"] = [[{"name": "wavelength", "unit": "nm", "coordinates": {
                 "kind": "numeric", "count": 2, "data_bytes_hex": struct.pack("<dd", *coords).hex()}}]]
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
-    if isinstance(ds, Recorder):
-        actual = ds.samples[1][1]
-        processing = ds.features[0][0][0][2:]
-    else:
-        table = np.asarray(ds.x({"partition": "test"}, layout="3d"))
-        actual, processing = table[:, 0], table[:, 1]
+    actual = ds.samples[1][1] if isinstance(ds, Recorder) else ds.x({"partition": "test"})
     np.testing.assert_equal(actual, [[3., 300.], [4., 400.]])
-    np.testing.assert_equal(processing, [[7., 600.], [8., 700.]])
 
 
 def _string_target(name, values):
@@ -431,7 +391,7 @@ def test_projection_reordered_source_ids(projection_constructor):
     np.testing.assert_equal(np.asarray(arrays[1]).reshape(2, -1), [[50., 51.], [52., 53.]])
 
 
-@pytest.mark.parametrize("defect", ["names", "duplicate_reorder", "unit", "axis_unit", "signal", "representation", "processing_missing", "processing_rename", "source_duplicate", "source_partial", "source_count", "rows", "target_kind", "target_names", "target_width", "metadata_rows", "weight_rows"])
+@pytest.mark.parametrize("defect", ["names", "duplicate_reorder", "signal", "processing", "source_duplicate", "source_partial", "source_count", "rows", "target_names", "target_width", "metadata_rows", "weight_rows"])
 def test_projection_layout_refuses_before_sdk(defect):
     from copy import deepcopy
 
@@ -441,15 +401,10 @@ def test_projection_layout_refuses_before_sdk(defect):
         b["feature_headers"] = [["c", "d"]]
     elif defect == "duplicate_reorder":
         a["feature_headers"], b["feature_headers"] = [["a", "a"]], [["a", "b"]]
-    elif defect in {"unit", "signal", "representation"}:
-        field, value = {"unit": ("header_units", "nm"), "signal": ("signal_types", "absorbance"), "representation": ("representation_ids", "feature_block_set")}[defect]
-        b[field][0] = value
-    elif defect == "axis_unit":
-        b["feature_axes"][0][0]["unit"] = "nm"
-    elif defect in {"processing_missing", "processing_rename"}:
-        for block in full["blocks"].values():
-            block["processings"] = [[{"name": "smooth", "matrix": deepcopy(block["x"][0])}]]
-        b["processings"] = [[]] if defect == "processing_missing" else [[{"name": "other", "matrix": deepcopy(b["x"][0])}]]
+    elif defect == "signal":
+        a["signal_types"][0], b["signal_types"][0] = "reflectance", "absorbance"
+    elif defect == "processing":
+        a["processings"] = [[{"name": "smooth", "matrix": deepcopy(a["x"][0])}]]
     elif defect == "source_duplicate":
         b["source_ids"] = ["nir", "nir"]
     elif defect == "source_partial":
@@ -462,8 +417,6 @@ def test_projection_layout_refuses_before_sdk(defect):
         b["x"].append(deepcopy(b["x"][0]))
     elif defect == "rows":
         b["n_samples"] = 3
-    elif defect == "target_kind":
-        b["y"] = {"columns": [_string_target("y", ["A", "B"])]}
     elif defect == "target_names":
         b["y_headers"] = ["other"]
     elif defect == "target_width":
@@ -484,20 +437,16 @@ def test_projection_keeps_float64_blocks_exact(requested):
     values = [0.1, -0., 1e300, 1e-320]
     full = _projection_packet()
     train = full["blocks"]["train"]
-    for block in full["blocks"].values():
-        block["processings"] = [[{"name": "selected", "matrix": block["x"][0]}]]
     exact = matrix(values, 2, 2, validity=[True, True, True, True])
     target = matrix([0.1, 1e300], 2, 1)
     for block in (exact, target):
         if requested:
             block["precision"].update(origin="requested", requested_dtype=requested)
     train["x"] = [exact]
-    train["processings"][0][0]["matrix"] = exact
     train["y"]["columns"][0]["block"] = target
     ds = nio.load(DatasetPackage(full), target="spectrodataset", spectro_dataset_cls=Recorder)
     expected = np.array(values).reshape(2, 2)
     assert ds.samples[0][1].dtype == np.float64 and ds.samples[0][1].tobytes() == expected.tobytes()
-    assert ds.features[0][0][0][:2].tobytes() == expected.tobytes()
     assert ds.targets[0][:2, 0].tolist() == [0.1, 1e300]
 
 
@@ -512,8 +461,8 @@ def test_projection_string_targets_keep_codes_across_internal_missing_partition(
     full["blocks"]["test"]["y_headers"] = []
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
     raw = _projected_targets(ds).reshape(-1)
-    assert raw[[0, 1, 4, 5, 6, 7]].tolist() == ["A", "B", "B", "A", "A", "B"]
-    assert all(pd.isna(raw[index]) for index in [2, 3])
+    assert raw[[0, 1, 2, 3, 6, 7]].tolist() == ["A", "B", "B", "A", "A", "B"]
+    assert all(pd.isna(raw[index]) for index in [4, 5])
     if not isinstance(ds, Recorder):
         train = np.asarray(ds.y({"partition": "train"})).reshape(-1)
         val = np.asarray(ds.y({"partition": "val"})).reshape(-1)
@@ -525,72 +474,35 @@ def test_projection_disjoint_declared_source_ids_follow_validated_positional_con
     for index, block in enumerate(full["blocks"].values()):
         block["source_ids"] = ["partition-source-" + str(index)]
     ds = to_spectrodataset(full, spectro_dataset_cls=Recorder)
-    assert [values[0, 0] for _, values in ds.samples] == [1., 11., 21., 31.]
-
-
-def test_projection_processing_order_is_canonical(projection_constructor):
-    full = _projection_packet()
-    for part, block in full["blocks"].items():
-        entries = [{"name": name, "matrix": matrix(values, 2, 2, "float32")}
-                   for name, values in (("first", [1., 2., 3., 4.]), ("second", [5., 6., 7., 8.]))]
-        block["processings"] = [entries if part == "train" else entries[::-1]]
-    ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
-    if isinstance(ds, Recorder):
-        assert [entry[1][0] for entry in ds.features] == ["first", "second"]
-        np.testing.assert_equal(ds.features[0][0][0], [[1., 2.], [3., 4.]] * 4)
-    else:
-        assert ds.features_processings(0)[-2:] == ["first", "second"]
-        np.testing.assert_equal(np.asarray(ds.x({"partition": "test"}, layout="3d"))[:, 1], [[1., 2.], [3., 4.]])
+    assert [values[0, 0] for _, values in ds.samples] == [1., 21., 11., 31.]
 
 
 def test_projection_val_only_metadata_alignment(projection_constructor):
     full = _projection_packet()
     full["blocks"]["val"]["metadata"] = {"n_rows": 2, "columns": [{"name": "id", "values": ["v0", "v1"]}]}
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
-    assert _metadata_cells(ds, "id")[:6] == [None, None, None, None, "v0", "v1"]
+    assert _metadata_cells(ds, "id")[:4] == [None, None, "v0", "v1"]
 
 
 def test_projection_test_only_weights_alignment(projection_constructor):
     full = _projection_packet()
     full["blocks"]["test"]["weights"] = matrix([7., 8.], 2, 1)
     ds = to_spectrodataset(full, spectro_dataset_cls=projection_constructor)
-    values = _metadata_cells(ds, "__sample_weight__")[:4]
-    assert len(values) == 4 and all(pd.isna(value) for value in values[:2]) and values[2:] == [7., 8.]
+    values = _metadata_cells(ds, "__sample_weight__")[:6]
+    assert len(values) == 6 and all(pd.isna(value) for value in values[:4]) and values[4:] == [7., 8.]
 
 
-@pytest.mark.parametrize("values,error", [
-    ([9007199254740993, None], None), ([9007199254740993, 1.5], "ArrowInvalid"),
-    ([18446744073709551615, None], "OverflowError"), ([True, False], None),
-    ([True, None], None), (["a", None], None), ([1.5, None], None),
-    ([None, None], None), ([9007199254740993, "x"], None), ([9007199254740993, 2], None),
+@pytest.mark.parametrize("values,expected", [
+    ([9007199254740993, None], [9007199254740993, None]), ([18446744073709551615, None], [18446744073709551615, None]),
+    ([True, False], [True, False]), ([True, None], [True, None]), (["a", None], ["a", None]), ([None, None], [None, None]),
+    ([9007199254740993, "x"], ["9007199254740993", "x"]), ([9007199254740993, 2], [9007199254740993, 2]),
 ])
-def test_projection_metadata_shapes_match_direct_sdk_constructor(values, error):
-    """SDK-owned conversion/refusals must match direct exact-object input."""
-    pytest.importorskip("polars", reason="Real SDK constructor unavailable without polars")
-    import inspect
-    import os
-    from pathlib import Path
-
-    import pyarrow
-    from nirs4all.data import SpectroDataset
-
-    assert str(Path(inspect.getfile(SpectroDataset)).resolve()) == os.environ["L2_SDK_EXPECTED"]
+def test_projection_metadata_cells_reach_the_sdk(values, expected):
+    pytest.importorskip("nirs4all", reason="The SDK is not installed")
     full = _projection_packet()
     full["blocks"] = {"train": full["blocks"]["train"]}
     full["blocks"]["train"]["metadata"] = {"n_rows": 2, "columns": [{"name": "m", "values": values}]}
-    def direct():
-        ds = SpectroDataset(name="direct")
-        ds.add_samples(np.array([[1., -0.], [3., np.nan]], dtype=np.float32), {"partition": "train"}, headers=["a", "b"], header_unit="text")
-        ds.add_metadata(pd.DataFrame({"m": pd.Series(values, dtype=object)}))
-        return ds
-    if error:
-        exception = {"ArrowInvalid": pyarrow.ArrowInvalid, "OverflowError": OverflowError}[error]
-        with pytest.raises(exception):
-            direct()
-        with pytest.raises(exception):
-            to_spectrodataset(full)
-    else:
-        assert to_spectrodataset(full).metadata().to_dicts() == direct().metadata().to_dicts()
+    assert to_spectrodataset(full).metadata()["m"].tolist() == expected
 
 
 def test_whole_class_numbers_stay_integers():

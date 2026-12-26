@@ -11,17 +11,20 @@ never imports ``nirs4all`` (import-boundary test). numpy/pandas are not nirs4all
 """
 from __future__ import annotations
 
+import re
 import warnings
-from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
 import pandas as pd
 
 from ._assembled import require_assembled_dataset
+from ._native import partition_columns
 
-_PARTITION_ORDER = ("train", "test", "val", "predict")
+_PARTITION_ORDER = ("train", "val", "test", "predict")
 _WEIGHT_COL = "__sample_weight__"
+# The names of the columns of a file, whether the file gives them, their declared unit, and the places of the removed ones.
+_Bands: TypeAlias = tuple[list[str], bool, str | None, list[int]]
 
 
 def _matrix(d: dict[str, Any]) -> np.ndarray:
@@ -99,115 +102,96 @@ def _one_or_list(values: list[Any]) -> Any:
     return values[0] if len(values) == 1 else values
 
 
-def _permutation(authority: list[Any], current: list[Any], label: str) -> list[int]:
-    if authority == current:
-        return list(range(len(authority)))
-    if len(set(authority)) != len(authority) or len(set(current)) != len(current) or set(authority) != set(current):
-        raise ValueError(f"SpectroDataset {label} layout differs or is ambiguous")
-    return [current.index(key) for key in authority]
+def _file_bands(full: dict[str, Any], part: str, source: int) -> _Bands:
+    """The columns of a source in a file: their names, whether the file gives them, the declared unit, and the places of the removed ones."""
+    block = full["blocks"][part]
+    found = full.get("findings", {}).get(block["source_ids"][source], {})
+    removed = dict(found.get("removed_columns", ()))
+    left = iter([str(name) for name in block["feature_headers"][source]])
+    names = [removed[place] if place in removed else next(left) for place in range(found.get("width", len(block["feature_headers"][source])))]
+    for axis in block["feature_axes"][source]:
+        if not removed and (axis.get("coordinates") or {}).get("kind") == "numeric":  # The positions on the axis say more than the names.
+            names = [repr(float(position)) for position in np.frombuffer(bytes.fromhex(axis["coordinates"]["data_bytes_hex"]), dtype="<f8")]
+    # A file without a header has the names 0, 1, 2... A target that comes from the same file leaves a gap.
+    others = {*names, *block["y_headers"], *(column["name"] for column in (block["metadata"] or {}).get("columns", ()))}
+    counted = all(name.isdecimal() for name in names) and {str(place) for place in range(max(map(int, names), default=0))} <= others
+    # A first row that looks like a sample names no bands, unless the user declares that it does.
+    sample = found.get("first_row_looks_like_a_sample")
+    declared = any(axis.get("unit") is not None for axis in block["feature_axes"][source])
+    named = not counted and (sample is None or sample["declared"])
+    return names, named, block["header_units"][source] if declared and named else None, sorted(removed)
 
 
-def _axis_cells(axis: dict[str, Any], width: int) -> list[Any] | None:
-    coordinates = axis.get("coordinates")
-    if coordinates is None:
-        return None
-    if coordinates["kind"] == "numeric":
-        data = bytes.fromhex(coordinates["data_bytes_hex"])
-        if coordinates["count"] != width or len(data) != 8 * width:
-            raise ValueError("SpectroDataset feature axis length differs from matrix width")
-        return [data[8 * column:8 * column + 8] for column in range(width)]
-    if coordinates["kind"] != "string":
-        raise ValueError("SpectroDataset unsupported feature axis coordinates")
-    values = coordinates["values"]
-    if len(values) != width:
-        raise ValueError("SpectroDataset feature axis length differs from matrix width")
-    return list(values)
-
-
-def _feature_identity(block: dict[str, Any], index: int) -> tuple[list[Any], list[Any]]:
-    headers = block["feature_headers"][index]
-    width = block["x"][index]["n_cols"]
-    if len(headers) != width:
-        raise ValueError("SpectroDataset feature header count differs from matrix width")
-    axes = block["feature_axes"][index]
-    cells = [_axis_cells(axis, width) for axis in axes]
-    numeric = [axis_cells for axis, axis_cells in zip(axes, cells, strict=True) if axis_cells is not None and axis["coordinates"]["kind"] == "numeric"]
-    keys = [tuple(axis_cells[column] for axis_cells in numeric) for column in range(width)] if numeric else list(headers)
-    return keys, [({key: value for key, value in axis.items() if key != "coordinates"}, axis_cells) for axis, axis_cells in zip(axes, cells, strict=True)]
-
-
-def _source_alignment(blocks: dict[str, Any], order: list[str]) -> dict[str, list[tuple[int, list[int]]]]:
+def _align_partitions(full: dict[str, Any], order: list[str]) -> tuple[list[_Bands], dict[str, list[tuple[int, list[int]]]]]:
+    """The columns of each source in the first partition, and where each partition has them."""
+    blocks = full["blocks"]
     first = blocks[order[0]]
-    count = len(first["x"])
-    ids = [blocks[part]["source_ids"] for part in order]
-    if any(len(blocks[part]["x"]) != count for part in order):
-        raise ValueError("SpectroDataset feature source count differs across partitions")
-    if any(len(names) != count or len(set(names)) != count for names in ids):
-        raise ValueError("SpectroDataset source identities are missing or duplicated")
-    common = all(set(names) == set(ids[0]) for names in ids)
-    disjoint = all(not set(left) & set(right) for i, left in enumerate(ids) for right in ids[i + 1:])
-    if not common and not disjoint:
-        raise ValueError("SpectroDataset source identities partially overlap")
+    ids = first["source_ids"]
+    trained = [_file_bands(full, order[0], source) for source in range(len(ids))]
     aligned = {}
     for part in order:
         block = blocks[part]
-        if any(len(block[field]) != count for field in ("feature_headers", "header_units", "signal_types", "representation_ids", "feature_axes", "processings")):
-            raise ValueError("SpectroDataset feature source descriptors are unaligned")
-        slots = [block["source_ids"].index(name) for name in first["source_ids"]] if common else list(range(count))
+        given = block["source_ids"]
+        if len(given) != len(ids) or len(block["x"]) != len(ids):
+            raise ValueError(f"The {part} data has {len(given)} sources and the {order[0]} data has {len(ids)}")
+        if any(block["processings"]):
+            raise ValueError(f"The {part} data has several processings of its spectra, and a SpectroDataset has one matrix for each source: load target='dataset_package'")
+        if len(set(given)) < len(given) or set(given) != set(ids) and set(given) & set(ids):
+            raise ValueError(f"The {part} data has the sources {given} and the {order[0]} data has {ids}. Give the same names, or names that have nothing in common.")
+        slots = [given.index(name) for name in ids] if set(given) == set(ids) else range(len(ids))
         entries = []
-        for slot, index in enumerate(slots):
-            authoritative, expected_axes = _feature_identity(first, slot)
-            current, axes = _feature_identity(block, index)
-            permutation = _permutation(authoritative, current, "feature")
-            actual_axes = [(description, None if cells is None else [cells[column] for column in permutation]) for description, cells in axes]
-            expected_procs = [item["name"] for item in first["processings"][slot]]
-            actual_procs = [item["name"] for item in block["processings"][index]]
-            if len(set(actual_procs)) != len(actual_procs) or set(actual_procs) != set(expected_procs):
-                raise ValueError("SpectroDataset processing layout differs or is ambiguous")
-            for field in ("header_units", "signal_types", "representation_ids"):
-                if first[field][slot] != block[field][index]:
-                    raise ValueError(f"SpectroDataset {field} layout differs")
-            if actual_axes != expected_axes:
-                raise ValueError("SpectroDataset exact feature axes differ")
-            matrix = block["x"][index]
-            if matrix["n_rows"] != block["n_samples"] or any((item["matrix"]["n_rows"], item["matrix"]["n_cols"]) != (matrix["n_rows"], matrix["n_cols"]) for item in block["processings"][index]):
-                raise ValueError("SpectroDataset feature/processing rows or columns are unaligned")
-            entries.append((index, permutation))
+        for source, slot in enumerate(slots):
+            signals = {first["signal_types"][source], block["signal_types"][slot]} - {None}
+            if len(signals) > 1:
+                raise ValueError(f"The source {given[slot]!r} has another signal in the {part} data than in the {order[0]} data: {sorted(signals)}")
+            if block["x"][slot]["n_rows"] != block["n_samples"]:
+                raise ValueError(f"The source {given[slot]!r} has {block['x'][slot]['n_rows']} rows for {block['n_samples']} samples")
+            columns, messages = partition_columns(trained[source], _file_bands(full, part, slot), given[slot])
+            for message in messages:
+                warnings.warn(message, UserWarning, stacklevel=4)
+            entries.append((slot, columns))
         aligned[part] = entries
-    return aligned
+    return trained, aligned
 
 
-def _target_tables(blocks: dict[str, Any], order: list[str], one_kind: bool) -> list[np.ndarray]:
-    """Return the targets by partition, so that the dataset numbers the classes of the training rows first.
+def _pair_targets(blocks: dict[str, Any], order: list[str]) -> list[str]:
+    """The partitions with targets. Targets with other names in another partition are paired by position."""
+    labelled = [part for part in order if blocks[part]["y"] is not None]
+    if "train" in order and labelled and labelled[0] != "train":
+        raise ValueError(f"The {labelled[0]} data has targets and the training data has none. Give the targets of the training, or test data only.")
+    for part in labelled[1:]:
+        names, given = blocks[labelled[0]]["y_headers"], blocks[part]["y_headers"]
+        if len(names) == len(given) and not set(names) & set(given) and not any(re.fullmatch(r"[-+\d.,e]+", name) for name in (*names, *given)):
+            warnings.warn(f"The {part} data has the targets {given} and the {labelled[0]} data has {names}. They are paired by position.", UserWarning, stacklevel=3)
+    return labelled
 
-    Partitions without targets before the first labelled one are joined with it.
-    ``one_kind`` refuses a column that is text in one partition and numbers in another.
-    """
-    labelled = [index for index, part in enumerate(order) if blocks[part]["y"] is not None]
+
+def _target_table(blocks: dict[str, Any], order: list[str]) -> np.ndarray | None:
+    """The targets of the rows, up to the last partition that has some. A partition without targets before it has missing ones."""
+    labelled = _pair_targets(blocks, order)
     if not labelled:
-        return []
-    headers = blocks[order[labelled[0]]]["y_headers"]
-    kinds: list[str | None] = [None] * len(headers)
-    decoded: dict[str, np.ndarray] = {}
-    for part in order:
+        return None
+    headers = blocks[labelled[0]]["y_headers"]
+    tables = []
+    for part in order[:order.index(labelled[-1]) + 1]:
         block = blocks[part]
-        if block["y"] is None:
+        if part not in labelled:
+            tables.append(np.full((block["n_samples"], len(headers)), np.nan))
             continue
-        columns = block["y"]["columns"]
-        names = [column["name"] for column in columns]
-        if names != block["y_headers"] or any(column["block"]["n_rows"] != block["n_samples"] or column["block"]["n_cols"] != 1 for column in columns):
+        columns, names = block["y"]["columns"], block["y_headers"]
+        if [column["name"] for column in columns] != names or any(column["block"]["n_rows"] != block["n_samples"] or column["block"]["n_cols"] != 1 for column in columns):
             raise ValueError("SpectroDataset target shape differs from its header/row layout")
-        permutation = _permutation(headers, names, "target")
         table = _decode_targets(block["y"])
-        for position, column in enumerate(permutation):
-            if np.any(~pd.isna(table[:, column])):
-                kind = "categorical" if columns[column]["kind"] == "classification_string" else "numeric"
-                if one_kind and kinds[position] is not None and kinds[position] != kind:
-                    raise ValueError(f"SpectroDataset target kind differs for {headers[position]!r}")
-                kinds[position] = kind
-        decoded[part] = table[:, permutation]
-    parts = [decoded.get(part, np.full((blocks[part]["n_samples"], len(headers)), np.nan)) for part in order[:labelled[-1] + 1]]
-    return [np.concatenate(parts[:labelled[0] + 1], axis=0), *parts[labelled[0] + 1:]]
+        if set(names) & set(headers):
+            if set(names) != set(headers) or len(set(names)) != len(names):
+                raise ValueError(f"The {part} data has the targets {names} and the {labelled[0]} data has {headers}")
+            table = table[:, [names.index(name) for name in headers]]
+        elif len(names) != len(headers):
+            raise ValueError(f"The {part} data has the targets {names} and the {labelled[0]} data has {headers}")
+        tables.append(table)
+    if any(table.dtype == object for table in tables):  # A text of one partition does not make texts of the numbers.
+        tables = [table.astype(object) for table in tables]
+    return np.concatenate(tables)
 
 
 def _metadata_table(blocks: dict[str, Any], order: list[str]) -> pd.DataFrame | None:
@@ -239,96 +223,43 @@ def _metadata_table(blocks: dict[str, Any], order: list[str]) -> pd.DataFrame | 
     return pd.DataFrame(result)
 
 
-def to_spectrodataset(
-    full: dict,
-    *,
-    spectro_dataset_cls: type | None = None,
-    align: Callable[[dict[str, Any], list[str]], dict[str, list[tuple[int, list[int]]]]] | None = None,
-) -> Any:
-    """Build a SpectroDataset from the full-precision assembled dict. :func:`nirs4all_io.load` describes ``align``."""
+def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) -> Any:
+    """Build a SpectroDataset from the full-precision assembled dict.
+
+    The columns are those of the training file. A partition with the same bands in another order or with more of
+    them is read by their names, as new rows are, and a missing band is refused.
+    """
     require_assembled_dataset(full)
     blocks = full["blocks"]
-    order = [p for p in _PARTITION_ORDER if p in blocks and blocks[p]["x"]]
-    alignment = (align(full, order) if align else _source_alignment(blocks, order)) if order else {}
-    order = list(alignment)
-    targets = _target_tables(blocks, order, one_kind=align is None)
+    order = [part for part in _PARTITION_ORDER if part in blocks and blocks[part]["x"]]
+    trained, alignment = _align_partitions(full, order) if order else ([], {})
+    targets = _target_table(blocks, order)
     metadata = _metadata_table(blocks, order)
     canonical = blocks[order[0]] if order else {}
-    prepared: dict[str, tuple[list[np.ndarray], list[list[tuple[str, np.ndarray]]]]] = {}
-    names = [[item["name"] for item in source] for source in canonical.get("processings", [])]
     # Complete decoding before the SDK constructor is touched.
-    for part in order:
-        block = blocks[part]
-        xs = []
-        procs = []
-        for slot, (index, permutation) in enumerate(alignment[part]):
-            xs.append(_matrix(block["x"][index])[:, permutation])
-            by_name = {item["name"]: item["matrix"] for item in block["processings"][index]}
-            procs.append([(name, _matrix(by_name[name])[:, permutation]) for name in names[slot]])
-        prepared[part] = xs, procs
+    prepared = {part: [_matrix(blocks[part]["x"][slot])[:, columns] for slot, columns in alignment[part]] for part in order}
+    headers = [list(names) if named else None for names, (_, named, _, _) in zip(canonical.get("feature_headers", []), trained, strict=True)]
     if spectro_dataset_cls is None:
         from nirs4all.data import SpectroDataset  # lazy: the only nirs4all touch-point
 
         spectro_dataset_cls = SpectroDataset
 
     ds = spectro_dataset_cls(name=full["name"])
-    accumulated: list[dict[str, list[np.ndarray]]] = []
-    first = True
     for part in order:
-        xs, procs = prepared[part]
-        ds.add_samples(
-            _one_or_list(xs),
-            {"partition": part},
-            headers=_one_or_list(canonical["feature_headers"]),
-            header_unit=_one_or_list(canonical["header_units"]),
-        )
-        if first:
-            for src_idx, sig in enumerate(canonical["signal_types"]):
-                if sig:
-                    ds.set_signal_type(sig, src=src_idx, forced=False)
-            accumulated = [{} for _ in xs]
-        for src_idx, source_procs in enumerate(procs):
-            for name, array in source_procs:
-                accumulated[src_idx].setdefault(name, []).append(array)
-        first = False
-
+        ds.add_samples(_one_or_list(prepared[part]), {"partition": part}, headers=_one_or_list(headers), header_unit=_one_or_list([unit for _, _, unit, _ in trained]))
+    for source, signal in enumerate(canonical.get("signal_types", [])):
+        if signal:
+            ds.set_signal_type(signal, src=source, forced=False)
     ds.source_ids = list(canonical.get("source_ids", []))
-    for table in targets:
-        ds.add_targets(table)
+    if targets is not None:
+        ds.add_targets(targets)
     if metadata is not None:
         ds.add_metadata(metadata)
 
     provenance = (full.get("identity") or {}).get("provenance") or {}
-    identity_columns = {
-        role: provenance[role]
-        for role in ("sample_id", "observation_id", "group_id", "repetition_id")
-        if provenance.get(role) is not None
-    }
+    identity_columns = {role: provenance[role] for role in ("sample_id", "observation_id", "group_id", "repetition_id") if provenance.get(role) is not None}
     if identity_columns:
-        setter = getattr(ds, "set_identity_columns", None)
-        if callable(setter):
-            setter(**identity_columns)
-        elif "group_id" in identity_columns or (
-            "sample_id" in identity_columns
-            and "observation_id" in identity_columns
-            and identity_columns["sample_id"] != identity_columns["observation_id"]
-        ):
-            raise ValueError(
-                "SpectroDataset consumer requires a callable set_identity_columns to preserve declared groups or "
-                "distinct specimen and observation identities. Upgrade the consumer or load target='dataset_package'."
-            )
-        else:
-            warnings.warn(
-                "SpectroDataset consumer does not support set_identity_columns; declared identity roles "
-                "remain available in the IO dataset package, but only their metadata values were projected.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-    for src_idx, accumulated_procs in enumerate(accumulated):
-        for name, parts in accumulated_procs.items():
-            array = np.concatenate(parts, axis=0) if len(parts) > 1 else parts[0]
-            ds.add_features([array], [name], source=src_idx)
-
+        ds.set_identity_columns(**identity_columns)
     if full["task_type"] and full["task_type"] != "auto":
         ds.set_task_type(full["task_type"], forced=True)
     if full["folds"]:

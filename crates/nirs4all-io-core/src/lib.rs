@@ -22,6 +22,7 @@ pub mod pyfmt;
 pub mod rectangular_projection;
 pub mod repetitions;
 pub mod spec;
+pub mod targets;
 pub mod versions;
 
 pub use spec::SpecError;

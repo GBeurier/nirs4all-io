@@ -345,6 +345,70 @@ fn is_row_number(name: &str) -> bool {
     nirs4all_io_facade::core::public_dataset::is_row_number(name)
 }
 
+/// Read target columns, each one with its numbers or with its texts. Returns the task, the columns as numbers and a warning for the user.
+#[pyfunction]
+#[pyo3(signature = (columns, trained, task=None, refuse_missing=false))]
+fn read_targets(
+    columns: Vec<(Option<Vec<f64>>, Vec<Option<String>>)>,
+    trained: Vec<usize>,
+    task: Option<&str>,
+    refuse_missing: bool,
+) -> PyResult<(&'static str, Vec<Vec<f64>>, Option<String>)> {
+    use nirs4all_io_facade::core::targets::{read_targets as read, TargetColumn};
+
+    let task = match task {
+        None => None,
+        Some("regression") => Some("regression"),
+        Some("binary") => Some("binary"),
+        Some("multiclass") => Some("multiclass"),
+        Some(task) => return Err(PyValueError::new_err(format!("unknown task {task:?}"))),
+    };
+    let column = |(numbers, texts)| match numbers {
+        Some(numbers) => TargetColumn::of_numbers(numbers),
+        None => TargetColumn::of_texts(texts),
+    };
+    let columns = columns.into_iter().map(column).collect::<Vec<_>>();
+    let found = read(&columns, &trained, task, refuse_missing).map_err(PyValueError::new_err)?;
+    Ok((found.task, found.columns, found.warning))
+}
+
+/// Whether a target with this text is a missing one.
+#[pyfunction]
+fn is_missing_target(text: &str) -> bool {
+    nirs4all_io_facade::core::targets::is_missing_target(text)
+}
+
+/// The columns of a file that hold the bands of the training file, and warnings. A file is
+/// `(names, named, unit, removed columns)`.
+#[pyfunction]
+fn partition_columns(
+    trained: (Vec<String>, bool, Option<String>, Vec<usize>),
+    given: (Vec<String>, bool, Option<String>, Vec<usize>),
+    source: &str,
+) -> PyResult<(Vec<usize>, Vec<String>)> {
+    use nirs4all_io_facade::core::bands::{partition_columns as columns, FileBands};
+
+    let file = |(names, named, unit, removed)| FileBands {
+        names,
+        named,
+        unit,
+        removed,
+    };
+    columns(&file(trained), &file(given), source).map_err(PyValueError::new_err)
+}
+
+/// The labels of an axis as numbers, or `None` when one is no number.
+#[pyfunction]
+fn band_positions(labels: Vec<String>) -> Option<Vec<f64>> {
+    nirs4all_io_facade::core::bands::band_positions(&labels)
+}
+
+/// The labels of an axis in `unit` as numbers in `wanted`.
+#[pyfunction]
+fn bands_in(labels: Vec<String>, unit: &str, wanted: &str) -> PyResult<Vec<f64>> {
+    nirs4all_io_facade::core::bands::bands_in(&labels, unit, wanted).map_err(PyValueError::new_err)
+}
+
 /// Normalize a version 3 masked packed series envelope as canonical JSON.
 #[pyfunction]
 fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
@@ -374,6 +438,11 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(name_samples, m)?)?;
     m.add_function(wrap_pyfunction!(is_row_number, m)?)?;
+    m.add_function(wrap_pyfunction!(read_targets, m)?)?;
+    m.add_function(wrap_pyfunction!(is_missing_target, m)?)?;
+    m.add_function(wrap_pyfunction!(partition_columns, m)?)?;
+    m.add_function(wrap_pyfunction!(band_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(bands_in, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;
     m.add_function(wrap_pyfunction!(canonical_keys, m)?)?;
