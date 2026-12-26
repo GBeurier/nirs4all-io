@@ -221,7 +221,10 @@ def _json_values(value: Any, *, decode: bool = False) -> Any:
 def _array_to_dict(array: np.ndarray) -> dict[str, Any]:
     if array.dtype.kind not in "biufUO" or (array.dtype.kind == "f" and array.dtype.itemsize > 8):
         raise ValueError(f"Unsupported multimodal JSON dtype: {array.dtype}")
-    return {"dtype": str(array.dtype), "shape": list(array.shape), "values": _json_values(array.tolist())}
+    values = array.tolist()
+    if array.dtype.kind not in "biuU" and not (array.dtype.kind == "f" and np.isfinite(array).all()):
+        values = _json_values(values)
+    return {"dtype": str(array.dtype), "shape": list(array.shape), "values": values}
 
 
 def _array_from_dict(value: Any, label: str) -> np.ndarray:

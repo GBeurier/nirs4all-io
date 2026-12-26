@@ -885,7 +885,9 @@ fn masked_public_projection_keeps_original_whole_content_evidence_separate() {
     input["dataset"]["target_mask"] = json!({"dtype":"bool","shape":[2],"values":[false,true]});
     let old = labelled_dataset_content_identity(&input).unwrap();
     let (package, _) = masked_matrix_dataset_package(&input, "nir").unwrap();
-    let receipt = package.executed_projection(&["nir".into()]).unwrap().0;
+    let checked = package.executed_projection(&["nir".into()]).unwrap();
+    assert_eq!(package.built_projection(&["nir".into()]).unwrap(), checked);
+    let receipt = checked.0;
     assert_eq!(receipt.dataset_content_identity, Some(old));
     assert_eq!(package.audits[0]["owner_dataset_record"], input);
     let assembled = package.to_assembled();

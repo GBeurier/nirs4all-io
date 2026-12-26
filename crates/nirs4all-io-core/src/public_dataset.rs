@@ -622,23 +622,23 @@ pub fn normalize_dataset(value: &Value) -> DatasetResult<Value> {
 
 /// Validate and align the version 3 packed series record and its measurement masks.
 pub fn normalize_masked_ragged_dataset(value: &Value) -> DatasetResult<Value> {
-    normalize_dataset_record(value, &Default::default(), true)
+    normalize_dataset_record(value.clone(), &Default::default(), true)
 }
 
 fn normalize_dataset_with_storage(
     value: &Value,
     options: &crate::materialize::NumericStorageOptions,
 ) -> DatasetResult<Value> {
-    normalize_dataset_record(value, options, false)
+    normalize_dataset_record(value.clone(), options, false)
 }
 
 fn normalize_dataset_record(
-    value: &Value,
+    mut out: Value,
     options: &crate::materialize::NumericStorageOptions,
     masked_ragged: bool,
 ) -> DatasetResult<Value> {
     closed(
-        value,
+        &out,
         &[
             "schema",
             "schema_version",
@@ -656,12 +656,11 @@ fn normalize_dataset_record(
     let content_type = supported
         .iter()
         .find(|(schema, version)| {
-            value["schema"].as_str() == Some(*schema)
-                && value["schema_version"].as_u64() == Some(u64::from(*version))
+            out["schema"].as_str() == Some(*schema)
+                && out["schema_version"].as_u64() == Some(u64::from(*version))
         })
         .ok_or("Unsupported public dataset schema")?;
     let supports_ragged = content_type.1 >= 2;
-    let mut out = value.clone();
     let raw = &mut out["dataset"];
     closed(
         raw,
@@ -780,8 +779,9 @@ fn normalize_dataset_record(
             return fail("Numeric representation requires numeric dtype");
         }
         let source_ids = strings(&source["sample_ids"], true)?;
+        let known = ids.iter().collect::<BTreeSet<_>>();
         if source_ids.len() != shape[0]
-            || source_ids.iter().any(|s| !ids.contains(s))
+            || source_ids.iter().any(|s| !known.contains(s))
             || (strict && source_ids.len() != ids.len())
         {
             return fail("Source identity alignment mismatch");
@@ -862,12 +862,13 @@ fn normalize_dataset_record(
             }
             None => vec![json!(true); source_ids.len()],
         };
-        let rows = source["array"]["values"].as_array().unwrap();
+        let rows = source["array"]["values"].as_array_mut().unwrap();
+        let positions = source_ids.iter().zip(0..).collect::<BTreeMap<_, usize>>();
         let mut aligned = Vec::new();
         let mut present = Vec::new();
         for id in &ids {
-            if let Some(index) = source_ids.iter().position(|s| s == id) {
-                aligned.push(rows[index].clone());
+            if let Some(&index) = positions.get(id) {
+                aligned.push(rows[index].take());
                 present.push(mask[index].clone());
             } else {
                 aligned.push(placeholder(&shape[1..], &dtype));
@@ -875,7 +876,7 @@ fn normalize_dataset_record(
             }
         }
         source["array"]["shape"][0] = json!(ids.len());
-        source["array"]["values"] = json!(aligned);
+        source["array"]["values"] = Value::Array(aligned);
         source["sample_ids"] = json!(ids);
         source["presence_mask"] = json!({"dtype":"bool","shape":[ids.len()],"values":present});
     }
@@ -1625,7 +1626,7 @@ fn matrix_dataset_package_impl(
             options.targets,
         )?;
     }
-    let mut normalized = normalize_dataset_with_storage(&materialization_input, options)?;
+    let mut normalized = normalize_dataset_record(materialization_input, options, false)?;
     let codebooks = encode_text_classes(&mut normalized["dataset"])?;
     let raw = &normalized["dataset"];
     let source = raw["sources"]

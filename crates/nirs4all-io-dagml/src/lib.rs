@@ -1515,7 +1515,7 @@ impl PackageProvider {
     /// Build a dag-ml-data provider from a Rust IO package without serializing
     /// or adapting through Python.
     pub fn from_package(package: &DatasetPackage) -> Result<Self, SpecError> {
-        Self::build(package, None)
+        Self::build(package, None, false)
     }
 
     /// Build the bounded DATA-002 provider for one exact source from a
@@ -1534,10 +1534,20 @@ impl PackageProvider {
                 "cannot build PackageProvider: selected source id is empty",
             ));
         }
-        Self::build(package, Some(source_id))
+        Self::build(package, Some(source_id), false)
     }
 
-    fn build(package: &DatasetPackage, selected_source: Option<&str>) -> Result<Self, SpecError> {
+    /// The same for a package that `public_dataset` has just made from its record in this
+    /// process. [`Self::from_package_source`] makes the package again to compare the two.
+    pub fn from_built_source(package: &DatasetPackage, source_id: &str) -> Result<Self, SpecError> {
+        Self::build(package, Some(source_id), true)
+    }
+
+    fn build(
+        package: &DatasetPackage,
+        selected_source: Option<&str>,
+        built: bool,
+    ) -> Result<Self, SpecError> {
         preflight_package_payloads(package)?;
         let mut assembled = package.to_assembled();
         if let Some(source_id) = selected_source {
@@ -1594,7 +1604,12 @@ impl PackageProvider {
         let selected = assembled.identity.source_ids.clone();
         // The owner checks the package and its audit while deriving this receipt.
         // Validating it again would reconstruct the same projection from scratch.
-        let (executed_projection, _, _) = package.executed_projection(&selected).map_err(err)?;
+        let executed_projection = if built {
+            package.built_projection(&selected)
+        } else {
+            package.executed_projection(&selected)
+        };
+        let (executed_projection, _, _) = executed_projection.map_err(err)?;
         envelope.data_content_fingerprint =
             Some(executed_projection.feature_content_fingerprint.clone());
         envelope.target_content_fingerprint = executed_projection

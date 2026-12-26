@@ -53,6 +53,13 @@
   `io.sample_id`. Other datasets keep their bytes and fingerprints.
 - `reshape_repetitions` puts the repetitions of each sample side by side, for `rep_to_sources`
   and `rep_to_pp`: one row for each sample and one source for each repetition.
+
+- A dataset record of 2,000 rows and 700 columns becomes a run package in half the time. IO
+  no longer copies the record for each reading, finds the rows by a table of names, and
+  `PackageProvider::from_built_source` and `DatasetPackage::built_projection` take a package
+  that `public_dataset` has just made without making it again to compare the two. The receipt
+  is the same. A package from elsewhere keeps the check (`from_package_source`).
+- Python: `to_dict` writes a complete numeric array without reading it cell by cell.
 - Use the Formats 0.6 series in the Rust crates, the bindings and the Python extras.
 - Use the DAG-ML Data 0.4 series in the Rust crates and the Python extras.
 - `infer` no longer proposes a spectral band as the target when the names of the bands

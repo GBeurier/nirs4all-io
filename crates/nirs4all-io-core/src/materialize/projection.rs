@@ -6,7 +6,7 @@ use super::package::{DatasetPackage, FeatureMatrix, PayloadBlock, TargetTable};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const EXECUTED_PROJECTION_PROFILE: &str = "nirs4all.io.executed-projection.v1";
 pub const MASK_POLICY: &str = "explicit-mask-positive-zero.v1";
@@ -272,6 +272,27 @@ impl DatasetPackage {
         &self,
         selected: &[String],
     ) -> Result<(ExecutedProjectionIdentityV1, Vec<u8>, Vec<u8>), String> {
+        self.projection(selected, || self.verified_dataset_content_identity())
+    }
+
+    /// The same receipt for a package that `public_dataset` has just made in this process.
+    /// Its dataset record is not materialized a second time to compare the two.
+    pub fn built_projection(
+        &self,
+        selected: &[String],
+    ) -> Result<(ExecutedProjectionIdentityV1, Vec<u8>, Vec<u8>), String> {
+        self.projection(selected, || {
+            let identities = self.audits.iter();
+            let mut identities = identities.filter_map(|a| a.get("dataset_content_identity"));
+            Ok(identities.find(|identity| !identity.is_null()).cloned())
+        })
+    }
+
+    fn projection(
+        &self,
+        selected: &[String],
+        dataset_content_identity: impl FnOnce() -> Result<Option<Value>, String>,
+    ) -> Result<(ExecutedProjectionIdentityV1, Vec<u8>, Vec<u8>), String> {
         self.validate_storage()?;
         if selected.len() != 1 {
             return Err("Base projection requires exactly one selected feature source; fusion is unsupported".into());
@@ -414,6 +435,9 @@ impl DatasetPackage {
             let raw = audit["raw_fold_assignments"]
                 .as_array()
                 .ok_or("Raw fold assignments absent")?;
+            let positions = input.iter().zip(0..);
+            let positions = positions.filter_map(|(id, row)| Some((id.as_str()?, row)));
+            let positions = positions.collect::<BTreeMap<_, usize>>();
             if input.len() != raw.len()
                 || raw
                     .iter()
@@ -430,7 +454,7 @@ impl DatasetPackage {
                     != count
                 || sample_ids
                     .iter()
-                    .any(|sample| !input.iter().any(|v| v.as_str() == Some(sample)))
+                    .any(|sample| !positions.contains_key(sample.as_str()))
             {
                 return Err("Raw fold input identities disagree with cohort".into());
             }
@@ -467,9 +491,8 @@ impl DatasetPackage {
             }
             u64_bytes(&mut shared, count);
             for sample in &sample_ids {
-                let index = input
-                    .iter()
-                    .position(|v| v.as_str() == Some(sample))
+                let index = *positions
+                    .get(sample.as_str())
                     .ok_or("Raw fold identity mismatch")?;
                 option_string(&mut shared, raw[index].as_str());
             }
@@ -591,7 +614,7 @@ impl DatasetPackage {
             targets: whole_targets.as_ref().map(|_| descriptors),
             mask_policy: MASK_POLICY.into(),
             package_root: Some(self.manifest().root),
-            dataset_content_identity: self.verified_dataset_content_identity()?,
+            dataset_content_identity: dataset_content_identity()?,
         };
         Ok((identity, feature_preimage, target_preimage))
     }
