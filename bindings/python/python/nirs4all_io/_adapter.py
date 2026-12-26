@@ -89,7 +89,10 @@ def _decode_targets(y: dict[str, Any]) -> np.ndarray:
         for index, column in enumerate(columns):
             result[:, index] = column[:, 0]
         return result
-    return np.concatenate(columns, axis=1)
+    table = np.concatenate(columns, axis=1)
+    # Class numbers stay whole numbers: a model then predicts 7, not 7.0.
+    whole = bool(np.all(np.isfinite(table) & (np.trunc(table) == table) & (np.abs(table) <= 2**53)))
+    return table.astype(np.int64) if whole else table
 
 
 def _one_or_list(values: list[Any]) -> Any:

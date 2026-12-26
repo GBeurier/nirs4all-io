@@ -591,3 +591,14 @@ def test_projection_metadata_shapes_match_direct_sdk_constructor(values, error):
             to_spectrodataset(full)
     else:
         assert to_spectrodataset(full).metadata().to_dicts() == direct().metadata().to_dicts()
+
+
+def test_whole_class_numbers_stay_integers():
+    """A classifier that learns 7 predicts 7, not 7.0. A missing or fractional value keeps the column as floats."""
+    x = np.arange(12.0).reshape(4, 3)
+
+    def stored(y):
+        return nio.load({"train_x": x, "train_y": np.asarray(y)}, target="spectrodataset", spectro_dataset_cls=Recorder).targets[0]
+
+    assert stored([-2, 7, -2, 7]).dtype == np.int64
+    assert stored([-2, 7.5, -2, 7]).dtype == np.float64
