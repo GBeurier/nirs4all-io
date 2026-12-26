@@ -893,7 +893,8 @@ fn first_records(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<String>>, Spec
 
 /// Whether the first of `rows` names the columns. `header_unit: none` declares that the
 /// spectra have no axis: a first row of numbers is then a sample, unless it counts the
-/// columns, or has equal steps and lies away from the cells below.
+/// columns or is evenly spaced. Steps near the last decimal are those of any flat
+/// spectrum: such a row must also lie away from the cells below.
 fn reads_header(params: &LoadingParams, rows: &[Vec<String>], decimal: char) -> bool {
     params.has_header.unwrap_or_else(|| {
         let (Some((first, below)), Some(HeaderUnit::None)) =
@@ -913,7 +914,7 @@ fn reads_header(params: &LoadingParams, rows: &[Vec<String>], decimal: char) -> 
         !below.is_empty()
             && (counts(0)
                 || counts(1)
-                || has_equal_steps(first, &row) && !lies_among(row.clone(), cells))
+                || even_step(first, &row).is_some_and(|step| step > 2.0 || !lies_among(row, cells)))
     })
 }
 
@@ -951,16 +952,17 @@ fn header_numbers(names: &[String], decimal: char) -> Option<Vec<f64>> {
     (!row.is_empty()).then_some(row)
 }
 
-/// Whether the steps are equal, up to one unit of the last decimal that is written.
-fn has_equal_steps(names: &[String], row: &[f64]) -> bool {
+/// The step of a row of evenly spaced numbers, in units of the last decimal that is
+/// written: rounding moves a number by at most one unit from the line of its ends.
+fn even_step(names: &[String], row: &[f64]) -> Option<f64> {
     let decimals = |name: &String| name.rsplit_once(['.', ',']).map_or(0, |(_, d)| d.len());
     let unit = 10_f64.powi(-(names.iter().map(decimals).max().unwrap_or(0) as i32));
-    let steps: Vec<f64> = row.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    steps.len() > 1
-        && steps[0] != 0.0
-        && steps
-            .iter()
-            .all(|step| (step - steps[0]).abs() <= 1e-5 * steps[0].abs() + 1.01 * unit)
+    let (first, last) = (row.first()?, row.last()?);
+    let step = (last - first) / (row.len() - 1) as f64;
+    let on_line =
+        |(n, value): (usize, &f64)| (first + step * n as f64 - value).abs() <= 1.01 * unit;
+    (row.len() > 2 && step != 0.0 && row.iter().enumerate().all(on_line))
+        .then_some(step.abs() / unit)
 }
 
 /// Whether the column names of a table look like one more of its rows: they are

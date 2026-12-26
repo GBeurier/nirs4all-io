@@ -364,7 +364,8 @@ other parameters, and an unknown parameter is refused.
 
 Without `has_header`, the first row names the columns. With `header_unit: none` the
 spectra have no axis, and a first row of numbers is a sample, unless it counts the
-columns, or has equal steps and lies away from the values below. `load` warns when a row that it reads as names looks like a sample.
+columns or is evenly spaced. When the steps are near the last decimal, the row must also
+lie away from the values below. `load` warns when a row that it reads as names looks like a sample.
 
 Rust and Python also get `findings`: by source, what the assembled blocks do not
 show. They are `removed_columns` (position and name) of the `width` columns when the policy

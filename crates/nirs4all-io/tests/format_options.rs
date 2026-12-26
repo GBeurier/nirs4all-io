@@ -128,6 +128,8 @@ fn header_unit_none_reads_a_first_row_of_numbers_as_a_sample() {
     // Samples whose steps are equal at the last decimal.
     assert_eq!(rows("0.41,0.42,0.44\n0.43,0.44,0.45\n"), 2);
     assert_eq!(rows("0.41,0.42,0.43\n"), 1);
+    // Bands among the values.
+    assert_eq!(rows("3.86,7.72,11.57,15.43\n14.08,8.11,6.17,5.30\n"), 1);
     assert_eq!(rows("0,1,2\n0.41,0.42,0.47\n"), 1);
     assert_eq!(rows("1,2,3\n1.41,1.42,2.47\n"), 1);
     // Wavelengths that are rounded to one decimal.
