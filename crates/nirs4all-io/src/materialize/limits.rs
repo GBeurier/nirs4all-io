@@ -9,7 +9,7 @@ use nirs4all_io_core::spec::SpecError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::archive::select_entry;
+use super::archive::{is_archive, is_bzip2, is_gzip, is_xz, is_zip, select_entry, tar_files};
 
 /// Compatibility-oriented ceilings, not a promise that the host has enough RAM.
 /// Application hosts should tighten them; trusted batch hosts may raise each
@@ -240,12 +240,25 @@ impl ReadBudget {
     }
 
     pub fn read(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
-        let lower = path.to_string_lossy().to_ascii_lowercase();
-        if lower.ends_with(".zip") {
-            let raw = self.read_raw(path)?;
-            return Ok(self.zip_member(path, &raw, None)?.1);
+        if is_archive(path) {
+            let raw = self.read_archive(path)?;
+            return Ok(self.archive_member(path, &raw, None)?.1);
         }
-        let compressed = lower.ends_with(".gz");
+        let bytes = self.read_decompressed(path)?;
+        self.charge_decoded(bytes.len() as u64)?;
+        Ok(bytes)
+    }
+
+    /// The content of an archive, for [`archive_member`](Self::archive_member).
+    pub fn read_archive(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
+        if is_zip(path) {
+            return self.read_raw(path);
+        }
+        self.read_decompressed(path)
+    }
+
+    fn read_decompressed(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
+        let compressed = is_gzip(path) || is_bzip2(path) || is_xz(path);
         let raw = self.read_raw_with_allowance(
             path,
             if compressed {
@@ -254,27 +267,51 @@ impl ReadBudget {
                 self.decoded_allowance()
             },
         )?;
-        let bytes = if lower.ends_with(".gz") {
-            read_bounded(
-                flate2::read::GzDecoder::new(raw.as_slice()),
-                self.decoded_allowance(),
-                "gzip decoded bytes",
-            )?
-        } else {
-            raw
-        };
-        self.charge_decoded(bytes.len() as u64)?;
-        Ok(bytes)
+        if is_gzip(path) {
+            let content = flate2::read::GzDecoder::new(raw.as_slice());
+            return read_bounded(content, self.decoded_allowance(), "gzip decoded bytes");
+        }
+        if is_bzip2(path) {
+            let content = bzip2::read::MultiBzDecoder::new(raw.as_slice());
+            return read_bounded(content, self.decoded_allowance(), "bzip2 decoded bytes");
+        }
+        if is_xz(path) {
+            return self.unpack_xz(path, &raw);
+        }
+        Ok(raw)
     }
 
-    /// Name and content of the entry of a ZIP archive that `member` names, or of
-    /// the only one that can be the data. `raw` is the archive, read from `path`.
-    pub fn zip_member(
+    fn unpack_xz(&self, path: &Path, raw: &[u8]) -> Result<Vec<u8>, SpecError> {
+        let mut bytes = Bounded {
+            bytes: Vec::new(),
+            maximum: self.decoded_allowance(),
+            full: false,
+        };
+        let unpacked = lzma_rs::xz_decompress(&mut std::io::Cursor::new(raw), &mut bytes);
+        if bytes.full {
+            return Err(limit_error("xz decoded bytes", bytes.maximum));
+        }
+        unpacked.map_err(|error| {
+            SpecError::new(format!("xz read failed for {}: {error:?}", path.display()))
+        })?;
+        Ok(bytes.bytes)
+    }
+
+    /// Name and content of the entry of an archive that `member` names, or of
+    /// the only one that can be the data. `raw` is the archive that
+    /// [`read_archive`](Self::read_archive) read from `path`.
+    pub fn archive_member(
         &mut self,
         path: &Path,
         raw: &[u8],
         member: Option<&Value>,
     ) -> Result<(String, Vec<u8>), SpecError> {
+        if !is_zip(path) {
+            let (mut names, contents): (Vec<_>, Vec<_>) = tar_files(path, raw)?.into_iter().unzip();
+            let index = select_entry(path, &names, member)?;
+            self.charge_decoded(contents[index].len() as u64)?;
+            return Ok((names.swap_remove(index), contents[index].to_vec()));
+        }
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(raw))
             .map_err(|e| SpecError::new(format!("zip open failed for {}: {e}", path.display())))?;
         let mut names: Vec<String> = archive
@@ -292,6 +329,33 @@ impl ReadBudget {
         let bytes = read_bounded(entry, self.decoded_allowance(), "zip decoded bytes")?;
         self.charge_decoded(bytes.len() as u64)?;
         Ok((names.swap_remove(index), bytes))
+    }
+}
+
+/// The output of a decompression, up to a length.
+struct Bounded {
+    bytes: Vec<u8>,
+    maximum: u64,
+    full: bool,
+}
+
+impl std::io::Write for Bounded {
+    fn write(&mut self, more: &[u8]) -> std::io::Result<usize> {
+        self.full |= (self.bytes.len() + more.len()) as u64 > self.maximum;
+        if self.full {
+            return Err(std::io::Error::other(
+                "the content is longer than the limit",
+            ));
+        }
+        self.bytes
+            .try_reserve(more.len())
+            .map_err(std::io::Error::other)?;
+        self.bytes.extend_from_slice(more);
+        Ok(more.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

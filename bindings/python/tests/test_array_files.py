@@ -123,6 +123,25 @@ def test_a_matlab_row_is_not_turned_into_samples(tmp_path):
     np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)
 
 
+def test_the_arrays_of_a_matlab_73_file_are_read(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "both.mat"
+    # MATLAB writes 512 bytes before the HDF5 file, stores a matrix by columns, and a text as numbers.
+    with h5py.File(path, "w", userblock_size=512) as file:
+        file["X"] = SPECTRA.T
+        file["c"] = CONCENTRATION.reshape(1, -1)
+        file.create_group("notes")
+    head = b"MATLAB 7.3 MAT-file, Platform: GLNXA64".ljust(124) + b"\x00\x02IM"
+    with open(path, "r+b") as file:
+        file.write(head)
+    (tmp_path / "d.json").write_text('{"train_x": "both.mat", "train_x_params": {"variable": "X"}, "train_y": "both.mat", "train_y_params": {"variable": "c"}}')
+
+    block = _block(str(tmp_path / "d.json"), "train")
+
+    np.testing.assert_array_equal(block.X[0], SPECTRA)
+    np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)
+
+
 def test_a_folder_in_a_configuration_file_is_beside_that_file(tmp_path):
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "Xcal.csv").write_text("1000;1002\n1.5;2.5\n")

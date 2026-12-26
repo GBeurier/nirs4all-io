@@ -24,6 +24,9 @@ indexmap.workspace = true
 csv.workspace = true
 regex.workspace = true
 flate2 = "1"
+lzma-rs = "0.3"
+bzip2 = "0.6"
+calamine = { version = "0.39", features = ["dates"] }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 arrow-array = "60.1.0"
 arrow-schema = "60.1.0"
@@ -33,5 +36,6 @@ same-file = "1"
 bytes = "1"
 
 [dev-dependencies]
+cfb = "0.16"
 serde_json.workspace = true
 tempfile = "3"
