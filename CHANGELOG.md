@@ -2,6 +2,14 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust and Python: one function writes the record of a dataset for a training. In Rust, `load_rows` reads files, a
+  configuration or tables of the host, and `dataset_rows::DatasetRows` takes what a host says about its
+  rows: the sources, the rows of each partition, the targets, the columns of metadata, the
+  repetition, the groups, the folds and the copies. Its `record` gives the record and the warnings, with the rules on
+  sample names, missing targets, classes, groups and folds in one place. The numbers of the
+  sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
+  `metadata_columns` and `dataset_item`.
+- A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
 - Rust: `training_record` edits a dataset record before a training: it adds the rows of another
   record, renames the rows of a partition or takes them out, writes the target that an undeclared task learns, and cuts a target into classes.

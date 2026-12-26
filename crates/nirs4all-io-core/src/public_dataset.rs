@@ -938,6 +938,9 @@ fn normalize_dataset_record(
     {
         return fail("Invalid partition");
     }
+    if let Some((groups, _)) = crate::dataset_rows::complete_groups(raw) {
+        raw["groups"] = groups;
+    }
     if !raw["groups"].is_null() && array(&raw["groups"])? != vec![ids.len()] {
         return fail("Group shape mismatch");
     }

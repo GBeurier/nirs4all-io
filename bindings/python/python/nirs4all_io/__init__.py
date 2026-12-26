@@ -27,13 +27,14 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from ._adapter import to_spectrodataset
+from ._adapter import fill, fill_new, to_spectrodataset
 from ._assembled import require_assembled_dataset
 from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
 from ._native import infer as _native_infer
+from ._native import load_rows as _native_load_rows
 from ._native import parse_fold_file as _native_parse_fold_file
 from ._native import parse_fold_str as _native_parse_fold_str
 from ._native import to_spec as _native_to_spec
@@ -51,6 +52,19 @@ from .multimodal import MultimodalDataset, TensorSource, metadata_cells
 from .provider import DataProvider, ProviderBatches
 from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
+from .rows import (
+    class_labels,
+    dataset_item,
+    matrices_of,
+    metadata_column,
+    metadata_columns,
+    place_rows,
+    row_names,
+    source_bands,
+    source_rows,
+    specimen_column,
+    target_columns,
+)
 from .targets import read_targets, target_cells
 
 __all__ = [
@@ -76,6 +90,18 @@ __all__ = [
     "to_spec",
     "validate",
     "load",
+    "load_rows",
+    "fill",
+    "class_labels",
+    "dataset_item",
+    "metadata_column",
+    "metadata_columns",
+    "place_rows",
+    "row_names",
+    "source_bands",
+    "source_rows",
+    "specimen_column",
+    "target_columns",
     "to_dataset_package",
     "describe_dataset_package",
     "to_spectrodataset",
@@ -417,9 +443,56 @@ def _warn_loading(full: dict) -> dict:
     return full
 
 
-# SpectroDataset stores float64. The explicit request gives a source and its processings
-# one storage dtype when the files declare different ones; every value stays exact.
-_SPECTRODATASET_STORAGE = {"features": "float64"}
+def _native_arguments(input: Any, conventions: list[str] | None, name: str | None, base_dir: str | Path | None, limits: Any) -> tuple[Any, dict[str, Any]]:
+    """An input as the native reader takes it, with the arrays and the tables that it names, and the limits."""
+    from ._inputs import array_files, names_array_file, take_tables, yaml_config
+    source = input
+    input, config_base, limits = yaml_config(input, limits)
+    native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
+    if config_base is not None:
+        native_input = _native_to_spec(native_input, conventions, name, base_dir or config_base)
+        _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
+    elif isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
+        named = _native_to_spec(native_input, conventions, name)
+        if names_array_file(named):
+            native_input = named
+            _absolutize_dataset_spec_refs(native_input, Path(source).resolve().parent)
+    options: dict[str, Any] = {} if limits is None else {"limits": limits}
+    if isinstance(native_input, dict):
+        named, tables = take_tables(native_input)
+        if tables or names_array_file(named):
+            native_input = _native_to_spec(named, conventions, name)
+            tables += array_files(native_input, Path(base_dir or "."))
+            options["tables"] = tables
+    return native_input, options
+
+
+def load_rows(
+    input: Any,
+    *,
+    conventions: list[str] | None = None,
+    name: str | None = None,
+    base_dir: str | Path | None = None,
+    limits: dict[str, int] | str | None = None,
+) -> tuple[dict[str, Any], list[np.ndarray]]:
+    """Read files, a configuration or arrays as the rows of one dataset. The arguments are those of :func:`load`.
+
+    The rows are in the order train, val, test, predict, and each source has the bands of the training.
+
+    Returns:
+        What the files declare about the rows, and the matrix of each source in float64. :func:`dataset_item` makes the
+        record of a run from both.
+    """
+    from ._inputs import array_payload
+    memory = array_payload(input, name, limits)
+    if memory is None:
+        native_input, options = _native_arguments(input, conventions, name, base_dir, limits)
+    else:
+        native_input, options = memory[0], {"tables": memory[1], **({} if limits is None else {"limits": limits})}
+    rows, values, messages = _native_load_rows(native_input, conventions, name, **options)
+    for message in messages:
+        warnings.warn(message, UserWarning, stacklevel=2)
+    return rows, matrices_of(rows, values)
 
 
 def load(
@@ -464,50 +537,28 @@ def load(
             return to_spectrodataset(input._full, spectro_dataset_cls=spectro_dataset_cls)
         if target == "assembled":
             return input.to_assembled()
-    from ._inputs import array_files, array_payload, keep_missing_cells, names_array_file, take_tables, yaml_config
+    if target == "spectrodataset":
+        return fill_new(*load_rows(input, conventions=conventions, name=name, base_dir=base_dir, limits=limits), spectro_dataset_cls)
+    from ._inputs import array_payload
     from ._native import assemble_frames
     memory = array_payload(input, name, limits)
     if memory is not None:
-        spec, frames = memory
-        memory_options = {"storage": _SPECTRODATASET_STORAGE} if target == "spectrodataset" else {}
-        full = assemble_frames(spec, frames, limits=limits, summary=target == "assembled", **memory_options)
+        full = assemble_frames(*memory, limits=limits, summary=target == "assembled")
         require_assembled_dataset(full)
         if target == "assembled":
             return full
         if target in {"dataset_package", "package"}:
             return DatasetPackage(full)
-        if target == "spectrodataset":
-            return to_spectrodataset(full, spectro_dataset_cls=spectro_dataset_cls)
         raise ValueError(f"unknown target {target!r}")
-    input, config_base, limits = yaml_config(input, limits)
-    native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
-    if config_base is not None:
-        native_input = _native_to_spec(native_input, conventions, name, base_dir or config_base)
-        _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
-    elif isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
-        named = _native_to_spec(native_input, conventions, name)
-        if names_array_file(named):
-            native_input = named
-            _absolutize_dataset_spec_refs(native_input, Path(input).resolve().parent)
-    load_options: dict[str, Any] = {} if limits is None else {"limits": limits}
-    if isinstance(native_input, dict):
-        named, tables = take_tables(native_input)
-        if tables or names_array_file(named):
-            native_input = _native_to_spec(named, conventions, name)
-            keep_missing_cells(native_input, tables)
-            tables += array_files(native_input, Path(base_dir or "."))
-            load_options["tables"] = tables
-            if target == "assembled":
-                return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options))).to_assembled()
+    native_input, load_options = _native_arguments(input, conventions, name, base_dir, limits)
     if target == "assembled":
+        if "tables" in load_options:
+            return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options))).to_assembled()
         summary = load_summary(native_input, conventions, name, **load_options)
         require_assembled_dataset(summary)
         return summary
     if target in {"dataset_package", "package"}:
         return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
-    if target == "spectrodataset":
-        full = assembled_full(native_input, conventions, name, storage=_SPECTRODATASET_STORAGE, **load_options)
-        return to_spectrodataset(_warn_loading(full), spectro_dataset_cls=spectro_dataset_cls)
     if target in {"dag-ml-data", "dag_ml_data"}:
         raise NotImplementedError(
             "target 'dag-ml-data' is not exposed by the Python pyo3 binding; use the Rust bridge crate "

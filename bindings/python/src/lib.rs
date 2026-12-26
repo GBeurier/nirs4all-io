@@ -13,15 +13,17 @@ use nirs4all_io_facade::api::{
     load_assembled_with_limits, load_package_with_tables, to_spec as facade_to_spec,
     to_spec_beside, Input, LoadLimits,
 };
+use nirs4all_io_facade::core::dataset_rows::DatasetRows;
+use nirs4all_io_facade::core::file_rows::FileRows;
 use nirs4all_io_facade::core::materialize::{
-    AssembledDataset, NumericStorage, NumericStorageOptions,
+    AssembledDataset, DatasetPackage, NumericStorage, NumericStorageOptions,
 };
 use nirs4all_io_facade::core::spec::{validate_spec, DatasetSpec};
 use nirs4all_io_facade::infer::{infer_path, infer_paths};
 use nirs4all_io_facade::materialize;
 use pyo3::exceptions::{PyFileNotFoundError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyFloat, PyInt};
+use pyo3::types::{PyBytes, PyFloat, PyInt};
 use pythonize::{depythonize, pythonize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -274,6 +276,135 @@ fn assembled_full(
     to_py(py, &full_with_findings(&package.to_assembled())?)
 }
 
+/// Read files, a configuration or the tables of the host as the rows of a dataset. Returns what
+/// they declare, the bytes of the matrix of each source as numbers of 64 bits, and warnings.
+#[pyfunction]
+#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, tables=None))]
+fn load_rows(
+    py: Python<'_>,
+    input: &Bound<'_, PyAny>,
+    conventions: Option<Vec<String>>,
+    name: Option<String>,
+    limits: Option<&Bound<'_, PyAny>>,
+    tables: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(Py<PyAny>, Vec<Py<PyBytes>>, Vec<String>)> {
+    let limits = parse_load_limits(limits)?;
+    let tables = match tables {
+        Some(tables) => memory::tables(tables, &limits)?,
+        None => vec![],
+    };
+    let input = to_input(input)?;
+    let read = nirs4all_io_facade::api::load_rows(
+        &input,
+        conventions.as_deref(),
+        name.as_deref(),
+        limits,
+        tables,
+    );
+    file_rows(py, read.map_err(|e| PyValueError::new_err(e.message))?)
+}
+
+/// The rows of assembled values, as `load_rows` gives them.
+#[pyfunction]
+fn assembled_rows(
+    py: Python<'_>,
+    full: &Bound<'_, PyAny>,
+) -> PyResult<(Py<PyAny>, Vec<Py<PyBytes>>, Vec<String>)> {
+    let full: Value =
+        depythonize(full).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let package = DatasetPackage::from_full_value(&full).map_err(PyValueError::new_err)?;
+    let read = nirs4all_io_facade::core::file_rows::file_rows(&package);
+    file_rows(py, read.map_err(PyValueError::new_err)?)
+}
+
+fn file_rows(
+    py: Python<'_>,
+    read: FileRows,
+) -> PyResult<(Py<PyAny>, Vec<Py<PyBytes>>, Vec<String>)> {
+    let rows = serde_json::to_value(&read.rows).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let bytes = |values: Vec<f64>| {
+        PyBytes::new_with(py, 8 * values.len(), |bytes| {
+            for (cell, value) in bytes.chunks_exact_mut(8).zip(&values) {
+                cell.copy_from_slice(&value.to_le_bytes());
+            }
+            Ok(())
+        })
+    };
+    let matrices = read.matrices.into_iter();
+    let matrices = matrices.map(|values| bytes(values).map(Bound::unbind));
+    Ok((to_py(py, &rows)?, matrices.collect::<PyResult<_>>()?, read.warnings))
+}
+
+/// The record of the rows of a dataset: `item`, `rows`, `apart`, `target_warning` and `warnings`.
+#[pyfunction]
+fn dataset_record(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let rows: DatasetRows =
+        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let record = rows.record().map_err(PyValueError::new_err)?;
+    let record = serde_json::to_value(&record);
+    to_py(py, &record.map_err(|e| PyValueError::new_err(e.to_string()))?)
+}
+
+/// The rows of a dataset in the order of their partitions, each one with its partition, and the
+/// rows of the matrices in that order, or None for all of them in their own.
+#[pyfunction]
+fn place_rows(
+    py: Python<'_>,
+    rows: &Bound<'_, PyAny>,
+) -> PyResult<(Py<PyAny>, Option<Vec<usize>>)> {
+    let mut rows: DatasetRows =
+        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let order = rows.place().map_err(PyValueError::new_err)?;
+    let rows = serde_json::to_value(&rows).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((to_py(py, &rows)?, order))
+}
+
+/// The name that a record gives to each row that is no copy.
+#[pyfunction]
+fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let rows: DatasetRows =
+        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let count = rows.sources.first().map_or(0, |source| source.shape.0);
+    let names = rows.names(&mut rows.metadata.clone(), count - rows.copies.len());
+    Ok(names.map_err(PyValueError::new_err)?.0)
+}
+
+/// The columns of each source as a record describes them, without rows.
+#[pyfunction]
+fn source_bands(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let rows: DatasetRows =
+        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    to_py(py, &rows.source_bands().into())
+}
+
+/// The `y` of a dataset: the labels of a classification as whole numbers or text. `data` has its
+/// `task_type`, its `y` and its `target_mask`.
+#[pyfunction]
+fn class_labels(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let data: Value = depythonize(data).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let mut record = serde_json::json!({ "dataset": data });
+    nirs4all_io_facade::core::dataset_rows::write_class_labels(&mut record)
+        .map_err(PyValueError::new_err)?;
+    to_py(py, &record["dataset"]["y"])
+}
+
+/// The `sample_id` column when it names specimens, which can have several scans, and not rows.
+#[pyfunction]
+fn specimen_column(rows: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    let rows: DatasetRows =
+        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    Ok(rows.specimen_column().cloned())
+}
+
+/// The cells of a metadata column, all of one kind.
+#[pyfunction]
+fn metadata_column(cells: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let py = cells.py();
+    let cells: Vec<Value> =
+        depythonize(cells).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    to_py(py, &nirs4all_io_facade::core::dataset_rows::metadata_column(&cells).into())
+}
+
 /// The assembled values, with the `findings` of the reader if there are any.
 fn full_with_findings(assembled: &AssembledDataset) -> PyResult<Value> {
     let mut full = assembled.to_full_value().map_err(PyValueError::new_err)?;
@@ -449,6 +580,15 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(load_summary, m)?)?;
     m.add_function(wrap_pyfunction!(assembled_full, m)?)?;
+    m.add_function(wrap_pyfunction!(load_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(assembled_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
+    m.add_function(wrap_pyfunction!(place_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(row_names, m)?)?;
+    m.add_function(wrap_pyfunction!(source_bands, m)?)?;
+    m.add_function(wrap_pyfunction!(class_labels, m)?)?;
+    m.add_function(wrap_pyfunction!(specimen_column, m)?)?;
+    m.add_function(wrap_pyfunction!(metadata_column, m)?)?;
     m.add_function(wrap_pyfunction!(memory::resolved_load_limits, m)?)?;
     m.add_function(wrap_pyfunction!(memory::assemble_frames, m)?)?;
     Ok(())

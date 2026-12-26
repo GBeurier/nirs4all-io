@@ -286,15 +286,3 @@ def array_files(spec: dict[str, Any], base_dir: Path) -> list[dict[str, Any]]:
                 tables.append(_table(array, name))
         source["input"] = inputs if isinstance(source["input"], list) else inputs[0]
     return tables
-
-
-def keep_missing_cells(spec: dict[str, Any], tables: list[dict[str, Any]]) -> None:
-    """Keep the missing cells of arrays and DataFrames, unless the configuration declares another policy."""
-    names = {table["name"] for table in tables}
-    if (spec.get("params") or {}).get("na", {}).get("policy", "auto") != "auto":
-        return
-    for source in spec["sources"]:
-        inputs = source["input"] if isinstance(source["input"], list) else [source["input"]]
-        params = source.get("params") or {}
-        if names.intersection(inputs) and params.get("na", {}).get("policy", "auto") == "auto":
-            source["params"] = {**params, "na": {**params.get("na", {}), "policy": "ignore"}}

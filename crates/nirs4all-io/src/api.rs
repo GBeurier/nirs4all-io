@@ -340,17 +340,107 @@ pub fn load_package_with_tables(
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
     tables: Vec<InMemorySource>,
 ) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
+    load_spec_and_package(input, conventions, name, limits, options, tables)
+        .map(|(_, package)| package)
+}
+
+fn load_spec_and_package(
+    input: &Input,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+    limits: LoadLimits,
+    options: &nirs4all_io_core::materialize::NumericStorageOptions,
+    tables: Vec<InMemorySource>,
+) -> Result<(DatasetSpec, nirs4all_io_core::materialize::DatasetPackage), SpecError> {
     let mut budget = ReadBudget::new(limits)?;
     let (spec, base) = to_spec_with_budget(input, conventions, name, &mut budget)?;
     validate_spec(&spec)?;
     check_generated_identity(input, &spec, &base, limits)?;
-    crate::materialize::assemble::package_with_budget_and_storage(
-        &spec,
+    let mut read = spec.clone();
+    keep_missing_cells(&mut read, &tables);
+    let package = crate::materialize::assemble::package_with_budget_and_storage(
+        &read,
         &base,
         &mut budget,
         options,
         tables,
-    )
+    )?;
+    Ok((spec, package))
+}
+
+/// Keep the missing cells of the tables of the host, unless the configuration declares a policy.
+fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
+    use nirs4all_io_core::spec::enums::NaPolicy;
+
+    if spec.params.na.policy != NaPolicy::Auto {
+        return;
+    }
+    let is_table = |input: &Value| tables.iter().any(|table| input == table.name.as_str());
+    for source in &mut spec.sources {
+        let given = source
+            .input
+            .as_array()
+            .map_or(is_table(&source.input), |all| all.iter().any(is_table));
+        if given && source.params.na.policy == NaPolicy::Auto {
+            source.params.na.policy = NaPolicy::Ignore;
+        }
+    }
+}
+
+/// The rows of a dataset and one matrix for each source, from files, a configuration or
+/// `tables` of the host. [`DatasetRows::record`] then gives their record.
+///
+/// The policy for missing values of a source decides what a text among its numbers is. Without
+/// a policy, or with `abort`, a text among the spectra is refused. `abort` refuses it among the targets
+/// too.
+///
+/// [`DatasetRows::record`]: nirs4all_io_core::dataset_rows::DatasetRows::record
+pub fn load_rows(
+    input: &Input,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+    limits: LoadLimits,
+    tables: Vec<InMemorySource>,
+) -> Result<nirs4all_io_core::file_rows::FileRows, SpecError> {
+    use nirs4all_io_core::spec::dataset_spec::SourceSpec;
+    use nirs4all_io_core::spec::enums::{NaPolicy, Role};
+
+    // Every value of a record is a number of 64 bits.
+    let options = nirs4all_io_core::materialize::NumericStorageOptions {
+        features: Some(nirs4all_io_core::NumericStorage::Float64),
+        ..Default::default()
+    };
+    let (spec, package) =
+        load_spec_and_package(input, conventions, name, limits, &options, tables)?;
+    let policy = |source: &SourceSpec| {
+        nirs4all_io_core::materialize::effective_params(&spec.params, &source.params)
+            .na
+            .policy
+    };
+    for source in &spec.sources {
+        let found = package.findings.get(&source.id);
+        let cell = found.map(|found| &found["text_in_features"]);
+        let Some(cell) = cell.filter(|cell| !cell.is_null()) else {
+            continue;
+        };
+        if matches!(policy(source), NaPolicy::Auto | NaPolicy::Abort) {
+            return Err(SpecError::new(format!(
+                "{} has text among the spectra: column {}, row {}: {}. Remove this column, name it in 'train_group' or as a target, or declare an na_policy that reads text as a missing value.",
+                nirs4all_io_core::pyfmt::py_str_scalar(&source.input),
+                nirs4all_io_core::pyfmt::py_repr(&cell["column"]),
+                cell["row"].as_u64().unwrap_or_default() + 1,
+                nirs4all_io_core::pyfmt::py_repr(&cell["text"]),
+            )));
+        }
+    }
+    let mut read = nirs4all_io_core::file_rows::file_rows(&package).map_err(SpecError::new)?;
+    let targets = |source: &&SourceSpec| {
+        source.role == Role::Targets || source.columns.iter().any(|one| one.role == Role::Targets)
+    };
+    let mut targets = spec.sources.iter().filter(targets);
+    read.rows.refuse_missing = targets.any(|source| policy(source) == NaPolicy::Abort);
+    read.warnings.splice(..0, package.warnings);
+    Ok(read)
 }
 
 /// Adapt Studio's existing role-tagged `config.files` object to the official

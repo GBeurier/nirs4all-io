@@ -465,7 +465,11 @@ def source_array_transport(monkeypatch):
         state["calls"].append({"spec": deepcopy(spec), "frames": deepcopy(frames), "options": deepcopy(options)})
         return deepcopy(state["full"])
 
+    def rows(spec, conventions, name, tables, **options):
+        return _native.assembled_rows(transport(spec, tables, **options))
+
     monkeypatch.setattr(_native, "assemble_frames", transport)
+    monkeypatch.setattr(nio, "_native_load_rows", rows)
     return state
 
 
@@ -481,14 +485,14 @@ def test_source_array_public_storage_options_and_default_routes(source_array_tra
     limits = {"max_cells": 20}
     ds = nio.load((x, y), target="spectrodataset", spectro_dataset_cls=Recorder, limits=limits)
     call = state["calls"][-1]
-    assert call["options"] == {"limits": limits, "summary": False, "storage": {"features": "float64"}}
+    assert call["options"] == {"limits": limits}
     assert call["frames"] == [
         {"name": "array_features", "columns": ["0", "1"], "rows": [[1., -0.], [3., None]]},
         {"name": "array_targets", "columns": ["y0"], "rows": [[.25], [None]]},
     ]
     assert np.signbit(call["frames"][0]["rows"][0][1])
     assert call["spec"]["params"] == {"na": {"policy": "ignore"}}
-    assert ds.samples[0][1].dtype == np.float32
+    assert ds.samples[0][1].dtype == np.float64
     assert ds.targets[0].dtype == np.float64
     assert np.isnan(ds.samples[0][1][1, 1]) and np.isnan(ds.targets[0][1, 0])
     # Raw/default routes do not receive a storage request.
@@ -591,7 +595,6 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
     y = np.array([10.25, .25, 30.25, np.nan, np.nan, np.nan], dtype=np.float64)
     projected = nio.load((x, y, split), target="spectrodataset")
     call = state["calls"][0]
-    assert call["options"]["storage"] == {"features": "float64"}
     assert call["spec"]["partitions"] == {"by": "index", "train": [1, 3], "test": [0, 4], "predict": [2, 5]}
     np.testing.assert_array_equal(np.asarray(call["frames"][0]["rows"], dtype=float), x)
     direct = SpectroDataset(name=full["name"])
@@ -672,7 +675,7 @@ def test_native_spectrodataset_values_are_the_exact_package_values(tmp_path):
     for dtype in ("float32", "float64"):
         full = assembled_full(spec, storage={"features": dtype, "targets": dtype})
         ds = nio.to_spectrodataset(full, spectro_dataset_cls=Recorder)
-        assert ds.samples[0][1].tobytes() == x.astype(dtype).tobytes()
+        assert ds.samples[0][1].tobytes() == x.astype(dtype).astype(float).tobytes()
         assert ds.targets[0].ravel().tolist() == y.astype(dtype).tolist()
 
 

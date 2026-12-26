@@ -92,7 +92,7 @@ def test_four_partitions_payloads_masks_ids_weights_folds():
     assert [p for p, _ in ds.samples] == ["train", "val", "test", "predict"]
     for place, (part, values) in enumerate(ds.samples):
         index = full["partition_order"].index(part)
-        assert values.dtype == np.float32
+        assert values.dtype == np.float64
         assert values[0, 0] == 10 * index + 1
         assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
         assert len(ds.targets) == len(ds.metadata) == 1
@@ -147,6 +147,8 @@ def test_multi_source_package_arrays_keep_each_declared_dtype():
 
 
 def test_public_routes_delegate_storage_selection_to_native(monkeypatch):
+    from nirs4all_io._native import assembled_rows
+
     calls = []
     def transport(*args, **kwargs):
         calls.append(kwargs)
@@ -155,8 +157,9 @@ def test_public_routes_delegate_storage_selection_to_native(monkeypatch):
     monkeypatch.setattr(nio, "load_summary", transport)
     nio.load("transport.csv", target="assembled")
     package = nio.load("transport.csv", target="package")
+    monkeypatch.setattr(nio, "_native_load_rows", lambda *args, **kwargs: assembled_rows(transport(**kwargs)))
     nio.load("transport.csv", target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert calls == [{}, {}, {"storage": {"features": "float64"}}]
+    assert calls == [{}, {}, {}]
     assert isinstance(package, DatasetPackage)
 
 
