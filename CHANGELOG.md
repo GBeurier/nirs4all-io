@@ -2,6 +2,11 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust: `bands` gives new rows the columns of a training. `take_training_bands` finds them by
+  their coordinates or names, puts them in the order of the training and leaves the others out,
+  with a warning. It refuses a missing band by its name, a column half a band step or more from
+  its band, and another unit, unless the numbers are the same: this gives a warning. Columns without names are read by position, with a warning when
+  the training has names. `training_columns` gives the places of the columns alone.
 - `name_samples` names the rows of a table: a column with another value in each row, or their
   numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
   `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.
