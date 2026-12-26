@@ -52,6 +52,35 @@ fn key(label: &str) -> String {
     number(label).map_or_else(|| label.to_owned(), |number| (number + 0.0).to_string())
 }
 
+/// The labels as numbers, without the text that starts each of them: `X1000, X1100` is
+/// `1000, 1100`.
+fn without_prefix(labels: &[String]) -> Option<Vec<String>> {
+    let prefix = labels[0].trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let bare = |label: &String| {
+        let bare = label.strip_prefix(prefix)?;
+        let whole = bare.starts_with(|c: char| c.is_ascii_digit()) && number(bare).is_some();
+        whole.then(|| bare.to_owned())
+    };
+    let bare = labels.iter().map(bare).collect::<Option<Vec<_>>>();
+    bare.filter(|_| !prefix.is_empty())
+}
+
+/// Two lists of labels in one form: when one side writes `1000` and the other one `X1000`, both
+/// are numbers.
+fn in_one_form(new: &[String], old: &[String]) -> (Vec<String>, Vec<String>) {
+    let form = |labels: &[String], other: &[String]| {
+        let bare = numbers(other).and_then(|_| without_prefix(labels));
+        bare.unwrap_or_else(|| labels.to_vec())
+    };
+    (form(new, old), form(old, new))
+}
+
+/// Whether both sides name at least one band in the same way.
+fn share_a_band((new, old): &(Vec<String>, Vec<String>)) -> bool {
+    let new = new.iter().map(|label| key(label)).collect::<BTreeSet<_>>();
+    old.iter().any(|label| new.contains(&key(label)))
+}
+
 /// Whether the labels only count the columns, from 0 or from 1: `1, 2, 3` or `V0, V1, V2`.
 fn counted(labels: &[String]) -> bool {
     let prefix = labels[0].trim_end_matches(|c: char| c.is_ascii_digit());
@@ -99,6 +128,8 @@ pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
 /// Coordinates or names say which band a column holds. When one side has neither, or when the
 /// two sides write other names for as many columns, the columns are read by position, with a
 /// warning. Without any label to compare, another number of columns is left to the caller.
+/// Coordinates are compared first, then names, then the coordinates of one side with the names of
+/// the other one.
 ///
 /// # Errors
 /// When a band of the training is missing, when a column of numbers lies half a band step or
@@ -132,15 +163,36 @@ pub fn training_columns(
         texts(&trained["feature_names"]),
     ];
     let same_width = columns.len() == width(trained);
-    let (new, old) = match (&positions, &names) {
-        ([Some(new), Some(old)], _) | (_, [Some(new), Some(old)]) => (new, old),
-        ([Some(new), _], [_, Some(old)]) | ([_, Some(old)], [Some(new), _]) => (new, old),
-        ([_, None], [_, None]) => return Ok((columns, Vec::new())),
-        _ if !same_width => return Ok((columns, Vec::new())),
-        _ => {
-            let notice = unchecked_bands(source, trained);
-            return Ok((columns, Vec::from_iter(notice)));
+    let pairs = match (&positions, &names) {
+        ([Some(new), Some(old)], _) => vec![in_one_form(new, old)],
+        ([new_at, old_at], [new_names, old_names]) => {
+            let pairs = [
+                (new_names, old_names),
+                (new_at, old_names),
+                (new_names, old_at),
+            ];
+            let both = |(new, old): (&Option<Vec<_>>, &Option<Vec<_>>)| {
+                Some(in_one_form(new.as_ref()?, old.as_ref()?))
+            };
+            pairs.into_iter().filter_map(both).collect()
         }
+    };
+    let Some((new, old)) = pairs
+        .iter()
+        .find(|pair| share_a_band(pair))
+        .or(pairs.first())
+    else {
+        let nothing_trained = positions[1].is_none() && names[1].is_none();
+        let counts = names[0].as_ref().is_none_or(|names| counted(names));
+        let notice = match nothing_trained {
+            _ if !same_width => None,
+            false => unchecked_bands(source, trained),
+            true if positions[0].is_none() && counts => None,
+            true => Some(format!(
+                "cannot check the bands of `{source}`, because the columns of the training data have no names: {BY_POSITION}"
+            )),
+        };
+        return Ok((columns, Vec::from_iter(notice)));
     };
     let new_keys = new.iter().map(|label| key(label)).collect::<Vec<_>>();
     let places: HashMap<_, _> = new_keys.iter().zip(0..).collect();
@@ -187,7 +239,7 @@ pub fn training_columns(
                 }
                 apart.is_empty()
             }
-            // One side writes `1000` and the other one `X1000`.
+            // One side has numbers and the other one words.
             None => nothing_shared && numbers(new).is_some() != numbers(old).is_some(),
         };
         if by_position {

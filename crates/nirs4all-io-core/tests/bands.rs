@@ -82,8 +82,21 @@ fn columns_are_found_by_name_or_coordinate() {
         }
     }
     let new = named(&letters, &SHUFFLED);
-    let read = read(&new, &named(&letters, &ALL)).unwrap();
-    assert_eq!(read, (json!(ALL), vec![]));
+    let found = read(&new, &named(&letters, &ALL)).unwrap();
+    assert_eq!(found, (json!(ALL), vec![]));
+    // `X1000` is what R writes for a column named 1000.
+    let prefixed = ["X1000", "X1100", "X1200", "X1300", "X1400"];
+    for order in [ALL, TURNED, SHUFFLED] {
+        for (new, trained) in [(&NM, &prefixed), (&prefixed, &NM)] {
+            let found = read(&named(new, &order), &named(trained, &ALL)).unwrap();
+            assert_eq!(found, (json!(ALL), vec![]));
+        }
+        // The names of the new rows are the coordinates of the training, which has other names.
+        let coordinates = json!({"feature": axis});
+        let trained = json!({"feature_names": letters, "axis_coordinates": coordinates});
+        let found = read(&named(&NM, &order), &record(&ALL, trained)).unwrap();
+        assert_eq!(found, (json!(ALL), vec![]));
+    }
 }
 
 #[test]
@@ -161,12 +174,11 @@ fn other_names_for_the_same_bands_are_read_by_position_with_a_warning() {
     let [zero, one] = [counts(0), counts(1)];
     let zero = zero.iter().map(String::as_str).collect::<Vec<_>>();
     let one = one.iter().map(String::as_str).collect::<Vec<_>>();
-    let prefixed = ["X1000", "X1100", "X1200", "X1300", "X1400"];
+    let words = ["a", "b", "c", "d", "e"];
     for (trained, new) in [
         (&fine[..], &["4000", "3998", "3996", "3994", "3992"][..]),
         (&fine, &["3999", "3997", "3995", "3993", "3991"]),
-        (&NM, &prefixed),
-        (&prefixed, &NM),
+        (&NM, &words),
         (&NM, &["1", "2", "3", "4", "5"]),
         (&zero, &one),
     ] {
@@ -192,10 +204,19 @@ fn columns_without_a_label_are_read_by_position() {
         warnings[0].starts_with("cannot check the bands of `nir`"),
         "{warnings:?}"
     );
-    // The training has no names either, and nobody can say more.
-    let new = named(&NM, &TURNED);
-    let expected = (json!(TURNED), vec![]);
-    assert_eq!(read(&new, &bare(&ALL)).unwrap(), expected);
+    // The training has no names: the order of the new columns cannot be checked.
+    let axis = [1000.0, 1100.0, 1200.0, 1300.0, 1400.0];
+    for new in [named(&NM, &TURNED), at(&axis, json!("nm"), &TURNED)] {
+        let (row, warnings) = read(&new, &bare(&ALL)).unwrap();
+        assert_eq!(row, json!(TURNED));
+        assert!(
+            warnings[0].contains("the columns of the training data have no names"),
+            "{warnings:?}"
+        );
+    }
+    for new in [bare(&ALL), named(&["x0", "x1", "x2", "x3", "x4"], &ALL)] {
+        assert_eq!(read(&new, &bare(&ALL)).unwrap(), (json!(ALL), vec![]));
+    }
     // Names that count the columns leave the coordinates of the new rows.
     let schema = |record: &Value| public_source_schema(record, "nir").unwrap();
     let mut new = at(&[1000.0, 1100.0], json!("nm"), &[0, 1])["dataset"]["sources"][0].take();
