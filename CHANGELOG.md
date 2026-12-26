@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
 - Rust and Python: `read_targets` reads the targets of a dataset in one place: the numbers in a text,
   the empty cells, the regression or classification that they mean, and the number of each class.
   The classes of the training come first, in order, then the new ones. A text among the numbers of a

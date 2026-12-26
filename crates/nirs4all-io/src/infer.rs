@@ -459,14 +459,7 @@ fn infer_signal_and_task(spec_dict: &mut Value, refs: &FileReferences, plan: &mu
                     .iter()
                     .map(|c| WL_STRIP_RE.replace(c, "").parse::<f64>().ok())
                     .collect();
-                parsed.map(|mut v| {
-                    if unit == "cm-1" {
-                        for x in &mut v {
-                            *x = 1e7 / *x;
-                        }
-                    }
-                    v
-                })
+                parsed.map(|v| nirs4all_io_core::bands::in_unit(&v, unit, "nm").unwrap_or(v))
             } else {
                 None
             }

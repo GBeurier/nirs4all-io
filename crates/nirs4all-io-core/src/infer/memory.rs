@@ -1845,14 +1845,7 @@ fn infer_signal_and_task(
                 let unit = axis.get("unit").and_then(|v| v.as_str()).unwrap_or("");
                 let parsed: Option<Vec<f64>> =
                     feature_cols.iter().map(|c| parse_axis_header(c)).collect();
-                parsed.map(|mut v| {
-                    if unit == "cm-1" {
-                        for x in &mut v {
-                            *x = 1e7 / *x;
-                        }
-                    }
-                    v
-                })
+                parsed.map(|v| crate::bands::in_unit(&v, unit, "nm").unwrap_or(v))
             } else {
                 None
             }

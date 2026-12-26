@@ -1,7 +1,8 @@
 //! New rows take the bands of a training: by coordinate, by name, or by position. Every cell of a
 //! column holds the number of its band in `NM`, so the values show which columns were read.
 use nirs4all_io_core::bands::{
-    band_positions, bands_in, partition_columns, take_training_bands, training_columns, FileBands,
+    band_positions, bands_in, in_unit, partition_columns, take_training_bands, training_columns,
+    FileBands,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
@@ -360,6 +361,12 @@ fn bands_are_given_in_a_declared_unit() {
         [10000.0, 5000.0, 2500.0]
     );
     assert_eq!(bands_in(&labels, "none", "nm").unwrap(), [0.0, 1.0, 2.0]);
+    let waves = [10000.0, 4000.0];
+    assert_eq!(in_unit(&waves, "cm-1", "nm").unwrap(), [1000.0, 2500.0]);
+    assert_eq!(in_unit(&waves, "cm-1", "um").unwrap(), [1.0, 2.5]);
+    assert_eq!(in_unit(&[1.0, 2.5], "um", "cm-1").unwrap(), waves);
+    assert_eq!(in_unit(&waves, "cm-1", "cm-1").unwrap(), waves);
+    assert!(in_unit(&waves, "cm-1", "eV").is_none() && in_unit(&waves, "eV", "eV").is_none());
     assert_eq!(
         band_positions(&["4000 cm-1", "-2"].map(String::from)),
         Some(vec![4000.0, -2.0])
