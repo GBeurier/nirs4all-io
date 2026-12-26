@@ -25,6 +25,14 @@ def test_numbers_and_missing_numbers_stay_an_array_of_numbers():
         nio.target_cells(np.zeros((2, 2, 2)))
 
 
+def test_labels_that_a_number_would_round_are_refused_and_stay_apart_as_text():
+    labels = np.array([2**63 - 2, 2**63 - 1])
+    with pytest.raises(ValueError, match="Write names of classes as text"):
+        nio.target_cells(labels)
+    assert nio.read_targets(labels.astype(str), task="binary")[0].ravel().tolist() == [0, 1]
+    assert nio.target_cells([2**53, 1]).dtype == np.int64
+
+
 def test_the_training_gives_the_task_and_the_first_classes():
     numbers, task, warning = nio.read_targets(["c", "a", "b", None], trained=[0, 1])
     assert (task, warning) == ("binary", None)

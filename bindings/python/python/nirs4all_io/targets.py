@@ -21,6 +21,8 @@ def target_cells(values: Any) -> np.ndarray:
     table = table.reshape(-1, 1) if table.ndim == 1 else table
     if table.ndim != 2:
         raise ValueError(f"Targets have one row for each sample and one column for each target, and not {table.ndim} dimensions")
+    if table.dtype.kind in "iu" and table.size and (int(table.max()) > 2**53 or int(table.min()) < -(2**53)):
+        raise ValueError("The targets have integers above 2**53, which a number of 64 bits rounds. Write names of classes as text, and declare the classification.")
     if table.dtype.kind in "biuf":
         return table.astype(np.int64) if table.dtype.kind == "b" else table
     cells = metadata_cells([cell.decode("utf-8") if isinstance(cell, bytes) else cell for cell in table.flat])
