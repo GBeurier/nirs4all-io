@@ -58,7 +58,7 @@ class Dataset:
                 if source.time_coordinates is not None:
                     _portable_storage(source.time_coordinates, "ragged time coordinates")
                 continue
-            _portable_storage(source.values, "source")
+            _portable_storage(source.values[source.presence_mask], "source")
             for coordinates in (source.axis_coordinates or {}).values():
                 for coordinate in coordinates:
                     if isinstance(coordinate, (int, float, np.integer, np.floating)) and float(coordinate).is_integer() and abs(float(coordinate)) > 2**53 - 1:
@@ -166,9 +166,13 @@ class Dataset:
 
     def to_dict(self) -> dict[str, Any]:
         raw = self.multimodal.to_dict()
-        for source in raw["sources"]:
+        for source, tensor in zip(raw["sources"], self.multimodal.sources.values(), strict=True):
             if source.get("source_kind") == "ragged_series":
                 continue
+            if not np.all(tensor.presence_mask):  # What an absent row holds is no measurement.
+                values = np.array(tensor.values, copy=True)
+                values[~tensor.presence_mask] = "" if values.dtype.kind == "U" else 0
+                source["array"]["values"] = values.tolist()
             source["axis_units"] = {axis: unit for axis, unit in source["axis_units"].items() if unit is not None}
         if self.schema_version == 2 and self.multimodal.y is not None:
             target = np.array(self.multimodal.y, copy=True)

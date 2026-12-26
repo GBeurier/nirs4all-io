@@ -2128,18 +2128,27 @@ pub fn projected_matrix_dataset(
     Ok((normalize_dataset(&normalized)?, provenance))
 }
 
-/// The number of columns of a source with one row of numbers for each sample.
+/// The number of cells that a source has for each sample.
 pub fn source_width(source: &Value) -> DatasetResult<usize> {
     let shape = source["array"]["shape"].as_array();
     match shape.map(Vec::as_slice) {
-        Some([_, columns]) if source["source_kind"] != "ragged_series" => {
-            Ok(columns.as_u64().unwrap_or_default() as usize)
+        Some([_, sample @ ..]) if source["source_kind"] != "ragged_series" => {
+            let lengths = sample.iter().filter_map(Value::as_u64);
+            Ok(lengths.product::<u64>() as usize)
         }
         _ => Err(format!(
-            "the source {} has no fixed row of numbers for each sample; name the source to read with `source_id`, or use a multimodal pipeline",
+            "the source {} has series of different lengths; name the source to read with `source_id`, or use a multimodal pipeline",
             source["name"]
         )),
     }
+}
+/// Whether the array of a source, or of its schema, is a table: its cells can be words,
+/// booleans or null.
+pub fn is_table(source: &Value) -> bool {
+    let dtype = source.get("dtype").unwrap_or(&source["array"]["dtype"]);
+    dtype
+        .as_str()
+        .is_some_and(|dtype| !dtype.contains("float") && !dtype.contains("int"))
 }
 /// The projection of a source that keeps its columns as they are.
 pub fn unchanged_projection(source: &Value) -> DatasetResult<Value> {
@@ -2153,23 +2162,30 @@ pub fn unchanged_projection(source: &Value) -> DatasetResult<Value> {
         "array": source["array"], "feature_names": names, "presence_encoded": false,
     }))
 }
-/// The sources of a normalized record as one matrix, joined by sample. Each sample needs a
-/// row in every source.
-pub fn join_sources(record: &Value) -> DatasetResult<Value> {
-    let raw = &record["dataset"];
-    let sources = raw["sources"]
+/// The samples without a row in a source of a normalized record.
+pub fn absent_samples(source: &Value) -> Vec<&str> {
+    let ids = source["sample_ids"].as_array().into_iter().flatten();
+    let present = source["presence_mask"]["values"].as_array();
+    let absent = ids.zip(present.into_iter().flatten());
+    let absent = absent.filter(|(_, present)| **present != true);
+    absent.filter_map(|(id, _)| id.as_str()).collect()
+}
+/// The sources of a normalized record as one matrix, joined by sample. With `presence`, each
+/// source ends with one column, `presence`, which is 1 for the samples that it has and 0 for
+/// the others, whose cells are 0. Without it, each sample needs a row in every source.
+///
+/// The cells of an image or of a series come in one row, where the last axis changes first.
+/// A cell of a table that is not a number is 0, and the metadata column `source:column` has
+/// its JSON text.
+pub fn join_sources(record: &Value, presence: bool) -> DatasetResult<Value> {
+    let sources = record["dataset"]["sources"]
         .as_array()
         .ok_or("the dataset has no source")?;
     let mut projections = Vec::with_capacity(sources.len());
+    let mut words = serde_json::Map::new();
     for source in sources {
-        let present = source["presence_mask"]["values"].as_array();
-        let absent = present
-            .into_iter()
-            .flatten()
-            .zip(raw["sample_ids"].as_array().into_iter().flatten());
-        let absent = absent.filter(|(present, _)| **present != true);
-        let absent = absent.filter_map(|(_, id)| id.as_str()).collect::<Vec<_>>();
-        if !absent.is_empty() {
+        let absent = absent_samples(source);
+        if !presence && !absent.is_empty() {
             let shown = absent
                 .iter()
                 .take(10)
@@ -2177,19 +2193,97 @@ pub fn join_sources(record: &Value) -> DatasetResult<Value> {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(format!(
-                "the source {} has no row for {} sample(s): {shown}; leave these samples or this source out, or use a multimodal pipeline",
+                "the source {} has no row for {} sample(s): {shown}; leave these samples or this source out, or write `missing_source_policy: zero_with_indicator` in the merge of the sources",
                 source["name"],
                 absent.len()
             ));
         }
         let mut projection = unchanged_projection(source)?;
+        if is_table(source) {
+            take_words(source, &mut projection, &mut words);
+        } else if source["array"]["shape"].as_array().map_or(0, Vec::len) > 2 {
+            flatten_rows(source, &mut projection)?;
+        }
         let dtype = projection["array"]["dtype"].as_str().unwrap_or_default();
         if dtype.contains("int") {
             projection["array"]["dtype"] = json!("float64");
         }
+        if presence {
+            add_presence(source, &mut projection);
+        }
         projections.push(projection);
     }
-    Ok(projected_matrix_dataset(record, &projections)?.0)
+    let mut joined = projected_matrix_dataset(record, &projections)?.0;
+    for (name, cells) in words {
+        let metadata = &mut joined["dataset"]["metadata"];
+        if metadata.get(&name).is_some() {
+            return Err(format!(
+                "the metadata column '{name}' has the name of a column of a source; rename it"
+            ));
+        }
+        metadata[name] = cells;
+    }
+    Ok(joined)
+}
+
+/// Move the cells of a table that are not numbers to columns of metadata.
+fn take_words(source: &Value, projection: &mut Value, words: &mut serde_json::Map<String, Value>) {
+    let names = projection["feature_names"].as_array().cloned();
+    let array = &mut projection["array"];
+    array["dtype"] = json!("float64");
+    let rows = array["values"].as_array_mut().into_iter().flatten();
+    let mut texts = vec![Vec::new(); names.as_ref().map_or(0, Vec::len)];
+    let present = source["presence_mask"]["values"].as_array();
+    for (row, present) in rows.zip(present.into_iter().flatten()) {
+        let cells = row.as_array_mut().into_iter().flatten();
+        for (cell, texts) in cells.zip(&mut texts) {
+            let word = !cell.is_number() && *present == true;
+            texts.push(word.then(|| cell.to_string()));
+            if !cell.is_number() {
+                *cell = json!(0.0);
+            }
+        }
+    }
+    for (name, texts) in names.into_iter().flatten().zip(texts) {
+        if texts.iter().any(Option::is_some) {
+            let source = source["name"].as_str().unwrap_or_default();
+            let name = name.as_str().unwrap_or_default();
+            words.insert(format!("{source}:{name}"), json!(texts));
+        }
+    }
+}
+
+/// Write each sample of a tensor as one row.
+fn flatten_rows(source: &Value, projection: &mut Value) -> DatasetResult<()> {
+    let array = &mut projection["array"];
+    let samples = array["values"].as_array_mut().into_iter().flatten();
+    for sample in samples {
+        let mut row = Vec::new();
+        flatten(sample, &mut row);
+        *sample = json!(row);
+    }
+    array["shape"] = json!([array["shape"][0], source_width(source)?]);
+    Ok(())
+}
+
+/// Write the last column of [`join_sources`].
+fn add_presence(source: &Value, projection: &mut Value) {
+    projection["presence_encoded"] = json!(true);
+    let array = &mut projection["array"];
+    let present = source["presence_mask"]["values"].as_array();
+    let rows = array["values"].as_array_mut().into_iter().flatten();
+    for (row, present) in rows.zip(present.into_iter().flatten()) {
+        let cells = row.as_array_mut().expect("a matrix has rows");
+        if *present != true {
+            cells.fill(json!(0.0));
+        }
+        cells.push(json!(f64::from(*present == true)));
+    }
+    array["shape"][1] = json!(array["shape"][1].as_u64().unwrap_or_default() + 1);
+    let names = projection["feature_names"].as_array_mut();
+    names
+        .expect("a projection names its columns")
+        .push(json!("presence"));
 }
 
 /// Label the unchanged tagged-binary64 owner preimage without adding a prefix.

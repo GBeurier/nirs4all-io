@@ -3,11 +3,14 @@
 ## [0.8.0] - Unreleased
 
 - Rust: the public dataset record has the operations that Core did itself. `join_sources` makes
-  one matrix of all sources, `declare_groups` writes the groups of metadata columns, and
+  one matrix of all sources, with a column of presence for each one when samples lack a source.
+  An image or a series becomes one row, and the words of a table become metadata.
+  `declare_groups` writes the groups of metadata columns, and
   `samples_without_target` names the samples without a value for a target. The rows of one
   partition without a value in a column are one group, and `declare_groups` returns a warning.
 - A metadata column of a dataset record is text in every partition, also in one without any
   value for it. `emit` refused such a dataset: "metadata layout differs".
+- Python: `dataset` accepts a source whose absent rows hold NaN. The record has zeros there.
 - Dataset configurations accept the short forms of the Python SDK in every language: `folder`
   beside other keys, `files`, `sources` with one entry for each instrument, `variations`,
   `val_x`, `val_y`, `val_group` and `target_column`. `usecols`, `index_col`, `skiprows` and

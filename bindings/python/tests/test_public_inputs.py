@@ -931,6 +931,8 @@ def test_declared_float_gate_does_not_reinterpret_typed_host_or_pickle(monkeypat
     restored = pickle.loads(pickle.dumps(source))
     assert source.values.dtype == restored.values.dtype == np.dtype("float32")
     assert source.values.tobytes().hex() == restored.values.tobytes().hex() == "0000804b00000080"
+
+
 def test_native_masked_ragged_json_preserves_measurement_validity():
     fixture = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "public-dataset-v3-masked-ragged.json"
     text = fixture.read_text(encoding="utf-8")
@@ -948,3 +950,17 @@ def test_native_masked_ragged_json_preserves_measurement_validity():
     record["dataset"]["sources"][0].pop("value_validity")
     with pytest.raises(ValueError, match="require value_validity"):
         nio.normalize_masked_ragged_dataset_json(json.dumps(record))
+
+
+def test_an_absent_row_can_hold_nan():
+    images = np.arange(12.0).reshape(3, 2, 2)
+    images[1] = np.nan
+    ids = ["a", "b", "c"]
+    source = nio.TensorSource(images, ids, representation_id="gray_image", presence_mask=np.array([True, False, True]))
+    record = nio.Dataset.from_sources({"image": source}, sample_ids=ids, y=[1.0, 2.0, 3.0], source_alignment="left").to_dict()
+    assert record["dataset"]["sources"][0]["array"]["values"][1] == [[0.0, 0.0], [0.0, 0.0]]
+    assert record["dataset"]["sources"][0]["array"]["values"][2] == images[2].tolist()
+    images[0, 0, 0] = np.nan
+    source = nio.TensorSource(images, ids, representation_id="gray_image", presence_mask=np.array([True, False, True]))
+    with pytest.raises(ValueError, match="finite source"):
+        nio.Dataset.from_sources({"image": source}, sample_ids=ids, source_alignment="left")
