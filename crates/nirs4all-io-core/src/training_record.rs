@@ -3,10 +3,13 @@
 //! The caller decides; these functions write the record.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
+use crate::bands::take_training_bands;
 use crate::infer::detect_target_task;
-use crate::public_dataset::DatasetResult;
+use crate::public_dataset::{
+    is_row_number, metadata_text, normalize_dataset, public_source_schema, DatasetResult,
+};
 
 /// The partition of each sample. A dataset without partitions gives nothing.
 pub fn partitions(record: &Value) -> impl Iterator<Item = &str> {
@@ -94,6 +97,215 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
         keep(array.get_mut("values"), kept);
         array["shape"][0] = json!(array["values"].as_array().map_or(0, Vec::len));
     }
+}
+
+/// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
+/// and take its bands. A row without a group or a unit is one by itself, and a metadata column
+/// that one side lacks is empty there. Rows that have only a number, as `s0`, get the name of
+/// `label` before it. Returns the names of the new rows.
+///
+/// # Errors
+/// When a name is in both records, and when the sources or the targets do not match.
+pub fn append_rows(
+    record: &mut Value,
+    rows: &Value,
+    partition: &str,
+    label: &str,
+    warnings: &mut Vec<String>,
+) -> DatasetResult<Vec<String>> {
+    let fail = |detail: String| Err(format!("`{label}`: {detail}"));
+    let mut whole = normalize_dataset(record)?;
+    let mut rows = normalize_dataset(rows).map_err(|error| format!("`{label}`: {error}"))?;
+    let ids = |record: &Value| {
+        let ids = record["dataset"]["sample_ids"].as_array().into_iter();
+        let ids = ids.flatten().filter_map(Value::as_str);
+        ids.map(String::from).collect::<Vec<_>>()
+    };
+    let known = ids(&whole);
+    let mut names = ids(&rows);
+    if names.iter().all(|name| is_row_number(name)) {
+        let named = |name: &str| format!("{label}:{name}");
+        let origins = rows["origin_ids"].as_array_mut().into_iter().flatten();
+        for origin in origins.filter(|origin| origin.as_str().is_some_and(is_row_number)) {
+            *origin = json!(named(origin.as_str().unwrap_or_default()));
+        }
+        names = names.iter().map(|name| named(name)).collect();
+    }
+    let taken = known.iter().collect::<HashSet<_>>();
+    if let Some(name) = names.iter().find(|name| taken.contains(name)) {
+        return fail(format!("the row `{name}` is also in the dataset"));
+    }
+    let sources = whole["dataset"]["sources"].as_array().into_iter().flatten();
+    let sources = sources.map(|source| source["name"].as_str().unwrap_or_default());
+    let schemas = sources.map(|name| Ok((name.into(), public_source_schema(&whole, name)?)));
+    let schemas = schemas.collect::<DatasetResult<Vec<(String, _)>>>()?;
+    let version = [&whole, &rows].map(|record| record["schema_version"].as_u64());
+    if version[0] < version[1] {
+        whole["schema"] = rows["schema"].take();
+        whole["schema_version"] = json!(version[1]);
+    }
+    for key in ["origin_ids", "fold_ids"] {
+        extend(&mut whole[key], &mut rows[key]);
+    }
+    if !rows["copy_of"].is_null() {
+        return fail("it has copies of rows".into());
+    }
+    if !whole["copy_of"].is_null() {
+        extend(
+            &mut whole["copy_of"],
+            &mut json!(vec![Value::Null; names.len()]),
+        );
+    }
+
+    let (data, more) = (&mut whole["dataset"], &mut rows["dataset"]);
+    let sources = data["sources"].as_array().map_or(0, Vec::len);
+    let given = more["sources"].as_array_mut().ok_or("no source")?;
+    if given.len() != sources {
+        return fail(format!(
+            "it has {} sources, and the dataset has {sources}",
+            given.len()
+        ));
+    }
+    for (name, schema) in schemas {
+        let own = whole["dataset"]["sources"]
+            .as_array_mut()
+            .into_iter()
+            .flatten();
+        let own = own
+            .into_iter()
+            .find(|source| source["name"] == name.as_str());
+        let new = match given.len() {
+            1 => given.first_mut(),
+            _ => given
+                .iter_mut()
+                .find(|source| source["name"] == name.as_str()),
+        };
+        let (Some(own), Some(new)) = (own, new) else {
+            return fail(format!("it has no source `{name}`"));
+        };
+        let told = take_training_bands(new, &schema);
+        warnings.extend(told.map_err(|error| format!("`{label}`: {error}"))?);
+        let form = |source: &Value| {
+            let shape = source["array"]["shape"].as_array().cloned();
+            let shape = shape.unwrap_or_default().into_iter().skip(1);
+            let times = source["time_coordinates"].is_null();
+            (
+                source["representation_id"].clone(),
+                shape.collect::<Vec<_>>(),
+                times,
+            )
+        };
+        if form(own) != form(new) {
+            return fail(format!(
+                "the source `{name}` has another shape than in the dataset"
+            ));
+        }
+        own["sample_ids"] = json!(known.iter().chain(&names).collect::<Vec<_>>());
+        extend_array(&mut own["presence_mask"], &mut new["presence_mask"])?;
+        if own["offsets"].is_object() {
+            let first = own["array"]["shape"][0].as_u64().unwrap_or_default();
+            let ends = new["offsets"]["values"].as_array().into_iter().flatten();
+            let ends = ends.skip(1).filter_map(Value::as_u64);
+            let ends = ends.map(|end| json!(first + end)).collect::<Vec<_>>();
+            extend(&mut own["offsets"]["values"], &mut json!(ends));
+            own["offsets"]["shape"] = json!([known.len() + names.len() + 1]);
+            if !own["time_coordinates"].is_null() {
+                extend_array(&mut own["time_coordinates"], &mut new["time_coordinates"])?;
+            }
+        }
+        extend_array(&mut own["array"], &mut new["array"])?;
+    }
+
+    let data = &mut whole["dataset"];
+    let tail = |y: &Value| {
+        (
+            y["shape"].as_array().map(|shape| shape[1..].to_vec()),
+            text(y),
+        )
+    };
+    if tail(&data["y"]) != tail(&more["y"]) {
+        return fail("its target differs from that of the dataset".into());
+    }
+    if !data["y"].is_null() {
+        extend_array(&mut data["y"], &mut more["y"])?;
+        extend_array(&mut data["target_mask"], &mut more["target_mask"])?;
+    }
+    for key in ["groups", "independent_unit_ids", "repetition_ids"] {
+        let labels = |values: &mut Value, names: &[String]| {
+            let given = match values.is_object() {
+                true => values["values"].take(),
+                false => values.take(),
+            };
+            let given = given
+                .as_array()
+                .map(|labels| labels.iter().map(metadata_text));
+            let own = names.iter().map(|name| Some(format!("sample {name}")));
+            given.map_or_else(|| own.collect(), Iterator::collect::<Vec<_>>)
+        };
+        if data[key].is_null() && more[key].is_null() {
+            continue;
+        }
+        let mut labelled = labels(&mut data[key], &known);
+        labelled.extend(labels(&mut more[key], &names));
+        data[key] = match key {
+            "groups" => {
+                json!({"dtype": "object", "shape": [labelled.len()], "values": labelled})
+            }
+            _ => json!(labelled),
+        };
+    }
+    let mut placed =
+        json!({"dtype": "<U7", "shape": [names.len()], "values": vec![partition; names.len()]});
+    extend_array(&mut data["partitions"], &mut placed)?;
+    let columns = [&*data, &*more].map(|data| data["metadata"].as_object().cloned());
+    if columns.iter().any(Option::is_some) {
+        let [own, new] = columns.map(Option::unwrap_or_default);
+        let every = own
+            .keys()
+            .chain(new.keys().filter(|name| !own.contains_key(*name)));
+        let column = |name: &String| {
+            let cells = |columns: &Map<String, Value>, rows: usize| match columns.get(name) {
+                Some(Value::Array(cells)) => cells.clone(),
+                _ => vec![Value::Null; rows],
+            };
+            let mut cells_of_all = cells(&own, known.len());
+            cells_of_all.extend(cells(&new, names.len()));
+            (name.clone(), Value::Array(cells_of_all))
+        };
+        data["metadata"] = every.map(column).collect::<Map<_, _>>().into();
+    }
+    extend(&mut data["sample_ids"], &mut json!(names));
+    *record = whole;
+    Ok(names)
+}
+
+fn extend(values: &mut Value, more: &mut Value) {
+    if let (Some(values), Some(more)) = (values.as_array_mut(), more.as_array_mut()) {
+        values.append(more);
+    }
+}
+
+fn text(array: &Value) -> bool {
+    let dtype = array["dtype"].as_str().unwrap_or_default();
+    dtype == "object" || dtype.starts_with("<U")
+}
+
+/// Add the rows of an array to another one with the same other dimensions.
+fn extend_array(array: &mut Value, more: &mut Value) -> DatasetResult<()> {
+    if array["dtype"] != more["dtype"] {
+        let dtype = match text(array) {
+            true => "object",
+            false => "float64",
+        };
+        array["dtype"] = json!(dtype);
+    }
+    let rows = [&*array, &*more].map(|array| array["shape"][0].as_u64());
+    let [Some(own), Some(new)] = rows else {
+        return Err("an array has no shape".into());
+    };
+    extend(&mut array["values"], &mut more["values"]);
+    array["shape"][0] = json!(own + new);
+    Ok(())
 }
 
 /// Whether the dataset has targets and does not say what they are.
@@ -398,6 +610,48 @@ mod tests {
         let mut two = record(json!([[1.0, 1.0], [2.0, 9.0]]), "float64");
         cut_targets(&mut two, &[vec![2.0], vec![1.0, 5.0]]).unwrap();
         assert_eq!(two["dataset"]["y"]["values"], json!([[0, 1], [1, 2]]));
+    }
+
+    fn cohort(ids: &[&str], wavelengths: [f64; 2], x: Value, y: Value) -> Value {
+        let rows = ids.len();
+        json!({"schema": "nirs4all.dataset.v1", "schema_version": 1,
+            "origin_ids": ids, "fold_ids": vec![Value::Null; rows],
+            "dataset": {"schema": "nirs4all.multimodal-dataset", "schema_version": 1, "name": "d",
+                "sample_ids": ids, "y": y, "groups": null,
+                "partitions": {"dtype": "<U5", "shape": [rows], "values": vec!["train"; rows]},
+                "sources": [{"name": "nir", "sample_ids": ids, "representation_id": "signal_1d",
+                    "axes": ["sample", "wavelength"], "feature_names": null,
+                    "axis_units": {"wavelength": "nm"},
+                    "axis_coordinates": {"wavelength": wavelengths},
+                    "array": {"dtype": "float64", "shape": [rows, 2], "values": x}}]}})
+    }
+
+    #[test]
+    fn rows_of_another_record_take_the_bands_and_the_columns_of_the_dataset() {
+        let y = json!({"dtype": "float64", "shape": [2], "values": [1.0, 2.0]});
+        let x = json!([[1.0, 2.0], [3.0, 4.0]]);
+        let mut data = cohort(&["a", "b"], [1000.0, 1100.0], x, y);
+        data["dataset"]["metadata"] = json!({"site": ["x", "y"]});
+        let y = json!({"dtype": "int64", "shape": [1], "values": [3]});
+        let mut more = cohort(&["s0"], [1100.0, 1000.0], json!([[6.0, 5.0]]), y);
+        more["dataset"]["groups"] = json!({"dtype": "<U1", "shape": [1], "values": ["g"]});
+        let mut told = Vec::new();
+        let names = append_rows(&mut data, &more, "train", "score", &mut told).unwrap();
+        assert_eq!(names, ["score:s0"]);
+        let found = &normalize_dataset(&data).unwrap()["dataset"];
+        assert_eq!(found["sample_ids"], json!(["a", "b", "score:s0"]));
+        let x = json!([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+        assert_eq!(found["sources"][0]["array"]["values"], x);
+        assert_eq!(found["y"]["values"], json!([1.0, 2.0, 3.0]));
+        assert_eq!(
+            found["groups"]["values"],
+            json!(["sample a", "sample b", "g"])
+        );
+        assert_eq!(found["metadata"]["site"], json!(["x", "y", null]));
+        more["dataset"]["sample_ids"] = json!(["a"]);
+        more["dataset"]["sources"][0]["sample_ids"] = json!(["a"]);
+        let error = append_rows(&mut data, &more, "test", "winner", &mut told).unwrap_err();
+        assert_eq!(error, "`winner`: the row `a` is also in the dataset");
     }
 
     /// The rows leave every field, also a source with other samples and series of other lengths.
