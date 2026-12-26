@@ -90,3 +90,11 @@ def test_a_date_of_a_table_has_the_text_of_a_record() -> None:
     table = _blocks({"train_x": np.eye(2), "train_m": days})["train"].metadata
     assert table["day"].tolist() == ["2024-01-31", None]
     assert table["time"].tolist() == ["2024-01-31 14:30", "2024-01-31 15:00"]
+
+
+def test_arrays_without_column_names_give_no_headers():
+    data = pytest.importorskip("nirs4all.data")
+    x = np.arange(12.0).reshape(4, 3)
+    dataset = nio.load({"train_x": x, "train_y": x[:, 0], "test_x": x, "test_y": x[:, 0]}, target="spectrodataset")
+    assert isinstance(dataset, data.SpectroDataset)
+    assert dataset.headers(0) is None

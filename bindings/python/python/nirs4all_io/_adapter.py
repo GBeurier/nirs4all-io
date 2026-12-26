@@ -109,12 +109,12 @@ def _file_bands(full: dict[str, Any], part: str, source: int) -> _Bands:
     removed = dict(found.get("removed_columns", ()))
     left = iter([str(name) for name in block["feature_headers"][source]])
     names = [removed[place] if place in removed else next(left) for place in range(found.get("width", len(block["feature_headers"][source])))]
-    for axis in block["feature_axes"][source]:
-        if not removed and (axis.get("coordinates") or {}).get("kind") == "numeric":  # The positions on the axis say more than the names.
-            names = [repr(float(position)) for position in np.frombuffer(bytes.fromhex(axis["coordinates"]["data_bytes_hex"]), dtype="<f8")]
     # A file without a header has the names 0, 1, 2... A target that comes from the same file leaves a gap.
     others = {*names, *block["y_headers"], *(column["name"] for column in (block["metadata"] or {}).get("columns", ()))}
     counted = all(name.isdecimal() for name in names) and {str(place) for place in range(max(map(int, names), default=0))} <= others
+    for axis in block["feature_axes"][source]:
+        if not removed and (axis.get("coordinates") or {}).get("kind") == "numeric":  # The positions on the axis say more than the names.
+            names = [repr(float(position)) for position in np.frombuffer(bytes.fromhex(axis["coordinates"]["data_bytes_hex"]), dtype="<f8")]
     # A first row that looks like a sample names no bands, unless the user declares that it does.
     sample = found.get("first_row_looks_like_a_sample")
     declared = any(axis.get("unit") is not None for axis in block["feature_axes"][source])
