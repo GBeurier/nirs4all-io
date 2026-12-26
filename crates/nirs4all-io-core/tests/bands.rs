@@ -306,14 +306,14 @@ fn a_test_file_gives_the_bands_of_the_training_file() {
         (file(&NM, &[3]), file(&short, &[]), vec![0, 1, 2, 3], false),
         (unnamed(&[3]), unnamed(&[]), vec![0, 1, 2, 4], false),
         (unnamed(&[3]), unnamed(&[3]), vec![0, 1, 2, 3], false),
-        (file(&NM, &[3]), file(&texts, &[3]), vec![0, 1, 2, 3], true),
+        (file(&NM, &[3]), file(&texts, &[3]), vec![0, 1, 2, 3], false),
         (
             file(&NM, &[3]),
             file(&["1", "2", "3", "4", "5"], &[3]),
             vec![0, 1, 2, 3],
             true,
         ),
-        (unnamed(&[3]), file(&short, &[]), vec![0, 1, 2, 3], false),
+        (unnamed(&[3]), file(&short, &[]), vec![0, 1, 2, 3], true),
         (file(&NM, &[]), unnamed(&[]), vec![0, 1, 2, 3, 4], true),
     ];
     for (trained, given, expected, warns) in read {
