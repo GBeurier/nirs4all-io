@@ -556,6 +556,27 @@ fn several_sources_with_repetitions_say_how_they_are_paired() {
 }
 
 #[test]
+fn sources_joined_by_a_name_are_not_paired_by_position() {
+    let nir = "scan;lot;1000;protein\ns1;a;0.1;1.5\ns2;a;0.2;1.5\ns3;b;0.3;2.5\n";
+    let (_dir, folder) = corn(&[
+        ("nir.csv", nir),
+        ("ash.csv", "scan;ash\ns3;3\ns1;1\ns2;2\n"),
+    ]);
+    let table = |id: &str, columns: Value| json!({"id": id, "role": "mixed", "input": format!("{id}.csv"), "params": {"delimiter": ";"}, "columns": columns});
+    let nir = table(
+        "nir",
+        json!({"metadata": ["scan", "lot"], "targets": ["protein"], "features": "rest"}),
+    );
+    let mut ash = table("ash", json!({"metadata": ["scan"], "features": "rest"}));
+    ash["join"] = json!({"to": "nir", "on": "scan", "how": "1:1"});
+    let config = json!({"sources": [nir, ash], "repetition": "lot"});
+    let made = read(json!({"input": config, "base_dir": folder})).unwrap();
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let values = &data(&made)["sources"][1]["array"]["values"];
+    assert_eq!(values, &json!([[1.0], [2.0], [3.0]]));
+}
+
+#[test]
 fn a_declared_signal_is_that_of_every_source() {
     let (_dir, folder) = corn(&SCANS);
     let config =
