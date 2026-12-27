@@ -69,7 +69,8 @@ pub fn row_numbers(rows: usize) -> Vec<String> {
     (0..rows).map(|row| format!("s{row}")).collect()
 }
 /// The member of a record that says which of its names nobody gave: `true` for all of them, or
-/// their list beside rows that have a name. It is not in the content identity of the dataset.
+/// their list beside rows that have a name, and for some rows of a dataset that go beside it. It is not
+/// in the content identity of the dataset.
 pub const NUMBERED: &str = "numbered_rows";
 /// The names of a record that nobody gave. They say nothing outside its dataset. An origin that
 /// another row declares is a sample that the user named, also under such a name.

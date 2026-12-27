@@ -7,6 +7,9 @@
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.
 - The names of the rows are in the column `io.sample_id` of the package of a dataset, never in `sample_id`, which is a name for a
   column of the user.
+- **`append_rows` never changes a declared name.** When it is also the number of a row that nobody named, this row gets another
+  one, `dataset:s0`, and the answer has the new numbers. Rows that a list in `numbered_rows` names are rows of the same
+  dataset, so they are refused.
 - **Each entry of `sources` and `variations` needs the same number of files in every partition that the list has.** An entry
   with `train_x` alone and another one with `test_x` alone were paired by position, so a model was tested on another
   sensor. The error names the entry.

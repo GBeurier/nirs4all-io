@@ -103,7 +103,10 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
 /// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
 /// and take its bands. A row without a group or a unit is one by itself, and a metadata column
 /// that one side lacks is empty there. Rows that nobody named get the name of `label` before their
-/// number, and `record` keeps the list of all these names. Returns the names of the new rows.
+/// number, and `record` keeps the list of all these names. A list of [`NUMBERED`] in `rows` says that
+/// they are rows of `record` itself: their numbers stay. When a declared name is also a number of
+/// `record`, the row of this number gets another one. Returns the names of the new rows, and the
+/// new number of each row of `record` that has another one.
 ///
 /// # Errors
 /// When a name is in both records, and when the sources or the targets do not match.
@@ -113,7 +116,7 @@ pub fn append_rows(
     partition: &str,
     label: &str,
     warnings: &mut Vec<String>,
-) -> DatasetResult<Vec<String>> {
+) -> DatasetResult<(Vec<String>, BTreeMap<String, String>)> {
     let fail = |detail: String| Err(format!("`{label}`: {detail}"));
     let mut whole = normalize_dataset(record)?;
     let mut unnamed = unnamed_rows(&whole);
@@ -123,11 +126,10 @@ pub fn append_rows(
         let ids = ids.flatten().filter_map(Value::as_str);
         ids.map(String::from).collect::<Vec<_>>()
     };
-    let known = ids(&whole);
+    let mut known = ids(&whole);
     let mut names = ids(&rows);
     if rows[NUMBERED] == true {
-        let named = names.iter().map(|name| format!("{label}:{name}"));
-        let named = named.collect::<Vec<_>>();
+        let named = other_numbers(&names, label, &known);
         // Origins that are not these numbers are samples that the user named.
         if rows["origin_ids"] == json!(names) {
             rows["origin_ids"] = json!(named);
@@ -135,7 +137,19 @@ pub fn append_rows(
         rows["dataset"]["sample_ids"] = json!(named);
         names = named;
     }
-    unnamed.extend(unnamed_rows(&rows));
+    let numbers = unnamed_rows(&rows);
+    let declared = names.iter().filter(|name| !numbers.contains(*name));
+    let clash = declared.filter(|name| unnamed.contains(*name)).cloned();
+    let clash = clash.collect::<Vec<_>>();
+    let taken = [&known[..], &names].concat();
+    let other = other_numbers(&clash, "dataset", &taken);
+    let moved = clash.into_iter().zip(other).collect::<BTreeMap<_, _>>();
+    if !moved.is_empty() {
+        rename_rows(&mut whole, &moved);
+        known = ids(&whole);
+        unnamed = unnamed_rows(&whole);
+    }
+    unnamed.extend(numbers);
     let taken = known.iter().collect::<HashSet<_>>();
     if let Some(name) = names.iter().find(|name| taken.contains(name)) {
         return fail(format!("the row `{name}` is also in the dataset"));
@@ -282,7 +296,41 @@ pub fn append_rows(
     extend(&mut data["sample_ids"], &mut json!(names));
     mark_unnamed(&mut whole, &unnamed);
     *record = whole;
-    Ok(names)
+    Ok((names, moved))
+}
+
+/// The numbers of rows that nobody named with `label` before them, so that none is in `taken`.
+fn other_numbers(numbers: &[String], label: &str, taken: &[String]) -> Vec<String> {
+    let taken = taken.iter().collect::<HashSet<_>>();
+    let mut made = numbers.to_vec();
+    loop {
+        for number in &mut made {
+            *number = format!("{label}:{number}");
+        }
+        if !made.iter().any(|number| taken.contains(number)) {
+            return made;
+        }
+    }
+}
+
+/// Give other names to rows of the record, wherever it has them.
+fn rename_rows(record: &mut Value, names: &BTreeMap<String, String>) {
+    let rename = |cells: Option<&mut Value>| {
+        for cell in cells.and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(name) = cell.as_str().and_then(|name| names.get(name)) {
+                *cell = json!(name);
+            }
+        }
+    };
+    for key in ["origin_ids", "copy_of", NUMBERED] {
+        rename(record.get_mut(key));
+    }
+    let data = &mut record["dataset"];
+    for key in ["sample_ids", "repetition_ids"] {
+        rename(data.get_mut(key));
+    }
+    let sources = data["sources"].as_array_mut().into_iter().flatten();
+    sources.for_each(|source| rename(source.get_mut("sample_ids")));
 }
 
 fn extend(values: &mut Value, more: &mut Value) {
@@ -643,7 +691,7 @@ mod tests {
         more["dataset"]["groups"] = json!({"dtype": "<U1", "shape": [1], "values": ["g"]});
         let mut told = Vec::new();
         more["numbered_rows"] = json!(true);
-        let names = append_rows(&mut data, &more, "train", "score", &mut told).unwrap();
+        let (names, _) = append_rows(&mut data, &more, "train", "score", &mut told).unwrap();
         assert_eq!(names, ["score:s0"]);
         let found = &normalize_dataset(&data).unwrap()["dataset"];
         assert_eq!(found["sample_ids"], json!(["a", "b", "score:s0"]));
@@ -660,7 +708,9 @@ mod tests {
         more["numbered_rows"].take();
         let mut own = data.clone();
         assert_eq!(
-            append_rows(&mut own, &more, "train", "score", &mut told).unwrap(),
+            append_rows(&mut own, &more, "train", "score", &mut told)
+                .unwrap()
+                .0,
             ["s0"]
         );
         let error = append_rows(&mut own, &more, "train", "score", &mut told).unwrap_err();
@@ -669,6 +719,46 @@ mod tests {
         more["dataset"]["sources"][0]["sample_ids"] = json!(["a"]);
         let error = append_rows(&mut data, &more, "test", "winner", &mut told).unwrap_err();
         assert_eq!(error, "`winner`: the row `a` is also in the dataset");
+    }
+
+    #[test]
+    fn a_declared_name_stays_and_a_number_makes_room_for_it() {
+        let y =
+            |rows: usize| json!({"dtype": "float64", "shape": [rows], "values": vec![1.0; rows]});
+        let x = |rows: usize| json!(vec![[1.0, 2.0]; rows]);
+        let of = |ids: &[&str]| cohort(ids, [1000.0, 1100.0], x(ids.len()), y(ids.len()));
+        let mut told = Vec::new();
+        let mut join =
+            |data: &mut Value, more: &Value| append_rows(data, more, "train", "score", &mut told);
+        let mut unnamed = of(&["s0", "s1", "s2"]);
+        unnamed["numbered_rows"] = json!(true);
+
+        let mut data = unnamed.clone();
+        let (names, moved) = join(&mut data, &of(&["s1", "a"])).unwrap();
+        assert_eq!(names, ["s1", "a"]);
+        assert_eq!(json!(moved), json!({"s1": "dataset:s1"}));
+        let every = json!(["s0", "dataset:s1", "s2", "s1", "a"]);
+        for ids in [&data["dataset"]["sample_ids"], &data["origin_ids"]] {
+            assert_eq!(*ids, every);
+        }
+        assert_eq!(data["dataset"]["sources"][0]["sample_ids"], every);
+        assert_eq!(data["numbered_rows"], json!(["dataset:s1", "s0", "s2"]));
+        normalize_dataset(&data).unwrap();
+
+        // The new rows make room too.
+        let mut data = of(&["score:s1", "b"]);
+        let (names, moved) = join(&mut data, &unnamed).unwrap();
+        assert_eq!(
+            names,
+            ["score:score:s0", "score:score:s1", "score:score:s2"]
+        );
+        assert!(moved.is_empty());
+
+        // Rows of the dataset itself keep their numbers, so they are refused.
+        let mut chosen = of(&["s1"]);
+        chosen["numbered_rows"] = json!(["s1"]);
+        let error = join(&mut unnamed, &chosen).unwrap_err();
+        assert_eq!(error, "`score`: the row `s1` is also in the dataset");
     }
 
     /// The rows leave every field, also a source with other samples and series of other lengths.
