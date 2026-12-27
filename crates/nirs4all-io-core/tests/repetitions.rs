@@ -145,9 +145,9 @@ fn the_training_rows_give_the_number_of_scans() {
     two["expected_reps"] = json!(2);
     refused(&data, two, "`c` has 3 repetition(s); the model needs 2");
     // These values are refused before the counts are read.
-    for reps in [0, -1] {
+    for (reps, text) in [(0, "`expected_reps` is 1 or more"), (-1, "integer `-1`")] {
         let options = json!({"column": "leaf", "expected_reps": reps});
-        assert!(reshape(&scans(&EVEN), options).is_err());
+        refused(&scans(&EVEN), options, text);
     }
     refused(
         &scans(&EVEN),
