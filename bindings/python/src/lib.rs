@@ -425,8 +425,10 @@ fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let rows: DatasetRows =
         depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let count = rows.sources.first().map_or(0, |source| source.shape.0);
-    let names = rows.names(&mut rows.metadata.clone(), count - rows.copies.len());
-    Ok(names.map_err(PyValueError::new_err)?.0)
+    let count = count - rows.copies.len();
+    let names = rows.names(&mut rows.metadata.clone(), count);
+    let (names, _) = names.map_err(PyValueError::new_err)?;
+    Ok(names.unwrap_or_else(|| nirs4all_io_facade::core::public_dataset::row_numbers(count)))
 }
 
 /// The columns of each source as a record describes them, without rows.
@@ -538,7 +540,7 @@ fn name_samples(
     metadata: &Bound<'_, PyAny>,
     identity: Vec<String>,
     rows: usize,
-) -> PyResult<(Vec<String>, Vec<String>)> {
+) -> PyResult<(Option<Vec<String>>, Vec<String>)> {
     let mut metadata: serde_json::Map<String, Value> =
         depythonize(metadata).map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(nirs4all_io_facade::core::public_dataset::name_samples(
@@ -546,12 +548,6 @@ fn name_samples(
         &identity,
         rows,
     ))
-}
-
-/// Whether this is the name of a row that has only its number.
-#[pyfunction]
-fn is_row_number(name: &str) -> bool {
-    nirs4all_io_facade::core::public_dataset::is_row_number(name)
 }
 
 /// Read target columns, each one with its numbers or with its texts. Returns the task, the columns as numbers and a warning for the user.
@@ -665,7 +661,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
     m.add_function(wrap_pyfunction!(name_samples, m)?)?;
-    m.add_function(wrap_pyfunction!(is_row_number, m)?)?;
     m.add_function(wrap_pyfunction!(read_targets, m)?)?;
     m.add_function(wrap_pyfunction!(is_missing_target, m)?)?;
     m.add_function(wrap_pyfunction!(partition_columns, m)?)?;

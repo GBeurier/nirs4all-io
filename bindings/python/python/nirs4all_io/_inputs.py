@@ -111,7 +111,10 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
         raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
     given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids", "target_names")}
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
-    table = {} if given["metadata"] is None else {str(name): cells.to_numpy() for name, cells in pd.DataFrame(given["metadata"]).items()}
+    columns = {} if given["metadata"] is None else given["metadata"]
+    columns = columns if isinstance(columns, (Mapping, pd.DataFrame)) else pd.DataFrame(columns)
+    # The rows of a Series are those of X by their places: pandas would join them by its index.
+    table = {str(name): pd.Series(cells).to_numpy() for name, cells in columns.items()}
     rows: dict[str, Any] = {}
     if given["target_names"] is not None:
         rows["target_names"] = [str(name) for name in given["target_names"]]

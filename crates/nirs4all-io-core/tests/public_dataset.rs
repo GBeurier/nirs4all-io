@@ -2,7 +2,7 @@ use nirs4all_io_core::public_dataset::{
     absent_samples, canonical_content_bytes, canonical_content_tree, copied_rows,
     dataset_content_bytes, declare_groups, dense_dataset_package, is_row_number, is_table,
     join_sources, matrix_dataset_package, multimodal_runtime_input, name_samples,
-    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema,
+    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema, row_numbers,
     samples_without_target, u07_sources, validate_metadata,
 };
 use serde_json::{json, Value};
@@ -700,9 +700,11 @@ fn a_column_with_another_value_in_each_row_names_the_samples() {
         validate_metadata(&json!(metadata), 3).unwrap();
         names
     };
-    assert_eq!(named(&["other", "leaf", "empty", "scan"]), ["1", "2", "x"]);
-    assert_eq!(named(&["partition"]), ["p", "q", "r"]);
-    let numbers = named(&["leaf"]);
+    let scans = named(&["other", "leaf", "empty", "scan"]);
+    assert_eq!(scans.unwrap(), ["1", "2", "x"]);
+    assert_eq!(named(&["partition"]).unwrap(), ["p", "q", "r"]);
+    assert_eq!(named(&["leaf"]), None);
+    let numbers = row_numbers(3);
     assert_eq!(numbers, ["s0", "s1", "s2"]);
     assert!(numbers.iter().all(|name| is_row_number(name)));
     assert!(!["s", "s1a", "1", "S1"]

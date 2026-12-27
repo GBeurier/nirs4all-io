@@ -2,6 +2,15 @@
 
 ## [0.8.0] - Unreleased
 
+- **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
+  training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows.
+- **Each entry of `sources` and `variations` needs the same number of files in every partition that the list has.** An entry
+  with `train_x` alone and another one with `test_x` alone were paired by position, so a model was tested on another
+  sensor. The error names the entry.
+- **The first row of a sheet with a declared `decimal_separator` stays a sample**, as for a text file: `1,5` was read as a
+  name, so the sheet lost its first row.
+- Python: the columns of `metadata` follow the order of the rows. A pandas column with another index was joined by its
+  labels, which moved or removed the values.
 - Two entries of `sources` or `variations` with the same name are refused. The files of the second one took the place of
   the first, or a later message named an internal key.
 - `files` beside `train_x` or another key of the same partition is refused in an entry of `sources` or `variations`. One

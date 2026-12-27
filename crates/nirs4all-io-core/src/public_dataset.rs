@@ -71,21 +71,24 @@ pub fn is_row_number(name: &str) -> bool {
         !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
     })
 }
+/// The names of rows that nobody named: their numbers `s0`, `s1`.
+pub fn row_numbers(rows: usize) -> Vec<String> {
+    (0..rows).map(|row| format!("{NUMBERED}{row}")).collect()
+}
 /// The names of the `rows` of a table: the values of the first of the columns `identity` that
-/// has another one in each row, else their numbers `s0`, `s1`. The columns that a record
-/// cannot hold leave `metadata`, and the second answer has their names.
+/// has another one in each row, else none. The columns that a record cannot hold leave
+/// `metadata`, and the second answer has their names.
 pub fn name_samples(
     metadata: &mut Map<String, Value>,
     identity: &[String],
     rows: usize,
-) -> (Vec<String>, Vec<String>) {
+) -> (Option<Vec<String>>, Vec<String>) {
     let names = identity.iter().find_map(|column| {
         let cells = metadata.get(column)?.as_array()?.iter().map(metadata_text);
         let cells = cells.collect::<Option<Vec<_>>>()?;
         let known = cells.iter().filter(|name| !name.trim().is_empty());
         (cells.len() == rows && known.collect::<BTreeSet<_>>().len() == rows).then_some(cells)
     });
-    let names = names.unwrap_or_else(|| (0..rows).map(|row| format!("{NUMBERED}{row}")).collect());
     let reserved = metadata.keys().filter(|name| is_reserved(name)).cloned();
     let reserved = reserved.collect::<Vec<_>>();
     metadata.retain(|name, _| !reserved.contains(name));
@@ -693,8 +696,10 @@ fn normalize_dataset_record(
             "origin_ids",
             "fold_ids",
         ],
-        &["copy_of"],
+        &["copy_of", "numbered_rows"],
     )?;
+    // Only `append_rows` reads it, before this.
+    out.as_object_mut().unwrap().remove("numbered_rows");
     let supported = if masked_ragged {
         std::slice::from_ref(&MASKED_RAGGED_DATASET_TYPE)
     } else {
@@ -2310,6 +2315,19 @@ pub fn absent_samples(source: &Value) -> Vec<&str> {
     let absent = absent.filter(|(_, present)| **present != true);
     absent.filter_map(|(id, _)| id.as_str()).collect()
 }
+/// Why a source without a row for some samples cannot give a matrix, or none when it has them.
+pub fn incomplete_source(source: &Value) -> Option<String> {
+    let absent = absent_samples(source);
+    let shown = absent.iter().take(10).copied().collect::<Vec<_>>();
+    (!absent.is_empty()).then(|| {
+        format!(
+            "the source {} has no row for {} sample(s): {}; leave these samples or this source out, or write `missing_source_policy: zero_with_indicator` in the merge of the sources",
+            source["name"],
+            absent.len(),
+            shown.join(", ")
+        )
+    })
+}
 /// The sources of a normalized record as one matrix, joined by sample. With `presence`, each
 /// source ends with one column, `presence`, which is 1 for the samples that it has and 0 for
 /// the others, whose cells are 0. Without it, each sample needs a row in every source.
@@ -2324,19 +2342,8 @@ pub fn join_sources(record: &Value, presence: bool) -> DatasetResult<Value> {
     let mut projections = Vec::with_capacity(sources.len());
     let mut words = serde_json::Map::new();
     for source in sources {
-        let absent = absent_samples(source);
-        if !presence && !absent.is_empty() {
-            let shown = absent
-                .iter()
-                .take(10)
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "the source {} has no row for {} sample(s): {shown}; leave these samples or this source out, or write `missing_source_policy: zero_with_indicator` in the merge of the sources",
-                source["name"],
-                absent.len()
-            ));
+        if let Some(reason) = incomplete_source(source).filter(|_| !presence) {
+            return Err(reason);
         }
         let mut projection = unchanged_projection(source)?;
         if is_table(source) {

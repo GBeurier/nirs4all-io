@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
-use crate::public_dataset::name_samples;
+use crate::public_dataset::{name_samples, row_numbers};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::targets::{read_targets, ReadTargets, TargetColumn};
@@ -535,8 +535,8 @@ impl DatasetRows {
         (self.identity.observation_id.is_some() || repeated).then_some(column)
     }
 
-    /// The name of each row that is no copy, whether the user gave them, and the metadata columns
-    /// that the record keeps for itself, which leave `metadata`.
+    /// The name of each row that is no copy, or none when the user gave none, and the metadata
+    /// columns that the record keeps for itself, which leave `metadata`.
     ///
     /// # Errors
     /// When the names are not one for each row, or when a row has none.
@@ -544,7 +544,7 @@ impl DatasetRows {
         &self,
         metadata: &mut Map<String, Value>,
         measured: usize,
-    ) -> Result<(Vec<String>, Vec<String>)> {
+    ) -> Result<(Option<Vec<String>>, Vec<String>)> {
         let identity = [&self.identity.observation_id, &self.identity.sample_id];
         let identity = identity.into_iter().flatten().cloned();
         let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
@@ -564,7 +564,7 @@ impl DatasetRows {
         if let Some(name) = names.iter().find(|name| !seen.insert(*name)) {
             return Err(format!("the sample id {} is on several rows: each row needs its own. For several scans of one sample, name the metadata column of the samples in `repetition`", py_repr_str(name)));
         }
-        Ok((names, reserved))
+        Ok((Some(names), reserved))
     }
 
     /// The number of rows of the matrices, which all have the same.
@@ -797,7 +797,9 @@ impl DatasetRows {
             Self::complete(cells, "metadata", &partitions)?;
         }
         let mut metadata = self.metadata.clone();
-        let (ids, reserved) = self.names(&mut metadata, measured)?;
+        let (given, reserved) = self.names(&mut metadata, measured)?;
+        let numbered = given.is_none();
+        let ids = given.unwrap_or_else(|| row_numbers(measured));
         let reserved = reserved.iter();
         let reserved = reserved.map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
         let mut warnings = settled.into_iter().chain(reserved).collect::<Vec<_>>();
@@ -967,6 +969,9 @@ impl DatasetRows {
         });
         if !self.copies.is_empty() {
             record["copy_of"] = json!(copy_of);
+        }
+        if numbered {
+            record["numbered_rows"] = json!(true);
         }
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
