@@ -9,6 +9,7 @@ use nirs4all_io_core::dataset_item::{
 use nirs4all_io_core::file_rows::FileRows;
 use nirs4all_io_core::materialize::InMemorySource;
 use nirs4all_io_core::pyfmt::{py_repr_str, py_str_scalar, py_truthy};
+use nirs4all_io_core::row_settings::{declare_settings, Declared};
 use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key};
 use nirs4all_io_core::spec::{enums::Role, DatasetSpec, SpecError};
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::api::{load_rows, to_spec, to_spec_beside, Input, LoadLimits};
 use crate::materialize::assemble::{is_glob, scoped_pattern};
-use crate::settings::{declare_settings, settle, take_settings};
+use crate::settings::take_settings;
 
 type Result<T> = std::result::Result<T, SpecError>;
 
@@ -43,7 +44,7 @@ pub struct DatasetRequest {
     /// What every source measures, as `absorbance`, in place of what the files say.
     pub signal_type: Option<String>,
     /// The fields of [`DatasetRows`](nirs4all_io_core::dataset_rows::DatasetRows). With `input`, they
-    /// replace those of the files, and [`settle`] says how `repetition` and `aggregate` go together.
+    /// replace those of the files. `repetition` and `aggregate` complete each other, and false refuses either.
     pub rows: Map<String, Value>,
     /// One matrix for each source: its rows, where null is a missing value.
     pub matrices: Vec<Matrix>,
@@ -111,11 +112,9 @@ pub fn read_rows(
         let spec = Input::Spec(request.input.unwrap_or_default());
         let mut read = load_rows(&spec, None, None, limits, tables)?;
         read.warnings.splice(..0, warnings);
-        let mut declared = request.rows;
-        let rows = &read.rows;
-        let own = rows.repetition.as_ref().or_else(|| rows.specimen_column());
-        settle(&mut declared, own.map(String::as_str))?;
-        declare_over(&mut read, declared).map_err(error)?;
+        declare_over(&mut read, request.rows).map_err(error)?;
+        let settled = read.rows.settle();
+        read.warnings.extend(settled);
         warn_about_paired_sources(&mut read);
         read
     };
@@ -158,7 +157,7 @@ pub fn describe(
     found.settings.insert("name".into(), name.into());
     let mut declared = request.rows;
     declared.retain(|key, value| key != "name" || value.as_str() != Some(""));
-    declare_settings(&mut found.settings, declared);
+    declare_settings(&mut found.settings, declared).map_err(SpecError::new)?;
     spec["name"] = found.settings["name"].clone();
     let described = DatasetRequest {
         input: Some(spec),
@@ -411,7 +410,7 @@ fn read_group_by(config: &mut Map<String, Value>, warnings: &mut Vec<String>) {
     let mut others = others.filter(|(other, _)| canonical_key(other) == Some("aggregate"));
     let read = column.is_string() && others.all(|(_, by)| by == column);
     let effect = if read {
-        "is read as 'aggregate': the results also give the scores of the joined predictions of the rows with one value in this column. No spectrum is averaged. The folds keep these rows together only if the dataset has no other 'repetition'"
+        "is read as 'aggregate': the results also give the scores of the joined predictions of the rows with one value in this column. No spectrum is averaged"
     } else {
         "is not used: it is another name of 'aggregate', which takes one column"
     };
@@ -424,8 +423,9 @@ fn read_group_by(config: &mut Map<String, Value>, warnings: &mut Vec<String>) {
 /// Say how the rows of several sources are paired when a column describes them.
 fn warn_about_paired_sources(read: &mut FileRows) {
     let rows = &read.rows;
-    let column = rows.aggregate.as_ref().map(|how| how.column.as_str());
-    if let Some(column) = column.filter(|column| *column != "y" && rows.sources.len() > 1) {
+    let how = rows.aggregate.as_ref().and_then(Declared::given);
+    let column = how.map(|how| how.column.as_str());
+    if let Some(column) = column.filter(|_| rows.sources.len() > 1) {
         read.warnings.push(format!("{} describes the rows of all {} sources of dataset {}. The sources are paired by position: row i must be the same scan of the same sample in each source. The loader cannot check this.", py_repr_str(column), rows.sources.len(), py_repr_str(&rows.name)));
     }
 }

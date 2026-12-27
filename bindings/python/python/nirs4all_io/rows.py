@@ -14,12 +14,12 @@ from typing import Any
 
 import numpy as np
 
-from ._native import class_labels, dataset_record, metadata_column, place_rows, row_names, source_bands, specimen_column
+from ._native import class_labels, dataset_record, header_unit, metadata_column, place_rows, row_names, sample_column, source_bands
 from .multimodal import metadata_cells
 from .targets import target_cells
 
 __all__ = [
-    "class_labels", "dataset_item", "matrices_of", "metadata_column", "metadata_columns", "place_rows", "row_names", "source_bands", "source_rows", "specimen_column", "target_columns",
+    "class_labels", "dataset_item", "header_unit", "matrices_of", "metadata_column", "metadata_columns", "place_rows", "row_names", "sample_column", "source_bands", "source_rows", "target_columns",
 ]
 
 

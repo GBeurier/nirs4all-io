@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 use crate::bands::band_positions;
 use crate::public_dataset::name_samples;
 use crate::pyfmt::{py_repr_str, py_str_scalar};
+use crate::row_settings::Declared;
 use crate::targets::{read_targets, ReadTargets, TargetColumn};
 
 type Result<T> = std::result::Result<T, String>;
@@ -51,9 +52,10 @@ pub struct DatasetRows {
     pub groups: Option<Groups>,
     /// The metadata column whose rows count once in the scores.
     pub independent_unit_ids: Option<String>,
-    /// The metadata column that names the sample of each scan.
-    pub repetition: Option<String>,
-    pub aggregate: Option<RowAggregate>,
+    /// The metadata column that names the sample of each scan. By default the one of `aggregate`.
+    pub repetition: Option<Declared<String>>,
+    /// By default by the column of `repetition`.
+    pub aggregate: Option<Declared<RowAggregate>>,
 }
 
 /// One matrix, which stays with the host.
@@ -754,10 +756,8 @@ impl DatasetRows {
                     .ok_or("A metadata column is a list of cells")?
             ));
         }
-        let repetition = self
-            .repetition
-            .clone()
-            .or_else(|| self.specimen_column().cloned());
+        let settled = self.settle();
+        let repetition = self.sample_column().cloned();
         let Partitions::Named(mut partitions) = std::mem::take(&mut self.partitions) else {
             return Err("One partition for each row required".into());
         };
@@ -778,10 +778,9 @@ impl DatasetRows {
         }
         let mut metadata = self.metadata.clone();
         let (ids, reserved) = self.names(&mut metadata, measured)?;
-        let mut warnings = reserved
-            .iter()
-            .map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."))
-            .collect::<Vec<_>>();
+        let reserved = reserved.iter();
+        let reserved = reserved.map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
+        let mut warnings = settled.into_iter().chain(reserved).collect::<Vec<_>>();
 
         let column = |name: &String| {
             let cells = self.metadata.get(name).and_then(Value::as_array);
@@ -927,7 +926,7 @@ impl DatasetRows {
         if let Some(repetition) = repetition {
             item["repetition"] = json!(repetition);
         }
-        if let Some(aggregate) = &self.aggregate {
+        if let Some(Declared::As(aggregate)) = &self.aggregate {
             let task = self.task()?.0.or(read.as_ref().map(|read| read.task));
             let usual = if task.is_none_or(|task| task == "regression") {
                 "mean"

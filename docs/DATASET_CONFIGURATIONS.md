@@ -672,8 +672,14 @@ aggregate: { by: Sample_ID, method: median,   # ✅ mean | median | vote | robus
 These map to `SpectroDataset.set_repetition` / `set_aggregate*` at materialization.
 The scores per sample know the threshold 0.95 only, and the rows of a training refuse another one.
 `repetition` names the column whose equal values are repeated measurements of one
-physical sample; it is opt-in and is never derived from the per-scan
-`sample_index.repetition_id`.
+physical sample; it is never derived from the per-scan `sample_index.repetition_id`.
+
+- `repetition` alone also joins the predictions of the scans of each sample in the scores. `aggregate: false` turns this off.
+- `aggregate` alone names the sample of each row too: the folds keep the rows with the same value together, and a
+  warning says so. `repetition: false` turns this off, and the folds can then separate the scans of a sample.
+- The two can name different columns: `repetition: Sample_ID` with `aggregate: Plot`.
+- The target does not name the samples, so `aggregate: true` and `aggregate: y` are refused.
+- Arrays and datasets in memory have the same rules.
 
 ### Sources that measured a sample another number of times
 
@@ -750,7 +756,7 @@ with one mapping for each file), and `folds`/`cv`,
 `val_x`, `val_y` and `val_group` are a validation partition of their own. In a
 folder, `Xval.csv` stays the test file, as section 10 says.
 
-`target_column` names the target. It stands at the root, in `global_params` or in
+`target_column`, or `target`, names the target. It stands at the root, in `global_params` or in
 the parameters of one partition. The column is then never a feature. It is read
 from `train_y` when that file is given, else from the first `train_x` file.
 

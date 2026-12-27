@@ -327,20 +327,20 @@ fn declared_rows(
     to_py(py, &rows.map_err(|e| PyValueError::new_err(e.to_string()))?)
 }
 
-/// The declared `repetition` and `aggregate`, each one also the other when there is only one. `own` is
-/// the repetition that the dataset has without them.
+/// The settings of a dataset with those that a user declares over them.
 #[pyfunction]
-#[pyo3(signature = (declared, own=None))]
-fn settle_settings(
+fn declare_settings(
     py: Python<'_>,
+    settings: &Bound<'_, PyAny>,
     declared: &Bound<'_, PyAny>,
-    own: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
-    let mut declared =
-        depythonize(declared).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    nirs4all_io_facade::settings::settle(&mut declared, own)
-        .map_err(|e| PyValueError::new_err(e.message))?;
-    to_py(py, &declared.into())
+    let read = |given: &Bound<'_, PyAny>| {
+        depythonize(given).map_err(|error| PyValueError::new_err(error.to_string()))
+    };
+    let mut settings = read(settings)?;
+    nirs4all_io_facade::core::row_settings::declare_settings(&mut settings, read(declared)?)
+        .map_err(PyValueError::new_err)?;
+    to_py(py, &settings.into())
 }
 
 fn dataset_request(request: &Bound<'_, PyAny>) -> PyResult<read_dataset::DatasetRequest> {
@@ -441,12 +441,19 @@ fn class_labels(py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> 
     to_py(py, &record["dataset"]["y"])
 }
 
-/// The `sample_id` column when it names specimens, which can have several scans, and not rows.
+/// The one name of a unit of the headers, as `cm-1` for `wavenumber`.
 #[pyfunction]
-fn specimen_column(rows: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+fn header_unit(name: &str) -> PyResult<&'static str> {
+    let unit = nirs4all_io_facade::core::spec::enums::HeaderUnit::coerce_str(name, "header_unit");
+    Ok(unit.map_err(|e| PyValueError::new_err(e.message))?.value())
+}
+
+/// The metadata column that names the sample of each row, as a run reads it.
+#[pyfunction]
+fn sample_column(rows: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
     let rows: DatasetRows =
         depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    Ok(rows.specimen_column().cloned())
+    Ok(rows.sample_column().cloned())
 }
 
 /// The cells of a metadata column, all of one kind.
@@ -658,7 +665,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(load_rows, m)?)?;
     m.add_function(wrap_pyfunction!(describe_rows, m)?)?;
     m.add_function(wrap_pyfunction!(declared_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(settle_settings, m)?)?;
+    m.add_function(wrap_pyfunction!(declare_settings, m)?)?;
     m.add_function(wrap_pyfunction!(joined_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(assembled_rows, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
@@ -666,7 +673,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(row_names, m)?)?;
     m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;
-    m.add_function(wrap_pyfunction!(specimen_column, m)?)?;
+    m.add_function(wrap_pyfunction!(header_unit, m)?)?;
+    m.add_function(wrap_pyfunction!(sample_column, m)?)?;
     m.add_function(wrap_pyfunction!(metadata_column, m)?)?;
     m.add_function(wrap_pyfunction!(memory::resolved_load_limits, m)?)?;
     m.add_function(wrap_pyfunction!(memory::assemble_frames, m)?)?;

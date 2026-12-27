@@ -27,11 +27,12 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from ._adapter import fill, fill_new, to_spectrodataset
+from ._adapter import fill, fill_new, put_settings, to_spectrodataset
 from ._assembled import require_assembled_dataset
 from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import declared_rows as _native_declared_rows
+from ._native import declare_settings as _native_declare_settings
 from ._native import describe_rows as _native_describe_rows
 from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
@@ -39,7 +40,6 @@ from ._native import infer as _native_infer
 from ._native import load_rows as _native_load_rows
 from ._native import parse_fold_file as _native_parse_fold_file
 from ._native import parse_fold_str as _native_parse_fold_str
-from ._native import settle_settings as _native_settle_settings
 from ._native import to_spec as _native_to_spec
 from ._native import validate as _native_validate
 from ._package import (
@@ -58,14 +58,15 @@ from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 from .rows import (
     class_labels,
     dataset_item,
+    header_unit,
     matrices_of,
     metadata_column,
     metadata_columns,
     place_rows,
     row_names,
+    sample_column,
     source_bands,
     source_rows,
-    specimen_column,
     target_columns,
 )
 from .targets import read_targets, target_cells
@@ -95,17 +96,18 @@ __all__ = [
     "load",
     "load_rows",
     "describe_rows",
-    "settle_settings",
+    "declare_settings",
     "fill",
     "class_labels",
     "dataset_item",
+    "header_unit",
     "metadata_column",
     "metadata_columns",
     "place_rows",
     "row_names",
+    "sample_column",
     "source_bands",
     "source_rows",
-    "specimen_column",
     "target_columns",
     "to_dataset_package",
     "describe_dataset_package",
@@ -470,14 +472,16 @@ def _native_arguments(input: Any, conventions: list[str] | None, name: str | Non
 
 def _request(input: Any, rows: Mapping[str, Any] | None, name: str | None, base_dir: str | Path | None, limits: Any, **fields: Any) -> tuple[dict[str, Any], dict[str, Any], Any]:
     """A request of the Rust function `read_dataset`, the arrays and DataFrames of its input by name, and the limits."""
-    from ._inputs import name_tables, yaml_config
+    from ._inputs import name_tables, named_arrays, yaml_config
+    input, own = named_arrays(input)
+    rows = {**own, **(rows or {})}
     if isinstance(input, (str, os.PathLike)) and base_dir is not None:
         input = os.path.abspath(input)  # `base_dir` is the folder of the paths in this file.
     input, config_base, limits = yaml_config(input, limits)
     adapted = callable(getattr(input, "to_io_spec", None))
     input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir if adapted else None))
     named, tables = name_tables(input) if isinstance(input, dict) else (input, {})
-    declared = {key: value for key, value in {**(rows or {}), "name": name or (rows or {}).get("name")}.items() if value is not None}
+    declared = {key: value for key, value in {**rows, "name": name or rows.get("name")}.items() if value is not None}
     folder = base_dir or config_base
     return {"input": named, "base_dir": None if folder is None else os.fspath(folder), "rows": declared, **fields}, tables, limits
 
@@ -500,15 +504,16 @@ def load_rows(
     The rows of files are in the order train, val, test, predict, and each source has the bands of the training.
 
     Args:
-        input: What :func:`load` reads.
+        input: What :func:`load` reads, or arrays by name: `{"X": X, "y": y, "groups": labels, "sample_ids": names, "metadata": columns}`, with
+            the settings of a configuration beside them.
         target: The column of the target when `input` is one table.
         metadata: The columns of metadata of this table, beside `target`.
         conventions: The names of the conventions that scan a folder.
         name: The name of the dataset. By default the declared one, or one from the paths.
         base_dir: The folder of the relative paths of a configuration.
         signal_type: What every source measures, as "absorbance", in place of what the files say.
-        rows: What you declare about the rows, with the fields of `nirs4all_io.rows`. They replace what the files say. `aggregate`
-            can also be a column, True for the rows with the same target, or False for none.
+        rows: What you declare about the rows, with the fields of `nirs4all_io.rows`. They replace what the files say. `repetition`
+            and `aggregate` name the same column when you write only one, and False refuses either.
         matrices: Without `input`, one matrix for each source. They are not copied.
         limits: The limits of :func:`load`.
 
@@ -521,7 +526,7 @@ def load_rows(
             raise ValueError("write `input` or `matrices`: a dataset has its numbers from files or from arrays, which `rows` describes")
         return _native_declared_rows({**(rows or {}), "name": name or (rows or {}).get("name") or ""}, [np.shape(matrix) for matrix in matrices]), list(matrices)
     from ._inputs import _table, array_payload
-    memory = array_payload(input, name, limits)
+    memory = None if isinstance(input, Mapping) else array_payload(input, name, limits)
     arrays = memory[1] if memory else []
     request, named, limits = _request(
         memory[0] if memory else input, rows, name, base_dir, limits, target=target, metadata=metadata, conventions=conventions, signal_type=signal_type,
@@ -549,7 +554,7 @@ def describe_rows(
         and `rows`, with the name of the dataset and its settings `task_type`, `repetition` and `aggregate`.
     """
     from ._inputs import is_arrays, restore_tables
-    if is_arrays(input):
+    if is_arrays(input) and not isinstance(input, Mapping):
         return {"input": input, "signal_type": signal_type, "rows": {"name": name or "array_dataset", **(rows or {})}}
     request, tables, _ = _request(input, rows, name, base_dir, None, conventions=conventions, signal_type=signal_type)
     spec, declared, messages = _native_describe_rows(request, list(tables))
@@ -559,15 +564,14 @@ def describe_rows(
     return {"input": spec, "signal_type": signal_type, "rows": declared}
 
 
-def settle_settings(declared: Mapping[str, Any], own: str | None = None) -> dict[str, Any]:
-    """The `repetition` and the `aggregate` that a user declares, each one also the other when there is only one.
+def declare_settings(dataset: Any, declared: Mapping[str, Any]) -> None:
+    """Put the settings that a user declares over those of a `SpectroDataset`, as :func:`load_rows` puts them over those of a configuration.
 
     Args:
-        declared: `repetition`, a column or False, and `aggregate`, as in the `rows` of :func:`load_rows`.
-        own: The repetition that the dataset has without them.
+        dataset: A `SpectroDataset`, whose `settings` are `task_type`, `repetition` and `aggregate`.
+        declared: Some of these settings, as in the `rows` of :func:`load_rows`. `aggregate` is replaced field by field.
     """
-    settled: dict[str, Any] = _native_settle_settings(dict(declared), own)
-    return settled
+    put_settings(dataset, _native_declare_settings(dataset.settings, dict(declared)))
 
 
 def load(
