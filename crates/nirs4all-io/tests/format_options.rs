@@ -191,7 +191,6 @@ fn an_option_beside_the_parameters_is_never_left_out() {
     };
     for (option, value) in [
         ("columns", json!(["d"])),
-        ("header", json!(1)),
         ("na_filter", json!(false)),
         ("delimitre", json!(",")),
     ] {
@@ -233,7 +232,7 @@ fn the_header_flag_is_never_read_as_its_opposite() {
         for flag in [json!(true), json!("true"), json!("Yes"), json!("on")] {
             assert_eq!(headers(json!({ key: flag })).unwrap(), ["c", "d", "e"]);
         }
-        for flag in [json!("maybe"), json!(2), json!(0.0), json!("0"), json!([])] {
+        for flag in [json!("maybe"), json!(-1), json!(0.0), json!("0"), json!([])] {
             let error = headers(json!({ key: flag })).unwrap_err();
             assert!(error.contains(&format!("params.{key}")), "{error}");
         }
@@ -247,6 +246,7 @@ fn the_header_flag_is_never_read_as_its_opposite() {
             );
         }
     }
+    assert!(headers(json!({"has_header": 2})).is_err());
     let declared = |params: Value| LoadingParams::from_value(Some(&params)).unwrap().has_header;
     assert_eq!(declared(json!({"header": null})), Some(false));
     assert_eq!(declared(json!({"format": {"header": null}})), Some(false));
@@ -254,4 +254,43 @@ fn the_header_flag_is_never_read_as_its_opposite() {
     let zero = LoadingParams::from_value(Some(&json!({"has_header": 0}))).unwrap();
     let one = LoadingParams::from_value(Some(&json!({"has_header": 1}))).unwrap();
     assert_eq!((zero.has_header, one.has_header), (Some(false), Some(true)));
+}
+
+/// A number in `header` is the row with the names, among the rows that are read.
+#[test]
+fn a_header_further_down_leaves_out_the_rows_above_it() {
+    for params in [
+        json!({"header": 1}),
+        json!({"format": {"header": 1}}),
+        json!({"header": 1, "has_header": true, "skiprows": null}),
+        json!({"skiprows": 1}),
+    ] {
+        let read = load_params("b.csv", {
+            let mut params = params.clone();
+            params["delimiter"] = json!(";");
+            params
+        });
+        // The first row that is read is `5;6;7`, and it is declared as the names.
+        assert_eq!(read.unwrap(), ["5", "6", "7"], "{params}");
+        let read = LoadingParams::from_value(Some(&params)).unwrap();
+        assert_eq!(read.format.values["skiprows"], json!(1), "{params}");
+    }
+    let read = LoadingParams::from_value(Some(&json!({"header": 2, "skiprows": 3}))).unwrap();
+    assert_eq!(
+        (read.has_header, &read.format.values["skiprows"]),
+        (Some(true), &json!(5))
+    );
+    for params in [
+        json!({"has_header": false, "header": 0}),
+        json!({"has_header": true, "header": null}),
+        json!({"has_header": false, "format": {"header": 2}}),
+    ] {
+        let refused = LoadingParams::from_value(Some(&params))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("opposite things about the header row"),
+            "{refused}"
+        );
+    }
 }

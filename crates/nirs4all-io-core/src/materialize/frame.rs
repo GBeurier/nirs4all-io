@@ -388,7 +388,7 @@ pub(crate) fn metadata_cell_value(column: &Column, row: usize, cell: &Cell) -> V
 }
 
 impl Column {
-    fn join_key_at(&self, row: usize) -> Option<JoinKey> {
+    pub(crate) fn join_key_at(&self, row: usize) -> Option<JoinKey> {
         let cell = &self.values[row];
         if let Cell::Str(text) = cell {
             if self.numeric_text_at(row) {

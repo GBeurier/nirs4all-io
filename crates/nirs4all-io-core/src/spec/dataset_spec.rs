@@ -250,7 +250,7 @@ fn refuse_unknown_keys(
 }
 
 /// Read whether the first row is a header: true or false, 1 or 0, or a YAML word.
-/// A number in `header` is the row of the header, as in pandas: 0 is the first row.
+/// A number in `header` is the row of the header, as in pandas: 0 is the first row that is read.
 fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
     let word = value.as_str().map(str::to_lowercase);
     match (value, value.as_u64(), word.as_deref()) {
@@ -258,8 +258,8 @@ fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
         (Value::Bool(flag), ..) => Ok(Some(*flag)),
         (_, _, Some("true" | "yes" | "on")) => Ok(Some(true)),
         (_, _, Some("false" | "no" | "off")) => Ok(Some(false)),
-        (_, Some(0), _) => Ok(Some(field != "params.has_header")),
-        (_, Some(1), _) if field == "params.has_header" => Ok(Some(true)),
+        (_, Some(_), _) if field != "params.has_header" => Ok(Some(true)),
+        (_, Some(row @ (0 | 1)), _) => Ok(Some(row == 1)),
         _ => Err(SpecError::new(format!(
             "{field}: {} is not supported; declare params.has_header as true (the first row is \
              the header) or false",
@@ -269,7 +269,8 @@ fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
 }
 
 impl FormatParams {
-    /// Read `format`; the SDK writes the same options beside it.
+    /// Read `format`; the SDK writes the same options beside it. The rows above a `header`
+    /// further down are rows of `skiprows`.
     fn from_params(params: &Map<String, Value>) -> Self {
         let mut values = match params.get("format") {
             Some(Value::Object(m)) => m.clone(),
@@ -279,6 +280,14 @@ impl FormatParams {
             if let Some(value) = params.get(name).filter(|v| !v.is_null()) {
                 values.entry(name).or_insert_with(|| value.clone());
             }
+        }
+        let header = params.get("header").or_else(|| values.get("header"));
+        let above = header.and_then(Value::as_u64).filter(|row| *row > 0);
+        let skipped = values.get("skiprows").filter(|rows| !rows.is_null());
+        let skipped = skipped.map_or(Some(0), Value::as_u64);
+        if let (Some(above), Some(skipped)) = (above, skipped) {
+            values.insert("skiprows".into(), (skipped + above).into());
+            values.remove("header");
         }
         Self { values }
     }
@@ -347,13 +356,22 @@ impl LoadingParams {
         for (field, value) in [
             ("params.has_header", d.get("has_header")),
             ("params.header", d.get("header")),
-            ("params.format.header", format.values.get("header")),
+            (
+                "params.format.header",
+                d.get("format").and_then(|format| format.get("header")),
+            ),
         ] {
             let flag = match value {
                 // As in pandas, a null `header` declares a file without one.
                 Some(Value::Null) if field != "params.has_header" => Some(false),
                 other => header_flag(field, other.unwrap_or(&Value::Null))?,
             };
+            if has_header.is_some_and(|known| flag.is_some_and(|flag| flag != known)) {
+                return Err(SpecError::new(
+                    "params.has_header and header say opposite things about the header row: keep \
+                     the right one",
+                ));
+            }
             has_header = has_header.or(flag);
         }
         Ok(Self {

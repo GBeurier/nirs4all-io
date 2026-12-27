@@ -2,6 +2,20 @@
 
 ## [0.8.0] - Unreleased
 
+- A workbook with several sheets gives a warning with the sheet that is read, the first one, and how to choose another
+  with `sheet_name`. A declared `sheet_name` gives none.
+- Two files that are paired by position, and whose columns of sample names differ in some rows, give a warning with the
+  number of these rows, also when the columns have two titles, as `sample_id` and `code`. With one title and the same
+  names in other rows they stay refused.
+- `decimal_separator` also acts on the texts of a sheet: a column of `1,25` is read as numbers. It stayed text, so a
+  target was a class. A column without this mark, or with a word, stays as it is. The Python oracle has the same rule.
+- `header: 1` and higher is the row with the names, as in pandas, for text files and sheets. The rows above it are left out.
+  `has_header` and `header` that say opposite things are refused: one of them won without a message.
+- The columns of a matrix without names have no wavelengths: its `header_unit` in `nm` or `cm-1` has no effect, with a
+  warning. The places 0, 1, 2 were read as wavelengths.
+- Messages: a text such as `5,125` among the spectra names `decimal_separator`. A row with one field more than the names
+  says to give the first column a title or to remove the last separator. A second column `0.85`, which pandas writes as
+  `0.85.1`, is not called a word any more.
 - The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares
   `repetition`. Core then refuses a reference that holds specimens of the training or test rows.
 - A dataset in memory without `aggregate` gives no warning about it any more. It said that `aggregate` names no column.

@@ -354,15 +354,21 @@ fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMark
     }
 }
 
+/// The unit of the names of a table. Columns that are only counted have no wavelengths.
 fn header_unit(params: &LoadingParams, has_header: bool) -> String {
     match params.header_unit {
-        Some(u) => u.value().to_string(),
+        Some(u) if has_header || !is_wavelength(u.value()) => u.value().to_string(),
+        Some(_) => "index".to_string(),
         None => if has_header { "text" } else { "index" }.to_string(),
     }
 }
 
 fn cell_is_na(cell: &Cell) -> bool {
     matches!(cell, Cell::Na) || matches!(cell, Cell::Float(f) if f.is_nan())
+}
+
+pub(crate) fn is_wavelength(unit: &str) -> bool {
+    matches!(unit, "nm" | "cm-1")
 }
 
 /// Report missing input cells at the deferred-NA reader boundary, before joins
@@ -686,6 +692,27 @@ fn sheet_cell_bytes(cell: &SheetCell) -> u64 {
     }
 }
 
+/// Read the texts of a column as numbers when they are numbers and one has the declared decimal mark.
+fn decimal_texts(cells: &mut [Cell], params: &LoadingParams) {
+    let mark = params.decimal_separator.as_deref().unwrap_or(".");
+    let Some(mark) = mark.chars().next().filter(|mark| *mark != '.') else {
+        return;
+    };
+    if !cells
+        .iter()
+        .any(|cell| matches!(cell, Cell::Str(text) if text.contains(mark)))
+    {
+        return;
+    }
+    let number = |cell: &Cell| match cell {
+        Cell::Str(text) => parse_float(&super::frame::numeric_view(text, mark)).map(Cell::Float),
+        cell => Some(cell.clone()),
+    };
+    if let Some(numbers) = cells.iter().map(number).collect::<Option<Vec<_>>>() {
+        cells.clone_from_slice(&numbers);
+    }
+}
+
 /// Decode the worksheet named by `format.sheet_name` (a 0-based index or a
 /// sheet name; the first sheet by default) into a [`Frame`], as pandas reads
 /// it. A spreadsheet has a header row unless `has_header` is false; header
@@ -791,6 +818,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
                 })
                 .collect();
             let (mut cells, numeric_text): (Vec<Cell>, Vec<bool>) = projected.into_iter().unzip();
+            decimal_texts(&mut cells, params);
             // pandas reads a column of boolean words as booleans.
             if cells.iter().any(|cell| matches!(cell, Cell::Str(_)))
                 && cells.iter().all(|cell| match cell {
@@ -1458,13 +1486,17 @@ pub(crate) fn read_table_bytes_for_keys(
     if let Some((first, width)) = first_width {
         for (index, row) in records.iter().enumerate().skip(first + 1) {
             if row.len() > width {
-                let title = has_header && records[first + 1..].iter().all(|r| r.len() > width + 1);
+                let below = &records[first + 1..];
+                let title = has_header && below.iter().all(|r| r.len() > width + 1);
+                let extra = width > 1 && below.iter().all(|r| r.len() == width + 1);
                 return Err(SpecError::new(format!(
                     "csv width error: record {} has {} fields, expected {width}{}",
                     index + 1,
                     row.len(),
                     if title {
                         "; if the first line is a title above the column names, declare skiprows: 1"
+                    } else if has_header && extra {
+                        "; if each row begins with a name, give this column a title too; if each row ends with a separator, remove it"
                     } else {
                         ""
                     }

@@ -43407,7 +43407,7 @@
     },
     {
       "id": "ingest.plan-pairs2.xl-text-y-comma",
-      "condition": "plan-pairs2:xl-text-y-comma",
+      "condition": "plan-pairs2:xl-text-y-comma; a text number with the declared decimal mark is a number",
       "operation": "file_package",
       "hosts": [
         "rust",
@@ -43486,18 +43486,18 @@
                   "columns": [
                     {
                       "name": "y",
-                      "kind": "classification_string",
+                      "kind": "numeric",
                       "block": {
-                        "dtype": "string-label",
+                        "dtype": "float64",
                         "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "0300000000000000312c350300000000000000322c35",
+                        "data_bytes_hex": "000000000000f83f0000000000000440",
                         "validity": [
                           true,
                           true
                         ],
                         "precision": {
-                          "dtype": "string-label",
+                          "dtype": "float64",
                           "origin": "default",
                           "source_dtype": null,
                           "requested_dtype": null,
@@ -43510,14 +43510,7 @@
                 "y_headers": [
                   "y"
                 ],
-                "y_categorical": {
-                  "y": {
-                    "categories": [
-                      "1,5",
-                      "2,5"
-                    ]
-                  }
-                },
+                "y_categorical": {},
                 "metadata": null,
                 "weights": null,
                 "weights_header": null,
@@ -43557,18 +43550,18 @@
               "columns": [
                 {
                   "name": "y",
-                  "kind": "classification_string",
+                  "kind": "numeric",
                   "block": {
-                    "dtype": "string-label",
+                    "dtype": "float64",
                     "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "0300000000000000312c350300000000000000322c35",
+                    "data_bytes_hex": "000000000000f83f0000000000000440",
                     "validity": [
                       true,
                       true
                     ],
                     "precision": {
-                      "dtype": "string-label",
+                      "dtype": "float64",
                       "origin": "default",
                       "source_dtype": null,
                       "requested_dtype": null,
@@ -43577,15 +43570,8 @@
                   }
                 }
               ],
-              "categorical": {
-                "y": {
-                  "categories": [
-                    "1,5",
-                    "2,5"
-                  ]
-                }
-              },
-              "representation_id": "target_categorical"
+              "categorical": {},
+              "representation_id": "target_numeric"
             }
           }
         ],
@@ -73374,7 +73360,7 @@
     },
     {
       "id": "ingest.metadata-contract.xl-comma-declared",
-      "condition": "Actual Opus metadata decision: physical-cell types and selected-survivor numeric authority; retained xl-comma-declared",
+      "condition": "A text number of a sheet with the declared decimal mark is a number, as in a CSV file",
       "operation": "file_package",
       "hosts": [
         "rust",
@@ -73458,8 +73444,8 @@
                     {
                       "name": "m",
                       "values": [
-                        "1,5",
-                        "2,5"
+                        1.5,
+                        2.5
                       ]
                     }
                   ]
@@ -73501,11 +73487,11 @@
             "value": {
               "columns": [
                 {
-                  "dtype": "string",
+                  "dtype": "numeric",
                   "name": "m",
                   "values": [
-                    "1,5",
-                    "2,5"
+                    1.5,
+                    2.5
                   ]
                 }
               ],
