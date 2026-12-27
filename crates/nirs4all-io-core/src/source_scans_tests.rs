@@ -220,6 +220,23 @@ fn a_refusal_names_the_sample_and_what_to_change() {
         refusal(&mut record(json!({"join": "cartesian"}))).contains("`join` is `mean`, `median`")
     );
 
+    // 1 001 scans of a sample by each of two instruments.
+    let samples = ["a".to_string()];
+    let scans = vec!["a".to_string(); 1_001];
+    let tables = ["MIR", "RAMAN"].map(|source| Scans {
+        source,
+        samples: &scans,
+        names: None,
+    });
+    let join = |how: Value| Repetitions::read(&how).unwrap().join(&samples, &tables);
+    let many = join(json!({"join": "combinations"})).unwrap_err();
+    assert!(
+        many.contains("have 1002001 combinations") && many.contains("without a `limit`: write one"),
+        "{many}"
+    );
+    let limited = join(json!({"join": "combinations", "limit": 1_000_500})).unwrap();
+    assert_eq!(limited.rows.len(), 1_000_500);
+
     let mut twice = record(json!({"join": "mean"}));
     twice["dataset"]["sources"][0]["repetition_ids"] = json!(["1", "1", "1"]);
     assert!(refusal(&mut twice).contains("two scans of the sample 'a' with the name '1'"));

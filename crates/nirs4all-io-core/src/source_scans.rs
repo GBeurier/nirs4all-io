@@ -19,7 +19,7 @@ type Result<T> = std::result::Result<T, String>;
 
 /// The metadata column with the sample of each row, when a sample can have several rows.
 pub const SAMPLE: &str = "sample";
-/// The rows that a dataset can have without a `limit`.
+/// The rows that combinations can make without a `limit`.
 const MOST_ROWS: usize = 1_000_000;
 
 /// How the scans of a sample become rows and columns.
@@ -346,18 +346,23 @@ impl Repetitions {
             Join::Combinations => {
                 let mut rows = Vec::new();
                 let (mut cut, mut most) = (0, 0);
-                for (sample, name) in samples.iter().enumerate() {
+                let counts = (0..samples.len()).map(|sample| {
+                    let own = found.iter().map(|scans| scans[sample].len());
+                    let mut own = own.filter(|scans| *scans > 0);
+                    own.try_fold(1_usize, usize::checked_mul)
+                        .unwrap_or(usize::MAX)
+                });
+                let counts = counts.collect::<Vec<_>>();
+                let every = counts.iter().map(|count| *count as u128).sum::<u128>();
+                if self.limit.is_none() && every > MOST_ROWS as u128 {
+                    return Err(format!("the scans of the samples have {every} combinations, and a dataset gets up to {MOST_ROWS} rows without a `limit`: write one, the most combinations of one sample"));
+                }
+                for ((sample, name), count) in samples.iter().enumerate().zip(counts) {
                     let own = (0..tables.len()).map(|table| &found[table][sample]);
                     let own = own.collect::<Vec<_>>();
-                    let mut count = own.iter().filter(|scans| !scans.is_empty());
-                    let count = count.try_fold(1_usize, |all, scans| all.checked_mul(scans.len()));
-                    let count = count.unwrap_or(usize::MAX);
                     let limit = self.limit.unwrap_or(usize::MAX);
                     if count > limit && self.draw == Some(false) {
                         return Err(format!("the sample {} has {count} combinations, more than the `limit` {limit}: raise it, or write `draw: true`", py_repr_str(name)));
-                    }
-                    if rows.len().saturating_add(count.min(limit)) > MOST_ROWS {
-                        return Err(format!("the samples have more than {MOST_ROWS} combinations: write a `limit`, the most combinations of one sample"));
                     }
                     let chosen = if count > limit {
                         (cut, most) = (cut + 1, most.max(count));
