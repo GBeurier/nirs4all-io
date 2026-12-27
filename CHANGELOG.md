@@ -9,6 +9,7 @@
 - `name` of the rows that is null or blank is the default name.
 - A metadata column whose name says `bio` and `sample`, or `sample` and `group`, and that has a repeated value, is
   proposed as the `repetition` of a folder, with `aggregate` by the median. The sample names of the spectra come first.
+- Rust: `public_dataset::is_reserved` says whether IO writes a metadata column itself.
 - Rust and Python: `check_paired` refuses targets or metadata that cannot be paired with the samples.
 - A class label above 9007199254740991 is refused by its value. The message was
   "Classification label exceeds portable integer cap".

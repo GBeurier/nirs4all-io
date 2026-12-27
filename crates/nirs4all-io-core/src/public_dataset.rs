@@ -60,7 +60,7 @@ const RESERVED_METADATA: &[&str] = &[
     "fold_id",
 ];
 /// Whether a metadata column has a name that a record keeps for its own columns.
-fn is_reserved(name: &str) -> bool {
+pub fn is_reserved(name: &str) -> bool {
     name.starts_with("io.") || RESERVED_METADATA.contains(&name)
 }
 /// The letter before the number of a row without a name.
