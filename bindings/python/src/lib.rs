@@ -419,16 +419,18 @@ fn place_rows(
     Ok((to_py(py, &rows)?, order))
 }
 
-/// The name that a record gives to each row that is no copy.
+/// The name that a record gives to each row that is no copy, and whether the user gave these names.
 #[pyfunction]
-fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
     let rows: DatasetRows =
         depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let count = rows.sources.first().map_or(0, |source| source.shape.0);
     let count = count - rows.copies.len();
     let names = rows.names(&mut rows.metadata.clone(), count);
     let (names, _) = names.map_err(PyValueError::new_err)?;
-    Ok(names.unwrap_or_else(|| nirs4all_io_facade::core::public_dataset::row_numbers(count)))
+    let numbers = || nirs4all_io_facade::core::public_dataset::row_numbers(count);
+    let given = names.is_some();
+    Ok((names.unwrap_or_else(numbers), given))
 }
 
 /// The columns of each source as a record describes them, without rows.

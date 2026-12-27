@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Repeated scans of a sample, side by side: one row for each sample, before any fold or fit.
-use crate::public_dataset::{metadata_text, normalize_dataset, DatasetResult};
+use crate::public_dataset::{metadata_text, normalize_dataset, DatasetResult, NUMBERED};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -371,6 +371,8 @@ impl Samples {
         };
         record["origin_ids"] = json!(origins);
         record["fold_ids"] = first(&record["fold_ids"]);
+        // Each sample has the name that its column gives.
+        record.as_object_mut().unwrap().remove(NUMBERED);
         let raw = &mut record["dataset"];
         let ids = self.0.iter().map(|(name, _)| name).collect::<Vec<_>>();
         raw["sample_ids"] = json!(ids);

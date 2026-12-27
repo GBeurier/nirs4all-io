@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
-use crate::public_dataset::{name_samples, row_numbers};
+use crate::public_dataset::{name_samples, row_numbers, NUMBERED};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::targets::{read_targets, ReadTargets, TargetColumn};
@@ -971,7 +971,7 @@ impl DatasetRows {
             record["copy_of"] = json!(copy_of);
         }
         if numbered {
-            record["numbered_rows"] = json!(true);
+            record[NUMBERED] = json!(true);
         }
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {

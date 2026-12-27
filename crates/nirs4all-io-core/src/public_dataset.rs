@@ -63,17 +63,39 @@ const RESERVED_METADATA: &[&str] = &[
 pub fn is_reserved(name: &str) -> bool {
     name.starts_with("io.") || RESERVED_METADATA.contains(&name)
 }
-/// The letter before the number of a row without a name.
-const NUMBERED: char = 's';
-/// Whether this is the name of a row that has only its number, as `s12`.
-pub fn is_row_number(name: &str) -> bool {
-    name.strip_prefix(NUMBERED).is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
-    })
-}
-/// The names of rows that nobody named: their numbers `s0`, `s1`.
+/// The names of rows that nobody named: their numbers `s0`, `s1`. The record says so in
+/// [`NUMBERED`], because a user can choose the same names.
 pub fn row_numbers(rows: usize) -> Vec<String> {
-    (0..rows).map(|row| format!("{NUMBERED}{row}")).collect()
+    (0..rows).map(|row| format!("s{row}")).collect()
+}
+/// The member of a record that says which of its names nobody gave: `true` for all of them, or
+/// their list beside rows that have a name. It is not in the content identity of the dataset.
+pub const NUMBERED: &str = "numbered_rows";
+/// The names of a record that nobody gave. They say nothing outside its dataset. An origin that
+/// another row declares is a sample that the user named, also under such a name.
+pub fn unnamed_rows(record: &Value) -> BTreeSet<String> {
+    let list = |names: &Value| names.as_array().cloned().unwrap_or_default();
+    let ids = list(&record["dataset"]["sample_ids"]);
+    let mut unnamed = match &record[NUMBERED] {
+        Value::Bool(true) => ids.clone(),
+        names => list(names),
+    };
+    let copies = list(&record["copy_of"]).into_iter();
+    let copies = copies.chain(std::iter::repeat(Value::Null));
+    let rows = list(&record["origin_ids"]).into_iter().zip(ids).zip(copies);
+    let declared = rows.filter(|((origin, own), copied)| origin != own && origin != copied);
+    let declared = declared.map(|((origin, _), _)| origin.to_string());
+    let declared = declared.collect::<BTreeSet<_>>();
+    unnamed.retain(|name| !declared.contains(&name.to_string()));
+    let unnamed = unnamed.iter().filter_map(Value::as_str);
+    unnamed.map(String::from).collect()
+}
+/// Write the names of the record that nobody gave.
+pub(crate) fn mark_unnamed(record: &mut Value, unnamed: &BTreeSet<String>) {
+    record[NUMBERED] = json!(unnamed);
+    if let (true, Some(fields)) = (unnamed.is_empty(), record.as_object_mut()) {
+        fields.remove(NUMBERED);
+    }
 }
 /// The names of the `rows` of a table: the values of the first of the columns `identity` that
 /// has another one in each row, else none. The columns that a record cannot hold leave
@@ -696,10 +718,13 @@ fn normalize_dataset_record(
             "origin_ids",
             "fold_ids",
         ],
-        &["copy_of", "numbered_rows"],
+        &["copy_of", NUMBERED],
     )?;
-    // Only `append_rows` reads it, before this.
-    out.as_object_mut().unwrap().remove("numbered_rows");
+    match &out[NUMBERED] {
+        Value::Bool(true) => {}
+        Value::Null | Value::Bool(false) => _ = out.as_object_mut().unwrap().remove(NUMBERED),
+        names => _ = strings(names, true)?,
+    }
     let supported = if masked_ragged {
         std::slice::from_ref(&MASKED_RAGGED_DATASET_TYPE)
     } else {
@@ -1449,6 +1474,7 @@ pub fn dataset_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
 }
 
 fn dataset_content_bytes_normalized(mut normalized: Value) -> DatasetResult<Vec<u8>> {
+    normalized.as_object_mut().unwrap().remove(NUMBERED);
     let raw = &mut normalized["dataset"];
     let u07 = raw["sources"]
         .as_array()
@@ -2574,6 +2600,7 @@ pub fn materialize_spectral_projection(
     if let Some(copies) = normalized.get("copy_of") {
         output["copy_of"] = subset(copies);
     }
+    output[NUMBERED] = normalized[NUMBERED].clone();
     let out = &mut output["dataset"];
     for field in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
         if let Some(values) = raw.get(field) {

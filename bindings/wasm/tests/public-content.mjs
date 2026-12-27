@@ -18,6 +18,11 @@ for(const labels of [[1.0,1.5],[1,2],['1',2.0]]){
   assert.deepEqual(new Dataset(numeric).toJSON().dataset.groups.values,labels);
   assert.throws(()=>multimodalRuntimeInput(numeric,digest),/group IDs must be nonempty strings/);
 }
+// Only the mark says that nobody named the rows, and the content of the dataset does not depend on it.
+const unnamed=new Dataset({...runtimeFixture,numbered_rows:true});
+assert.equal(new Dataset(unnamed.toJSON()).toJSON().numbered_rows,true);
+assert.deepEqual(datasetContentBytes(unnamed),datasetContentBytes(runtimeFixture));
+assert.throws(()=>new Dataset({...runtimeFixture,numbered_rows:3}),/string identities/);
 if(process.argv[2]){
   const input=JSON.parse(fs.readFileSync(process.argv[2]));
   if(process.argv[3])assert.deepEqual(datasetContentBytes(JSON.parse(fs.readFileSync(process.argv[3]))),datasetContentBytes(input));
