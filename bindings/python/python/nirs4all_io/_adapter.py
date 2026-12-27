@@ -109,7 +109,8 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
     if rows["refuse_missing"]:
         dataset.refuse_missing_targets()
     if rows["targets"]:
-        dataset.add_targets(_target_table(rows["targets"]))
+        table = _target_table(rows["targets"])
+        dataset.add_targets(table.astype(np.float32) if rows["target_dtype"] == "float32" else table)
         dataset.target_names = rows["target_names"]
     if rows["metadata"]:
         dataset.add_metadata(pd.DataFrame({name: pd.Series(cells, dtype="float64" if name == "__sample_weight__" else object) for name, cells in rows["metadata"].items()}))

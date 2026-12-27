@@ -455,7 +455,11 @@ impl UndeclaredTarget {
     ) -> DatasetResult<()> {
         if !classification {
             self.number(warnings)?;
-            self.write(record, "float64", |(number, _)| json!(number));
+            let dtype = match record["dataset"]["y"]["dtype"] == "float32" {
+                true => "float32",
+                false => "float64",
+            };
+            self.write(record, dtype, |(number, _)| json!(number));
             record["dataset"]["task_type"] = "regression".into();
             return Ok(());
         }
@@ -628,6 +632,8 @@ mod tests {
         let (data, _) = declared(y.clone(), "float64", false).unwrap();
         assert_eq!(data["task_type"], "regression");
         assert_eq!(data["y"]["values"], y);
+        let (data, _) = declared(y.clone(), "float32", false).unwrap();
+        assert_eq!(data["y"]["dtype"], "float32");
         let (data, _) = declared(y, "float64", true).unwrap();
         assert_eq!(data["task_type"], "classification");
         assert_eq!(data["y"]["dtype"], "int64");
