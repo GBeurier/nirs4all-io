@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- The record of a dataset keeps `float32` as the type of targets that the user or a file gave in float32 (`target_dtype` of the
+  rows). It always said `float64`. The values stay 64-bit numbers.
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
   training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.

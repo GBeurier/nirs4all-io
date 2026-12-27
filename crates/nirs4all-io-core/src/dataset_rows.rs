@@ -35,6 +35,9 @@ pub struct DatasetRows {
     pub sample_ids: Option<Vec<Value>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
+    /// The type of the target numbers that the user has. The record keeps `float32`, and measured
+    /// values are `float64` otherwise.
+    pub target_dtype: Option<String>,
     /// The name of each target. By default `y`, or `y0`, `y1` and so on.
     pub target_names: Vec<String>,
     /// The cells of each metadata column. The last partitions can have none.
@@ -925,7 +928,10 @@ impl DatasetRows {
         let mut version = 1;
         if !self.targets.is_empty() {
             let classes = data["task_type"] == "classification";
-            let (y, mask, known) = target_values(&self.targets, classes)?;
+            let (mut y, mask, known) = target_values(&self.targets, classes)?;
+            if y["dtype"] == "float64" && self.target_dtype.as_deref() == Some("float32") {
+                y["dtype"] = json!("float32");
+            }
             version = if known { 1 } else { 2 };
             let names = self.target_names.iter().collect::<BTreeSet<_>>();
             data["target_names"] = match (self.target_names.len(), self.targets.len()) {
