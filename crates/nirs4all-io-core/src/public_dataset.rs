@@ -879,12 +879,15 @@ fn normalize_dataset_record(
                 || coords
                     .iter()
                     .any(|v| !(v.is_string() || v.as_f64().is_some_and(f64::is_finite)))
-                || coords
-                    .iter()
-                    .enumerate()
-                    .any(|(i, v)| coords[..i].contains(v))
             {
                 return fail("Coordinate values/length mismatch");
+            }
+            let twice = (1..coords.len()).find(|at| coords[..*at].contains(&coords[*at]));
+            if let Some(at) = twice {
+                return Err(format!(
+                    "two columns are at {} on the axis `{axis}`: give each one its own position",
+                    coords[at]
+                ));
             }
             if axis == "time" || axis == "wavelength" {
                 let numbers: Vec<f64> = coords
