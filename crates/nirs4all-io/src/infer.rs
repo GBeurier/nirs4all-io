@@ -19,6 +19,7 @@ use nirs4all_io_core::infer::detectors::{detect_signal_type, detect_target_task,
 use nirs4all_io_core::infer::identity::{
     configure_generated_keys, detect_sample_id, repetition_profile,
 };
+use nirs4all_io_core::infer::memory::single_matrix;
 use nirs4all_io_core::infer::plan::{DatasetPlan, Decision};
 use nirs4all_io_core::infer::InferOptions;
 use nirs4all_io_core::pyfmt::{py_float_repr, py_round};
@@ -29,7 +30,9 @@ use nirs4all_io_core::spec::{DatasetSpec, SpecError};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use crate::materialize::loaders::{read_table, LoadedTable};
+use crate::api::refuse_lone_vector;
+use crate::materialize::limits::LoadLimits;
+use crate::materialize::loaders::{is_array_path, read_table, LoadedTable};
 use crate::resolve::{
     absolutize_file_references, resolve_list, resolve_path, used_file_references, FileReferences,
     InputSet,
@@ -144,6 +147,15 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
             })
             .collect();
         assignments_to_spec_dict(&result, "dataset")
+    } else if file_items.len() == 1 && is_array_path(Path::new(&file_items[0].identity)) {
+        let (path, logical_name) = (&file_items[0].identity, &file_items[0].ref_);
+        let params = options.effective_file_params(logical_name)?;
+        refuse_lone_vector(
+            Path::new(path),
+            &LoadingParams::from_value(Some(&Value::Object(params.clone())))?,
+            LoadLimits::default(),
+        )?;
+        single_matrix(path, params, &mut plan)
     } else if file_items.len() == 1 {
         plan.structure = Some(Decision::new(
             "single_combined",

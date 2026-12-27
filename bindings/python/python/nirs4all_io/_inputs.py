@@ -14,8 +14,6 @@ from ._native import resolved_load_limits
 from .multimodal import metadata_cells
 from .targets import exact_array
 
-_ARRAY_FILES = (".npy", ".npz", ".mat")
-
 
 def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
     """Decode YAML 1.1 using PyYAML, then hand its neutral mapping to Rust.
@@ -226,64 +224,3 @@ def restore_tables(spec: dict[str, Any], values: dict[str, Any]) -> None:
     for source in spec["sources"]:
         named = source["input"]
         source["input"] = [values.get(name, name) for name in named] if isinstance(named, list) else values.get(named, named)
-
-
-def names_array_file(value: Any) -> bool:
-    """Whether a configuration names a NumPy or MATLAB file."""
-    if isinstance(value, dict):
-        return any(names_array_file(item) for item in value.values())
-    if isinstance(value, (list, tuple)):
-        return any(names_array_file(item) for item in value)
-    return isinstance(value, (str, Path)) and Path(value).suffix.lower() in _ARRAY_FILES
-
-
-def _read_matlab_73(path: Path) -> dict[str, np.ndarray]:
-    """Read the numeric arrays of a MATLAB 7.3 file, which is an HDF5 file that stores each array by columns."""
-    try:
-        import h5py
-    except ImportError as error:
-        raise ValueError(f"{path} is a MATLAB 7.3 file: install h5py to read it, or save it with the option '-v7'") from error
-    with h5py.File(path) as file:
-        return {name: value[()].T for name, value in file.items() if isinstance(value, h5py.Dataset) and value.dtype.kind in "biuf" and "MATLAB_empty" not in value.attrs}
-
-
-def _read_array(path: Path, options: dict[str, Any]) -> np.ndarray:
-    """Read one array with the reader of NumPy or SciPy."""
-    suffix = path.suffix.lower()
-    if suffix == ".npy":
-        return np.asarray(np.load(path, allow_pickle=False))
-    option = "key" if suffix == ".npz" else "variable"
-    if suffix == ".npz":
-        with np.load(path, allow_pickle=False) as archive:
-            arrays = {name: archive[name] for name in archive.files}
-    else:
-        from scipy.io import loadmat
-
-        try:
-            arrays = {name: value for name, value in loadmat(path).items() if not name.startswith("__")}
-        except NotImplementedError:
-            arrays = _read_matlab_73(path)
-    chosen = options.get(option) or (next(iter(arrays)) if len(arrays) == 1 else None)
-    if chosen not in arrays:
-        reason = f"has no array {chosen!r}" if chosen else "holds several arrays"
-        raise ValueError(f"{path} {reason}: {', '.join(arrays)}. Name the one to read with the loading parameter {option!r}")
-    return np.asarray(arrays[chosen])
-
-
-def array_files(spec: dict[str, Any], base_dir: Path) -> list[dict[str, Any]]:
-    """Read the NumPy and MATLAB files of a specification as native tables. They have no names of columns.
-
-    Each array of a file that several sources read is an input of its own.
-    """
-    tables: list[dict[str, Any]] = []
-    for source in spec["sources"]:
-        options = {**(spec.get("params") or {}).get("format", {}), **(source.get("params") or {}).get("format", {})}
-        inputs = source["input"] if isinstance(source["input"], list) else [source["input"]]
-        for place, name in enumerate(inputs):
-            if names_array_file(name):
-                array = _read_array(base_dir / name, options)
-                if any(table["name"] == name for table in tables):
-                    name = inputs[place] = f"{name}#{len(tables)}"
-                tables.append(_table(array, name))
-        source["input"] = inputs if isinstance(source["input"], list) else inputs[0]
-    return tables

@@ -80,9 +80,9 @@ pub(crate) fn tar_files<'a>(
     let number = |field: &[u8]| {
         // GNU tar writes a size of 8 GiB or more as a binary number.
         if field[0] & 0x80 != 0 {
-            let digits = field[1..].iter();
-            return digits.fold(Some(usize::from(field[0] & 0x7f)), |number, byte| {
-                number?.checked_mul(256)?.checked_add(usize::from(*byte))
+            let mut digits = field[1..].iter();
+            return digits.try_fold(usize::from(field[0] & 0x7f), |number, byte| {
+                number.checked_mul(256)?.checked_add(usize::from(*byte))
             });
         }
         let digits = text(field);
