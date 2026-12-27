@@ -470,17 +470,44 @@ fn a_declared_signal_is_that_of_every_source() {
         json!({"train_x": ["X.csv", "X.csv"], "train_x_params": {"signal_type": "absorbance"}});
     let signals = |signal: Value| {
         let request = json!({"input": config, "base_dir": folder, "signal_type": signal});
-        let request = serde_json::from_value(request).unwrap();
-        let read = read_rows(request, vec![], LoadLimits::default()).unwrap();
-        let signals = read.rows.sources.into_iter().map(|source| source.signal);
-        signals.collect::<Vec<_>>()
+        signals_of(request).unwrap()
     };
-    assert_eq!(
-        signals(Value::Null),
-        vec![Some("absorbance".to_string()); 2]
-    );
-    assert_eq!(
-        signals(json!("reflectance")),
-        vec![Some("reflectance".to_string()); 2]
-    );
+    let both = |signal: &str| vec![Some(signal.to_string()); 2];
+    assert_eq!(signals(Value::Null), both("absorbance"));
+    assert_eq!(signals(json!("auto")), both("absorbance"));
+    assert_eq!(signals(json!("reflectance")), both("reflectance"));
+    assert_eq!(signals(json!("%R")), both("reflectance%"));
+    assert_eq!(signals(json!("log(1/t)")), both("log(1/T)"));
+}
+
+fn signals_of(request: Value) -> Result<Vec<Option<String>>, String> {
+    let request = serde_json::from_value(request).unwrap();
+    let read = read_rows(request, vec![], LoadLimits::default()).map_err(|error| error.message)?;
+    Ok(read.rows.sources.into_iter().map(|s| s.signal).collect())
+}
+
+#[test]
+fn an_unknown_signal_is_refused_with_the_list() {
+    let (_dir, folder) = corn(&SCANS);
+    let config =
+        |signal: &str| json!({"train_x": "X.csv", "train_x_params": {"signal_type": signal}});
+    let arrays = json!({"rows": {"sources": [{"shape": [2, 1], "signal": "absorbence"}]},
+        "matrices": [[[1.0], [2.0]]]});
+    let named = json!({"matrices": [[[1.0], [2.0]]], "signal_type": "absorbence"});
+    for request in [
+        json!({"input": config("absorbence"), "base_dir": folder}),
+        json!({"input": config("A"), "base_dir": folder, "signal_type": "absorbence"}),
+        arrays,
+        named,
+    ] {
+        let error = signals_of(request).unwrap_err();
+        assert!(
+            error.contains(
+                "signal_type: 'absorbence' is not valid; expected one of 'auto', 'absorbance'"
+            ),
+            "{error}"
+        );
+    }
+    let request = json!({"input": config("km"), "base_dir": folder});
+    assert_eq!(signals_of(request).unwrap(), [Some("kubelka-munk".into())]);
 }

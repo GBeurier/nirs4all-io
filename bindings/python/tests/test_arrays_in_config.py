@@ -125,3 +125,10 @@ def test_a_repetition_and_an_aggregate_complete_each_other():
     assert nio.settle_settings({"aggregate": "leaf"}) == {"repetition": "leaf", "aggregate": {"column": "leaf"}}
     assert nio.settle_settings({"aggregate": "leaf"}, "plant") == {"aggregate": {"column": "leaf"}}
     assert nio.settle_settings({"repetition": "leaf", "aggregate": False}) == {"repetition": "leaf"}
+
+
+def test_a_signal_has_one_name_in_a_specification():
+    names = ("A", "%R", "km", "log(1/t)", "log_1_r", "preprocessed")
+    assert [nio.normalize_signal_type(name) for name in names] == ["absorbance", "reflectance%", "kubelka-munk", "log(1/T)", "log(1/R)", "preprocessed"]
+    with pytest.raises(ValueError, match="'volts' is not valid; expected one of 'auto', 'absorbance'"):
+        nio.normalize_signal_type("volts")

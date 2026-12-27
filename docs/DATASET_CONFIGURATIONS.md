@@ -640,7 +640,11 @@ Exactly one of `inline` / `file` / `column`. Fold-file formats (`format:`):
 
 Global default or per-source (`params.signal_type`). Values: `auto` (detected
 from values, abstains when ambiguous), `absorbance`, `reflectance`,
-`reflectance%`, `transmittance`, `transmittance%`, `log(1/R)`, `kubelka-munk`. ✅
+`reflectance%`, `transmittance`, `transmittance%`, `log(1/R)`, `log(1/T)`,
+`kubelka-munk`, `preprocessed`, `unknown`. ✅
+
+Other names are read, in any case: `A`, `R`, `%R`, `T`, `%T`, `km`, `F(R)`, `-log(R)`,
+`log_1_r`... An unknown name is refused with the list of the values.
 
 ---
 
