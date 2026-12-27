@@ -277,6 +277,10 @@ fn origin_group_and_axis_failures_are_closed() {
     let mut value = input();
     value["dataset"]["sources"][0]["axes"] = json!(["sample", "feature"]);
     assert!(normalize_dataset(&value).is_err());
+    let mut value = input();
+    value["dataset"]["sources"][0]["axis_coordinates"]["wavelength"] = json!([900, 900]);
+    let twice = normalize_dataset(&value).unwrap_err();
+    assert!(twice.contains("at 900 on the axis `wavelength`"), "{twice}");
 }
 #[test]
 fn a_group_with_test_rows_is_accepted_with_a_warning_and_keeps_its_training_fold() {
