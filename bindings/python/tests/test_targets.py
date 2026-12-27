@@ -32,6 +32,12 @@ def test_a_date_with_a_time_is_refused_as_a_target(days):
     assert nio.target_cells(days.astype(str))[0, 0].startswith("2024-01-31")
 
 
+@pytest.mark.parametrize("cells", [np.array([1 + 2j, 3]), np.array([1 + 2j, None], dtype=object)])
+def test_complex_numbers_are_no_target(cells):
+    with pytest.raises(ValueError, match="complex"):
+        nio.target_cells(cells)
+
+
 def test_a_date_names_a_class():
     days = [datetime.date(2024, 1, 31), None, datetime.date(2024, 1, 1)]
     assert nio.target_cells(np.array(days, dtype=object)).ravel().tolist() == ["2024-01-31", None, "2024-01-01"]
@@ -50,6 +56,16 @@ def test_labels_that_a_number_would_round_are_refused_and_stay_apart_as_text():
         with pytest.raises(ValueError, match="integers above 2|not exactly representable"):
             nio.load((np.ones((3, 1)), cells), target="dataset_package")
     assert nio.target_cells([2**53 + 1, "a"]).ravel().tolist() == ["9007199254740993", "a"]
+
+
+def test_the_classes_of_a_multimodal_dataset_above_2_to_53_are_text():
+    names = np.array([2**62 + 1, 2**62 + 2, 2**62 + 1])
+    source = nio.TensorSource(np.ones((3, 2)), ["a", "b", "c"], representation_id="tabular_numeric")
+    given = {"sample_ids": ["a", "b", "c"], "sources": {"x": source}, "task_type": "classification"}
+    with pytest.raises(ValueError, match="target values have integers above .* as text"):
+        nio.Dataset(nio.MultimodalDataset(**given, y=names))
+    kept = nio.Dataset(nio.MultimodalDataset(**given, y=names.astype(str)))
+    assert kept.multimodal.y.ravel().tolist() == [str(name) for name in names]
 
 
 def test_the_training_gives_the_task_and_the_first_classes():

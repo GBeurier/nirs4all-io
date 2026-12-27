@@ -181,7 +181,8 @@ pub enum Chosen {
 pub struct DatasetRecord {
     /// The `dataset` of a run, with its `repetition`, its `aggregate` and its `folds` if it has
     /// some, and with `row_numbers`, the numbers of its rows, when the record leaves rows out.
-    /// The `values` of its sources are null: the host writes them.
+    /// The `values` of its sources are null: the host writes them, and the `rows` of the
+    /// `operands`, one domain for each partition of `apart`, under the names `<partition>:<number>`.
     pub item: Value,
     /// The rows of the matrices that the record has, in its order. None for all of them.
     pub rows: Option<Vec<usize>>,
@@ -307,7 +308,8 @@ pub(crate) fn unlabelled_rows(unknown: usize, training: usize, name: &str) -> St
 fn shared_names(cells: &[Value], column: &str, partitions: &[String]) -> Option<String> {
     let mut sides = [BTreeSet::new(), BTreeSet::new()];
     let named = cells.iter().zip(partitions);
-    for (cell, part) in named.filter(|(cell, _)| !cell.is_null()) {
+    let named = named.filter(|(cell, part)| !cell.is_null() && PARTITIONS.contains(&part.as_str()));
+    for (cell, part) in named {
         sides[usize::from(part == "train")].insert(py_str_scalar(cell));
     }
     let shared = sides[0].intersection(&sides[1]).count();
@@ -867,6 +869,31 @@ impl DatasetRows {
             names.push(name);
             every.push(*row);
         }
+        // The sample of each row apart: a transfer method refuses those that the run has too. A
+        // declared sample id names the sample of a single scan too, and the run can have it under
+        // the number of its row.
+        let samples = match (&origins, &self.identity.sample_id) {
+            (None, Some(name)) if !apart.is_empty() => column(name)?.clone(),
+            _ => Vec::new(),
+        };
+        let sample = |row: usize| match (&origins, samples.get(row)) {
+            (Some(origins), _) => &origins[row],
+            (None, Some(sample)) if !sample.is_null() => {
+                let same = |known: &&usize| samples[**known] == *sample;
+                &ids[*kept.iter().find(same).unwrap_or(&row)]
+            }
+            _ => &ids[row],
+        };
+        let mut domains = Map::new();
+        for (part, places) in &apart {
+            let names = (0..).map(|number| format!("{part}:{number}"));
+            let samples = places.iter().map(|row| json!(sample(*row)));
+            let origins = names.zip(samples).collect::<Map<_, _>>();
+            domains.insert(
+                part.clone(),
+                json!({"mode": "partition", "origins": origins}),
+            );
+        }
         let ids = names;
         if !apart.is_empty() || !self.copies.is_empty() {
             partitions = take(&partitions, &every);
@@ -898,11 +925,15 @@ impl DatasetRows {
             let classes = data["task_type"] == "classification";
             let (y, mask, known) = target_values(&self.targets, classes)?;
             version = if known { 1 } else { 2 };
+            let names = self.target_names.iter().collect::<BTreeSet<_>>();
             data["target_names"] = match (self.target_names.len(), self.targets.len()) {
                 (0, 1) => json!(["y"]),
                 (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
-                (names, count) if names == count => json!(self.target_names),
-                (names, count) => {
+                (given, count) if given == count && names.len() == count => {
+                    json!(self.target_names)
+                }
+                (_, count) => {
+                    let names = json!(self.target_names);
                     return Err(format!("{count} targets need one name each, got {names}"));
                 }
             };
@@ -940,6 +971,9 @@ impl DatasetRows {
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
             item["row_numbers"] = json!(rows);
+        }
+        if !domains.is_empty() {
+            item["operands"] = json!({"domains": domains});
         }
         if let Some(repetition) = repetition {
             item["repetition"] = json!(repetition);

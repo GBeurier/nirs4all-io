@@ -18,4 +18,5 @@ pub use dataset_spec::DatasetSpec;
 pub use enums::SpecError;
 pub use normalize::normalize_to_spec_dict;
 pub use role_tagged::role_tagged_config_to_spec;
+pub use shorthand::name_of_list;
 pub use validate::validate_spec;

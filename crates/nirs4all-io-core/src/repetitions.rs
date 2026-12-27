@@ -26,6 +26,7 @@ enum Unequal {
     Error,
     Drop,
     Truncate,
+    /// Its missing scans have cells without a value.
     Pad,
 }
 
@@ -109,6 +110,14 @@ fn read(step: &str, options: &Value) -> Result<Options, String> {
         _ => return Ok(options),
     };
     Err(format!("`{other}` belongs to the other step"))
+}
+
+/// Cells of the same shape, all without a value.
+fn empty(cells: &Value) -> Value {
+    match cells {
+        Value::Array(cells) => cells.iter().map(empty).collect(),
+        _ => Value::Null,
+    }
 }
 
 fn sample_names(rows: impl Iterator<Item = impl AsRef<str>>) -> String {
@@ -238,6 +247,7 @@ impl Samples {
         let count = match trained.or(options.expected_reps) {
             Some(count) => count,
             None if options.on_unequal == Unequal::Truncate => smallest,
+            None if options.on_unequal == Unequal::Pad => *counts.keys().last().unwrap_or(&common),
             None => {
                 let mut equal = counts.iter().filter(|(_, samples)| **samples == most);
                 if let (Unequal::Drop, Some((a, _)), Some((b, _))) =
@@ -252,6 +262,7 @@ impl Samples {
         };
         let other = |rows: &[usize]| match options.on_unequal {
             Unequal::Truncate => rows.len() < count,
+            Unequal::Pad => rows.len() > count,
             _ => rows.len() != count,
         };
         let wrong = self.0.iter().filter(|(_, rows)| other(rows));
@@ -276,14 +287,28 @@ impl Samples {
                         wrong.len()
                     ));
                 }
-                Unequal::Pad => return Err("`pad` leaves empty cells, and no model here reads them; write `drop` or `truncate`".into()),
                 Unequal::Error if trained.is_none() && counts.len() > 1 => {
-                    let found = counts.iter().map(|(scans, samples)| format!("{scans} for {samples} sample(s)"));
+                    let found = counts
+                        .iter()
+                        .map(|(scans, samples)| format!("{scans} for {samples} sample(s)"));
                     let found = found.collect::<Vec<_>>().join(", ");
                     return Err(format!("samples have different numbers of repetitions: {found}; expected {count}. Write `on_unequal`: `drop` or `truncate`"));
                 }
-                _ => return Err(format!("`{name}` has {scans} repetition(s); the model needs {count}")),
+                _ => {
+                    return Err(format!(
+                        "`{name}` has {scans} repetition(s); the model needs {count}"
+                    ))
+                }
             }
+        }
+        let shorter = self.0.iter().filter(|(_, rows)| rows.len() < count);
+        let shorter = shorter.map(|(name, _)| name).collect::<Vec<_>>();
+        if !shorter.is_empty() {
+            warnings.push(format!(
+                "`pad` leaves cells without a value for {} sample(s) with fewer than {count} repetitions: {}",
+                shorter.len(),
+                sample_names(shorter.iter())
+            ));
         }
         let longer = self.0.iter().filter(|(_, rows)| rows.len() > count);
         let longer = longer.map(|(name, _)| name).collect::<Vec<_>>();
@@ -383,18 +408,22 @@ impl Samples {
                 ));
             }
             for scan in 0..count {
-                let pick = |cells: &Value| -> Value {
-                    self.0
-                        .iter()
-                        .map(|(_, rows)| cells[rows[scan]].clone())
-                        .collect()
+                let pick = |cells: &Value, absent: &dyn Fn(&Value) -> Value| -> Value {
+                    let scan = |rows: &Vec<usize>| match rows.get(scan) {
+                        Some(row) => cells[*row].clone(),
+                        None => absent(&cells[rows[0]]),
+                    };
+                    self.0.iter().map(|(_, rows)| scan(rows)).collect()
                 };
                 let mut one = source.clone();
                 let name = source["name"].as_str().filter(|_| sources.len() > 1);
                 one["name"] = json!(scan_name(step, options, name, scan, count)?);
                 one["sample_ids"] = json!(ids);
+                one["array"]["values"] = pick(&source["array"]["values"], &empty);
+                // An empty scan is a row of the source, which an imputer or a model can read.
+                let present = &source["presence_mask"]["values"];
+                one["presence_mask"]["values"] = pick(present, &|first| first.clone());
                 for key in ["array", "presence_mask"] {
-                    one[key]["values"] = pick(&source[key]["values"]);
                     one[key]["shape"][0] = json!(ids.len());
                 }
                 scans.push(one);

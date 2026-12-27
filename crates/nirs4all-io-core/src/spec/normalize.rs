@@ -71,6 +71,10 @@ const ROOT_PARAM_KEYS: &[&str] = &[
     "variable",
 ];
 
+/// The root keys that name one array of a file. They are for the features: the targets and the
+/// metadata are other arrays. A sheet or a member can hold the columns of every role.
+const ARRAY_KEYS: &[&str] = &["key", "variable"];
+
 /// Root keys that name data. `sources` is a complete form of its own; the other
 /// keys are read only without it.
 const DATA_KEYS: &[&str] = &[
@@ -772,6 +776,12 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             root_params.insert((*k).to_string(), v.clone());
         }
     }
+    let array = ARRAY_KEYS.iter().filter_map(|key| {
+        let value = root_params.remove(*key)?;
+        let global = config.get("global_params").and_then(|all| all.get(*key));
+        global.is_none().then(|| ((*key).to_string(), value))
+    });
+    let array = Value::Object(array.collect());
     let mut merged_params = root_params;
     if let Some(Value::Object(gp)) = config.get("global_params") {
         for (k, v) in gp {
@@ -811,6 +821,10 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
             .filter(|v| !v.is_null())
             .cloned();
         let shared_params = config.get(&format!("{partition}_params"));
+        let shared_x_params = match shared_params {
+            Some(Value::Array(_)) => shared_params.cloned(),
+            shared => Some(Value::Object(merge_params(&[Some(&array), shared]))),
+        };
         let x_params = config.get(&format!("{partition}_x_params"));
         let y_val = present(&format!("{partition}_y")).cloned();
         let y_filter = config
@@ -827,7 +841,10 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
         if let Some(x_val) = &x_val {
             let x_inputs = as_list(x_val);
             for (i, inp) in x_inputs.iter().enumerate() {
-                let sid = if x_inputs.len() == 1 {
+                let name = config.get(&format!("{partition}_x_names"));
+                let sid = if let Some(name) = name.and_then(|names| names[i].as_str()) {
+                    name.to_string()
+                } else if x_inputs.len() == 1 {
                     format!("{partition}_x")
                 } else {
                     format!("{partition}_x_{i}")
@@ -837,7 +854,9 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
                 src.insert("role".into(), Value::from("features"));
                 src.insert("input".into(), inp.clone());
                 src.insert("partition".into(), Value::from(partition));
-                if let Some(params) = source_params(shared_params, x_params, i, x_inputs.len()) {
+                if let Some(params) =
+                    source_params(shared_x_params.as_ref(), x_params, i, x_inputs.len())
+                {
                     src.insert("params".into(), params);
                 }
                 // The columns with a role of their own are never features.
@@ -1165,6 +1184,40 @@ mod tests {
         assert_eq!(sources[0]["role"], "features");
         assert_eq!(sources[1]["id"], "train_y");
         assert_eq!(sources[1]["join"], json!({"to": "train_x", "how": "1:1"}));
+    }
+
+    #[test]
+    fn a_root_array_name_is_for_the_features() {
+        let config = json!({
+            "train_x": ["a.npz", "b.npz"], "train_y": "y.npz", "train_group": "m.npz",
+            "test_x": "t.npz", "test_params": {"key": "new"},
+            "key": "spectra", "variable": "cube", "sheet_name": "lab",
+        });
+        let params = |config: &Value| -> Vec<Value> {
+            let spec = normalize_to_spec_dict(config).unwrap();
+            let sources = spec["sources"].as_array().unwrap().iter();
+            let all = sources.map(|source| {
+                let global = &spec["params"];
+                let of = |name| source["params"].get(name).or_else(|| global.get(name));
+                json!([source["role"], of("key"), of("variable"), of("sheet_name")])
+            });
+            all.collect()
+        };
+        assert_eq!(
+            params(&config),
+            [
+                json!(["features", "spectra", "cube", "lab"]),
+                json!(["features", "spectra", "cube", "lab"]),
+                json!(["targets", null, null, "lab"]),
+                json!(["metadata", null, null, "lab"]),
+                json!(["features", "new", "cube", "lab"]),
+            ]
+        );
+        let shared = json!({
+            "train_x": "a.npz", "train_y": "y.npz", "key": "spectra", "global_params": {"key": "one"},
+        });
+        let expected = ["features", "targets"].map(|role| json!([role, "one", null, null]));
+        assert_eq!(params(&shared), expected);
     }
 
     #[test]

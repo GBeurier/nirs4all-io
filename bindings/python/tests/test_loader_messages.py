@@ -34,15 +34,17 @@ def write(path: Path, values, names, **extra) -> str:
 
 
 @pytest.mark.parametrize("target_name", ["sample_id", "code"])
-def test_a_sample_column_in_other_rows_of_the_targets_is_refused(tmp_path, target_name):
+def test_a_sample_column_in_other_rows_of_the_targets_is_refused_or_said(tmp_path, target_name):
     ids = np.arange(1001, 1031)
     order = np.random.default_rng(1).permutation(30)
     config = {
         "train_x": write(tmp_path / "x.csv", SPECTRA, AXIS, sample_id=ids),
         "train_y": write(tmp_path / "y.csv", TARGETS[order], ["protein"], **{target_name: ids[order]}),
     }
-    if target_name == "code":  # Another name: the same samples are found by their values.
-        config["train_y"] = write(tmp_path / "y.csv", TARGETS[order], ["protein"], sample_id=ids[order])
+    if target_name == "code":  # Another name can say another thing: the samples stay paired by position.
+        differ = np.sum(ids != ids[order])
+        assert any(f"'code' and in the column 'sample_id' of 'train_x' differ on {differ} of 30 rows" in message for message in load(config)[1])
+        return
     with pytest.raises(ValueError, match="'sample_id' names the same samples as 'train_x', but in other rows; declare it as the join key"):
         load(config)
 
@@ -115,14 +117,32 @@ def test_a_file_with_several_tables_asks_which_one_to_read(tmp_path):
         pd.DataFrame(SPECTRA, columns=AXIS).to_excel(book, sheet_name="Spectra", index=False)
     for name, option, right in (("a.npz", "key", "X"), ("a.mat", "variable", "reflectance"), ("a.xlsx", "sheet_name", "Spectra")):
         config = {"train_x": str(tmp_path / name), "train_y": TARGETS}
-        if option == "sheet_name":  # A workbook gives its first sheet.
-            assert not load(config)[0].X[0].any()
+        if option == "sheet_name":  # A workbook gives its first sheet, and says so.
+            dataset, [message] = load(config)
+            assert not dataset.X[0].any() and "'notes' is read because it is the first" in message and "sheet_name: 'Spectra'" in message
         else:
             with pytest.raises(ValueError, match=f"holds several .*{right}.*{option}"):
                 load(config)
         dataset, messages = load({**config, "train_x_params": {option: right}})
         np.testing.assert_allclose(dataset.X[0], SPECTRA, rtol=1e-6)
         assert messages == []
+
+
+def test_numbers_of_a_sheet_that_are_texts_have_the_declared_decimal_mark(tmp_path):
+    pytest.importorskip("openpyxl")
+    path = str(tmp_path / "a.xlsx")
+    pd.DataFrame({"1000": ["1,25", "2,5"], "1010": [3, "4,75"], "code": ["007", "012"], "who": ["Ann", "1,5"]}).to_excel(path, index=False)
+    config = {"train_x": path, "metadata_columns": ["code", "who"], "train_x_params": {"decimal_separator": ","}}
+    dataset, _ = load(config)
+    np.testing.assert_array_equal(dataset.X[0], [[1.25, 3], [2.5, 4.75]])
+    # Texts without this mark, or beside words, stay as they are.
+    assert dataset.metadata.to_numpy().tolist() == [["007", "Ann"], ["012", "1,5"]]
+
+
+def test_an_array_without_names_has_no_wavelengths(tmp_path):
+    np.save(tmp_path / "a.npy", SPECTRA)
+    dataset, [message] = load({"train_x": str(tmp_path / "a.npy"), "train_x_params": {"header_unit": "cm-1"}})
+    assert dataset.header_units == ["index"] and message.endswith("a.npy: the columns have no names, so its header_unit 'cm-1' has no effect")
 
 
 def test_an_array_with_three_dimensions_is_refused(tmp_path):

@@ -94,6 +94,29 @@ fn the_rows_of_another_partition_are_operands_of_a_transfer() {
     let sources = &made["dataset"]["dataset"]["sources"];
     assert_eq!(sources[0]["array"]["values"], json!([X[0], X[2]]));
     assert_eq!(sources[1]["array"]["values"], json!([[7.0], [9.0]]));
+    assert_eq!(domain["origins"], json!({"slave:0": "s1"}));
+
+    // A declared sample id names the sample of a single scan too. A row of the run has it first.
+    for (samples, origin) in [
+        (["a", "b", "b"], "s2"),
+        (["b", "b", "b"], "s0"),
+        (["a", "b", "c"], "b"),
+    ] {
+        let rows = json!({"partitions": ["train", "slave", "test"], "identity": {"sample_id": "plot"}, "metadata": {"plot": samples}});
+        let made = read(rows, json!([X])).unwrap().item;
+        assert_eq!(
+            made["operands"]["domains"]["slave"]["origins"],
+            json!({"slave:0": origin}),
+            "{samples:?}"
+        );
+    }
+
+    // With repeated scans, the reader of the domain knows the sample of each row.
+    let rows = json!({"partitions": ["train", "slave", "train"], "repetition": "plot", "metadata": {"plot": ["a", "b", "b"]}});
+    let made = read(rows, json!([X])).unwrap().item;
+    let domain = &made["operands"]["domains"]["slave"];
+    assert_eq!(domain["origins"], json!({"slave:0": "b"}));
+    assert_eq!(made["dataset"]["origin_ids"], json!(["a", "b"]));
 }
 
 #[test]
@@ -154,7 +177,12 @@ fn a_refusal_names_what_is_wrong() {
         (
             json!({"targets": [[1, 2, 3]], "target_names": ["a", "b"]}),
             json!([X]),
-            "one name each, got 2",
+            r#"1 targets need one name each, got ["a","b"]"#,
+        ),
+        (
+            json!({"targets": [[1, 2, 3], [4, 5, 6]], "target_names": ["a", "a"]}),
+            json!([X]),
+            r#"2 targets need one name each, got ["a","a"]"#,
         ),
     ] {
         let found = read(rows, matrices).unwrap_err();

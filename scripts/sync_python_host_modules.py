@@ -9,7 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path("src/nirs4all_io")
 WHEEL = Path("bindings/python/python/nirs4all_io")
-MODULES = ("multimodal.py", "multimodal_runtime.py", "provider.py", "provider_adapters.py", "ragged.py")
+# `multimodal.py` is no snapshot: the one of the wheel calls the Rust reader, the other one is the oracle.
+MODULES = ("multimodal_runtime.py", "provider.py", "provider_adapters.py", "ragged.py")
 
 
 def synchronize(root: Path, *, write: bool = False) -> list[Path]:

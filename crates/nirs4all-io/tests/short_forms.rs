@@ -138,11 +138,86 @@ fn lists_of_files_and_named_sources_are_sources_by_partition() {
 }
 
 #[test]
+fn a_partition_is_the_declared_one_or_a_whole_word_of_the_file_name() {
+    let dir = folder();
+    let place = dir.path().join("local_validation");
+    std::fs::create_dir(&place).unwrap();
+    for (name, value) in [
+        ("NIR_train.csv", 1),
+        ("chemical_test.csv", 2),
+        ("X_values.csv", 3),
+        ("Xtrain.csv", 4),
+    ] {
+        std::fs::write(place.join(name), format!("1000;1002\n{value};{value}\n")).unwrap();
+    }
+    let at = |names: &[&str]| -> Value {
+        let path = |name: &&str| json!(format!("@local_validation/{name}"));
+        names.iter().map(path).collect()
+    };
+    let words = json!({"files": at(&["NIR_train.csv", "chemical_test.csv", "X_values.csv"])});
+    let data = load(dir.path(), &words).unwrap();
+    assert_eq!(spectra(&data, "train"), [[1.0, 1.0], [3.0, 3.0]]);
+    assert_eq!(spectra(&data, "test"), [[2.0, 2.0]]);
+    // The partition of the list wins over the names of the files.
+    let declared = json!({"files": at(&["Xtrain.csv"]), "partition": "test"});
+    let data = load(dir.path(), &declared).unwrap();
+    assert_eq!(spectra(&data, "test"), [[4.0, 4.0]]);
+    let train = data.blocks.get("train");
+    assert!(train.is_none_or(|block| block.x.iter().all(|matrix| matrix.data.is_empty())));
+}
+
+#[test]
+fn a_file_has_its_own_parameters_then_those_of_its_source_then_the_common_ones() {
+    let dir = folder();
+    let config = json!({
+        "global_params": {"delimiter": ";", "header_unit": "cm-1"},
+        "sources": [
+            {"name": "a", "params": {"header_unit": "nm"}, "files": [{"path": "@comma.csv", "partition": "train", "params": {"delimiter": ","}}]},
+            {"name": "b", "files": ["@raman_train.csv"]}
+        ]
+    });
+    let data = load(dir.path(), &config).unwrap();
+    let values = vec![3.1, 3.2, 3.3, 3.4, 3.5, 3.6];
+    assert_eq!(spectra(&data, "train"), [values.clone(), values]);
+    assert_eq!(data.blocks["train"].header_units, ["nm", "cm-1"]);
+}
+
+#[test]
+fn columns_rows_and_joins_of_a_listed_file_are_refused() {
+    let dir = folder();
+    for (option, value) in [
+        ("columns", json!({"features": [0]})),
+        ("rows", json!([0])),
+        ("link_by", json!("id")),
+    ] {
+        let mut file = json!({"path": "@Xcal.csv", "partition": "train"});
+        file[option] = value;
+        let mut configs = vec![json!({"files": [file]})];
+        for form in ["sources", "variations"] {
+            configs.push(json!({form: [{"name": "a", "files": [file]}]}));
+        }
+        for shared in ["targets", "metadata"].iter().filter(|_| option != "rows") {
+            let mut shared_file = file.clone();
+            shared_file["path"] = json!("@Ycal.csv");
+            configs.push(
+                json!({"sources": [{"name": "a", "train_x": "@Xcal.csv"}], *shared: shared_file}),
+            );
+        }
+        for config in configs {
+            let error = load(dir.path(), &config).unwrap_err();
+            let message = format!("'{option}' is not applied to a list of files");
+            assert!(error.contains(&message), "{config}: {error}");
+        }
+    }
+}
+
+#[test]
 fn what_a_short_form_cannot_say_is_refused() {
     let dir = folder();
     let pair = json!([{"name": "a", "train_x": "@Xcal.csv"}, {"name": "b", "train_x": "@raman_train.csv"}]);
     let unselected =
         json!({"variations": pair, "variation_mode": "select", "variation_select": ["c"]});
+    let twice = json!([{"name": "a", "train_x": "@Xcal.csv"}, {"name": "a", "train_x": "@raman_train.csv"}]);
     let joined = json!({"sources": [{"name": "a", "train_x": "@Xcal.csv", "link_by": "id"}]});
     let shared = json!({"train_x": "@Xcal.csv", "test_x": "@both.csv", "train_y": "@Ycal.csv", "test_y": "@Ycal.csv"});
     for (config, message) in [
@@ -157,6 +232,18 @@ fn what_a_short_form_cannot_say_is_refused() {
             "partition",
         ),
         (json!({"sources": [{"name": "a"}]}), "names no file"),
+        (
+            json!({"sources": twice}),
+            "several entries with the name 'a'",
+        ),
+        (
+            json!({"variations": twice, "variation_mode": "select", "variation_select": ["a"]}),
+            "several entries with the name 'a'",
+        ),
+        (
+            json!({"sources": [{"name": "a", "train_x": "@Xcal.csv", "files": ["@Xval.csv"]}]}),
+            "'files' and 'train_x'",
+        ),
         (
             json!({"sources": pair, "train_x": "@Xcal.csv"}),
             "both name spectra",

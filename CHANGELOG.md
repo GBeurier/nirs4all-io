@@ -2,6 +2,40 @@
 
 ## [0.8.0] - Unreleased
 
+- Two entries of `sources` or `variations` with the same name are refused. The files of the second one took the place of
+  the first, or a later message named an internal key.
+- `files` beside `train_x` or another key of the same partition is refused in an entry of `sources` or `variations`. One
+  of them was ignored.
+- The names of the entries of `sources` stay the names of the sources also when each entry has one file.
+- A configuration with a list of `sources` or `variations` and without a name takes the one of its first entry, as in
+  nirs4all 1.10: `multisource_nir`, `variations_raw`.
+- Python: complex numbers in the targets are refused. Each of them became a class.
+- A wavelength or another coordinate that two columns share is named in the error. It said "Coordinate values/length
+  mismatch".
+- The record of a dataset with a reference partition names the sample of each of its rows, from `repetition` or from the
+  declared `sample_id`, also for single scans. Core then refuses a reference that holds specimens of the training or test
+  rows.
+- A workbook with several sheets gives a warning with the sheet that is read, the first one, and how to choose another
+  with `sheet_name`. A declared `sheet_name` gives none.
+- Two files that are paired by position, and whose columns of sample names differ in some rows, give a warning with the
+  number of these rows, also when the columns have two titles, as `sample_id` and `code`. With one title and the same
+  names in other rows they stay refused.
+- `decimal_separator` also acts on the texts of a sheet: a column of `1,25` is read as numbers. It stayed text, so a
+  target was a class. A column without this mark, or with a word, stays as it is. The Python oracle has the same rule.
+- `header: 1` and higher is the row with the names, as in pandas, for text files and sheets. The rows above it are left out.
+  `has_header` and `header` that say opposite things are refused: one of them won without a message.
+- The columns of a matrix without names have no wavelengths: its `header_unit` in `nm` or `cm-1` has no effect, with a
+  warning. The places 0, 1, 2 were read as wavelengths.
+- Messages: a text such as `5,125` among the spectra names `decimal_separator`. A row with one field more than the names
+  says to give the first column a title or to remove the last separator. A second column `0.85`, which pandas writes as
+  `0.85.1`, is not called a word any more.
+- A dataset in memory without `aggregate` gives no warning about it any more. It said that `aggregate` names no column.
+- Python: a dataset in memory with integers above 9007199254740991 as classes, groups or samples is refused with the solution: write
+  them as text. The message was "must be exactly representable in JavaScript".
+- `key` and `variable` at the root of a configuration name the array of the features only. The targets and the metadata
+  were read from this array too, or refused when their file did not have it.
+- Python: `target_names` beside `X` and `y` names the targets. The key had no effect. Two targets with one name are refused
+  by these names, and not as "Duplicate identities".
 - The only source of a dataset keeps the name that the user gives. It was always `spectra`, so a model could not see that
   the rows came from another instrument. `spectra` is the name of a source without one.
 - The targets of a file keep the names of their columns, as `protein`. They were `y`, or `y0` and `y1`. A table without a
@@ -11,6 +45,7 @@
 - `name` of the rows that is null or blank is the default name.
 - A metadata column whose name says `bio` and `sample`, or `sample` and `group`, and that has a repeated value, is
   proposed as the `repetition` of a folder, with `aggregate` by the median. The sample names of the spectra come first.
+- Rust: `public_dataset::is_reserved` says whether IO writes a metadata column itself.
 - Rust and Python: `check_paired` refuses targets or metadata that cannot be paired with the samples.
 - A class label above 9007199254740991 is refused by its value. The message was
   "Classification label exceeds portable integer cap".
@@ -178,6 +213,8 @@
   `io.sample_id`. Other datasets keep their bytes and fingerprints.
 - `reshape_repetitions` puts the repetitions of each sample side by side, for `rep_to_sources`
   and `rep_to_pp`: one row for each sample and one source for each repetition.
+- `on_unequal: pad` of these steps keeps the samples with fewer scans. The scans that they do not have are cells without
+  a value, for an imputer or a model that reads missing values, and a warning names these samples. It was refused.
 
 - A dataset record of 2,000 rows and 700 columns becomes a run package in half the time. IO
   no longer copies the record for each reading, finds the rows by a table of names, and

@@ -223,3 +223,21 @@ fn names_blank_header_cells_as_pandas_does() {
     let frame = read_sheet(&sheets, &LoadingParams::default(), None).unwrap();
     assert_eq!(frame.column_names(), vec!["Unnamed: 0", "Unnamed: 1", "y"]);
 }
+
+/// The numbers of the wrong sheet give a model too.
+#[test]
+fn a_workbook_with_several_sheets_says_which_one_is_read() {
+    let warnings = |params: serde_json::Value| {
+        let spec = json!({"sources": [
+            {"id": "x", "role": "features", "input": "spectra_refs.xlsx", "params": params},
+        ]});
+        let spec = normalize_to_spec_dict(&spec).and_then(|spec| DatasetSpec::from_value(&spec));
+        assemble(&spec.unwrap(), &fixture("")).unwrap().warnings
+    };
+    let said = warnings(json!({}));
+    let of_sheets = |text: &&String| text.contains("sheet_name: 'refs'");
+    assert_eq!(said.iter().filter(of_sheets).count(), 1, "{said:?}");
+    assert!(warnings(json!({"sheet_name": 0}))
+        .iter()
+        .all(|text| !text.contains("sheet")));
+}

@@ -843,7 +843,8 @@ pub fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame,
         frame.clone()
     };
     refuse_unapplied_options(params, &out.columns, "decoded tables")?;
-    if let Some(unit) = params.header_unit {
+    let counted = |unit: &str| out.header_unit == "index" && super::loaders::is_wavelength(unit);
+    if let Some(unit) = params.header_unit.filter(|unit| !counted(unit.value())) {
         out.header_unit = unit.value().to_string();
     }
     MissingMarkers::declared(params).apply(&mut out);
@@ -917,9 +918,11 @@ fn load_source_frame_mem(
             }
         }
     }
+    let counted = frames[0].header_unit == "index";
     let raw_unit = params
         .header_unit
         .map(|unit| unit.value().to_owned())
+        .filter(|unit| !(counted && super::loaders::is_wavelength(unit)))
         .or_else(|| {
             raw_axes.as_ref().and_then(|axis| {
                 axis["unit"]
@@ -1426,8 +1429,12 @@ fn word_features(
         return vec![];
     }
     let is_word = |name: &&String| {
-        // `1000#1` is a second column `1000`.
+        // `1000#1` is a second column `1000`, and `0.85.1` a second column `0.85`.
         let bare = name.split_once('#').map_or(name.as_str(), |(bare, _)| bare);
+        let bare = match bare.rsplit_once('.') {
+            Some((first, _)) if features.iter().any(|other| other == first) => first,
+            _ => bare,
+        };
         let number = super::frame::numeric_view(bare, decimal(name, 0)).into_owned();
         crate::bands::band_positions(&[number]).is_none()
     };
@@ -1843,6 +1850,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             ));
         }
     }
+    warn_first_sheets(spec, sources, &mut assembled.warnings)?;
     warn_names_with_spaces(&mut assembled);
     warn_lost_samples(spec, &tables, &mut assembled.warnings);
     warn_targets_among_spectra(spec, &tables, &mut assembled.warnings);
@@ -1865,6 +1873,35 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         train_rows.as_deref(),
     )?;
     Ok(assembled)
+}
+
+/// Say which sheet is read when a workbook has several with rows and `sheet_name` names none.
+fn warn_first_sheets(
+    spec: &DatasetSpec,
+    sources: &[InMemorySource],
+    warnings: &mut Vec<String>,
+) -> Result<(), SpecError> {
+    let mut told = HashSet::new();
+    for source in &spec.sources {
+        let params = effective_params(&spec.params, &source.params);
+        if params.format.values.contains_key("sheet_name") {
+            continue;
+        }
+        for file in resolve_inputs_mem(&source.input, sources)? {
+            let SourcePayload::Sheets(sheets) = read_payload(file, &params)? else {
+                continue;
+            };
+            let mut others = sheets.iter().skip(1).filter(|(_, rows)| !rows.is_empty());
+            if let Some((other, _)) = others.next().filter(|_| told.insert(&file.name)) {
+                warnings.push(format!(
+                    "{}: the workbook has several sheets, and '{}' is read because it is the first; \
+                     declare sheet_name for another one, as sheet_name: '{other}'",
+                    file.name, sheets[0].0,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Warn when one table gives the same column as a feature and as a target. A file can hold several.
@@ -1915,6 +1952,7 @@ fn warn_columns_beside_bands(
 ) {
     let mut texts: IndexMap<Vec<&str>, (Vec<String>, &str)> = IndexMap::new();
     let mut words: IndexMap<Vec<&str>, Vec<String>> = IndexMap::new();
+    let mut nameless = Vec::new();
     for source in &spec.sources {
         let Some(table) = tables.get(&source.id) else {
             continue;
@@ -1924,6 +1962,15 @@ fn warn_columns_beside_bands(
             let names = table.text_metadata.iter().map(|(name, _)| name.as_str());
             let entry = texts.entry(names.collect()).or_insert((vec![], text));
             entry.0.push(file.clone());
+        }
+        let unit = effective_params(&spec.params, &source.params).header_unit;
+        let unit = unit
+            .map(|unit| unit.value())
+            .filter(|unit| super::loaders::is_wavelength(unit));
+        if let Some(unit) =
+            unit.filter(|_| table.header_unit == "index" && has_role(table, "features"))
+        {
+            nameless.push((file.clone(), unit));
         }
         // `warn_targets_among_spectra` speaks of a target of the same file.
         let same = spec.sources.iter().filter(|o| o.input == source.input);
@@ -1951,6 +1998,11 @@ fn warn_columns_beside_bands(
             files.join(", "),
             names.len(),
             listed(&names),
+        ));
+    }
+    for (file, unit) in nameless {
+        warnings.push(format!(
+            "{file}: the columns have no names, so its header_unit '{unit}' has no effect"
         ));
     }
     for (names, files) in words {
@@ -2091,12 +2143,71 @@ fn refuse_moved_names(
         };
         if moved {
             return Err(SpecError::new(format!(
-                "source '{}': its column '{}' names the same samples as '{primary_id}', but in other rows; declare it as the join key",
-                t.source_id, column.name
+                "source '{}': its column '{}' names the same samples as '{primary_id}', but in other rows; declare it as the join key, \
+                 with `key: {name}` in each of the `sources` and `sample_index: {{by: id, key: {name}}}`",
+                t.source_id, column.name, name = column.name
             )));
         }
     }
     Ok(())
+}
+
+/// Warn when two tables that are paired by position have columns of sample names that differ in some
+/// rows: with one title, or with two titles and the same names in other rows.
+fn warn_other_names(
+    combined: &Frame,
+    t: &SourceTable,
+    primary_id: &str,
+    warnings: &mut Vec<String>,
+) {
+    let rows = combined.n_rows;
+    if t.df.n_rows != rows {
+        return;
+    }
+    let is_id = |column: &&Column| crate::infer::identity::is_id_like_name(&column.name);
+    let mut warn = |ids: &Column, others: &[&Column], of_table: bool| {
+        let names: Vec<_> = (0..rows).map(|row| ids.join_key_at(row)).collect();
+        let known: HashSet<_> = names.iter().flatten().collect();
+        for other in others {
+            let twins = other.name == ids.name;
+            // The names stand on one row each, or a column of two sites would name samples.
+            if !twins && known.len() < rows.max(2) {
+                continue;
+            }
+            let own = |row| other.join_key_at(row).filter(|name| known.contains(name));
+            let shared: HashSet<_> = match twins {
+                true => (0..rows).filter_map(own).collect(),
+                false => (0..rows).map_while(own).collect(),
+            };
+            if shared.len() * 2 <= known.len() || !twins && shared.len() < rows {
+                continue;
+            }
+            let differ = |row: &usize| other.join_key_at(*row) != names[*row];
+            let differ = (0..rows).filter(differ).count();
+            if differ > 0 {
+                let (own, first) = if of_table {
+                    (ids, *other)
+                } else {
+                    (*other, ids)
+                };
+                warnings.push(format!(
+                    "source '{}' is paired with '{primary_id}' by position, and the samples in its column '{}' and \
+                     in the column '{}' of '{primary_id}' differ on {differ} of {rows} rows; put the rows of both in \
+                     the same order, or declare the join key",
+                    t.source_id, own.name, first.name,
+                ));
+            }
+        }
+    };
+    let (ids, features): (Vec<_>, Vec<_>) = combined.columns.iter().partition(is_id);
+    let own: Vec<_> = t.df.columns.iter().collect();
+    for ids in ids {
+        warn(ids, &own, false);
+    }
+    // A pair of two such columns is already compared.
+    for ids in t.df.columns.iter().filter(is_id) {
+        warn(ids, &features, true);
+    }
 }
 
 fn row_align(
@@ -2159,6 +2270,7 @@ fn join_onto(
         }
         if j.cardinality == Cardinality::OneToOne {
             refuse_moved_names(combined, t, &primary.source_id)?;
+            warn_other_names(combined, t, &primary.source_id, warnings);
             return row_align(combined, t, &primary.source_id, limits).map(|frame| (frame, None));
         }
         return Err(SpecError::new(format!(
@@ -2190,6 +2302,7 @@ fn join_onto(
     // confirmed `row_order` pairing removes its key and its join.
     if primary.key.is_none() {
         refuse_moved_names(combined, t, &primary.source_id)?;
+        warn_other_names(combined, t, &primary.source_id, warnings);
     }
     row_align(combined, t, &primary.source_id, limits).map(|frame| (frame, None))
 }
