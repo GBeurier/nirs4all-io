@@ -111,13 +111,23 @@ pub fn read_rows(
     } else {
         let names = tables.iter().map(|table| table.name.clone());
         let (request, warnings) = describe(request, &names.collect::<Vec<_>>())?;
-        let spec = Input::Spec(request.input.unwrap_or_default());
+        let input = request.input.unwrap_or_default();
+        // The feature sources that follow the order of their file.
+        let sources = input["sources"].as_array().into_iter().flatten();
+        let by_position = sources.filter(|source| {
+            matches!(source["role"].as_str(), Some("features" | "mixed"))
+                && source["join"].is_null()
+        });
+        let by_position = by_position.count();
+        let spec = Input::Spec(input);
         let mut read = load_rows(&spec, None, None, limits, tables)?;
         read.warnings.splice(..0, warnings);
         declare_over(&mut read, request.rows).map_err(error)?;
         let settled = read.rows.settle();
         read.warnings.extend(settled);
-        warn_about_paired_sources(&mut read);
+        if by_position > 1 {
+            warn_about_paired_sources(&mut read);
+        }
         read
     };
     for source in &mut read.rows.sources {

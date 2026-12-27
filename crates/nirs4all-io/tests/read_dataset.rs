@@ -529,6 +529,29 @@ fn the_declared_samples_stay_together_beside_another_aggregation() {
         (&item["repetition"], &item["aggregate"]["column"]),
         (&json!("sample"), &json!("lot"))
     );
+    // Rows with the same name are scans of one sample, also beside a `false`.
+    let rows = |settings: Value| {
+        let names =
+            json!({"identity": {"sample_id": "leaf"}, "metadata": {"leaf": ["a", "a", "b", "b"]}});
+        let mut rows = names.as_object().unwrap().clone();
+        rows.extend(settings.as_object().unwrap().clone());
+        of_arrays(rows).unwrap()
+    };
+    for settings in [json!({}), json!({"repetition": false})] {
+        let (made, _) = rows(settings.clone());
+        assert_eq!(made.item["repetition"], "leaf", "{settings}");
+        assert_eq!(
+            made.item["dataset"]["origin_ids"],
+            json!(["a", "a", "b", "b"])
+        );
+    }
+    let (made, _) = rows(json!({"aggregate": {"method": "median"}}));
+    assert!(made.item["aggregate"].is_null());
+    assert!(
+        made.warnings[0].contains("names no column"),
+        "{:?}",
+        made.warnings
+    );
 }
 
 #[test]
@@ -579,6 +602,27 @@ fn several_sources_with_repetitions_say_how_they_are_paired() {
         "{:?}",
         made.warnings
     );
+}
+
+#[test]
+fn sources_joined_by_a_name_are_not_paired_by_position() {
+    let nir = "scan;lot;1000;protein\ns1;a;0.1;1.5\ns2;a;0.2;1.5\ns3;b;0.3;2.5\n";
+    let (_dir, folder) = corn(&[
+        ("nir.csv", nir),
+        ("ash.csv", "scan;ash\ns3;3\ns1;1\ns2;2\n"),
+    ]);
+    let table = |id: &str, columns: Value| json!({"id": id, "role": "mixed", "input": format!("{id}.csv"), "params": {"delimiter": ";"}, "columns": columns});
+    let nir = table(
+        "nir",
+        json!({"metadata": ["scan", "lot"], "targets": ["protein"], "features": "rest"}),
+    );
+    let mut ash = table("ash", json!({"metadata": ["scan"], "features": "rest"}));
+    ash["join"] = json!({"to": "nir", "on": "scan", "how": "1:1"});
+    let config = json!({"sources": [nir, ash], "repetition": "lot"});
+    let made = read(json!({"input": config, "base_dir": folder})).unwrap();
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let values = &data(&made)["sources"][1]["array"]["values"];
+    assert_eq!(values, &json!([[1.0], [2.0], [3.0]]));
 }
 
 #[test]

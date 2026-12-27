@@ -88,10 +88,11 @@ const TARGET: &str = "`aggregate` joins the predictions of the rows of one sampl
 
 impl DatasetRows {
     /// The metadata column that names the sample of each row: `repetition`, a `sample_id` that names
-    /// specimens, or the column of `aggregate`.
+    /// specimens, or the column of `aggregate`. `false` refuses the last one only: rows with the same
+    /// name are always scans of one sample.
     pub fn sample_column(&self) -> Option<&String> {
         if let Some(repetition) = &self.repetition {
-            return repetition.given();
+            return repetition.given().or_else(|| self.specimen_column());
         }
         let how = self.aggregate.as_ref().and_then(Declared::given);
         let joined = how.map(|how| &how.column);
@@ -115,8 +116,10 @@ impl DatasetRows {
             (Some(Declared::As(how)), Some(column)) if how.column.is_empty() => {
                 how.column.clone_from(column);
             }
-            // A method without a column joins nothing.
-            (Some(Declared::As(how)), None) if how.column.is_empty() => self.aggregate = None,
+            (Some(Declared::As(how)), None) if how.column.is_empty() => {
+                self.aggregate = None;
+                return Some("`aggregate` names no column and there is no `repetition`: no prediction is joined. Write the metadata column that names the samples.".into());
+            }
             _ => {}
         }
         let how = self.aggregate.as_ref().and_then(Declared::given)?;

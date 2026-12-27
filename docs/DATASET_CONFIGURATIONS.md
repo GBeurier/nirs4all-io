@@ -680,7 +680,9 @@ physical sample; it is never derived from the per-scan `sample_index.repetition_
 
 - `repetition` alone also joins the predictions of the scans of each sample in the scores. `aggregate: false` turns this off.
 - `aggregate` alone names the sample of each row too: the folds keep the rows with the same value together, and a
-  warning says so. `repetition: false` turns this off, and the folds can then separate the scans of a sample.
+  warning says so. `repetition: false` turns this off, and the folds can then separate these rows.
+- Rows with the same `sample_id` are always scans of one sample: the folds keep them together, also with `repetition: false`.
+- `aggregate` with a method and no column joins nothing without a `repetition`, and a warning says so.
 - The two can name different columns: `repetition: Sample_ID` with `aggregate: Plot`.
 - The target does not name the samples, so `aggregate: true` and `aggregate: y` are refused.
 - Arrays and datasets in memory have the same rules.
