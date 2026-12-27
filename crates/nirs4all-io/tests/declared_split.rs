@@ -60,6 +60,20 @@ fn rows_declared_as_test_never_train() {
 }
 
 #[test]
+fn a_label_that_no_partition_names_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = "set;1000\ntrain;1\nother;2\n;3\nother;4\n";
+    std::fs::write(dir.path().join("X.csv"), rows).unwrap();
+    let source = json!({"id": "x", "role": "mixed", "input": dir.path().join("X.csv"), "params": {"delimiter": ";"},
+        "columns": {"metadata": ["set"], "features": "1000"}});
+    let partitions = json!({"by": "column", "column": "set", "train_values": ["train"], "unknown_policy": "error"});
+    let spec = json!({"sources": [source], "partitions": partitions});
+    let error = load_assembled(&Input::Spec(spec), None, None).unwrap_err();
+    let expected = "partitions: unknown values in 'set': 'other', an empty cell";
+    assert!(error.message.contains(expected), "{error}");
+}
+
+#[test]
 fn every_source_belongs_to_a_partition_when_one_declares_it() {
     let mut config = spec();
     config["sources"] = json!([

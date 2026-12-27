@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::pyfmt::py_repr_str;
 use crate::spec::dataset_spec::DatasetSpec;
 use crate::spec::enums::{PartitionBy, UnknownPolicy};
 use crate::spec::SpecError;
@@ -189,9 +190,17 @@ pub(super) fn split_partition_mask(
             if unknown.iter().any(|&u| u) {
                 match p.unknown_policy {
                     UnknownPolicy::Error => {
+                        let rows = (0..n).filter(|row| unknown[*row]);
+                        let labels = rows.map(|row| match &source_column.values[row] {
+                            Cell::Na => "an empty cell".to_string(),
+                            cell => py_repr_str(&cell.to_str_scalar()),
+                        });
+                        let labels = labels.collect::<BTreeSet<_>>();
+                        let shown = labels.iter().take(5).cloned().collect::<Vec<_>>();
                         return Err(SpecError::new(format!(
-                            "partitions: unknown values in '{column}'"
-                        )))
+                            "partitions: unknown values in '{column}': {}",
+                            shown.join(", ")
+                        )));
                     }
                     UnknownPolicy::Train => {
                         for (m, u) in train_mask.iter_mut().zip(&unknown) {

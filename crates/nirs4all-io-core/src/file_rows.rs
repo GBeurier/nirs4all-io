@@ -16,6 +16,7 @@ use crate::materialize::package::{
 };
 use crate::materialize::{frame::metadata_cell_value, projection::target_string};
 use crate::pyfmt::py_float_repr;
+use crate::row_settings::Declared;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -474,11 +475,13 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
                 group_id: identity.group_id.clone(),
                 repetition_id: identity.repetition_id.clone(),
             },
-            repetition: package.repetition.clone(),
-            aggregate: aggregate.map(|aggregate| RowAggregate {
-                column: aggregate.by.clone().unwrap_or_else(|| "y".into()),
-                method: Some(aggregate.method.value().into()),
-                exclude_outliers: aggregate.exclude_outliers,
+            repetition: package.repetition.clone().map(Declared::As),
+            aggregate: aggregate.map(|aggregate| {
+                Declared::As(RowAggregate {
+                    column: aggregate.by.clone().unwrap_or_default(),
+                    method: Some(aggregate.method.value().into()),
+                    exclude_outliers: aggregate.exclude_outliers,
+                })
             }),
             ..Default::default()
         },
