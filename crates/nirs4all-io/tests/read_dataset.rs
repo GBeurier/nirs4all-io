@@ -222,7 +222,7 @@ fn a_request_has_files_or_arrays() {
         ),
         (
             json!({"input": {"train_x": "x.csv", "fit_influence": "auto"}}),
-            "this dataset joins no scans",
+            "use `repetitions`",
         ),
         (
             json!({"input": {"schema_version": 2, "sources": [{"id": "x", "role": "features", "input": "x.csv"}]}}),

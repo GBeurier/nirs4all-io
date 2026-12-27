@@ -386,8 +386,11 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
 
     let labelled = labelled(&parts, &mut warnings)?;
     let (mut targets, mut target_names) = (Vec::new(), Vec::new());
+    let mut target_dtype = None;
     if let (Some(origin), Some(last)) = (labelled.first(), labelled.last()) {
-        let headers = &origin.targets.ok_or("Targets required")?.headers;
+        let table = origin.targets.ok_or("Targets required")?;
+        let headers = &table.headers;
+        target_dtype.clone_from(&table.matrix.precision.source_dtype);
         targets = vec![Vec::new(); headers.len()];
         // A table without a header has numbers.
         let mut names = headers.iter().enumerate();
@@ -466,6 +469,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             sources: trained.iter().enumerate().map(source).collect(),
             partitions: Partitions::Named(partitions.collect()),
             targets,
+            target_dtype,
             target_names,
             metadata,
             folds: package

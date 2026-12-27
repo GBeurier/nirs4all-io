@@ -196,6 +196,13 @@ fn targets_without_a_task_are_measured_values_or_the_text_of_classes() {
         y(json!(["b", "aa", "b"])),
         json!({"dtype": "<U2", "shape": [3], "values": ["b", "aa", "b"]})
     );
+    let dtype = |cells: Value| {
+        data(json!({"targets": [cells], "target_dtype": "float32"}))["y"]["dtype"].clone()
+    };
+    assert_eq!(
+        (dtype(json!([1.5, null])), dtype(json!(["a", "b"]))),
+        (json!("float32"), json!("<U1"))
+    );
     let two = data(json!({"targets": [[1.5, 2.5], [3, 4]]}));
     assert_eq!(
         (&two["y"]["values"], &two["target_names"]),

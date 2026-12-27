@@ -2,9 +2,19 @@
 
 ## [0.8.0] - Unreleased
 
+- Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
+- The record of a dataset keeps `float32` as the type of targets that the user or a file gave in float32 (`target_dtype` of the
+  rows). It always said `float64`. The values stay 64-bit numbers.
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
   training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.
+- **A record with some rows of a dataset says which ones in `parent`**: the identity of this dataset, by its spectra and its
+  targets, and the place of each row there. `row_parent` and `parent_of_rows` give it, and `Dataset.take` writes it for rows
+  without names. Two rows are the same when dataset and place are, or when you gave them one name.
+- The names of the rows are in the column `io.sample_id` of the package of a dataset, never in `sample_id`, which is a name for a
+  column of the user.
+- **`append_rows` never changes a declared name.** When it is also the number of a row that nobody named, this row gets another
+  one, `dataset:s0`, and the answer has the new numbers.
 - **Each entry of `sources` and `variations` needs the same number of files in every partition that the list has.** An entry
   with `train_x` alone and another one with `test_x` alone were paired by position, so a model was tested on another
   sensor. The error names the entry.
@@ -95,8 +105,8 @@
   `metadata_columns` and `dataset_item`.
 - Sources that measured a sample another number of times, as twice by one instrument and three times by another, are joined
   by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
-  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
-  and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
+  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`.
+  In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
   A `limit` is obeyed whatever the number of rows. Without it, more than 1,000,000 combinations are refused, with their number.
 - Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
   absent samples, and writes a table in their place.

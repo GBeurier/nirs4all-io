@@ -16005,7 +16005,7 @@
                   "n_rows": 2,
                   "columns": [
                     {
-                      "name": "sample_id",
+                      "name": "io.sample_id",
                       "values": [
                         "a",
                         "b"
@@ -16242,8 +16242,8 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               }
@@ -16258,7 +16258,7 @@
           {
             "pointer": "/manifest",
             "value": {
-              "root": "f19702bc399c094623587cd2e80e99715dbc0409adf60b61cac1dfae36b2ec0a",
+              "root": "81e8d774c4989893446abb157071c16d154d7b2c4d4586104bfc6e0f9904e4c2",
               "entries": [
                 {
                   "id": "train/x0",
@@ -16316,8 +16316,8 @@
                     "sample",
                     "field"
                   ],
-                  "content_hash": "d647f3639cfceac6f0d2dd045045d7ee2ff0c66000b57db40737f20f2da0c768",
-                  "byte_len": 399,
+                  "content_hash": "c35c1ff6d3c52f4c7d72e1479de7d759f618a68a77b4a6f03c8d766e2cd3a9bd",
+                  "byte_len": 402,
                   "storage": "inline",
                   "uri": null,
                   "codec": null
@@ -16532,18 +16532,18 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               },
               "row_position_fallback": {
                 "used": false,
-                "reason": "stable sample-id key 'sample_id' is aligned in every partition",
+                "reason": "stable sample-id key 'io.sample_id' is aligned in every partition",
                 "partitions": [
                   "train"
                 ],
-                "fingerprint": "0fb08d7ff504b5241c2c9e668568e49a5f429d7d8642801f46056b5eba89c946"
+                "fingerprint": "a327d0b3ee60c80e81a33f824778598dc7df7e78a6d9a21e646415917d656a5c"
               }
             }
           }
@@ -16682,7 +16682,7 @@
                   "n_rows": 2,
                   "columns": [
                     {
-                      "name": "sample_id",
+                      "name": "io.sample_id",
                       "values": [
                         "a",
                         "b"
@@ -16919,8 +16919,8 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               }
@@ -16935,7 +16935,7 @@
           {
             "pointer": "/manifest",
             "value": {
-              "root": "fa5249c788c62664df4791ccf6ec6703c3e651560892195672082f26767908a1",
+              "root": "e71dcd726d4e2c791fce2893993073ddd89056068fd4a71f7c5052bc5a0774c6",
               "entries": [
                 {
                   "id": "train/x0",
@@ -16993,8 +16993,8 @@
                     "sample",
                     "field"
                   ],
-                  "content_hash": "29ca845b0b2db3bbba1cdbe8d65993b3b6b1908f2611c4bc385cf395a9c72de8",
-                  "byte_len": 385,
+                  "content_hash": "8738e9e62042c358746437e9be78c1de8f2e5ae369e4dd3861594e1ed2c48316",
+                  "byte_len": 388,
                   "storage": "inline",
                   "uri": null,
                   "codec": null
@@ -17209,18 +17209,18 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               },
               "row_position_fallback": {
                 "used": false,
-                "reason": "stable sample-id key 'sample_id' is aligned in every partition",
+                "reason": "stable sample-id key 'io.sample_id' is aligned in every partition",
                 "partitions": [
                   "train"
                 ],
-                "fingerprint": "0fb08d7ff504b5241c2c9e668568e49a5f429d7d8642801f46056b5eba89c946"
+                "fingerprint": "a327d0b3ee60c80e81a33f824778598dc7df7e78a6d9a21e646415917d656a5c"
               }
             }
           }
@@ -17392,7 +17392,7 @@
                   "n_rows": 2,
                   "columns": [
                     {
-                      "name": "sample_id",
+                      "name": "io.sample_id",
                       "values": [
                         "a",
                         "b"
@@ -17629,8 +17629,8 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               }
@@ -17645,7 +17645,7 @@
           {
             "pointer": "/manifest",
             "value": {
-              "root": "f19702bc399c094623587cd2e80e99715dbc0409adf60b61cac1dfae36b2ec0a",
+              "root": "81e8d774c4989893446abb157071c16d154d7b2c4d4586104bfc6e0f9904e4c2",
               "entries": [
                 {
                   "id": "train/x0",
@@ -17703,8 +17703,8 @@
                     "sample",
                     "field"
                   ],
-                  "content_hash": "d647f3639cfceac6f0d2dd045045d7ee2ff0c66000b57db40737f20f2da0c768",
-                  "byte_len": 399,
+                  "content_hash": "c35c1ff6d3c52f4c7d72e1479de7d759f618a68a77b4a6f03c8d766e2cd3a9bd",
+                  "byte_len": 402,
                   "storage": "inline",
                   "uri": null,
                   "codec": null
@@ -17919,18 +17919,18 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               },
               "row_position_fallback": {
                 "used": false,
-                "reason": "stable sample-id key 'sample_id' is aligned in every partition",
+                "reason": "stable sample-id key 'io.sample_id' is aligned in every partition",
                 "partitions": [
                   "train"
                 ],
-                "fingerprint": "0fb08d7ff504b5241c2c9e668568e49a5f429d7d8642801f46056b5eba89c946"
+                "fingerprint": "a327d0b3ee60c80e81a33f824778598dc7df7e78a6d9a21e646415917d656a5c"
               }
             }
           }
@@ -18069,7 +18069,7 @@
                   "n_rows": 2,
                   "columns": [
                     {
-                      "name": "sample_id",
+                      "name": "io.sample_id",
                       "values": [
                         "a",
                         "b"
@@ -18306,8 +18306,8 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               }
@@ -18322,7 +18322,7 @@
           {
             "pointer": "/manifest",
             "value": {
-              "root": "fa5249c788c62664df4791ccf6ec6703c3e651560892195672082f26767908a1",
+              "root": "e71dcd726d4e2c791fce2893993073ddd89056068fd4a71f7c5052bc5a0774c6",
               "entries": [
                 {
                   "id": "train/x0",
@@ -18380,8 +18380,8 @@
                     "sample",
                     "field"
                   ],
-                  "content_hash": "29ca845b0b2db3bbba1cdbe8d65993b3b6b1908f2611c4bc385cf395a9c72de8",
-                  "byte_len": 385,
+                  "content_hash": "8738e9e62042c358746437e9be78c1de8f2e5ae369e4dd3861594e1ed2c48316",
+                  "byte_len": 388,
                   "storage": "inline",
                   "uri": null,
                   "codec": null
@@ -18596,18 +18596,18 @@
                 "source_ids": [
                   "nir"
                 ],
-                "sample_id": "sample_id",
-                "observation_id": "sample_id",
+                "sample_id": "io.sample_id",
+                "observation_id": "io.sample_id",
                 "repetition_id": null,
                 "group_id": "group_id"
               },
               "row_position_fallback": {
                 "used": false,
-                "reason": "stable sample-id key 'sample_id' is aligned in every partition",
+                "reason": "stable sample-id key 'io.sample_id' is aligned in every partition",
                 "partitions": [
                   "train"
                 ],
-                "fingerprint": "0fb08d7ff504b5241c2c9e668568e49a5f429d7d8642801f46056b5eba89c946"
+                "fingerprint": "a327d0b3ee60c80e81a33f824778598dc7df7e78a6d9a21e646415917d656a5c"
               }
             }
           }

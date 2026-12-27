@@ -2,8 +2,8 @@ use nirs4all_io_core::public_dataset::{
     absent_samples, canonical_content_bytes, canonical_content_tree, copied_rows,
     dataset_content_bytes, declare_groups, dense_dataset_package, is_table, join_sources,
     matrix_dataset_package, multimodal_runtime_input, name_samples, normalize_dataset,
-    normalize_masked_ragged_dataset, public_source_schema, row_numbers, samples_without_target,
-    u07_sources, unnamed_rows, validate_metadata,
+    normalize_masked_ragged_dataset, parent_of_rows, public_source_schema, row_numbers, row_parent,
+    samples_without_target, u07_sources, unnamed_rows, validate_metadata,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -744,6 +744,39 @@ fn the_mark_of_the_rows_without_a_name_stays_in_the_record() {
     assert!(normalize_dataset(&record).is_err());
 }
 
+/// The rows of a dataset are the same with other names, metadata and partitions, and others with other
+/// targets. A part of it says which ones it has, whatever it changed of them.
+#[test]
+fn a_record_tells_which_rows_of_which_dataset_it_has() {
+    let whole = input();
+    let own = row_parent(&whole).unwrap();
+    assert_eq!(own["rows"], json!([0, 1, 2, 3]));
+    let mut same = whole.clone();
+    same["dataset"]["name"] = json!("other");
+    same["dataset"]["metadata"] = json!({"site": ["x", "y", "z", "x"]});
+    assert_eq!(row_parent(&same).unwrap(), own);
+    let mut other = whole.clone();
+    other["dataset"]["y"]["values"][0] = json!(-7);
+    assert_ne!(row_parent(&other).unwrap()["dataset"], own["dataset"]);
+
+    let names = ["c", "a", "apart"].map(String::from);
+    let parent = parent_of_rows(&whole, &names).unwrap();
+    let rows = json!([2, 0, "apart"]);
+    assert_eq!(parent, json!({"dataset": own["dataset"], "rows": rows}));
+    // A part of this part has the places of the first dataset.
+    let content = dataset_content_bytes(&other).unwrap();
+    other["parent"] = json!({"dataset": "first", "rows": [5, 6, 7, 8]});
+    assert_eq!(dataset_content_bytes(&other).unwrap(), content);
+    assert_eq!(
+        normalize_dataset(&other).unwrap()["parent"],
+        other["parent"]
+    );
+    let part = parent_of_rows(&other, &names[..2]).unwrap();
+    assert_eq!(part, json!({"dataset": "first", "rows": [7, 5]}));
+    other["parent"] = json!({"rows": []});
+    assert!(normalize_dataset(&other).is_err());
+}
+
 #[test]
 fn sources_join_by_sample_into_one_matrix() {
     let mut record = input();
@@ -1097,7 +1130,7 @@ fn metadata_columns_reach_the_package_and_do_not_change_other_records() {
     for (partition, columns) in shared["package_columns"].as_object().unwrap() {
         let frame = assembled.blocks[partition].metadata.as_ref().unwrap();
         let names: Vec<_> = frame.columns.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["sample_id", "origin_id", "batch", "site"]);
+        assert_eq!(names, ["io.sample_id", "origin_id", "batch", "site"]);
         for (name, cells) in columns.as_object().unwrap() {
             let column = frame.columns.iter().find(|c| &c.name == name).unwrap();
             let found = column.values.iter().map(|cell| match cell {

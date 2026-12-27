@@ -71,6 +71,42 @@ pub fn row_numbers(rows: usize) -> Vec<String> {
 /// The member of a record that says which of its names nobody gave: `true` for all of them, or
 /// their list beside rows that have a name. It is not in the content identity of the dataset.
 pub const NUMBERED: &str = "numbered_rows";
+/// The member of a record with some rows of another dataset: what [`row_parent`] says of them.
+pub const PARENT: &str = "parent";
+/// Which rows a record has: the identity of the `dataset` that they come from, by its spectra and its
+/// targets, and the place of each row there, in `rows`. A dataset that is no part of another one is its
+/// own. Two rows are the same when both agree, or when the user gave them one name.
+pub fn row_parent(record: &Value) -> DatasetResult<Value> {
+    use sha2::{Digest, Sha256};
+    if record[PARENT].is_object() {
+        return Ok(record[PARENT].clone());
+    }
+    let record = normalize_dataset(record)?;
+    let data = &record["dataset"];
+    let cells = |array: &Value| array["values"].clone();
+    let source =
+        |source: &Value| ["array", "offsets", "presence_mask"].map(|part| cells(&source[part]));
+    let sources = data["sources"].as_array().into_iter().flatten();
+    let sources = sources.map(source).collect::<Vec<_>>();
+    let content = json!([sources, cells(&data["y"]), cells(&data["target_mask"])]);
+    let content = Sha256::digest(canonical_content_bytes(&content)?);
+    let rows = data["sample_ids"].as_array().map_or(0, Vec::len);
+    let rows = (0..rows).collect::<Vec<_>>();
+    Ok(json!({"dataset": format!("{content:x}"), "rows": rows}))
+}
+/// The [`PARENT`] of a record with the rows of this one that have these names. A row that this record
+/// leaves apart has its name for a place.
+pub fn parent_of_rows(record: &Value, names: &[String]) -> DatasetResult<Value> {
+    let mut parent = row_parent(record)?;
+    let ids = record["dataset"]["sample_ids"].as_array();
+    let ids = ids.into_iter().flatten().filter_map(Value::as_str);
+    let places = parent["rows"].as_array().into_iter().flatten().cloned();
+    let places = ids.zip(places).collect::<BTreeMap<_, _>>();
+    let place = |name: &String| places.get(name.as_str()).cloned();
+    let rows = names.iter().map(|name| place(name).unwrap_or(json!(name)));
+    parent["rows"] = rows.collect();
+    Ok(parent)
+}
 /// The names of a record that nobody gave. They say nothing outside its dataset. An origin that
 /// another row declares is a sample that the user named, also under such a name.
 pub fn unnamed_rows(record: &Value) -> BTreeSet<String> {
@@ -718,8 +754,11 @@ fn normalize_dataset_record(
             "origin_ids",
             "fold_ids",
         ],
-        &["copy_of", NUMBERED],
+        &["copy_of", NUMBERED, PARENT],
     )?;
+    if !out[PARENT].is_null() {
+        closed(&out[PARENT], &["dataset", "rows"], &[])?;
+    }
     match &out[NUMBERED] {
         Value::Bool(true) => {}
         Value::Null | Value::Bool(false) => _ = out.as_object_mut().unwrap().remove(NUMBERED),
@@ -1474,7 +1513,10 @@ pub fn dataset_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
 }
 
 fn dataset_content_bytes_normalized(mut normalized: Value) -> DatasetResult<Vec<u8>> {
-    normalized.as_object_mut().unwrap().remove(NUMBERED);
+    normalized
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != NUMBERED && key != PARENT);
     let raw = &mut normalized["dataset"];
     let u07 = raw["sources"]
         .as_array()
@@ -1903,11 +1945,8 @@ fn matrix_dataset_package_impl(
     } else {
         "origin_id"
     };
-    // A column of the user keeps its name.
-    let sample_key = match raw["metadata"].get("sample_id") {
-        Some(_) => "io.sample_id",
-        None => "sample_id",
-    };
+    // `sample_id` is a name for a column of the user.
+    let sample_key = "io.sample_id";
     let not_representable =
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
     let groups = raw["groups"]["values"].as_array().into_iter().flatten();

@@ -1062,12 +1062,6 @@ pub fn canonical_key(key: &str) -> Option<&str> {
         "params",
         "validation",
         "schema_version",
-        // The settings of nirs4all 1.10 that `repetitions` replaces.
-        "repetition_spec",
-        "relations",
-        "representations",
-        "fit_influence",
-        "experimental_relation_pipeline",
     ];
     if key == TARGET {
         return Some(TARGET_COLUMN);

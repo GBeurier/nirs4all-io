@@ -23,6 +23,9 @@ const unnamed=new Dataset({...runtimeFixture,numbered_rows:true});
 assert.equal(new Dataset(unnamed.toJSON()).toJSON().numbered_rows,true);
 assert.deepEqual(datasetContentBytes(unnamed),datasetContentBytes(runtimeFixture));
 assert.throws(()=>new Dataset({...runtimeFixture,numbered_rows:3}),/string identities/);
+const part=new Dataset({...runtimeFixture,parent:{dataset:'first',rows:[4,2]}});
+assert.deepEqual(part.toJSON().parent,{dataset:'first',rows:[4,2]});
+assert.deepEqual(datasetContentBytes(part),datasetContentBytes(runtimeFixture));
 if(process.argv[2]){
   const input=JSON.parse(fs.readFileSync(process.argv[2]));
   if(process.argv[3])assert.deepEqual(datasetContentBytes(JSON.parse(fs.readFileSync(process.argv[3]))),datasetContentBytes(input));
