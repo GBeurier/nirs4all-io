@@ -358,6 +358,10 @@ fn take<T: Clone>(cells: &[T], rows: &[usize]) -> Vec<T> {
     rows.iter().map(|row| cells[*row].clone()).collect()
 }
 
+fn unnamed_rows(rows: usize, given: usize) -> String {
+    format!("{rows} samples need one sample id each, got {given}")
+}
+
 fn unpaired_groups(given: usize, rows: usize) -> String {
     format!("`groups` has {given} values for {rows} rows: give one for each row")
 }
@@ -585,6 +589,9 @@ impl DatasetRows {
             *cells = take(cells, &rows);
         }
         if let Some(names) = &mut self.sample_ids {
+            if names.len() != count {
+                return Err(unnamed_rows(count, names.len()));
+            }
             *names = take(names, &rows);
         }
         if let Some(Groups::Rows(groups)) = &mut self.groups {
@@ -951,10 +958,7 @@ impl DatasetRows {
         };
         let count = measured + self.copies.len();
         if names.len() != count {
-            return Err(format!(
-                "{count} samples need one sample id each, got {}",
-                names.len()
-            ));
+            return Err(unnamed_rows(count, names.len()));
         }
         let counted = names[..measured]
             .iter()

@@ -444,25 +444,21 @@ def _warn_loading(full: dict) -> dict:
 
 
 def _native_arguments(input: Any, conventions: list[str] | None, name: str | None, base_dir: str | Path | None, limits: Any) -> tuple[Any, dict[str, Any]]:
-    """An input as the native reader takes it, with the arrays and the tables that it names, and the limits."""
-    from ._inputs import array_files, names_array_file, take_tables, yaml_config
-    source = input
+    """An input as the native reader takes it, with the arrays and DataFrames that it holds, and the limits."""
+    from ._inputs import take_tables, yaml_config
     input, config_base, limits = yaml_config(input, limits)
     native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
     if config_base is not None:
         native_input = _native_to_spec(native_input, conventions, name, base_dir or config_base)
         _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
-    elif isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
-        named = _native_to_spec(native_input, conventions, name)
-        if base_dir is not None or names_array_file(named):
-            native_input = named
-            _absolutize_dataset_spec_refs(native_input, Path(base_dir or Path(source).resolve().parent))
+    elif base_dir is not None and isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
+        native_input = _native_to_spec(native_input, conventions, name)
+        _absolutize_dataset_spec_refs(native_input, Path(base_dir))
     options: dict[str, Any] = {} if limits is None else {"limits": limits}
     if isinstance(native_input, dict):
         named, tables = take_tables(native_input)
-        if tables or names_array_file(named):
+        if tables:
             native_input = _native_to_spec(named, conventions, name)
-            tables += array_files(native_input, Path(base_dir or "."))
             options["tables"] = tables
     return native_input, options
 

@@ -7,7 +7,9 @@
 //! in-memory payloads.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
+use nirs4all_formats_core::ArrayFormat;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -279,6 +281,9 @@ pub fn infer_named_bytes(
             })
             .collect();
         assignments_to_spec_dict(&result, "dataset")
+    } else if files.len() == 1 && ArrayFormat::of(Path::new(&files[0].name)).is_some() {
+        let params = options.effective_file_params(&files[0].name)?;
+        single_matrix(&files[0].name, params, &mut plan)
     } else if files.len() == 1 {
         plan.structure = Some(Decision::new(
             "single_combined",
@@ -744,6 +749,20 @@ pub fn infer_browser_dataset(
     };
     annotate_browser_plan(&mut plan, selected, files, record_sets, secondary, &errors)?;
     Ok(plan)
+}
+
+/// The dataset of one NumPy or MATLAB file: a matrix without names, whose columns are all features.
+pub fn single_matrix(input: &str, params: Map<String, Value>, plan: &mut DatasetPlan) -> Value {
+    plan.structure = Some(Decision::new(
+        "single_combined",
+        0.7,
+        vec!["one matrix without names: every column is a feature".into()],
+    ));
+    let stem = Path::new(input).file_stem().unwrap_or_default();
+    json!({
+        "name": stem.to_string_lossy(),
+        "sources": [{"id": "data", "role": "features", "input": input, "params": params}],
+    })
 }
 
 fn infer_single_file(

@@ -127,6 +127,32 @@ pub(super) fn text_in_spectra(
         })
 }
 
+/// The columns of `bands` whose cells are all texts, dates or empty, with their first text. A
+/// column that is empty is not one of them: its values are missing.
+pub(super) fn text_columns(
+    df: &Frame,
+    bands: &[String],
+    decimal: impl Fn(&str, usize) -> char,
+) -> Vec<(String, String)> {
+    let bands: HashSet<&String> = bands.iter().collect();
+    let first_text = |column: &Column| {
+        let mut first = None;
+        for (row, cell) in column.values.iter().enumerate() {
+            let empty = matches!(cell, Cell::Str(text) if text.trim().is_empty());
+            if !empty && !is_missing(cell) {
+                let text = text_of(cell, decimal(&column.name, row))?;
+                first.get_or_insert_with(|| text.chars().take(40).collect());
+            }
+        }
+        first
+    };
+    let columns = df.columns.iter();
+    let columns = columns.filter(|c| !c.is_numeric_dtype() && bands.contains(&c.name));
+    columns
+        .filter_map(|column| Some((column.name.clone(), first_text(column)?)))
+        .collect()
+}
+
 /// The text of a cell that is no number.
 fn text_of(cell: &Cell, decimal: char) -> Option<&str> {
     let Cell::Str(text) = cell else { return None };

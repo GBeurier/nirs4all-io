@@ -193,6 +193,9 @@
         "strict_columns": {
           "type": "boolean"
         },
+        "text_is_metadata": {
+          "type": "boolean"
+        },
         "columns": {
           "oneOf": [
             {

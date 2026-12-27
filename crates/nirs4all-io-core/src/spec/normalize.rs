@@ -714,6 +714,31 @@ fn take_target_columns(config: &mut Map<String, Value>) -> Result<(), SpecError>
     Ok(())
 }
 
+/// Read `metadata_columns`, a name or a list, as a list of names.
+fn read_metadata_columns(config: &mut Map<String, Value>) -> Result<(), SpecError> {
+    let Some(columns) = config.remove("metadata_columns").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let names = as_list(&columns);
+    if names.iter().any(|name| !name.is_string()) {
+        return Err(SpecError::new(format!(
+            "metadata_columns is the name of a column or a list of names, got {}",
+            crate::pyfmt::py_repr(&columns)
+        )));
+    }
+    for partition in PARTITIONS {
+        let target = config.get(&format!("{partition}_target"));
+        if let Some(target) = target.filter(|target| names.contains(target)) {
+            return Err(SpecError::new(format!(
+                "target_column and metadata_columns both name {}; keep one of them",
+                crate::pyfmt::py_repr(target)
+            )));
+        }
+    }
+    config.insert("metadata_columns".into(), Value::Array(names));
+    Ok(())
+}
+
 /// Convert an alias-normalized legacy-keyed config into a DatasetSpec dict.
 pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     let mut spec = Map::new();
@@ -764,6 +789,12 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
         spec.insert("aggregate".into(), Value::Object(agg));
     }
 
+    let metadata = present("metadata_columns").map_or(vec![], as_list);
+    // A selection that is empty when the file has none of these columns.
+    let one_of = |names: &[Value]| {
+        let names = names.iter().filter_map(Value::as_str).map(regex::escape);
+        serde_json::json!({"regex": format!("^({})$", names.collect::<Vec<_>>().join("|"))})
+    };
     let mut sources: Vec<Value> = Vec::new();
     let mut first_feature_id: HashMap<&str, String> = HashMap::new();
     for partition in PARTITIONS {
@@ -802,34 +833,33 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
                 if let Some(params) = source_params(shared_params, x_params, i, x_inputs.len()) {
                     src.insert("params".into(), params);
                 }
+                // The columns with a role of their own are never features.
+                let mut cols = Vec::new();
                 if y_val.is_none() && y_filter.is_some() {
-                    src.insert("role".into(), Value::from("mixed"));
-                    src.insert("strict_columns".into(), Value::Bool(false));
-                    let mut cols = vec![
-                        serde_json::json!({"role": "targets", "select": y_filter.clone().unwrap()}),
-                    ];
-                    cols.push(serde_json::json!({
-                        "role": "features",
-                        "select": x_filter.clone().unwrap_or(Value::from("rest"))
-                    }));
-                    if x_filter.is_some() {
-                        cols.push(serde_json::json!({"role": "ignore", "select": "rest"}));
-                    }
-                    src.insert("columns".into(), Value::Array(cols));
+                    cols.push(serde_json::json!({"role": "targets", "select": y_filter}));
                 } else if let Some(target) = &target {
                     // The target is never a feature, whether or not this file has it.
-                    let own = i == 0 && y_val.is_none();
-                    let name = regex::escape(target.as_str().unwrap_or_default());
-                    let first = if own {
+                    cols.push(if i == 0 && y_val.is_none() {
                         serde_json::json!({"role": "targets", "select": [target]})
                     } else {
-                        serde_json::json!({"role": "ignore", "select": {"regex": format!("^{name}$")}})
+                        serde_json::json!({"role": "ignore", "select": one_of(&as_list(target))})
+                    });
+                    if i == 0 && x_filter.is_none() {
+                        src.insert("text_is_metadata".into(), Value::Bool(true));
+                    }
+                }
+                if !metadata.is_empty() {
+                    // The first file must have them: a wrong name is then refused.
+                    let select = match first_feature_id.is_empty() && i == 0 {
+                        true => Value::from(metadata.clone()),
+                        false => one_of(&metadata),
                     };
+                    let role = if i == 0 { "metadata" } else { "ignore" };
+                    cols.push(serde_json::json!({"role": role, "select": select}));
+                }
+                if !cols.is_empty() {
                     let features = x_filter.clone().unwrap_or(Value::from("rest"));
-                    let mut cols = vec![
-                        first,
-                        serde_json::json!({"role": "features", "select": features}),
-                    ];
+                    cols.push(serde_json::json!({"role": "features", "select": features}));
                     if x_filter.is_some() {
                         cols.push(serde_json::json!({"role": "ignore", "select": "rest"}));
                     }
@@ -934,7 +964,8 @@ pub fn complete_folder_spec(
     if let Some(params) = config.remove("params") {
         config.entry("global_params").or_insert(params);
     }
-    let selects = |key: &&String| key.ends_with("_filter") || *key == "target_column";
+    let columns = ["target_column", "metadata_columns"];
+    let selects = |key: &&String| key.ends_with("_filter") || columns.contains(&key.as_str());
     let data = |key: &&String| DATA_KEYS.contains(&key.as_str());
     let refused = |key: &&String| (selects(key) || data(key)) && !is_empty(&config[*key]);
     if let Some(key) = config.keys().find(refused) {
@@ -997,6 +1028,7 @@ fn refuse_one_file_for_two_partitions(config: &Map<String, Value>) -> Result<(),
 pub fn canonical_key(key: &str) -> Option<&str> {
     const OTHERS: &[&str] = &[
         "target_column",
+        "metadata_columns",
         "partition",
         "partitions",
         "sample_index",
@@ -1030,6 +1062,15 @@ pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
     if super::shorthand::is_short_form(&aliased) {
         aliased = super::shorthand::expand(aliased)?;
     } else if aliased.contains_key("sources") {
+        if aliased
+            .get("metadata_columns")
+            .is_some_and(|v| !is_empty(v))
+        {
+            return Err(SpecError::new(
+                "metadata_columns is not read beside sources with an 'input'; write the 'columns' \
+                 of the source, as {metadata: [plot], targets: [protein], features: rest}",
+            ));
+        }
         return Ok(Value::Object(aliased));
     }
     const LEGACY: &[&str] = &[
@@ -1046,6 +1087,7 @@ pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
     ];
     if LEGACY.iter().any(|k| aliased.contains_key(*k)) {
         take_target_columns(&mut aliased)?;
+        read_metadata_columns(&mut aliased)?;
         refuse_one_file_for_two_partitions(&aliased)?;
         Ok(legacy_to_spec_dict(&aliased))
     } else {

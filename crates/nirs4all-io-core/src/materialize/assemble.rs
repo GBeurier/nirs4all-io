@@ -23,8 +23,8 @@ mod records;
 use block::encode_categorical;
 use block::{assemble_block, slice_block};
 use missing::{
-    apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_in_spectra,
-    text_to_missing,
+    apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_columns,
+    text_in_spectra, text_to_missing,
 };
 #[cfg(test)]
 use partitions::mask_from_index_lists;
@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::conventions::engine::get_stem;
 use crate::spec::dataset_spec::{
-    AggregateSpec, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
+    AggregateSpec, ColumnRole, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
 };
 use crate::spec::enums::{
     Cardinality, Coverage, HeaderUnit, MergeMode, NaPolicy, Role, SourceKind,
@@ -44,12 +44,12 @@ use crate::spec::enums::{
 use crate::spec::selectors::Selector;
 use crate::spec::SpecError;
 use indexmap::{IndexMap, IndexSet};
+use nirs4all_formats_core::ArrayFile;
 use serde_json::{Map, Value};
 
+use super::arrays::array_table;
 use super::folds::Fold;
-#[cfg(test)]
-use super::frame::Column;
-use super::frame::{Cell, Frame, Matrix};
+use super::frame::{Cell, Column, Frame, Matrix};
 use super::join::{
     concat_features_with_limits, concat_samples_with_limits, join_tables_with_limits,
     merge_by_key_with_limits,
@@ -63,7 +63,7 @@ use super::numeric::NumericStorageOptions;
 
 /// A source payload supplied in-memory instead of a file path.
 ///
-/// Adding `Rows` or `Members` is a breaking Rust source API change for external
+/// Adding `Rows`, `Arrays` or `Members` is a breaking Rust source API change for external
 /// exhaustive matches. It changes no C ABI, JSON transport or artifact schema.
 pub enum SourcePayload {
     /// Raw CSV/tabular bytes the formats layer won't decode (y/metadata tables).
@@ -73,6 +73,8 @@ pub enum SourcePayload {
     Frame(Frame),
     /// A facade-decoded spreadsheet; each source selects its worksheet.
     Sheets(Vec<Sheet>),
+    /// The arrays of a decoded NumPy or MATLAB file; each source chooses one.
+    Arrays(ArrayFile),
     /// Explicit scalar row objects, distinct from decoded Formats records.
     /// Columns follow first-seen key order; under `preserve_order`, different
     /// input key orders can produce different tables and fingerprints. Declare
@@ -457,6 +459,10 @@ fn frame_full(f: &Frame) -> Value {
     serde_json::json!({ "n_rows": f.n_rows, "columns": columns })
 }
 
+/// Where a user names a column that is not a band. A request for one table has its own key.
+pub const METADATA_KEYS: &str =
+    "in 'metadata_columns' of the configuration or in 'metadata' beside 'target'";
+
 struct SourceTable {
     source_id: String,
     df: Frame,
@@ -475,6 +481,10 @@ struct SourceTable {
     /// Original source positions to remove, applied only after all sources align.
     remove_rows: Option<Vec<bool>>,
     first_row: FirstRow,
+    /// The columns of texts that became metadata, with their first text.
+    text_metadata: Vec<(String, String)>,
+    /// The features with a word as their name among wavelengths.
+    word_features: Vec<String>,
     findings: Map<String, Value>,
 }
 
@@ -500,7 +510,11 @@ fn first_row_kind(
 ) -> FirstRow {
     let params = effective_params(&spec.params, &source.params);
     let has_names = |table: &InMemorySource| {
-        source.input == table.name && matches!(table.payload, SourcePayload::Frame(_))
+        source.input == table.name
+            && matches!(
+                table.payload,
+                SourcePayload::Frame(_) | SourcePayload::Arrays(_)
+            )
     };
     let generated = params.has_header == Some(false)
         || source.merge != MergeMode::None
@@ -757,14 +771,14 @@ fn unique_match<'a>(
 /// Decode one in-memory source into a [`Frame`].
 fn frame_from_source(
     src: &InMemorySource,
-    source_id: &str,
+    source: &SourceSpec,
     params: &LoadingParams,
     tabular_limits: Option<TabularReadLimits>,
     lexical_keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     match read_payload(src, params)? {
         SourcePayload::Bytes(bytes) => {
-            refuse_undeclared_delimiter(bytes, params, source_id, &src.name)?;
+            refuse_undeclared_delimiter(bytes, params, &source.id, &src.name)?;
             read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys)
         }
         SourcePayload::Frame(frame) => {
@@ -774,6 +788,11 @@ fn frame_from_source(
             frame_with_params(frame, params)
         }
         SourcePayload::Sheets(sheets) => read_sheet(sheets, params, tabular_limits),
+        SourcePayload::Arrays(file) => {
+            let by_sample = source.role != Role::Features;
+            let table = array_table(file, &src.name, params, by_sample, tabular_limits)?;
+            frame_with_params(&table, params)
+        }
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
         SourcePayload::Records(records) => {
             let signal = select_signal(records, params, &src.name)?;
@@ -808,7 +827,8 @@ fn frame_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String>>
     }
 }
 
-fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, SpecError> {
+/// Apply the loading parameters to a table that has its own types.
+pub fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, SpecError> {
     let mut out = if let Some(columns) = frame_requested_columns(params)? {
         for name in &columns {
             if !frame.has_column(name) {
@@ -852,7 +872,7 @@ fn load_source_frame_mem(
     let lexical_keys = source_lexical_keys(source, spec);
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
+        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     for frame in &frames {
         if let Some(report) = super::loaders::ignored_input_na_report(frame) {
@@ -1278,6 +1298,26 @@ fn build_source_table(
             roles.push((identity_column.to_string(), "metadata".to_string()));
         }
     }
+    let bands = |roles: &[(String, String)], df: &Frame| -> Vec<String> {
+        let is_band = |name: &String| roles.iter().any(|(c, r)| c == name && r == "features");
+        df.column_names().into_iter().filter(is_band).collect()
+    };
+    let decimal = |column: &str, row: usize| numeric_scope.decimal(column, row);
+    let mut text_metadata = Vec::new();
+    if source.text_is_metadata {
+        let features = bands(&roles, &df);
+        let texts = text_columns(&df, &features, decimal);
+        // When every column is text, the decimal mark is wrong and the refusal shows a cell.
+        if texts.len() < features.len() {
+            for (column, role) in &mut roles {
+                if texts.iter().any(|(name, _)| name == column) {
+                    *role = "metadata".into();
+                }
+            }
+            text_metadata = texts;
+        }
+    }
+    let word_features = word_features(source, &df, &bands(&roles, &df), decimal);
     let features: Vec<&str> = roles
         .iter()
         .filter(|(_, role)| role == "features")
@@ -1297,10 +1337,6 @@ fn build_source_table(
     if source.role == Role::Metadata && na.policy != NaPolicy::RemoveSample {
         na.policy = NaPolicy::Ignore;
     }
-    let bands = |roles: &[(String, String)], df: &Frame| -> Vec<String> {
-        let is_band = |name: &String| roles.iter().any(|(c, r)| c == name && r == "features");
-        df.column_names().into_iter().filter(is_band).collect()
-    };
     let before = bands(&roles, &df);
     let mut findings = Map::new();
     if let Some((column, row, text)) = text_in_spectra(&df, &before, |column, row| {
@@ -1371,8 +1407,38 @@ fn build_source_table(
         variations,
         remove_rows,
         first_row,
+        text_metadata,
+        word_features,
         findings,
     })
+}
+
+/// The features of numbers whose name is a word when the names of most features are wavelengths,
+/// unless the source names its features.
+fn word_features(
+    source: &SourceSpec,
+    df: &Frame,
+    features: &[String],
+    decimal: impl Fn(&str, usize) -> char,
+) -> Vec<String> {
+    let named = |one: &ColumnRole| one.role == Role::Features && one.select != Selector::Rest;
+    if source.columns.iter().any(named) {
+        return vec![];
+    }
+    let is_word = |name: &&String| {
+        // `1000#1` is a second column `1000`.
+        let bare = name.split_once('#').map_or(name.as_str(), |(bare, _)| bare);
+        let number = super::frame::numeric_view(bare, decimal(name, 0)).into_owned();
+        crate::bands::band_positions(&[number]).is_none()
+    };
+    let mut words: Vec<String> = features.iter().filter(is_word).cloned().collect();
+    // Spectra have more wavelengths than words. In a table of measurements or of markers, a word
+    // is the usual name of a feature.
+    if words.len() * 2 >= features.len() {
+        return vec![];
+    }
+    words.retain(|name| df.column(name).is_some_and(Column::is_numeric_dtype));
+    words
 }
 
 /// The metadata columns of the first source of a specification, which needs no spectra.
@@ -1467,7 +1533,7 @@ fn read_variation_frame_mem(
     let lexical_keys = HashSet::new();
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
+        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     let names: Vec<String> = (0..frames.len()).map(|i| i.to_string()).collect();
     let scope = NumericScope::inputs(
@@ -1780,6 +1846,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     warn_names_with_spaces(&mut assembled);
     warn_lost_samples(spec, &tables, &mut assembled.warnings);
     warn_targets_among_spectra(spec, &tables, &mut assembled.warnings);
+    warn_columns_beside_bands(spec, &tables, &mut assembled.warnings);
     let found = tables
         .iter()
         .filter(|(_, table)| !table.findings.is_empty());
@@ -1800,7 +1867,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     Ok(assembled)
 }
 
-/// Warn when one file gives the same column as a feature and as a target.
+/// Warn when one table gives the same column as a feature and as a target. A file can hold several.
 fn warn_targets_among_spectra(
     spec: &DatasetSpec,
     tables: &IndexMap<String, SourceTable>,
@@ -1812,9 +1879,15 @@ fn warn_targets_among_spectra(
         let held = roles.iter().filter(|(_, held)| held == role);
         held.map(|(name, _)| name.as_str()).collect()
     };
+    let chosen = |source: &SourceSpec| {
+        let format = effective_params(&spec.params, &source.params).format.values;
+        ["member", "sheet_name", "key", "variable"].map(|option| format.get(option).cloned())
+    };
     for source in &spec.sources {
         let targets = columns(source, "targets");
-        for other in spec.sources.iter().filter(|o| o.input == source.input) {
+        let same_table =
+            |other: &&SourceSpec| other.input == source.input && chosen(other) == chosen(source);
+        for other in spec.sources.iter().filter(same_table) {
             let spectra = columns(other, "features");
             let both: Vec<&str> = targets
                 .iter()
@@ -1830,6 +1903,64 @@ fn warn_targets_among_spectra(
                 ));
             }
         }
+    }
+}
+
+/// Say which columns of texts became metadata, and which columns of numbers stay features beside
+/// wavelengths although their name is a word. The files with the same columns share a message.
+fn warn_columns_beside_bands(
+    spec: &DatasetSpec,
+    tables: &IndexMap<String, SourceTable>,
+    warnings: &mut Vec<String>,
+) {
+    let mut texts: IndexMap<Vec<&str>, (Vec<String>, &str)> = IndexMap::new();
+    let mut words: IndexMap<Vec<&str>, Vec<String>> = IndexMap::new();
+    for source in &spec.sources {
+        let Some(table) = tables.get(&source.id) else {
+            continue;
+        };
+        let file = crate::pyfmt::py_str_scalar(&source.input);
+        if let Some((_, text)) = table.text_metadata.first() {
+            let names = table.text_metadata.iter().map(|(name, _)| name.as_str());
+            let entry = texts.entry(names.collect()).or_insert((vec![], text));
+            entry.0.push(file.clone());
+        }
+        // `warn_targets_among_spectra` speaks of a target of the same file.
+        let same = spec.sources.iter().filter(|o| o.input == source.input);
+        let same = same.filter_map(|other| tables.get(&other.id));
+        let targets: HashSet<&str> = same
+            .flat_map(|table| &table.roles)
+            .filter(|(_, role)| role == "targets")
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let named = table.word_features.iter().map(String::as_str);
+        let named: Vec<&str> = named.filter(|name| !targets.contains(name)).collect();
+        if !named.is_empty() {
+            words.entry(named).or_default().push(file);
+        }
+    }
+    // Five names show which columns they are.
+    let listed = |names: &[&str]| {
+        let shown = names.iter().take(5).map(|name| format!("'{name}'"));
+        let more = if names.len() > 5 { ", ..." } else { "" };
+        format!("{}{more}", shown.collect::<Vec<_>>().join(", "))
+    };
+    for (names, (files, text)) in texts {
+        warnings.push(format!(
+            "{}: {} column(s) hold text, as '{text}', and are read as metadata, not as spectra: {}",
+            files.join(", "),
+            names.len(),
+            listed(&names),
+        ));
+    }
+    for (names, files) in words {
+        warnings.push(format!(
+            "{}: {} column(s) of numbers have a word as their name and are features beside the \
+             wavelengths: {}; to leave them out of the spectra, name them {METADATA_KEYS}",
+            files.join(", "),
+            names.len(),
+            listed(&names),
+        ));
     }
 }
 

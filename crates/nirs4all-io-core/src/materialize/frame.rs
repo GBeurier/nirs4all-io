@@ -803,15 +803,22 @@ impl Frame {
         Ok(matrix)
     }
 
+    /// The declared type of these columns. Numbers of several types are read as float64, each checked with its own type.
     pub fn numeric_source_dtype(&self, names: &[String]) -> Option<String> {
         let dtypes = names
             .iter()
             .map(|name| self.column(name).and_then(|c| c.source_dtype.clone()))
             .collect::<HashSet<_>>();
-        if dtypes.len() > 1 {
-            Some("mixed".into())
-        } else {
+        if dtypes.len() < 2 {
             dtypes.into_iter().next().flatten()
+        } else if dtypes.iter().all(|dtype| {
+            dtype
+                .as_deref()
+                .is_some_and(super::numeric::is_numeric_dtype)
+        }) {
+            Some("float64".into())
+        } else {
+            Some("mixed".into())
         }
     }
 
