@@ -663,7 +663,7 @@ fn metadata_columns_declare_the_groups_of_a_record() {
     gap["dataset"]["partitions"]["values"] = json!(["train", "train", "train", "test"]);
     let told = declare_groups(&mut gap, &columns(&["plot"])).unwrap();
     assert!(
-        told[0].starts_with("1 of 4 rows have no `plot`"),
+        told[0].starts_with("1 of 3 training rows have no label in 'plot'"),
         "{told:?}"
     );
     let labels = json!(["1", "2", "train rows without plot", "3"]);

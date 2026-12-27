@@ -391,6 +391,18 @@ pub(crate) fn assemble_with_budget_and_storage(
     )
 }
 
+/// The metadata columns of the one source of a specification.
+pub(crate) fn metadata_with_budget(
+    spec: &DatasetSpec,
+    base_dir: &Path,
+    budget: &mut ReadBudget,
+    supplied: Vec<InMemorySource>,
+) -> Result<nirs4all_io_core::materialize::Frame, SpecError> {
+    let sources = gather_sources(spec, base_dir, budget, supplied)?;
+    let limits = Some(budget.limits.tabular());
+    nirs4all_io_core::materialize::read_metadata(spec, &sources, limits)
+}
+
 pub(crate) fn package_with_budget_and_storage(
     spec: &DatasetSpec,
     base_dir: &Path,

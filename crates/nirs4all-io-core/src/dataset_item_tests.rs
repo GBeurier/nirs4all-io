@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+use serde_json::{json, Value};
+
+use super::*;
+
+fn read(rows: Value, matrices: Value) -> Result<DatasetItem> {
+    let Value::Object(rows) = rows else {
+        panic!("an object of fields")
+    };
+    dataset_item(declared_rows(
+        rows,
+        serde_json::from_value(matrices).unwrap(),
+    )?)
+}
+
+fn data(rows: Value, matrices: Value) -> Value {
+    read(rows, matrices).unwrap().item["dataset"]["dataset"].take()
+}
+
+const X: [[f64; 2]; 3] = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]];
+
+#[test]
+fn a_matrix_alone_is_a_dataset() {
+    let made = data(json!({"name": "corn"}), json!([[[1.5, null], [3, 4]]]));
+    let source = &made["sources"][0];
+    assert_eq!(source["array"]["shape"], json!([2, 2]));
+    assert_eq!(source["array"]["values"], json!([[1.5, null], [3.0, 4.0]]));
+    assert_eq!(made["partitions"]["values"], json!(["train", "train"]));
+    let test = data(json!({"partitions": ["test"]}), json!([X]));
+    assert_eq!(
+        test["partitions"]["values"],
+        json!(["test", "test", "test"])
+    );
+}
+
+#[test]
+fn positions_are_numbers_and_groups_are_values_or_a_column() {
+    let source = json!([{"headers": [1100, 1102.5], "unit": "nm"}]);
+    let rows = json!({"sources": source, "groups": ["b", "a", "b"], "targets": [[1, 2, 3]], "target_names": ["protein"]});
+    let made = data(rows, json!([X]));
+    assert_eq!(
+        made["sources"][0]["axis_coordinates"],
+        json!({"feature": [1100.0, 1102.5]})
+    );
+    assert_eq!(made["groups"]["values"], json!(["b", "a", "b"]));
+    assert_eq!(made["target_names"], json!(["protein"]));
+    let column = json!({"groups": "plot", "metadata": {"plot": ["b", "a", "b"]}});
+    assert_eq!(data(column, json!([X]))["groups"], made["groups"]);
+
+    // The groups follow the rows of a chosen partition, and a missing one is named.
+    let rows = json!({"groups": [1, null, 3], "partitions": {"train": [2, 1], "test": [0]}});
+    let made = read(rows, json!([X])).unwrap();
+    let data = &made.item["dataset"]["dataset"];
+    assert_eq!(
+        data["groups"]["values"],
+        json!(["3", "train rows without groups", "1"])
+    );
+    assert_eq!(
+        data["sources"][0]["array"]["values"],
+        json!([X[2], X[1], X[0]])
+    );
+    assert!(made.warnings[0].starts_with("1 of 2 training rows have no label in 'groups'"));
+}
+
+#[test]
+fn a_fold_has_the_names_of_the_user_or_of_the_record() {
+    let folds = |rows: Value| read(rows, json!([X])).unwrap().item["folds"].take();
+    let named = json!([{"fold_id": "a", "train_sample_ids": ["s0", "s1"], "validation_sample_ids": ["s2"]}]);
+    assert_eq!(folds(json!({"folds": named})), named);
+    let numbers = json!({"folds": [[[0, 1], [2]]]});
+    assert_eq!(folds(numbers)[0]["validation_sample_ids"], json!(["s2"]));
+    let own = json!({"sample_ids": [10, 11, 12], "folds": [[[10], ["12"]]]});
+    let expected =
+        json!([{"fold_id": "fold0", "train_sample_ids": ["10"], "validation_sample_ids": ["12"]}]);
+    assert_eq!(folds(own), expected);
+    let lost = read(json!({"folds": [[["s0"], ["s9"]]]}), json!([X])).unwrap_err();
+    assert!(lost.contains("as s9: write the names"), "{lost}");
+}
+
+#[test]
+fn the_rows_of_another_partition_are_operands_of_a_transfer() {
+    let rows = json!({"partitions": ["train", "slave", "train"]});
+    let made = read(rows, json!([X, [[7], [8], [9]]])).unwrap().item;
+    let domain = &made["operands"]["domains"]["slave"];
+    assert_eq!(domain["mode"], "partition");
+    assert_eq!(domain["rows"], json!({"slave:0": [3.0, 4.0, 8.0]}));
+    assert_eq!(made["row_numbers"], json!([0, 2]));
+    let sources = &made["dataset"]["dataset"]["sources"];
+    assert_eq!(sources[0]["array"]["values"], json!([X[0], X[2]]));
+    assert_eq!(sources[1]["array"]["values"], json!([[7.0], [9.0]]));
+}
+
+#[test]
+fn what_a_user_declares_goes_over_the_rows_of_a_file() {
+    let Value::Object(file) =
+        json!({"name": "file", "targets": [[1, 2, 3]], "metadata": {"plot": ["a", "a", "b"]}})
+    else {
+        unreachable!()
+    };
+    let mut read = declared_rows(file, vec![X.map(|row| row.map(Some).to_vec()).to_vec()]).unwrap();
+    let declare = |read: &mut FileRows, declared: Value| {
+        declare_over(read, declared.as_object().unwrap().clone())
+    };
+    let more = json!({"task_type": "classification", "repetition": "plot", "metadata": {"site": ["x", "y", "z"]}});
+    declare(&mut read, more).unwrap();
+    let refused = declare(&mut read.clone(), json!({"sources": []})).unwrap_err();
+    assert!(refused.contains("the files give the `sources`"));
+    let made = dataset_item(read).unwrap().item;
+    assert_eq!(made["repetition"], "plot");
+    assert_eq!(made["dataset"]["origin_ids"], json!(["a", "a", "b"]));
+    let data = &made["dataset"]["dataset"];
+    assert_eq!(
+        (&data["name"], &data["y"]["dtype"]),
+        (&json!("file"), &json!("int64"))
+    );
+    assert_eq!(data["metadata"].as_object().unwrap().len(), 2);
+}
+
+#[test]
+fn a_refusal_names_what_is_wrong() {
+    for (rows, matrices, expected) in [
+        (
+            json!({}),
+            json!([[[1, 2], [3]]]),
+            "2 columns in its first row and 1 in the row 1",
+        ),
+        (json!({}), json!([[]]), "is empty"),
+        (
+            json!({"sources": [{}, {}]}),
+            json!([X]),
+            "2 sources need one matrix each, got 1",
+        ),
+        (
+            json!({"sources": [{"headers": [1]}]}),
+            json!([X]),
+            "1 positions or names for 2 columns",
+        ),
+        (
+            json!({"groups": ["a"]}),
+            json!([X]),
+            "`groups` has 1 values for 3 rows",
+        ),
+        (
+            json!({"colour": "red"}),
+            json!([X]),
+            "unknown field `colour`",
+        ),
+        (
+            json!({"targets": [[1, 2, 3]], "target_names": ["a", "b"]}),
+            json!([X]),
+            "one name each, got 2",
+        ),
+    ] {
+        let found = read(rows, matrices).unwrap_err();
+        assert!(found.contains(expected), "{found}");
+    }
+}

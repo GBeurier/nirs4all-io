@@ -26,8 +26,8 @@ pub use projection::{ExecutedProjectionIdentityV1, EXECUTED_PROJECTION_PROFILE};
 pub use assemble::{
     assemble_in_memory, assemble_in_memory_with_storage,
     assemble_in_memory_with_storage_and_tabular_limits, assemble_in_memory_with_tabular_limits,
-    AssembledDataset, FoldProvenance, IdentityProvenance, InMemorySource, PartitionBlock,
-    SourcePayload, ASSEMBLED_DATASET_VERSION,
+    read_metadata, AssembledDataset, FoldProvenance, IdentityProvenance, InMemorySource,
+    PartitionBlock, SourcePayload, ASSEMBLED_DATASET_VERSION,
 };
 pub use folds::{parse_fold_str, Fold};
 pub use frame::{Cell, Column, Frame, Matrix};

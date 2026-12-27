@@ -313,9 +313,7 @@ pub fn load_assembled_with_limits(
     limits: LoadLimits,
 ) -> Result<AssembledDataset, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
-    let (spec, base) = to_spec_with_budget(input, conventions, name, &mut budget)?;
-    validate_spec(&spec)?;
-    check_generated_identity(input, &spec, &base, limits)?;
+    let (spec, base) = checked_spec(input, conventions, name, &mut budget)?;
     assemble_with_budget(&spec, &base, &mut budget)
 }
 
@@ -340,37 +338,40 @@ pub fn load_package_with_tables(
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
     tables: Vec<InMemorySource>,
 ) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
-    load_spec_and_package(input, conventions, name, limits, options, tables)
-        .map(|(_, package)| package)
+    let mut budget = ReadBudget::new(limits)?;
+    let (spec, base) = checked_spec(input, conventions, name, &mut budget)?;
+    package_of(&spec, &base, &mut budget, options, tables)
 }
 
-fn load_spec_and_package(
+fn checked_spec(
     input: &Input,
     conventions: Option<&[String]>,
     name: Option<&str>,
-    limits: LoadLimits,
+    budget: &mut ReadBudget,
+) -> Result<(DatasetSpec, PathBuf), SpecError> {
+    let (spec, base) = to_spec_with_budget(input, conventions, name, budget)?;
+    validate_spec(&spec)?;
+    check_generated_identity(input, &spec, &base, budget.limits)?;
+    Ok((spec, base))
+}
+
+fn package_of(
+    spec: &DatasetSpec,
+    base: &Path,
+    budget: &mut ReadBudget,
     options: &nirs4all_io_core::materialize::NumericStorageOptions,
     tables: Vec<InMemorySource>,
-) -> Result<(DatasetSpec, nirs4all_io_core::materialize::DatasetPackage), SpecError> {
-    let mut budget = ReadBudget::new(limits)?;
-    let (spec, base) = to_spec_with_budget(input, conventions, name, &mut budget)?;
-    validate_spec(&spec)?;
-    check_generated_identity(input, &spec, &base, limits)?;
+) -> Result<nirs4all_io_core::materialize::DatasetPackage, SpecError> {
     let mut read = spec.clone();
     keep_missing_cells(&mut read, &tables);
-    let package = crate::materialize::assemble::package_with_budget_and_storage(
-        &read,
-        &base,
-        &mut budget,
-        options,
-        tables,
-    )?;
-    Ok((spec, package))
+    crate::materialize::assemble::package_with_budget_and_storage(
+        &read, base, budget, options, tables,
+    )
 }
 
 /// Keep the missing cells of the tables in memory, unless the configuration declares a policy.
 /// Their name is `<key>`, and a table that the host read from a file has the name of the file.
-fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
+pub(crate) fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
     use nirs4all_io_core::spec::enums::NaPolicy;
 
     if spec.params.na.policy != NaPolicy::Auto {
@@ -399,12 +400,30 @@ fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
 /// a policy, or with `abort`, a text among the spectra is refused. `abort` refuses it among the targets
 /// too.
 ///
+/// The sources of a configuration with `repetitions` have their own table of scans: see
+/// [`Repetitions`](nirs4all_io_core::source_scans::Repetitions).
+///
 /// [`DatasetRows::record`]: nirs4all_io_core::dataset_rows::DatasetRows::record
 pub fn load_rows(
     input: &Input,
     conventions: Option<&[String]>,
     name: Option<&str>,
     limits: LoadLimits,
+    tables: Vec<InMemorySource>,
+) -> Result<nirs4all_io_core::file_rows::FileRows, SpecError> {
+    let mut budget = ReadBudget::new(limits)?;
+    let (spec, base) = checked_spec(input, conventions, name, &mut budget)?;
+    match &spec.repetitions {
+        Some(how) => crate::scans::load_scans(&spec, how, &base, &mut budget, tables),
+        None => read_rows(&spec, &base, &mut budget, tables),
+    }
+}
+
+/// The rows of a specification: see [`load_rows`].
+pub(crate) fn read_rows(
+    spec: &DatasetSpec,
+    base: &Path,
+    budget: &mut ReadBudget,
     tables: Vec<InMemorySource>,
 ) -> Result<nirs4all_io_core::file_rows::FileRows, SpecError> {
     use nirs4all_io_core::spec::dataset_spec::SourceSpec;
@@ -415,8 +434,7 @@ pub fn load_rows(
         features: Some(nirs4all_io_core::NumericStorage::Float64),
         ..Default::default()
     };
-    let (spec, package) =
-        load_spec_and_package(input, conventions, name, limits, &options, tables)?;
+    let package = package_of(spec, base, budget, &options, tables)?;
     let policy = |source: &SourceSpec| {
         nirs4all_io_core::materialize::effective_params(&spec.params, &source.params)
             .na

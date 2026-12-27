@@ -1375,6 +1375,22 @@ fn build_source_table(
     })
 }
 
+/// The metadata columns of the first source of a specification, which needs no spectra.
+pub fn read_metadata(
+    spec: &DatasetSpec,
+    sources: &[InMemorySource],
+    limits: Option<TabularReadLimits>,
+) -> Result<Frame, SpecError> {
+    let source = &spec.sources[0];
+    let options = NumericStorageOptions::default();
+    let table = build_source_table(source, spec, sources, &mut Vec::new(), limits, &options)?;
+    let columns = table.roles.into_iter();
+    let columns = columns.filter(|(_, role)| role == "metadata");
+    Ok(table
+        .df
+        .select(&columns.map(|(name, _)| name).collect::<Vec<_>>()))
+}
+
 /// The spectra of the same partition that `header_unit: none` declares without an axis,
 /// for targets or metadata that do not say whether they have a header row.
 fn spectra_without_header<'a>(
@@ -1617,6 +1633,9 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     tabular_limits: Option<TabularReadLimits>,
     options: &NumericStorageOptions,
 ) -> Result<AssembledDataset, SpecError> {
+    if spec.repetitions.is_some() {
+        return Err(SpecError::new("repetitions: `load_rows` joins the scans of the sources. This function keeps the rows of the files, which are not those of the samples"));
+    }
     let mut audits: Vec<Value> = Vec::new();
     let mut tables: IndexMap<String, SourceTable> = IndexMap::new();
     for s in &spec.sources {

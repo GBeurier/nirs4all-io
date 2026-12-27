@@ -34,10 +34,10 @@ pub(super) fn is_short_form(config: &Map<String, Value>) -> bool {
 }
 
 /// One feature file: its path, its partition and its parameters.
-struct FeatureFile {
-    path: Value,
-    partition: &'static str,
-    params: Map<String, Value>,
+pub(super) struct FeatureFile {
+    pub path: Value,
+    pub partition: &'static str,
+    pub params: Map<String, Value>,
 }
 
 fn partition_of_name(path: &str) -> Result<&'static str, SpecError> {
@@ -137,7 +137,7 @@ fn listed_files(
 }
 
 /// The files of one entry of `sources` or `variations`.
-fn entry_files(owner: &str, entry: &Value) -> Result<Vec<FeatureFile>, SpecError> {
+pub(super) fn entry_files(owner: &str, entry: &Value) -> Result<Vec<FeatureFile>, SpecError> {
     if !entry.is_object() {
         return Err(SpecError::new(format!("{owner} must be a mapping")));
     }

@@ -34,19 +34,21 @@ pub struct DatasetRows {
     pub sample_ids: Option<Vec<Value>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
+    /// The name of each target. By default `y`, or `y0`, `y1` and so on.
+    pub target_names: Vec<String>,
     /// The cells of each metadata column. The last partitions can have none.
     pub metadata: Map<String, Value>,
     /// The last rows are copies: the row that each one copies.
     pub copies: Vec<usize>,
-    /// The names of the training rows and of the validation rows of each fold.
-    pub folds: Vec<(Vec<Value>, Vec<Value>)>,
+    /// The rows of each fold, by their `sample_ids`, or by the names of the record.
+    pub folds: Vec<RowFold>,
     /// `regression`, `binary`, `multiclass` or `classification`. Without it, the models decide.
     pub task_type: Option<String>,
     /// Refuse a text among the numbers of a regression, instead of reading it as a missing value.
     pub refuse_missing: bool,
     pub identity: IdentityColumns,
-    /// The metadata column of the groups that every fold keeps whole. By default the `group_id`.
-    pub groups: Option<String>,
+    /// The groups that every fold keeps whole. By default the `group_id`.
+    pub groups: Option<Groups>,
     /// The metadata column whose rows count once in the scores.
     pub independent_unit_ids: Option<String>,
     /// The metadata column that names the sample of each scan.
@@ -61,11 +63,68 @@ pub struct RowSource {
     pub name: Option<String>,
     /// Its rows and its columns.
     pub shape: (usize, usize),
+    /// The names of the columns, or their positions as numbers.
+    #[serde(deserialize_with = "header_texts")]
     pub headers: Option<Vec<String>>,
     /// The declared unit of the headers.
     pub unit: Option<String>,
     /// The signal that the user or the file declared.
     pub signal: Option<String>,
+    /// The rows of the matrix that the source does not have. Their cells are 0.
+    pub absent: Vec<usize>,
+}
+
+/// Positions are numbers for a host, and text in a file.
+fn header_texts<'de, D: serde::Deserializer<'de>>(
+    headers: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    let headers = Option::<Vec<Value>>::deserialize(headers)?;
+    Ok(headers.map(|headers| headers.iter().map(py_str_scalar).collect()))
+}
+
+/// The training rows and the validation rows of a fold. A fold without a name gets its number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RowFold {
+    Pair(Vec<Value>, Vec<Value>),
+    Named {
+        fold_id: Option<String>,
+        train_sample_ids: Vec<Value>,
+        validation_sample_ids: Vec<Value>,
+    },
+}
+
+impl RowFold {
+    fn sides(&self) -> (&[Value], &[Value]) {
+        match self {
+            Self::Pair(train, held) => (train, held),
+            Self::Named {
+                train_sample_ids: train,
+                validation_sample_ids: held,
+                ..
+            } => (train, held),
+        }
+    }
+
+    fn name(&self, number: usize) -> String {
+        match self {
+            Self::Named {
+                fold_id: Some(name),
+                ..
+            } => name.clone(),
+            _ => format!("fold{number}"),
+        }
+    }
+}
+
+/// The groups of the rows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Groups {
+    /// The name of the metadata column that has them.
+    Column(String),
+    /// The group of each row, null when nobody knows it.
+    Rows(Vec<Value>),
 }
 
 /// The metadata columns with an identity.
@@ -92,7 +151,7 @@ pub struct RowAggregate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Partitions {
-    /// One name for each row.
+    /// One name for each row, or one name for all of them.
     Named(Vec<String>),
     /// The rows go by partition, in the order of the partitions. The other rows are left out.
     Chosen(IndexMap<String, Chosen>),
@@ -206,7 +265,8 @@ pub fn metadata_column(cells: &[Value]) -> Vec<Value> {
 /// The sample or the group of each row, and a warning for the training rows that have none.
 ///
 /// Nobody knows the group of a row without a label. The rows of one partition without it are one
-/// block, or each one is alone under the name that `alone` gives.
+/// block, or each one is alone under the name that `alone` gives. The partition of a record without
+/// partitions is `all`.
 pub fn block_labels(
     cells: &[Value],
     name: &str,
@@ -220,17 +280,21 @@ pub fn block_labels(
     };
     let labels = cells.iter().enumerate().map(label).collect();
     let training = cells.iter().zip(partitions);
-    let training = training.filter(|(_, part)| **part == "train");
+    let training = training.filter(|(_, part)| matches!(**part, "train" | "all"));
     let training = training.map(|(cell, _)| cell.is_null()).collect::<Vec<_>>();
     let unknown = training.iter().filter(|unknown| **unknown).count();
     let warning = (unknown > 0).then(|| {
-        format!(
-            "{unknown} of {} training rows have no label in {}, so their sample or group is unknown. The folds keep them together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
-            training.len(),
-            py_repr_str(name)
-        )
+        unlabelled_rows(unknown, training.len(), name) + " The folds keep them together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows."
     });
     (labels, warning)
+}
+
+/// What the user reads first about training rows without a label.
+pub(crate) fn unlabelled_rows(unknown: usize, training: usize, name: &str) -> String {
+    format!(
+        "{unknown} of {training} training rows have no label in {}, so their sample or group is unknown.",
+        py_repr_str(name)
+    )
 }
 
 /// A warning when a name of `column` is in the training rows and in other rows. Each row is a sample of
@@ -294,6 +358,10 @@ fn take<T: Clone>(cells: &[T], rows: &[usize]) -> Vec<T> {
     rows.iter().map(|row| cells[*row].clone()).collect()
 }
 
+fn unpaired_groups(given: usize, rows: usize) -> String {
+    format!("`groups` has {given} values for {rows} rows: give one for each row")
+}
+
 /// One value for each row: all the columns of a table, read row by row.
 fn by_row(columns: &[Vec<Value>]) -> Value {
     match columns {
@@ -307,7 +375,7 @@ fn by_row(columns: &[Vec<Value>]) -> Value {
 }
 
 /// Read the cells of a target: numbers, or a column with text.
-fn target_column(cells: &[Value]) -> TargetColumn {
+pub(crate) fn target_column(cells: &[Value]) -> TargetColumn {
     match cells.iter().any(Value::is_string) {
         true => {
             let text = |cell: &Value| (!cell.is_null()).then(|| py_str_scalar(cell));
@@ -483,6 +551,10 @@ impl DatasetRows {
         let count = self.count()?;
         let chosen = match &self.partitions {
             Partitions::Named(names) if names.len() == count => return Ok(None),
+            Partitions::Named(names) if names.len() == 1 => {
+                self.partitions = Partitions::Named(vec![names[0].clone(); count]);
+                return Ok(None);
+            }
             Partitions::Named(names) => {
                 return Err(format!(
                     "{count} samples need one partition each, got {}",
@@ -514,6 +586,12 @@ impl DatasetRows {
         }
         if let Some(names) = &mut self.sample_ids {
             *names = take(names, &rows);
+        }
+        if let Some(Groups::Rows(groups)) = &mut self.groups {
+            if groups.len() != count {
+                return Err(unpaired_groups(groups.len(), count));
+            }
+            *groups = take(groups, &rows);
         }
         Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
     }
@@ -632,9 +710,14 @@ impl DatasetRows {
         self.sources.iter().enumerate().map(source).collect()
     }
 
-    fn write_sources(&self, ids: &[String]) -> Vec<Value> {
+    /// `order` has the row of the matrices of each row of the record, or None for the same ones.
+    fn write_sources(&self, ids: &[String], order: Option<&[usize]>) -> Vec<Value> {
         let mut sources = self.source_bands();
-        for source in &mut sources {
+        for (source, own) in sources.iter_mut().zip(&self.sources) {
+            let absent = own.absent.iter().collect::<BTreeSet<_>>();
+            let row = |row: usize| order.map_or(row, |order| order[row]);
+            let present = (0..ids.len()).map(|at| !absent.contains(&row(at)));
+            let present = present.collect::<Vec<_>>();
             let columns = source["shape"][1].take();
             source
                 .as_object_mut()
@@ -642,7 +725,7 @@ impl DatasetRows {
             source["representation_id"] = json!("tabular_numeric");
             source["sample_ids"] = json!(ids);
             source["presence_mask"] =
-                json!({"dtype": "bool", "shape": [ids.len()], "values": vec![true; ids.len()]});
+                json!({"dtype": "bool", "shape": [ids.len()], "values": present});
             source["array"] =
                 json!({"dtype": "float64", "shape": [ids.len(), columns], "values": null});
         }
@@ -712,17 +795,25 @@ impl DatasetRows {
         if let (None, Some(name)) = (&repetition, &self.identity.sample_id) {
             warnings.extend(shared_names(column(name)?, name, &partitions));
         }
-        let mut labels = |name: Option<&String>, alone: Option<&[String]>| -> Result<_> {
-            let Some(name) = name else { return Ok(None) };
-            let (labels, warning) = block_labels(column(name)?, name, &parts, alone);
+        let mut labels = |cells: &[Value], name: &str, alone: Option<&[String]>| {
+            let (labels, warning) = block_labels(cells, name, &parts, alone);
             warnings.extend(warning);
-            Ok(Some(labels))
+            labels
         };
-        let mut groups = labels(
-            self.groups.as_ref().or(self.identity.group_id.as_ref()),
-            None,
-        )?;
-        let mut units = labels(self.independent_unit_ids.as_ref(), Some(&ids))?;
+        let mut groups = match (&self.groups, &self.identity.group_id) {
+            (Some(Groups::Rows(cells)), _) if cells.len() != measured => {
+                return Err(unpaired_groups(cells.len(), measured));
+            }
+            (Some(Groups::Rows(cells)), _) => Some(labels(&metadata_column(cells), "groups", None)),
+            (Some(Groups::Column(name)), _) | (None, Some(name)) => {
+                Some(labels(column(name)?, name, None))
+            }
+            (None, None) => None,
+        };
+        let mut units = match &self.independent_unit_ids {
+            Some(name) => Some(labels(column(name)?, name, Some(&ids))),
+            None => None,
+        };
 
         // A transfer method names the rows of another partition. No fold and no score has them.
         let mut apart = BTreeMap::<String, Vec<usize>>::new();
@@ -783,13 +874,20 @@ impl DatasetRows {
             let classes = data["task_type"] == "classification";
             let (y, mask, known) = target_values(&self.targets, classes)?;
             version = if known { 1 } else { 2 };
-            data["target_names"] = match self.targets.len() {
-                1 => json!(["y"]),
-                count => (0..count).map(|column| format!("y{column}")).collect(),
+            data["target_names"] = match (self.target_names.len(), self.targets.len()) {
+                (0, 1) => json!(["y"]),
+                (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
+                (names, count) if names == count => json!(self.target_names),
+                (names, count) => {
+                    return Err(format!("{count} targets need one name each, got {names}"));
+                }
             };
             (data["y"], data["target_mask"]) = (y, mask);
         }
-        data["sources"] = json!(self.write_sources(&ids));
+        data["sources"] = json!(self.write_sources(&ids, order.as_deref()));
+        if self.sources.iter().any(|source| !source.absent.is_empty()) {
+            data["source_alignment"] = json!("left");
+        }
         data["partitions"] = text_array(&partitions);
         if let Some(groups) = groups {
             data["groups"] = text_array(&groups);
@@ -870,21 +968,25 @@ impl DatasetRows {
         let given = self.sample_ids.as_deref();
         let given =
             |row: &usize| given.map_or_else(|| row.to_string(), |names| names[*row].to_string());
-        let names = rows.iter().map(given).zip(ids).collect::<HashMap<_, _>>();
+        let own = ids.iter().map(|name| (json!(name).to_string(), name));
+        // What the user wrote goes before the name that the record has.
+        let names = own.chain(rows.iter().map(given).zip(ids));
+        let names = names.collect::<HashMap<_, _>>();
         let folds = self
             .folds
             .iter()
-            .filter(|(_, held)| !held.is_empty())
+            .filter(|fold| !fold.sides().1.is_empty())
             .enumerate();
-        let folds = folds.map(|(number, (train, held))| {
+        let folds = folds.map(|(number, fold)| {
+            let (train, held) = fold.sides();
             let known = |row: &Value| names.get(&row.to_string());
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
             if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
                 let count = lost.map(Value::to_string).collect::<BTreeSet<_>>().len();
-                return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: `set_folds` takes the sample numbers of the dataset."));
+                return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: write the names of its samples, or their numbers when they have no names."));
             }
             let named = |rows: &[Value]| rows.iter().filter_map(known).collect::<Vec<_>>();
-            Ok(json!({"fold_id": format!("fold{number}"), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
+            Ok(json!({"fold_id": fold.name(number), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
         });
         folds.collect()
     }
