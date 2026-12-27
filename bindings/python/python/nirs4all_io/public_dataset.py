@@ -61,6 +61,8 @@ class Dataset:
     origin_ids: tuple[str, ...]
     fold_ids: tuple[str | None, ...]
     copy_of: tuple[str | None, ...] | None
+    numbered_rows: bool | list[str] = False
+    """Whether nobody named the rows, so that `s0`, `s1` are their numbers, or the names that nobody gave."""
 
     def __init__(self, definition: Any, *, origin_ids: Sequence[str] | None = None,
                  fold_ids: Sequence[str | None] | None = None, copy_of: Sequence[str | None] | None = None) -> None:
@@ -72,7 +74,7 @@ class Dataset:
                 raise ValueError("Dataset options cannot override an envelope")
             parsed = type(self).from_dict(definition)
             self.multimodal, self.origin_ids, self.fold_ids, self.copy_of = parsed.multimodal, parsed.origin_ids, parsed.fold_ids, parsed.copy_of
-            self.schema_version = parsed.schema_version
+            self.schema_version, self.numbered_rows = parsed.schema_version, parsed.numbered_rows
             return
         self.multimodal = load_multimodal_definition(definition)
         for source in self.multimodal.sources.values():
@@ -202,7 +204,7 @@ class Dataset:
         result = cls(raw, origin_ids=value["origin_ids"], fold_ids=value["fold_ids"], copy_of=value.get("copy_of"))
         if value["schema_version"] == 1 and result.multimodal.y is not None:
             _portable_storage(result.multimodal.y, "target")
-        result.schema_version = value["schema_version"]
+        result.schema_version, result.numbered_rows = value["schema_version"], value.get("numbered_rows") or False
         return result
 
     def to_dict(self) -> dict[str, Any]:
@@ -221,8 +223,9 @@ class Dataset:
             target[~self.multimodal.target_mask] = "" if target.dtype.kind == "U" else 0
             raw["y"]["values"] = target.tolist()
         copies = {} if self.copy_of is None else {"copy_of": list(self.copy_of)}
+        numbered = {"numbered_rows": self.numbered_rows} if self.numbered_rows else {}
         return {"schema": f"nirs4all.dataset.v{self.schema_version}", "schema_version": self.schema_version,
-                "dataset": raw, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids), **copies}
+                "dataset": raw, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids), **copies, **numbered}
 
     def take(self, sample_ids: Sequence[str]) -> Dataset:
         positions = {sample: i for i, sample in enumerate(self.sample_ids)}
@@ -230,7 +233,7 @@ class Dataset:
         result = type(self)(selected, origin_ids=[self.origin_ids[positions[s]] for s in sample_ids],
                             fold_ids=[self.fold_ids[positions[s]] for s in sample_ids],
                             copy_of=None if self.copy_of is None else [self.copy_of[positions[s]] for s in sample_ids])
-        result.schema_version = self.schema_version
+        result.schema_version, result.numbered_rows = self.schema_version, self.numbered_rows
         return result
 
     def _without_copies(self) -> None:

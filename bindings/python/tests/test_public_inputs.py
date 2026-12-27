@@ -258,6 +258,24 @@ def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
     assert name_samples({"plant": metadata["plant"]}, ["plant", "leaf"], 3) == (None, {"plant": ["p", "p", "q"]})
 
 
+def test_a_dataset_keeps_the_mark_of_the_rows_that_nobody_named():
+    x = np.arange(6.).reshape(3, 2)
+    rows = {"name": "rows", "sources": [{"name": "nir", "shape": [3, 2]}], "targets": [[1., 2., 3.]]}
+    named = {**rows, "sample_ids": ["s0", "s1", "s2"]}
+    assert nio.row_names(rows) == (["s0", "s1", "s2"], False)
+    assert nio.row_names(named) == (["s0", "s1", "s2"], True)
+
+    def record(rows):
+        return json.loads(json.dumps(nio.dataset_item(rows, [x])["dataset"], default=lambda cells: cells.tolist()))
+
+    given = record(rows)
+    assert given["numbered_rows"] is True
+    data = nio.Dataset.from_dict(given)
+    assert data.to_dict() == given and nio.Dataset(given).to_dict() == given
+    assert data.take(["s0", "s2"]).to_dict()["numbered_rows"] is True
+    assert "numbered_rows" not in nio.Dataset.from_dict(record(named)).to_dict()
+
+
 def test_a_copy_names_the_row_that_it_copies():
     x, names = [[1.0], [1.1], [2.0]], ["a", "a:0", "b"]
     copies = nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, "a", None])

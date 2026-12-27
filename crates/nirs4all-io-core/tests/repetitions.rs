@@ -51,13 +51,15 @@ const EVEN: [&str; 6] = ["b", "aa", "b", "tt", "aa", "tt"];
 
 #[test]
 fn the_scans_of_a_sample_stand_side_by_side() {
-    let data = scans(&EVEN);
+    let mut data = scans(&EVEN);
+    data["numbered_rows"] = json!(true);
     let made = reshape(&data, json!("leaf")).unwrap();
     assert_eq!((made.count, made.warnings), (2, Vec::<String>::new()));
     let record = normalize_dataset(&made.record).unwrap();
     let raw = &record["dataset"];
     assert_eq!(raw["sample_ids"], json!(["b", "aa", "tt"]));
     assert_eq!(record["origin_ids"], raw["sample_ids"]);
+    assert!(record.get("numbered_rows").is_none());
     assert_eq!(raw["y"]["values"], json!([1.0, 2.0, 2.0]));
     assert_eq!(
         raw["partitions"]["values"],

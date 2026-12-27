@@ -3,7 +3,8 @@
 ## [0.8.0] - Unreleased
 
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
-  training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows.
+  training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
+  which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.
 - **Each entry of `sources` and `variations` needs the same number of files in every partition that the list has.** An entry
   with `train_x` alone and another one with `test_x` alone were paired by position, so a model was tested on another
   sensor. The error names the entry.
@@ -160,7 +161,7 @@
   warning about columns that are features and targets at once.
 - `name_samples` names the rows of a table: a column with another value in each row, or their
   numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
-  `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.
+  `partition`, and Python warns of each.
 - Rust: the public dataset record has the operations that Core did itself. `join_sources` makes
   one matrix of all sources, with a column of presence for each one when samples lack a source.
   An image or a series becomes one row, and the words of a table become metadata.

@@ -1,9 +1,9 @@
 use nirs4all_io_core::public_dataset::{
     absent_samples, canonical_content_bytes, canonical_content_tree, copied_rows,
-    dataset_content_bytes, declare_groups, dense_dataset_package, is_row_number, is_table,
-    join_sources, matrix_dataset_package, multimodal_runtime_input, name_samples,
-    normalize_dataset, normalize_masked_ragged_dataset, public_source_schema, row_numbers,
-    samples_without_target, u07_sources, validate_metadata,
+    dataset_content_bytes, declare_groups, dense_dataset_package, is_table, join_sources,
+    matrix_dataset_package, multimodal_runtime_input, name_samples, normalize_dataset,
+    normalize_masked_ragged_dataset, public_source_schema, row_numbers, samples_without_target,
+    u07_sources, unnamed_rows, validate_metadata,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -706,10 +706,42 @@ fn a_column_with_another_value_in_each_row_names_the_samples() {
     assert_eq!(named(&["leaf"]), None);
     let numbers = row_numbers(3);
     assert_eq!(numbers, ["s0", "s1", "s2"]);
-    assert!(numbers.iter().all(|name| is_row_number(name)));
-    assert!(!["s", "s1a", "1", "S1"]
-        .iter()
-        .any(|name| is_row_number(name)));
+}
+
+/// Only the mark says that nobody named the rows. It stays in the record, and the content of the
+/// dataset does not depend on it.
+#[test]
+fn the_mark_of_the_rows_without_a_name_stays_in_the_record() {
+    let mut record = input();
+    let names = |record: &Value| Vec::from_iter(unnamed_rows(record));
+    assert!(names(&record).is_empty());
+    let content = dataset_content_bytes(&record).unwrap();
+    for (mark, expected) in [
+        (json!(true), &["a", "b", "c", "d"][..]),
+        (json!(["b", "d"]), &["b", "d"]),
+    ] {
+        record["numbered_rows"] = mark.clone();
+        let read = normalize_dataset(&record).unwrap();
+        assert_eq!(read["numbered_rows"], mark);
+        assert_eq!(names(&read), expected);
+        assert_eq!(names(&join_sources(&read, false).unwrap()), expected);
+        assert_eq!(dataset_content_bytes(&record).unwrap(), content);
+    }
+    // Another row says that its sample is `a`, so a user gave this name.
+    record["numbered_rows"] = json!(true);
+    record["origin_ids"] = json!(["a", "a", "c", "d"]);
+    assert_eq!(names(&record), ["b", "c", "d"]);
+    // A copy has the number of the row that it copies.
+    record["copy_of"] = json!([null, "a", null, null]);
+    assert_eq!(names(&record), ["a", "b", "c", "d"]);
+    let mut record = input();
+    record["numbered_rows"] = json!(false);
+    assert!(normalize_dataset(&record)
+        .unwrap()
+        .get("numbered_rows")
+        .is_none());
+    record["numbered_rows"] = json!(3);
+    assert!(normalize_dataset(&record).is_err());
 }
 
 #[test]

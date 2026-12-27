@@ -8,7 +8,8 @@ use serde_json::{json, Map, Value};
 use crate::bands::take_training_bands;
 use crate::infer::detect_target_task;
 use crate::public_dataset::{
-    metadata_text, normalize_dataset, public_source_schema, DatasetResult,
+    mark_unnamed, metadata_text, normalize_dataset, public_source_schema, unnamed_rows,
+    DatasetResult, NUMBERED,
 };
 
 /// The partition of each sample. A dataset without partitions gives nothing.
@@ -101,8 +102,8 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
 
 /// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
 /// and take its bands. A row without a group or a unit is one by itself, and a metadata column
-/// that one side lacks is empty there. Rows that nobody named, of a record with `numbered_rows`,
-/// get the name of `label` before their number. Returns the names of the new rows.
+/// that one side lacks is empty there. Rows that nobody named get the name of `label` before their
+/// number, and `record` keeps the list of all these names. Returns the names of the new rows.
 ///
 /// # Errors
 /// When a name is in both records, and when the sources or the targets do not match.
@@ -115,7 +116,7 @@ pub fn append_rows(
 ) -> DatasetResult<Vec<String>> {
     let fail = |detail: String| Err(format!("`{label}`: {detail}"));
     let mut whole = normalize_dataset(record)?;
-    let numbered = rows["numbered_rows"] == true;
+    let mut unnamed = unnamed_rows(&whole);
     let mut rows = normalize_dataset(rows).map_err(|error| format!("`{label}`: {error}"))?;
     let ids = |record: &Value| {
         let ids = record["dataset"]["sample_ids"].as_array().into_iter();
@@ -124,15 +125,17 @@ pub fn append_rows(
     };
     let known = ids(&whole);
     let mut names = ids(&rows);
-    if numbered {
+    if rows[NUMBERED] == true {
         let named = names.iter().map(|name| format!("{label}:{name}"));
         let named = named.collect::<Vec<_>>();
         // Origins that are not these numbers are samples that the user named.
         if rows["origin_ids"] == json!(names) {
             rows["origin_ids"] = json!(named);
         }
+        rows["dataset"]["sample_ids"] = json!(named);
         names = named;
     }
+    unnamed.extend(unnamed_rows(&rows));
     let taken = known.iter().collect::<HashSet<_>>();
     if let Some(name) = names.iter().find(|name| taken.contains(name)) {
         return fail(format!("the row `{name}` is also in the dataset"));
@@ -277,6 +280,7 @@ pub fn append_rows(
         data["metadata"] = every.map(column).collect::<Map<_, _>>().into();
     }
     extend(&mut data["sample_ids"], &mut json!(names));
+    mark_unnamed(&mut whole, &unnamed);
     *record = whole;
     Ok(names)
 }
@@ -651,6 +655,7 @@ mod tests {
             json!(["sample a", "sample b", "g"])
         );
         assert_eq!(found["metadata"]["site"], json!(["x", "y", null]));
+        assert_eq!(data["numbered_rows"], json!(["score:s0"]));
         // A user who writes `s0` names a sample, whatever this name looks like.
         more["numbered_rows"].take();
         let mut own = data.clone();
