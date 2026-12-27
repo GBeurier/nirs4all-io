@@ -551,27 +551,10 @@ def test_integer_targets_round_directly_but_class_labels_never_round() -> None:
         DatasetPackage.from_assembled(assembled)
 
 
-def test_spectrodataset_keeps_exact_integer_features_and_rounds_them_once_on_request() -> None:
+def test_assembled_integer_features_are_rounded_once_on_request() -> None:
     assembled = nio.load((np.array([[N]], dtype=np.int64), np.array([0.0])), target="assembled", features="float32")
     assert assembled.blocks["train"].X[0][0, 0] == float(UPPER)
 
-    class _Double:
-        def __init__(self, name="d"):
-            self.samples: list[Any] = []
-
-        def add_samples(self, data, indexes, headers=None, header_unit=None):
-            self.samples.append(data)
-
-        def add_targets(self, y): ...
-        def add_metadata(self, *a, **k): ...
-        def set_signal_type(self, *a, **k): ...
-        def set_task_type(self, *a, **k): ...
-
-    arrays = (np.array([[N]], dtype=np.int64), np.array([0.0]))
-    with pytest.raises(ValueError, match="cannot represent exactly"):  # refused like the package, never rounded
-        nio.load(arrays, spectro_dataset_cls=_Double)
-    rounded = nio.load(arrays, spectro_dataset_cls=_Double, features="float32").samples[0]  # the request reaches the coercion
-    assert rounded.dtype == np.float32 and float(rounded[0, 0]) == float(UPPER)
 
 
 def test_metadata_labels_and_fold_counts_must_agree_with_their_values() -> None:
@@ -860,32 +843,6 @@ def test_child_with_a_different_request_or_a_retired_consumer_is_refused_by_the_
     child["precision"]["origin"] = "default"
     with pytest.raises(NumericContractError, match="consumer must be null"):
         DatasetPackage.from_full_dict(wire)
-
-
-def test_spectrodataset_stores_independently_typed_processings_exactly(tmp_path) -> None:
-    assembled = nio.load(_typed_pair(tmp_path, "float32", "float64"), base_dir=tmp_path, target="assembled")
-    from nirs4all_io.materialize.spectrodataset import project_spectrodataset
-
-    class _Recorder:
-        def __init__(self, name="d"):
-            self.features: list[Any] = []
-
-        def add_samples(self, data, indexes, headers=None, header_unit=None): ...
-        def add_features(self, features, processings, source=-1):
-            self.features.append(np.asarray(features[0]))
-
-        def add_targets(self, y): ...
-        def add_metadata(self, *a, **k): ...
-        def set_signal_type(self, *a, **k): ...
-        def set_task_type(self, *a, **k): ...
-
-    ds, receipt = project_spectrodataset(assembled, spectro_dataset_cls=_Recorder, features="float64")
-    assert receipt["features"][0]["precision"] == {"dtype": "float64", "origin": "requested", "source_dtype": "float32", "requested_dtype": "float64", "consumer": None}
-    assert receipt["processings"][0]["precision"] == {"dtype": "float64", "origin": "requested", "source_dtype": "float64", "requested_dtype": "float64", "consumer": None}
-    # load() makes this request itself: a float32 source and a float64 processing get one storage dtype
-    default = nio.load(_typed_pair(tmp_path, "float32", "float64"), base_dir=tmp_path, spectro_dataset_cls=_Recorder)
-    for projected in (ds, default):
-        assert projected.features[0].dtype == np.float64 and projected.features[0][0, 0] == ULP + 2.0**-29
 
 
 # --------------------------------------------------------------------------- #

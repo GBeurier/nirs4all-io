@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
+from datetime import date, datetime
 from math import isfinite
 from types import MappingProxyType
 from typing import Any, Literal
@@ -151,6 +152,31 @@ def _experimental_labels(values: Any, size: int, label: str) -> tuple[str, ...] 
 _RESERVED_METADATA = frozenset({
     "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id", "partition", "fold_id",
 })
+
+
+def metadata_cells(cells: Sequence[Any]) -> list[str | float | bool | None]:
+    """The cells of a metadata column as a record holds them: text, numbers, booleans or None.
+
+    None, NaN, NaT and an empty text are None. A date is its ISO text, `2024-01-31`, with the time
+    after a space when it has one: `2024-01-31 14:30`. NumPy, pandas and `datetime` give the same
+    text. Another value is its text.
+    """
+    return [_metadata_cell(cell) for cell in cells]
+
+
+def _metadata_cell(cell: Any) -> str | float | bool | None:
+    if isinstance(cell, np.generic) and not isinstance(cell, np.datetime64):
+        cell = cell.item()
+    if cell is None or cell != cell or isinstance(cell, str) and not cell.strip():
+        return None
+    if isinstance(cell, (str, bool, int, float)):
+        return cell
+    if isinstance(cell, datetime) and cell.tzinfo is not None:
+        return cell.isoformat(sep=" ")
+    if isinstance(cell, (date, np.datetime64)):
+        day = np.datetime64(cell)
+        return str(np.datetime_as_string(day, unit="auto")).replace("T", " ")
+    return str(cell)
 
 
 def _metadata_columns(values: Any, size: int) -> Mapping[str, tuple[str | float | bool | None, ...]] | None:

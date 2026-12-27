@@ -12,6 +12,7 @@ import pandas as pd
 
 from ._native import resolved_load_limits
 from .multimodal import metadata_cells
+from .targets import exact_array
 
 _ARRAY_FILES = (".npy", ".npz", ".mat")
 
@@ -146,7 +147,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
 
     frame(x, "features", "")
     if y is not None:
-        frame(y, "targets", "y")
+        frame(exact_array(y), "targets", "y")
     if metadata is not None:
         frame(metadata, "metadata", "")
     # Historical array inputs preserve missing values and row order; unlike

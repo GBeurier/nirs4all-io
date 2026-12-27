@@ -12,6 +12,7 @@ pub mod api;
 pub mod infer;
 pub mod materialize;
 pub mod multimodal_import;
+pub mod read_dataset;
 pub mod resolve;
 mod scans;
 

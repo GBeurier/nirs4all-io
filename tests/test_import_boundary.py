@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""Story 6.5: importing nirs4all_io (and running load on non-SpectroDataset targets)
-must NOT import the heavy nirs4all modelling library. Only
-``load(..., target="spectrodataset")`` may lazily import it."""
+"""Neither the import of nirs4all_io nor a load imports the SDK nirs4all."""
 
 from __future__ import annotations
 

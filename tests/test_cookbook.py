@@ -336,7 +336,6 @@ def test_partitions_without_validation_keep_literal_emission():
         assert json.dumps(PartitionsSpec.from_dict(original).to_dict(), separators=(",", ":")) == json.dumps(original, separators=(",", ":"))
 
 
-
 @pytest.mark.parametrize("left,right", [("train_values","test_values"),("train_values","val_values"),("train_values","predict_values"),("test_values","val_values"),("test_values","predict_values"),("val_values","predict_values")])
 def test_all_column_overlap_pairs_refuse_at_validation_and_direct_mask(tmp_path, left, right):
     from nirs4all_io.materialize.assemble import _split_partition_mask
@@ -542,30 +541,6 @@ def test_unpartitioned_fold_positions_stay_frame_positions(tmp_path):
     assert assembled.fold_provenance == [{"train_observation_ids":["r3","r1"],"validation_observation_ids":["r5"]}]
 
 
-
-class _NativeTargetRecorder:
-    def __init__(self, name="dataset"):
-        self.name = name
-        self.samples = []
-        self.targets = None
-        self.metadata = None
-
-    def add_samples(self, data, indexes, headers=None, header_unit=None):
-        self.samples.append((indexes["partition"], np.asarray(data).copy(), headers))
-
-    def add_targets(self, y):
-        self.targets = np.asarray(y).copy()
-
-    def add_metadata(self, data, headers=None):
-        self.metadata = data.copy()
-
-    def set_signal_type(self, value, src=0, forced=True):
-        pass
-
-    def set_task_type(self, value, forced=True):
-        self.task_type = value
-
-
 def _native_target_source(tmp_path, source_id, text, role, partition=None, *, header=True, **kwargs):
     path = tmp_path / (source_id + ".csv")
     path.write_text(text, encoding="utf-8")
@@ -606,7 +581,7 @@ def _native_duplicate_targets(tmp_path, case):
     ("a;b\n", "b;a\n1;9\n2;8\n3;7\n", "a;b\n6;4\n5;5\n4;6\n", True, ["b","a"], [[1,9],[2,8],[3,7]], [[4,6],[5,5],[6,4]]),
     ("x0;x1\n", "0__train_y\n101\n102\n103\n", "0__train_y\n201\n202\n203\n", True, ["0__train_y"], [[101],[102],[103]], [[201],[202],[203]]),
 ])
-def test_native_target_labels_and_recorder_keep_values(tmp_path, x_header, train_y, test_y, y_header, headers, train_values, test_values):
+def test_native_target_labels_keep_values(tmp_path, x_header, train_y, test_y, y_header, headers, train_values, test_values):
     spec = _native_target_pair(tmp_path, x_header, train_y, test_y, y_header=y_header)
     assembled = nio.load(spec, target="dataset_package").to_assembled()
     assert assembled.blocks["train"].y_headers == headers
@@ -615,11 +590,6 @@ def test_native_target_labels_and_recorder_keep_values(tmp_path, x_header, train
     np.testing.assert_array_equal(assembled.blocks["train"].y, train_values)
     raw_test = [[6,4],[5,5],[4,6]] if headers == ["b","a"] else test_values
     np.testing.assert_array_equal(assembled.blocks["test"].y, raw_test)
-    record = nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-    np.testing.assert_array_equal(record.targets, train_values + test_values)
-    assert [part for part,_,_ in record.samples] == ["train","test"]
-    np.testing.assert_array_equal(record.samples[0][1], [[1,2],[3,4],[5,6]])
-    np.testing.assert_array_equal(record.samples[1][1], [[7,8],[9,10],[11,12]])
 
 
 @pytest.mark.parametrize("x_header,y_header", [(None,False),("x0;x1\n",False),("x0;x1\n",True)])
@@ -631,8 +601,6 @@ def test_native_target_categorical_keys_decode_reversed_partition_categories(tmp
     for block in assembled.blocks.values():
         assert block.y_headers == [label]
         assert list(block.y_categorical) == [label]
-    record = nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-    assert record.targets.reshape(-1).tolist() == ["cat","dog","cat","dog","cat","cat"]
 
 
 @pytest.mark.parametrize("header,expected", [(False,"0"),(True,"a")])
@@ -653,22 +621,18 @@ def test_native_target_duplicate_native_names_keep_combined_labels(tmp_path, cas
     assert block.y_headers == headers
     if case == "M":
         assert list(block.y_categorical) == headers
-        record = nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-        assert record.targets.tolist() == [["cat","red"],["dog","blue"],["cat","red"]]
     else:
         expected = [[7,4],[8,5],[9,6]] if case == "N" else [[1,4],[2,5],[3,6]]
         np.testing.assert_array_equal(block.y, expected)
 
 
 @pytest.mark.parametrize("train_header,test_header", [("a","b"),("train_y__0","test_y__0")])
-def test_native_target_different_literal_labels_still_refuse_adapter(tmp_path, train_header, test_header):
+def test_native_target_different_literal_labels_are_kept(tmp_path, train_header, test_header):
     spec = _native_target_pair(tmp_path,"x0;x1\n",train_header+"\n101\n102\n103\n",test_header+"\n201\n202\n203\n")
     assembled = nio.load(spec,target="dataset_package").to_assembled()
     assert assembled.blocks["train"].y_headers == [train_header]
     assert assembled.blocks["test"].y_headers == [test_header]
     np.testing.assert_array_equal(assembled.blocks["test"].y[:,0],[201,202,203])
-    with pytest.raises(ValueError,match="target.*layout"):
-        nio.load(spec,target="spectrodataset",spectro_dataset_cls=_NativeTargetRecorder)
 
 
 def test_native_target_final_export_collision_refuses_before_category_overwrite(tmp_path):
@@ -690,10 +654,6 @@ def test_native_target_metadata_and_weights_keep_qualified_labels(tmp_path):
     for part in ["train","test"]:
         assert assembled.blocks[part].y_headers==["0"]
         assert list(assembled.blocks[part].metadata)==[part+"_m__0"]
-    record=nio.load(config,target="spectrodataset",spectro_dataset_cls=_NativeTargetRecorder)
-    np.testing.assert_array_equal(record.targets[:,0],[101,102,103,201,202,203])
-    assert list(record.metadata)==["train_m__0","test_m__0"]
-    assert record.metadata.iloc[0,0]=="first" and record.metadata.iloc[3,1]=="fourth"
     weighted={"sources":[_native_target_source(tmp_path,"xw","m;n\n1;2\n3;4\n5;6\n","features"),_native_target_source(tmp_path,"w","m\n0.25\n0.5\n0.75\n","weights")]}
     block=nio.load(weighted,target="dataset_package").to_assembled().blocks["train"]
     assert block.weights_header=="w__m"
@@ -704,7 +664,6 @@ def test_native_target_unassigned_metadata_guard_stays_strict(tmp_path):
     source=_native_target_source(tmp_path,"mixed","x;y;metadata\n1;101;a\n2;102;b\n3;103;c\n","mixed",columns=[{"role":"features","select":["x"]},{"role":"targets","select":["y"]}])
     with pytest.raises(ValueError,match="unassigned"):
         nio.load({"sources":[source]},target="dataset_package")
-
 
 
 def test_native_target_keyed_suffix_keeps_distinct_partition_rows(tmp_path):
@@ -719,8 +678,6 @@ def test_native_target_keyed_suffix_keeps_distinct_partition_rows(tmp_path):
     assert assembled.blocks["train"].y_headers==["a"] and assembled.blocks["test"].y_headers==["a"]
     np.testing.assert_array_equal(assembled.blocks["train"].y[:,0],[101,102,103])
     np.testing.assert_array_equal(assembled.blocks["test"].y[:,0],[201,202,203])
-    record=nio.load(spec,target="spectrodataset",spectro_dataset_cls=_NativeTargetRecorder)
-    np.testing.assert_array_equal(record.targets[:,0],[101,102,103,201,202,203])
 
 
 @pytest.mark.parametrize("case,headers,values", [
@@ -842,11 +799,11 @@ def test_native_merge_forward_literal_target_header_is_not_reversed(tmp_path):
     assembled = nio.load(spec, target="dataset_package").to_assembled()
     assert assembled.blocks["train"].y_headers == ["0", "train_y__0"]
     assert assembled.blocks["test"].y_headers == ["0", "train_y__0"]
-    record = nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-    np.testing.assert_array_equal(record.targets, [[101,109],[102,108],[103,107],[201,209],[202,208],[203,207]])
+    np.testing.assert_array_equal(assembled.blocks["train"].y, [[101,109],[102,108],[103,107]])
+    np.testing.assert_array_equal(assembled.blocks["test"].y, [[201,209],[202,208],[203,207]])
 
 
-def test_native_target_duplicate_sources_in_two_partitions_still_refuse_adapter(tmp_path):
+def test_native_target_duplicate_sources_have_their_names_in_each_partition(tmp_path):
     sources = []
     for part, ids, offset in [("train", ("ta", "tb"), 100), ("test", ("ea", "eb"), 200)]:
         sources.append(_native_target_source(tmp_path, part+"_x", "x\n1\n2\n3\n", "features", part))
@@ -857,9 +814,6 @@ def test_native_target_duplicate_sources_in_two_partitions_still_refuse_adapter(
     assert assembled.blocks["train"].y_headers == ["y", "tb__y"]
     assert assembled.blocks["test"].y_headers == ["y", "eb__y"]
     np.testing.assert_array_equal(assembled.blocks["test"].y, [[201,211],[202,212],[203,213]])
-    with pytest.raises(ValueError, match="target.*layout"):
-        nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-
 
 
 def test_native_merge_decimal_and_dtype_use_collected_native_columns():
@@ -1057,17 +1011,6 @@ def test_partition_contract_public_unicode_test_label_under_default_train(tmp_pa
     assembled = nio.load(spec, target="assembled")
     assert {part: block.metadata["row"].tolist() for part, block in assembled.blocks.items()} == {"train": ["r1"], "test": ["r0"]}
     np.testing.assert_array_equal(assembled.blocks["test"].y[:, 0], [101])
-
-
-def test_partition_contract_public_adapter_retains_exact_selected_rows(tmp_path):
-    path = tmp_path / "adapter.csv"
-    path.write_text("x;y;set;row\n1;101;cal;r0\n2;102;VAL;r1\n3;103;;r2\n")
-    spec = _partition_contract_public_spec(path, train_values=["cal"], test_values=["val"], unknown_policy="drop")
-    record = nio.load(spec, target="spectrodataset", spectro_dataset_cls=_NativeTargetRecorder)
-    assert [part for part, _, _ in record.samples] == ["train", "test"]
-    np.testing.assert_array_equal(record.targets[:, 0], [101, 102])
-    assert record.metadata["row"].tolist() == ["r0", "r1"]
-
 
 
 def _c8_partition_rows(tmp_path, series, values, **partitions):

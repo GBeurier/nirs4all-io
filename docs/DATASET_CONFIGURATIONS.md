@@ -658,6 +658,7 @@ aggregate: { by: Sample_ID, method: median,   # ✅ mean | median | vote | robus
 ```
 
 These map to `SpectroDataset.set_repetition` / `set_aggregate*` at materialization.
+The scores per sample know the threshold 0.95 only, and the rows of a training refuse another one.
 `repetition` names the column whose equal values are repeated measurements of one
 physical sample; it is opt-in and is never derived from the per-scan
 `sample_index.repetition_id`.
