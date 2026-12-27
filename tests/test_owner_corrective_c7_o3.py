@@ -29,7 +29,7 @@ def _whole(y: str, dtype: str, task: str, groups: str = "null") -> dict[str, str
 
 @pytest.mark.parametrize("label", ["9007199254740992", "-9007199254740992", "18014398509481984"])
 def test_int64_classification_labels_beyond_the_portable_cap_refuse(label: str) -> None:
-    with pytest.raises(NumericContractError, match="exceeds portable integer cap"):
+    with pytest.raises(NumericContractError, match=f"class label {label} is not exact"):
         _whole(f"[{label},1,0]", "int64", "classification")
 
 

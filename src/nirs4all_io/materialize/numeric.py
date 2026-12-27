@@ -241,7 +241,7 @@ def _selected_ir(matrix: Any, precision: PrecisionRecord, *, verify: bool = Fals
 def validate_label(label: int, dtype: str) -> None:
     """Public classification label gate: cap, then exact decoded F32 integer equality."""
     if abs(label) > PUBLIC_INTEGER_CAP:
-        raise NumericContractError("Classification label exceeds portable integer cap")
+        raise NumericContractError(f"class label {label} is not exact in every language: the largest is 9007199254740991")
     if dtype == "float32" and f32_integer(np.float32(label)) != label:
         raise NumericContractError("Classification label is not exact in float32 storage")
 

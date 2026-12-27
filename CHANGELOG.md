@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- A class label above 9007199254740991 is refused by its value. The message was
+  "Classification label exceeds portable integer cap".
 - `signal_type` of a configuration and of a request of `read_dataset` also takes `log(1/T)`, `preprocessed` and `unknown`,
   and reads the other names of a signal, as `A`, `%R`, `km` or `-log(R)`. An unknown name in a request is refused with the
   list. It was kept as it was written. `auto` in a request declares nothing. Python: `normalize_signal_type`.

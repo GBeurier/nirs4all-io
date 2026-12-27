@@ -670,7 +670,7 @@ fn public_numeric_integers_and_classification_cap_have_distinct_role_rules() {
     input["dataset"]["task_type"] = json!("classification");
     assert!(matrix_dataset_package(&input, "nir")
         .unwrap_err()
-        .contains("portable integer cap"));
+        .contains("class label 9007199254740992 is not exact"));
     input["dataset"]["y"]["values"] = json!([16777217, 16777218]);
     assert!(matrix_dataset_package(&input, "nir").is_ok());
     let request = nirs4all_io_core::NumericStorageOptions {
