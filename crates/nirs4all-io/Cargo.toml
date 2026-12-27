@@ -15,6 +15,7 @@ readme.workspace = true
 [dependencies]
 nirs4all-io-core.workspace = true
 nirs4all-formats.workspace = true
+yaml_serde.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

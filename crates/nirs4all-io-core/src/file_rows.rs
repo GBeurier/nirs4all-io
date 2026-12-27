@@ -7,7 +7,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Map, Value};
 
 use crate::bands::{partition_columns, FileBands};
-use crate::dataset_rows::{DatasetRows, IdentityColumns, Partitions, RowAggregate, RowSource};
+use crate::dataset_rows::{
+    DatasetRows, IdentityColumns, Partitions, RowAggregate, RowFold, RowSource,
+};
 use crate::materialize::package::{
     DatasetPackage, FeatureMatrix, MetadataTable, PackagePartition, PayloadBlock, TargetTable,
     WeightsVector,
@@ -460,7 +462,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             folds: package
                 .folds
                 .iter()
-                .map(|(train, held)| (numbers(train), numbers(held)))
+                .map(|(train, held)| RowFold::Pair(numbers(train), numbers(held)))
                 .collect(),
             task_type: Some(package.task_type.clone())
                 .filter(|task| !task.is_empty() && task != "auto"),
