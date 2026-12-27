@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 import pytest
+
 from nirs4all_io import MultimodalDataset, TensorSource
 from nirs4all_io.public_dataset import Dataset
 
