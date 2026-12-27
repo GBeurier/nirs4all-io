@@ -370,7 +370,7 @@ fn package_of(
 }
 
 /// Keep the missing cells of the tables in memory, unless the configuration declares a policy.
-/// Their name is `<key>`, and a table that the host read from a file has the name of the file.
+/// Their name is `<key>`.
 pub(crate) fn keep_missing_cells(spec: &mut DatasetSpec, tables: &[InMemorySource]) {
     use nirs4all_io_core::spec::enums::NaPolicy;
 
@@ -796,6 +796,7 @@ fn to_spec_path(
                     proposed_decimal_bytes(&prefix, &spec.sources[0].params);
             }
         }
+        refuse_lone_vector(path, &LoadingParams::default(), budget.limits)?;
         let base = path
             .parent()
             .map(Path::to_path_buf)
@@ -803,6 +804,30 @@ fn to_spec_path(
         return Ok((spec, base));
     }
     Err(SpecError::new(format!("path does not exist: {p}")))
+}
+
+/// Refuse a NumPy or MATLAB file that is the whole dataset and gives one dimension: its numbers
+/// are samples of one value, or one spectrum. A configuration tells which.
+pub(crate) fn refuse_lone_vector(
+    path: &Path,
+    params: &LoadingParams,
+    limits: LoadLimits,
+) -> Result<(), SpecError> {
+    use crate::materialize::loaders::{decode_arrays, is_array_path, read_source_bytes};
+    if !is_array_path(path) {
+        return Ok(());
+    }
+    let mut budget = ReadBudget::new(limits)?;
+    let bytes = read_source_bytes(path, &mut budget)?;
+    let file = decode_arrays(path, &bytes, &mut budget)?;
+    let name = path.display().to_string();
+    if nirs4all_io_core::materialize::arrays::is_vector(&file, &name, params)? {
+        return Err(SpecError::new(format!(
+            "{name} holds one dimension, samples of one value or one spectrum: name it in a \
+             configuration, such as train_y for targets, or save a matrix with one row per sample"
+        )));
+    }
+    Ok(())
 }
 
 // Narrow prefix proposals do not charge ReadBudget: max_files counts actual

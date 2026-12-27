@@ -44,8 +44,10 @@ use crate::spec::enums::{
 use crate::spec::selectors::Selector;
 use crate::spec::SpecError;
 use indexmap::{IndexMap, IndexSet};
+use nirs4all_formats_core::ArrayFile;
 use serde_json::{Map, Value};
 
+use super::arrays::array_table;
 use super::folds::Fold;
 #[cfg(test)]
 use super::frame::Column;
@@ -63,7 +65,7 @@ use super::numeric::NumericStorageOptions;
 
 /// A source payload supplied in-memory instead of a file path.
 ///
-/// Adding `Rows` or `Members` is a breaking Rust source API change for external
+/// Adding `Rows`, `Arrays` or `Members` is a breaking Rust source API change for external
 /// exhaustive matches. It changes no C ABI, JSON transport or artifact schema.
 pub enum SourcePayload {
     /// Raw CSV/tabular bytes the formats layer won't decode (y/metadata tables).
@@ -73,6 +75,8 @@ pub enum SourcePayload {
     Frame(Frame),
     /// A facade-decoded spreadsheet; each source selects its worksheet.
     Sheets(Vec<Sheet>),
+    /// The arrays of a decoded NumPy or MATLAB file; each source chooses one.
+    Arrays(ArrayFile),
     /// Explicit scalar row objects, distinct from decoded Formats records.
     /// Columns follow first-seen key order; under `preserve_order`, different
     /// input key orders can produce different tables and fingerprints. Declare
@@ -500,7 +504,11 @@ fn first_row_kind(
 ) -> FirstRow {
     let params = effective_params(&spec.params, &source.params);
     let has_names = |table: &InMemorySource| {
-        source.input == table.name && matches!(table.payload, SourcePayload::Frame(_))
+        source.input == table.name
+            && matches!(
+                table.payload,
+                SourcePayload::Frame(_) | SourcePayload::Arrays(_)
+            )
     };
     let generated = params.has_header == Some(false)
         || source.merge != MergeMode::None
@@ -774,6 +782,10 @@ fn frame_from_source(
             frame_with_params(frame, params)
         }
         SourcePayload::Sheets(sheets) => read_sheet(sheets, params, tabular_limits),
+        SourcePayload::Arrays(file) => frame_with_params(
+            &array_table(file, &src.name, params, tabular_limits)?,
+            params,
+        ),
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
         SourcePayload::Records(records) => {
             let signal = select_signal(records, params, &src.name)?;
@@ -808,7 +820,8 @@ fn frame_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String>>
     }
 }
 
-fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, SpecError> {
+/// Apply the loading parameters to a table that has its own types.
+pub fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, SpecError> {
     let mut out = if let Some(columns) = frame_requested_columns(params)? {
         for name in &columns {
             if !frame.has_column(name) {
@@ -1800,7 +1813,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     Ok(assembled)
 }
 
-/// Warn when one file gives the same column as a feature and as a target.
+/// Warn when one table gives the same column as a feature and as a target. A file can hold several.
 fn warn_targets_among_spectra(
     spec: &DatasetSpec,
     tables: &IndexMap<String, SourceTable>,
@@ -1812,9 +1825,15 @@ fn warn_targets_among_spectra(
         let held = roles.iter().filter(|(_, held)| held == role);
         held.map(|(name, _)| name.as_str()).collect()
     };
+    let chosen = |source: &SourceSpec| {
+        let format = effective_params(&spec.params, &source.params).format.values;
+        ["member", "sheet_name", "key", "variable"].map(|option| format.get(option).cloned())
+    };
     for source in &spec.sources {
         let targets = columns(source, "targets");
-        for other in spec.sources.iter().filter(|o| o.input == source.input) {
+        let same_table =
+            |other: &&SourceSpec| other.input == source.input && chosen(other) == chosen(source);
+        for other in spec.sources.iter().filter(same_table) {
             let spectra = columns(other, "features");
             let both: Vec<&str> = targets
                 .iter()

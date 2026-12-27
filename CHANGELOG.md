@@ -67,8 +67,14 @@
   are, so a sample can have scans in `train` and in `val`. Such a record was refused: "Invalid partition".
 - IO reads `.xls` workbooks, files in `.bz2` and `.xz`, and one file of a `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`:
   `member` chooses it, as in a `.zip`.
-- Python: a configuration can name a MATLAB 7.3 file, which h5py reads.
-  Several sources can each read an array of one `.npz` or `.mat` file. This was refused.
+- Every language reads `.npy`, `.npz` and `.mat` files (MATLAB 4, 5 to 7 and 7.3), in a configuration, a
+  list, a folder or alone, and the browser reads their bytes. `nirs4all-formats` decodes them, so Python needs neither
+  SciPy nor h5py. Several sources can each read an array of one file. Only Python read them, in a
+  configuration. An array of text, as class labels in a `.npy` file, is now refused with its name: give a text
+  table, or the array itself in Python.
+- Rust: `SourcePayload::Arrays` holds the arrays of a decoded file.
+- A source that takes its targets from another sheet, member or array of the file of the spectra has no
+  warning about columns that are features and targets at once.
 - `name_samples` names the rows of a table: a column with another value in each row, or their
   numbers `s0`, `s1`. It also leaves out the metadata columns that a record cannot hold, such as
   `partition`, and Python warns of each. `is_row_number` recognises the name of a row without one.
@@ -89,7 +95,7 @@
   their own.
 - `load` gives `findings`: the columns that a missing-value policy removed, the first text cell
   among the spectra, and a first row that looks like a lost sample.
-- Python: a configuration can name `.npy`, `.npz` and `.mat` files, arrays and DataFrames.
+- Python: a configuration can hold arrays and DataFrames.
 - Python: `parse_fold_file` and `fold_file_format` read the fold files that a configuration
   names, and `detect_target_task` gives the task of targets that can be class names.
 - **Breaking:** Python: a `SpectroDataset` receives the exact float64 values of the spectra,

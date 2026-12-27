@@ -14,8 +14,9 @@ use serde_json::Value;
 pub const FOLDS_ROLE_KEY: &str = "folds";
 
 /// Fallback extension set when no formats registry is supplied (CSV family).
-pub const DEFAULT_EXTENSIONS: &[&str] =
-    &[".csv", ".csv.gz", ".csv.zip", ".tsv", ".txt", ".gz", ".zip"];
+pub const DEFAULT_EXTENSIONS: &[&str] = &[
+    ".csv", ".csv.gz", ".csv.zip", ".tsv", ".txt", ".gz", ".zip", ".npy", ".npz", ".mat",
+];
 
 /// Map a legacy role-bucket key to `(Role, Option<Partition>)` (Python `ROLE_KEY_MAP`).
 pub fn role_key_map(key: &str) -> Option<(Role, Option<Partition>)> {

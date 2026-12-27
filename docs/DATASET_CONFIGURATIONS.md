@@ -340,8 +340,8 @@ params:
     skiprows: 0                # CSV/Excel: number of lines above the column names
     nrows: null                # CSV/Excel: number of rows to read
     columns: null              # Parquet
-    variable: null             # MATLAB/.npz
-    key: null                  # .npz
+    variable: null             # .mat: name of the array to read
+    key: null                  # .npz: name of the array to read
     member: null               # .zip, .tar: name of the file to read, such as data/x.csv
     signal: null               # vendor records: name of the signal to load
 ```
@@ -354,10 +354,17 @@ proposed in nm.
 
 The native loader reads delimited text (also in `.gz`, `.bz2` and `.xz`), `.xlsx`, `.xlsm`, `.xls`,
 Parquet, and one of these files in a `.zip`, `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`. It
-refuses other binary files. The
-Python binding reads `.npy`, `.npz` (`key`) and `.mat` (`variable`) files that a configuration
-names, with NumPy and SciPy. A MATLAB 7.3 file also needs h5py. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
-`skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
+refuses other binary files, except NumPy and MATLAB files.
+
+Every language reads `.npy`, `.npz` and `.mat` files (MATLAB 4, 5 to 7 and 7.3), the browser
+from their bytes. `key` names one of the arrays of a `.npz` file, and `variable` one of a
+`.mat` file, so several sources can read one file. The columns have no names. An array of one
+dimension is a column, for example the targets of `train_y`. A file given alone, without a
+configuration, is a matrix of spectra, and one with a single dimension is refused. Text,
+complex numbers, cells, structures and sparse matrices are refused with the name of the array,
+and so is a whole number above 2^53 that double precision would round.
+
+`usecols`, `index_col`, `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
 Parquet. A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the
 other parameters, and an unknown parameter is refused.

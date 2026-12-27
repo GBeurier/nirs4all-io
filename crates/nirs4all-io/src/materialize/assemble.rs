@@ -29,8 +29,8 @@ use super::archive::is_archive;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    decode_parquet_columns, decode_workbook, is_parquet_path, is_spreadsheet_path,
-    read_archive_member, read_source_bytes,
+    decode_arrays, decode_parquet_columns, decode_workbook, is_array_path, is_parquet_path,
+    is_spreadsheet_path, read_archive_member, read_source_bytes,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -289,6 +289,8 @@ fn decode_payload(
             parquet_columns,
             budget,
         )?)
+    } else if is_array_path(path) {
+        SourcePayload::Arrays(decode_arrays(path, &bytes, budget)?)
     } else {
         SourcePayload::Bytes(bytes)
     })
