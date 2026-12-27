@@ -90,9 +90,33 @@ fn one_table_has_the_column_of_its_target() {
     let made = data(&made);
     assert_eq!(made["name"], "wheat");
     assert_eq!(made["y"]["values"], json!([9.5, 10.5]));
+    assert_eq!(made["target_names"], json!(["protein"]));
     assert_eq!(made["sources"][0]["array"]["shape"], json!([2, 2]));
     assert_eq!(made["sample_ids"], json!(["p", "q"]));
     assert_eq!(made["groups"]["values"], json!(["a", "b"]));
+}
+
+#[test]
+fn the_targets_of_a_file_keep_the_names_of_their_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), &[("X.csv", "1000;1010\n0.1;0.2\n0.3;0.4\n")]);
+    for (header, expected) in [
+        ("protein;moisture\n", json!(["protein", "moisture"])),
+        ("protein;protein\n", json!(["protein", "protein.1"])),
+        ("", json!(["y0", "y1"])),
+        ("protein;\n", json!(["protein", "Unnamed: 1"])),
+    ] {
+        write(
+            dir.path(),
+            &[("Y.csv", &format!("{header}1.5;2.5\n3.5;4.5\n"))],
+        );
+        let mut config = json!({"train_x": "X.csv", "train_y": "Y.csv"});
+        if header.is_empty() {
+            config["train_y_params"] = json!({"has_header": false});
+        }
+        let made = read(json!({"input": config, "base_dir": dir.path()})).unwrap();
+        assert_eq!(data(&made)["target_names"], expected);
+    }
 }
 
 #[test]
@@ -116,7 +140,9 @@ fn arrays_without_a_name_get_one() {
         data(&made)["name"].clone()
     };
     assert_eq!(name(json!({})), "array_dataset");
-    assert_eq!(name(json!({"name": ""})), "array_dataset");
+    for blank in [json!(""), json!(" "), json!(null)] {
+        assert_eq!(name(json!({"name": blank})), "array_dataset");
+    }
     assert_eq!(name(json!({"name": "corn"})), "corn");
 }
 

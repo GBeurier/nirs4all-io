@@ -42,8 +42,22 @@ fn each_row_needs_its_name_also_when_the_partitions_order_the_rows() {
     };
     let read = data(rows(json!(["a", "b", "c"])));
     assert_eq!(read["sample_ids"], json!(["c", "a", "b"]));
-    let expected = "3 samples need one sample id each, got 2";
-    assert_eq!(refused(rows(json!(["a", "b"]))), expected);
+    for (names, expected) in [
+        (
+            json!(["a", "b"]),
+            "3 samples need one sample id each, got 2",
+        ),
+        (
+            json!(["a", "a", "b"]),
+            "the sample id 'a' is on several rows",
+        ),
+        (json!([1, 2, "1"]), "the sample id '1' is on several rows"),
+        (json!(["a", " ", "b"]), "1 of 3 rows have no sample id"),
+        (json!(["a", "b", null]), "1 of 3 rows have no sample id"),
+    ] {
+        let found = refused(rows(names));
+        assert!(found.contains(expected), "{found}");
+    }
 }
 
 #[test]

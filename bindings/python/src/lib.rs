@@ -456,6 +456,13 @@ fn header_unit(name: &str) -> PyResult<&'static str> {
     Ok(unit.map_err(|e| PyValueError::new_err(e.message))?.value())
 }
 
+/// Refuse targets or metadata that cannot be paired with the samples, which have these partitions.
+#[pyfunction]
+fn check_paired(given: usize, name: &str, partitions: Vec<String>) -> PyResult<()> {
+    nirs4all_io_facade::core::dataset_rows::check_paired(given, name, &partitions)
+        .map_err(PyValueError::new_err)
+}
+
 /// The metadata column that names the sample of each row, as a run reads it.
 #[pyfunction]
 fn sample_column(rows: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
@@ -682,6 +689,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(row_names, m)?)?;
     m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;
+    m.add_function(wrap_pyfunction!(check_paired, m)?)?;
     m.add_function(wrap_pyfunction!(header_unit, m)?)?;
     m.add_function(wrap_pyfunction!(sample_column, m)?)?;
     m.add_function(wrap_pyfunction!(metadata_column, m)?)?;

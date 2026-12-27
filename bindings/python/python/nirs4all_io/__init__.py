@@ -56,6 +56,7 @@ from .provider import DataProvider, ProviderBatches
 from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 from .rows import (
+    check_paired,
     class_labels,
     dataset_item,
     header_unit,
@@ -99,6 +100,7 @@ __all__ = [
     "declare_settings",
     "normalize_signal_type",
     "fill",
+    "check_paired",
     "class_labels",
     "dataset_item",
     "header_unit",
