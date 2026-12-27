@@ -167,23 +167,25 @@ impl Default for PrecisionRecord {
         }
     }
 }
+/// Whether numbers can be read from a column of this declared type.
+pub(super) fn is_numeric_dtype(name: &str) -> bool {
+    matches!(
+        name,
+        "float32"
+            | "float64"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+    )
+}
 impl PrecisionRecord {
     pub fn select(source: Option<&str>, request: Option<NumericStorage>) -> Result<Self, String> {
-        if source.is_some_and(|s| {
-            !matches!(
-                s,
-                "float32"
-                    | "float64"
-                    | "int8"
-                    | "int16"
-                    | "int32"
-                    | "int64"
-                    | "uint8"
-                    | "uint16"
-                    | "uint32"
-                    | "uint64"
-            )
-        }) {
+        if source.is_some_and(|s| !is_numeric_dtype(s)) {
             return Err("Unsupported numeric source dtype".into());
         }
         let (dtype, origin) = if let Some(dtype) = request {

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use arrow_array::{ArrayRef, Date32Array, Float64Array, RecordBatch};
+use arrow_array::{ArrayRef, Date32Array, Float64Array, Int64Array, RecordBatch};
 use arrow_schema::{DataType, Field, Schema};
 use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::materialize::assemble;
@@ -796,4 +796,42 @@ fn nullable_int64_roles_preserve_original_cells_for_direct_f32_and_missing_masks
     assert_eq!(x.data[0].to_bits(), (-0.0_f64).to_bits());
     assert_eq!(x.data[1].to_bits(), 0);
     assert_eq!(x.data[2].to_bits(), (integer as f64).to_bits());
+}
+
+#[test]
+fn parquet_targets_of_several_numeric_types_are_read_as_float64() {
+    let dir = tempfile::tempdir().expect("tmp dir");
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("1000", DataType::Float64, false),
+        Field::new("yield", DataType::Int64, true),
+        Field::new("protein", DataType::Float64, true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema,
+        vec![
+            Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
+            Arc::new(Int64Array::from(vec![Some(3), None])) as ArrayRef,
+            Arc::new(Float64Array::from(vec![Some(11.5), Some(12.5)])) as ArrayRef,
+        ],
+    )
+    .unwrap();
+    write_parquet(&dir.path().join("scan.parquet"), batch);
+
+    let spec = build_spec(&json!({
+        "name": "parquet-targets",
+        "sources": [{
+            "id": "x",
+            "role": "mixed",
+            "input": "scan.parquet",
+            "columns": [
+                {"role": "features", "select": ["1000"]},
+                {"role": "targets", "select": ["yield", "protein"]},
+            ],
+        }],
+    }));
+
+    let assembled = assemble(&spec, dir.path()).expect("two numeric types");
+    let targets = &assembled.blocks["train"].y.as_ref().unwrap().data;
+    assert_eq!((targets[0], targets[1], targets[3]), (3.0, 11.5, 12.5));
+    assert!(targets[2].is_nan());
 }
