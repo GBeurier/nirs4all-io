@@ -4,8 +4,9 @@
 
 - A wavelength or another coordinate that two columns share is named in the error. It said "Coordinate values/length
   mismatch".
-- The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares
-  `repetition`. Core then refuses a reference that holds specimens of the training or test rows.
+- The record of a dataset with a reference partition names the sample of each of its rows, from `repetition` or from the
+  declared `sample_id`, also for single scans. Core then refuses a reference that holds specimens of the training or test
+  rows.
 - A dataset in memory without `aggregate` gives no warning about it any more. It said that `aggregate` names no column.
 - Python: a dataset in memory with integers above 9007199254740991 as classes, groups or samples is refused with the solution: write
   them as text. The message was "must be exactly representable in JavaScript".
