@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Python: complex numbers in the targets are refused. Each of them became a class.
 - A wavelength or another coordinate that two columns share is named in the error. It said "Coordinate values/length
   mismatch".
 - The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares
