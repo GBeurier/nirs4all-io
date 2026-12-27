@@ -30,6 +30,9 @@ pub struct DatasetRequest {
     pub base_dir: Option<PathBuf>,
     /// The column of the target when `input` is one table.
     pub target: Option<String>,
+    /// The columns of metadata of this table, a name or a list, beside `target`. They are never
+    /// features.
+    pub metadata: Option<Value>,
     /// The profiles of file names that scan a folder.
     pub conventions: Option<Vec<String>>,
     /// The fields of [`DatasetRows`](nirs4all_io_core::dataset_rows::DatasetRows). With `input`, they
@@ -52,6 +55,11 @@ pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
                 "`target` names the column of a target, and {only}"
             )));
         }
+        if request.metadata.is_some() {
+            return Err(error(
+                "`metadata` names columns of a file: write the values in `rows.metadata`".into(),
+            ));
+        }
         if request.matrices.is_empty() {
             return Err(error(
                 "a dataset needs `input`, the path of its files, or `matrices`".into(),
@@ -66,7 +74,8 @@ pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
         return Err(error(detail.into()));
     }
     if let Some(record) = written_record(input, request.base_dir.as_deref())? {
-        let declared = request.target.is_some() || request.rows.keys().any(|key| key != "name");
+        let columns = request.target.is_some() || request.metadata.is_some();
+        let declared = columns || request.rows.keys().any(|key| key != "name");
         if declared {
             let detail = "this file is the record of a dataset, which holds its targets, its names and its metadata: change them there";
             return Err(error(detail.into()));
@@ -133,7 +142,7 @@ fn specification(
                     Some(target) => {
                         // The reading of the file has found its delimiter and its decimal mark.
                         let params = spec.to_value()["sources"][0]["params"].take();
-                        let config = json!({"train_x": path, "target_column": target, "train_x_params": params});
+                        let config = json!({"train_x": path, "target_column": target, "metadata_columns": request.metadata, "train_x_params": params});
                         let spec = to_spec_beside(&config, &base, conventions, None)?;
                         (spec, base, stem(&path))
                     }
@@ -166,6 +175,10 @@ fn specification(
         matches!(input, Value::String(path) if configuration_suffix(Path::new(path)).is_none());
     if request.target.is_some() && !alone {
         let detail = "`target` names a column of one table: a configuration writes `target_column`";
+        return Err(SpecError::new(detail));
+    }
+    if request.metadata.is_some() && (request.target.is_none() || !alone) {
+        let detail = "`metadata` names columns of one table, beside `target`: a configuration writes `metadata_columns`";
         return Err(SpecError::new(detail));
     }
     let mut spec = spec.to_value();

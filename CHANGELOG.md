@@ -2,6 +2,12 @@
 
 ## [0.8.0] - Unreleased
 
+- One table with names, a target and spectra, as `id;moisture;1000;1010`, is read with `target` of `read_dataset`
+  or `target_column` of a configuration alone. A column of texts or dates is metadata, with a warning. It was refused, with an
+  advice that did not work. A column of numbers that has a word as its name among wavelengths stays a feature,
+  now with a warning.
+- `metadata_columns` of a configuration, and `metadata` beside `target` in a request of `read_dataset`, name the columns
+  of the spectra file that are metadata. The key was ignored.
 - A Parquet file whose targets, or whose wavelengths, have several numeric types, as `int64` and `double`, is read as
   float64. It was refused with "Unsupported numeric source dtype".
 - Rust: `read_dataset` gives the dataset of a run from one request: a file, a folder, a configuration in

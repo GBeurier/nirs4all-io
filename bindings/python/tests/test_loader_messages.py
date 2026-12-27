@@ -99,7 +99,8 @@ def specimens(tmp_path, second, **ids):
 def test_sources_whose_sample_column_differs_are_refused(tmp_path):
     with pytest.raises(ValueError, match="'train_x_1': its column 'id' names the same samples as 'train_x_0', but in other rows"):
         load(specimens(tmp_path, [1, 1, 1, 2, 3, 3, 4, 4], ids=True))
-    assert load(specimens(tmp_path, [1, 1, 2, 2, 3, 3, 4, 4], ids=True))[1] == []
+    [message] = load(specimens(tmp_path, [1, 1, 2, 2, 3, 3, 4, 4], ids=True))[1]
+    assert "a.csv" in message and "b.csv" in message and "features beside the wavelengths: 'id'" in message
 
 
 def test_a_file_with_several_tables_asks_which_one_to_read(tmp_path):

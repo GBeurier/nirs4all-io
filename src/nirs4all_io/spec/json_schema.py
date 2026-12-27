@@ -62,6 +62,7 @@ DATASET_SPEC_SCHEMA: dict[str, Any] = {
                 "partition": {"enum": ["train", "test", "val", "predict", "auto"]},
                 "key": {"oneOf": [{"type": "string"}, {"type": "array"}]},
                 "strict_columns": {"type": "boolean"},
+                "text_is_metadata": {"type": "boolean"},
                 "columns": {"oneOf": [{"type": "array", "items": {"type": "object", "properties": {"role": {"enum": _ROLE}, "select": _SELECTOR}, "required": ["role", "select"]}}, {"type": "object"}]},
                 "join": {"$ref": "#/$defs/join"},
                 "params": {"$ref": "#/$defs/params"},
