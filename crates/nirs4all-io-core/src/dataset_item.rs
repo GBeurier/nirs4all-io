@@ -84,8 +84,11 @@ pub fn rows_of_shapes(
         }
         source.insert("shape".into(), json!(shape));
     }
+    if rows.get("name").is_some_and(Value::is_null) {
+        rows.remove("name");
+    }
     let mut rows = read_rows(rows)?;
-    if rows.name.is_empty() {
+    if rows.name.trim().is_empty() {
         rows.name = ARRAY_NAME.into();
     }
     Ok(rows)

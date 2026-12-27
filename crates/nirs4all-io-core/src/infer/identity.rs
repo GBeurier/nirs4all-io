@@ -12,7 +12,7 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 
 use super::plan::DatasetPlan;
-use super::table::TableProfile;
+use super::table::{ColumnProfile, TableProfile};
 use crate::pyfmt::{py_float_repr, py_repr, py_round};
 
 static ID_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -133,6 +133,60 @@ pub fn repetition_profile(n_rows: usize, n_unique: usize) -> RepetitionProfile {
         n_unique: u,
         avg_reps: py_round(avg, 2),
         is_repetition: u < n_rows && avg >= 1.5,
+    }
+}
+
+/// The column that names the biological sample of each scan, as `bio_sample` or `Sample Group`: some of
+/// its values are repeated. Empty cells do not count.
+fn biological_sample_column(table: &TableProfile) -> Option<&str> {
+    let repeated = |column: &ColumnProfile| {
+        let known = column.str_values.iter().map(|cell| cell.trim());
+        let known = known.filter(|cell| !matches!(*cell, "" | "None" | "nan" | "NaN" | "<NA>"));
+        let mut rows = HashMap::<&str, usize>::new();
+        for cell in known {
+            *rows.entry(cell).or_default() += 1;
+        }
+        rows.retain(|_, count| *count > 1);
+        (rows.len(), rows.values().sum::<usize>())
+    };
+    let named = table.columns.iter().filter(|column| {
+        let name = column.name.to_lowercase();
+        name.contains("sample") && (name.contains("bio") || name.contains("group"))
+    });
+    let found = named.map(|column| (repeated(column), column));
+    let found = found.filter(|(repeated, _)| repeated.0 > 0);
+    // The first of two equal columns.
+    let best = found.rev().max_by_key(|(repeated, _)| *repeated);
+    best.map(|(_, column)| column.name.as_str())
+}
+
+/// Propose the column of the biological samples as the repetition, when the sample names of the
+/// spectra propose none. `read` gives the first rows of a source.
+pub fn propose_biological_samples(
+    spec: &mut Value,
+    plan: &mut DatasetPlan,
+    read: impl Fn(&Value) -> Option<TableProfile>,
+) {
+    if !spec["repetition"].is_null() {
+        return;
+    }
+    let sources = spec["sources"].as_array().into_iter().flatten();
+    let sources = sources.filter(|source| {
+        matches!(
+            source["role"].as_str(),
+            Some("features" | "mixed" | "metadata")
+        ) && source["kind"] != "lookup"
+    });
+    let mut tables = sources.filter_map(read);
+    let found = tables.find_map(|table| biological_sample_column(&table).map(String::from));
+    let Some(column) = found else { return };
+    plan.recommendations.push(format!(
+        "the column '{column}' names the biological sample of each scan -> set repetition='{column}' + aggregate by it (method default 'median')"
+    ));
+    if let Some(spec) = spec.as_object_mut() {
+        spec.insert("repetition".into(), json!(column));
+        spec.entry("aggregate")
+            .or_insert_with(|| json!({"by": column, "method": "median"}));
     }
 }
 

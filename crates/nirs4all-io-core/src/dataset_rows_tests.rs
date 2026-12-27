@@ -42,8 +42,22 @@ fn each_row_needs_its_name_also_when_the_partitions_order_the_rows() {
     };
     let read = data(rows(json!(["a", "b", "c"])));
     assert_eq!(read["sample_ids"], json!(["c", "a", "b"]));
-    let expected = "3 samples need one sample id each, got 2";
-    assert_eq!(refused(rows(json!(["a", "b"]))), expected);
+    for (names, expected) in [
+        (
+            json!(["a", "b"]),
+            "3 samples need one sample id each, got 2",
+        ),
+        (
+            json!(["a", "a", "b"]),
+            "the sample id 'a' is on several rows",
+        ),
+        (json!([1, 2, "1"]), "the sample id '1' is on several rows"),
+        (json!(["a", " ", "b"]), "1 of 3 rows have no sample id"),
+        (json!(["a", "b", null]), "1 of 3 rows have no sample id"),
+    ] {
+        let found = refused(rows(names));
+        assert!(found.contains(expected), "{found}");
+    }
 }
 
 #[test]
@@ -463,6 +477,8 @@ fn the_columns_of_a_source_are_positions_in_a_unit_or_names() {
         (&bands["axis_coordinates"], &bands["feature_names"]),
         (&json!({"feature": [1000.0, 1010.5]}), &Value::Null)
     );
+    let named = data(json!({"sources": [{"name": "nir", "shape": [2, 2]}]}));
+    assert_eq!(named["sources"][0]["name"], "nir");
     let names = source(json!(["1000", "1010.5"]), Value::Null);
     assert_eq!(
         (&names["feature_names"], &names["axis_units"]),

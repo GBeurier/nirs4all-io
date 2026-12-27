@@ -17,7 +17,7 @@ use nirs4all_io_core::infer::describe::{
 };
 use nirs4all_io_core::infer::detectors::{detect_signal_type, detect_target_task, TargetCell};
 use nirs4all_io_core::infer::identity::{
-    configure_generated_keys, detect_sample_id, repetition_profile,
+    configure_generated_keys, detect_sample_id, propose_biological_samples, repetition_profile,
 };
 use nirs4all_io_core::infer::memory::single_matrix;
 use nirs4all_io_core::infer::plan::{DatasetPlan, Decision};
@@ -183,6 +183,13 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
     let refs = used_file_references(&iset, &spec_dict)?;
     enrich_params(&mut spec_dict, &refs, &mut plan);
     infer_identity_and_alignment(&mut spec_dict, &refs, &mut plan)?;
+    let global = spec_dict.get("params").cloned();
+    propose_biological_samples(&mut spec_dict, &mut plan, |source| {
+        let bytes = first_bytes(&source_first_input(source)?, &refs)?;
+        let params = params_from(source, global.as_ref());
+        let table = nirs4all_io_core::materialize::loaders::discovery_table(&bytes, &params)?;
+        Some(table.to_table_profile())
+    });
     infer_signal_and_task(&mut spec_dict, &refs, &mut plan);
     if let Some(t) = &plan.task_type {
         if matches!(t.value.as_str(), Some("binary") | Some("multiclass")) {
@@ -560,6 +567,17 @@ fn first_target_values(
     None
 }
 
+/// The start of a file, which shows its columns.
+fn first_bytes(input: &str, refs: &FileReferences) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(resolve_input_path(input, refs)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
 fn infer_identity_and_alignment(
     spec_dict: &mut Value,
     refs: &FileReferences,
@@ -600,18 +618,7 @@ fn infer_identity_and_alignment(
                 };
                 inputs
                     .into_iter()
-                    .map(|input| {
-                        use std::io::Read;
-                        let path = resolve_input_path(input, refs);
-                        let file = std::fs::File::open(path).ok()?;
-                        let mut bytes = Vec::new();
-                        file.take(
-                            nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES as u64,
-                        )
-                        .read_to_end(&mut bytes)
-                        .ok()?;
-                        Some(bytes)
-                    })
+                    .map(|input| first_bytes(input, refs))
                     .collect()
             },
             true,
@@ -670,18 +677,7 @@ fn infer_identity_and_alignment(
             };
             inputs
                 .into_iter()
-                .map(|input| {
-                    use std::io::Read;
-                    let path = resolve_input_path(input, refs);
-                    let file = std::fs::File::open(path).ok()?;
-                    let mut bytes = Vec::new();
-                    file.take(
-                        nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES as u64,
-                    )
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                    Some(bytes)
-                })
+                .map(|input| first_bytes(input, refs))
                 .collect()
         },
         true,

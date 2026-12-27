@@ -2,6 +2,16 @@
 
 ## [0.8.0] - Unreleased
 
+- The only source of a dataset keeps the name that the user gives. It was always `spectra`, so a model could not see that
+  the rows came from another instrument. `spectra` is the name of a source without one.
+- The targets of a file keep the names of their columns, as `protein`. They were `y`, or `y0` and `y1`. A table without a
+  header, and arrays without `target_names`, keep these.
+- `read_dataset` refuses a sample id that several rows have, and a row without one, with its name or their number. A run
+  refused them later as "Duplicate identities", and read a null as the name `None`.
+- `name` of the rows that is null or blank is the default name.
+- A metadata column whose name says `bio` and `sample`, or `sample` and `group`, and that has a repeated value, is
+  proposed as the `repetition` of a folder, with `aggregate` by the median. The sample names of the spectra come first.
+- Rust and Python: `check_paired` refuses targets or metadata that cannot be paired with the samples.
 - A class label above 9007199254740991 is refused by its value. The message was
   "Classification label exceeds portable integer cap".
 - `aggregate` that names a column gives `repetition`, and `repetition` gives `aggregate`, for files, arrays and datasets in

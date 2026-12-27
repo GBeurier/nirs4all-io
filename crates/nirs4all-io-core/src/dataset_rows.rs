@@ -58,6 +58,9 @@ pub struct DatasetRows {
     pub aggregate: Option<Declared<RowAggregate>>,
 }
 
+/// The name of the only source of a dataset whose user gives none.
+pub const UNNAMED_SOURCE: &str = "spectra";
+
 /// One matrix, which stays with the host.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -360,6 +363,27 @@ fn take<T: Clone>(cells: &[T], rows: &[usize]) -> Vec<T> {
     rows.iter().map(|row| cells[*row].clone()).collect()
 }
 
+/// Refuse `given` rows of the targets or of the metadata, as `name` says, that cannot be paired with
+/// the samples, which have these `partitions`: a partition has all its cells or none.
+///
+/// # Errors
+/// When a partition has only some of its cells, or when there are more rows than samples.
+pub fn check_paired(given: usize, name: &str, partitions: &[String]) -> Result<()> {
+    let mut parts = IndexMap::<&str, (usize, usize)>::new();
+    for (row, part) in partitions.iter().enumerate() {
+        let (rows, paired) = parts.entry(part).or_default();
+        *rows += 1;
+        *paired += usize::from(row < given);
+    }
+    let cut = |(rows, paired): &(usize, usize)| *paired > 0 && paired < rows;
+    if given <= partitions.len() && !parts.values().any(cut) {
+        return Ok(());
+    }
+    let sizes = parts.values().map(|(rows, _)| rows.to_string());
+    let sizes = sizes.collect::<Vec<_>>().join(" + ");
+    Err(format!("The {name} have {given} rows for {sizes} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order."))
+}
+
 fn unnamed_rows(rows: usize, given: usize) -> String {
     format!("{rows} samples need one sample id each, got {given}")
 }
@@ -513,7 +537,7 @@ impl DatasetRows {
     /// that the record keeps for itself, which leave `metadata`.
     ///
     /// # Errors
-    /// When the names are not one for each row.
+    /// When the names are not one for each row, or when a row has none.
     pub fn names(
         &self,
         metadata: &mut Map<String, Value>,
@@ -523,13 +547,22 @@ impl DatasetRows {
         let identity = identity.into_iter().flatten().cloned();
         let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
         let (names, reserved) = name_samples(metadata, &identity, measured);
-        Ok(match self.own_names(measured)? {
-            Some(own) => (
-                own[..measured].iter().map(py_str_scalar).collect(),
-                reserved,
-            ),
-            None => (names, reserved),
-        })
+        let Some(own) = self.own_names(measured)? else {
+            return Ok((names, reserved));
+        };
+        let empty = |name: &Value| py_str_scalar(name).trim().is_empty() || name.is_null();
+        let own = &own[..measured];
+        let unnamed = own.iter().filter(|name| empty(name)).count();
+        if unnamed > 0 {
+            let of = own.len();
+            return Err(format!("{unnamed} of {of} rows have no sample id: give one to each row, or leave `sample_ids` out"));
+        }
+        let names = own.iter().map(py_str_scalar).collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        if let Some(name) = names.iter().find(|name| !seen.insert(*name)) {
+            return Err(format!("the sample id {} is on several rows: each row needs its own. For several scans of one sample, name the metadata column of the samples in `repetition`", py_repr_str(name)));
+        }
+        Ok((names, reserved))
     }
 
     /// The number of rows of the matrices, which all have the same.
@@ -605,24 +638,9 @@ impl DatasetRows {
         Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
     }
 
-    /// Refuse a column that cannot be paired with the rows: a partition has all its cells or none.
-    /// Give the rows of the last partitions without any a missing value.
+    /// Give the rows of the last partitions without any cell a missing value. See [`check_paired`].
     fn complete(cells: &mut Vec<Value>, name: &str, partitions: &[String]) -> Result<()> {
-        let mut parts = IndexMap::<&str, (usize, usize)>::new();
-        for (row, part) in partitions.iter().enumerate() {
-            let (rows, paired) = parts.entry(part).or_default();
-            *rows += 1;
-            *paired += usize::from(row < cells.len());
-        }
-        let cut = |(rows, paired): &(usize, usize)| *paired > 0 && paired < rows;
-        if cells.len() > partitions.len() || parts.values().any(cut) {
-            let sizes = parts.values().map(|(rows, _)| rows.to_string());
-            return Err(format!(
-                "The {name} have {} rows for {} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order.",
-                cells.len(),
-                sizes.collect::<Vec<_>>().join(" + ")
-            ));
-        }
+        check_paired(cells.len(), name, partitions)?;
         cells.resize(partitions.len(), Value::Null);
         Ok(())
     }
@@ -691,8 +709,8 @@ impl DatasetRows {
         let named = self.sources.iter().all(|source| source.name.is_some());
         let source = |(number, source): (usize, &RowSource)| {
             let name = match &source.name {
-                _ if self.sources.len() == 1 => "spectra".into(),
                 Some(name) if named => name.clone(),
+                _ if self.sources.len() == 1 => UNNAMED_SOURCE.into(),
                 _ => format!("source_{number}"),
             };
             let headers = source.headers.as_deref().unwrap_or_default();
