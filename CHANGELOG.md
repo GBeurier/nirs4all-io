@@ -20,6 +20,10 @@
   by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
   `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
   and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
+- Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
+  absent samples, and writes a table in their place.
+- Rust: `fold_rows` edits a record for the folds of a training: the groups that a fold keeps whole, the rows that
+  leave the training and those of a held-out fold.
 - A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
 - Rust: `bands::unchecked_bands` says nothing about a training whose labels only count its columns.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
