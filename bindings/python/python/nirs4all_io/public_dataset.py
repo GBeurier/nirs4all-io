@@ -22,14 +22,15 @@ def _portable_storage(values: np.ndarray, label: str) -> None:
             raise ValueError(f"A source of the dataset has {infinite} infinite value(s). NaN is a missing value; replace the infinite ones")
     elif values.dtype.kind == "f" and not np.isfinite(values).all():
         raise ValueError(f"Public dataset transport requires finite {label} values")
+    rounded = f"The {label} values have integers above 2**53 - 1, which a number of 64 bits can round. Write names of classes, groups or samples as text"
     if values.dtype.kind in "iu" and np.any(np.abs(values.astype(object)) > 2**53 - 1):
-        raise ValueError("Public dataset integers must be exactly representable in JavaScript")
+        raise ValueError(rounded)
     if values.dtype.kind == "O":
         for cell in values.flat:
             if isinstance(cell, (float, np.floating)) and not np.isfinite(cell):
                 raise ValueError(f"Public dataset transport requires finite {label} values")
             if isinstance(cell, (int, float, np.integer, np.floating)) and float(cell).is_integer() and abs(float(cell)) > 2**53 - 1:
-                raise ValueError("Public dataset integers must be exactly representable in JavaScript")
+                raise ValueError(rounded)
 
 
 def _missing_cells(dataset: Any, missing: Any, other: Any) -> Any:

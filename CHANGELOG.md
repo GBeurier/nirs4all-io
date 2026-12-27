@@ -5,6 +5,8 @@
 - The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares
   `repetition`. Core then refuses a reference that holds specimens of the training or test rows.
 - A dataset in memory without `aggregate` gives no warning about it any more. It said that `aggregate` names no column.
+- Python: a dataset in memory with integers above 9007199254740991 as classes, groups or samples is refused with the solution: write
+  them as text. The message was "must be exactly representable in JavaScript".
 - The only source of a dataset keeps the name that the user gives. It was always `spectra`, so a model could not see that
   the rows came from another instrument. `spectra` is the name of a source without one.
 - The targets of a file keep the names of their columns, as `protein`. They were `y`, or `y0` and `y1`. A table without a

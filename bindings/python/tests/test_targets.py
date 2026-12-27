@@ -52,6 +52,16 @@ def test_labels_that_a_number_would_round_are_refused_and_stay_apart_as_text():
     assert nio.target_cells([2**53 + 1, "a"]).ravel().tolist() == ["9007199254740993", "a"]
 
 
+def test_the_classes_of_a_multimodal_dataset_above_2_to_53_are_text():
+    names = np.array([2**62 + 1, 2**62 + 2, 2**62 + 1])
+    source = nio.TensorSource(np.ones((3, 2)), ["a", "b", "c"], representation_id="tabular_numeric")
+    given = {"sample_ids": ["a", "b", "c"], "sources": {"x": source}, "task_type": "classification"}
+    with pytest.raises(ValueError, match="target values have integers above .* as text"):
+        nio.Dataset(nio.MultimodalDataset(**given, y=names))
+    kept = nio.Dataset(nio.MultimodalDataset(**given, y=names.astype(str)))
+    assert kept.multimodal.y.ravel().tolist() == [str(name) for name in names]
+
+
 def test_the_training_gives_the_task_and_the_first_classes():
     numbers, task, warning = nio.read_targets(["c", "a", "b", None], trained=[0, 1])
     assert (task, warning) == ("binary", None)
