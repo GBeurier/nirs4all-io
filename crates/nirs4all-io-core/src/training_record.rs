@@ -9,7 +9,7 @@ use crate::bands::take_training_bands;
 use crate::infer::detect_target_task;
 use crate::public_dataset::{
     mark_unnamed, metadata_text, normalize_dataset, public_source_schema, unnamed_rows,
-    DatasetResult, NUMBERED,
+    DatasetResult, NUMBERED, PARENT,
 };
 
 /// The partition of each sample. A dataset without partitions gives nothing.
@@ -103,8 +103,7 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
 /// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
 /// and take its bands. A row without a group or a unit is one by itself, and a metadata column
 /// that one side lacks is empty there. Rows that nobody named get the name of `label` before their
-/// number, and `record` keeps the list of all these names. A list of [`NUMBERED`] in `rows` says that
-/// they are rows of `record` itself: their numbers stay. When a declared name is also a number of
+/// number, and `record` keeps the list of all these names. When a declared name is also a number of
 /// `record`, the row of this number gets another one. Returns the names of the new rows, and the
 /// new number of each row of `record` that has another one.
 ///
@@ -295,6 +294,7 @@ pub fn append_rows(
     }
     extend(&mut data["sample_ids"], &mut json!(names));
     mark_unnamed(&mut whole, &unnamed);
+    whole.as_object_mut().unwrap().remove(PARENT);
     *record = whole;
     Ok((names, moved))
 }
@@ -754,7 +754,7 @@ mod tests {
         );
         assert!(moved.is_empty());
 
-        // Rows of the dataset itself keep their numbers, so they are refused.
+        // Beside declared names, a number that both have is refused.
         let mut chosen = of(&["s1"]);
         chosen["numbered_rows"] = json!(["s1"]);
         let error = join(&mut unnamed, &chosen).unwrap_err();

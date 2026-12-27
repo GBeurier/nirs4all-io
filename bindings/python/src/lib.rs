@@ -433,6 +433,19 @@ fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
     Ok((names.unwrap_or_else(numbers), given))
 }
 
+/// The member `parent` of a record with the rows of this one that have these names.
+#[pyfunction]
+fn parent_of_rows(
+    py: Python<'_>,
+    record: &Bound<'_, PyAny>,
+    names: Vec<String>,
+) -> PyResult<Py<PyAny>> {
+    let record: Value =
+        depythonize(record).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let parent = nirs4all_io_facade::core::public_dataset::parent_of_rows(&record, &names);
+    to_py(py, &parent.map_err(PyValueError::new_err)?)
+}
+
 /// The columns of each source as a record describes them, without rows.
 #[pyfunction]
 fn source_bands(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
@@ -684,6 +697,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
     m.add_function(wrap_pyfunction!(place_rows, m)?)?;
     m.add_function(wrap_pyfunction!(row_names, m)?)?;
+    m.add_function(wrap_pyfunction!(parent_of_rows, m)?)?;
     m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;
     m.add_function(wrap_pyfunction!(check_paired, m)?)?;

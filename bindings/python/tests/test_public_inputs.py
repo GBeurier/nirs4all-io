@@ -272,7 +272,12 @@ def test_a_dataset_keeps_the_mark_of_the_rows_that_nobody_named():
     assert given["numbered_rows"] is True
     data = nio.Dataset.from_dict(given)
     assert data.to_dict() == given and nio.Dataset(given).to_dict() == given
-    assert data.take(["s0", "s2"]).to_dict()["numbered_rows"] is True
+    part = data.take(["s2", "s0"])
+    assert part.to_dict()["numbered_rows"] is True
+    # Rows of this dataset keep their places in it, also in a part of a part and in its record.
+    parent = nio.parent_of_rows(given, ["s0", "s2"])
+    assert parent["rows"] == [0, 2] and part.to_dict()["parent"] == {**parent, "rows": [2, 0]}
+    assert part.take(["s0", "s2"]).to_dict()["parent"] == nio.Dataset(part.to_dict()).take(["s0", "s2"]).to_dict()["parent"] == parent
     assert "numbered_rows" not in nio.Dataset.from_dict(record(named)).to_dict()
 
 
