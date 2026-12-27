@@ -245,6 +245,14 @@ fn what_a_short_form_cannot_say_is_refused() {
             "'files' and 'train_x'",
         ),
         (
+            json!({"sources": [{"name": "a", "train_x": "@Xcal.csv"}, {"name": "b", "test_x": "@Xval.csv"}]}),
+            "sources[0] 'a' has 1 file(s) of 'train' and 0 of 'test'",
+        ),
+        (
+            json!({"sources": [{"files": ["@Xcal.csv", "@raman_train.csv", "@Xval.csv"]}, {"files": ["@Xcal.csv", "@Xval.csv", "@raman_test.csv"]}]}),
+            "sources[0] has 2 file(s) of 'train' and 1 of 'test'",
+        ),
+        (
             json!({"sources": pair, "train_x": "@Xcal.csv"}),
             "both name spectra",
         ),

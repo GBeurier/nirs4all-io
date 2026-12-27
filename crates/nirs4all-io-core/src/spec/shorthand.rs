@@ -175,6 +175,36 @@ pub(super) fn entry_files(owner: &str, entry: &Value) -> Result<Vec<FeatureFile>
     Ok(out)
 }
 
+/// Refuse a source without as many files in each partition of the list: the sources of two
+/// partitions pair by their places, so another one would take its place.
+fn refuse_unpaired(form: &str, entries: &[(Value, Vec<FeatureFile>)]) -> Result<(), SpecError> {
+    let count = |files: &[FeatureFile], partition: &str| {
+        files.iter().filter(|f| f.partition == partition).count()
+    };
+    let read = |partition: &&str| entries.iter().any(|(_, files)| count(files, partition) > 0);
+    let read = PARTITIONS.into_iter().filter(read).collect::<Vec<_>>();
+    for (index, (name, files)) in entries.iter().enumerate() {
+        let counts = read
+            .iter()
+            .map(|partition| (count(files, partition), *partition));
+        let (Some(least), Some(most)) = (counts.clone().min(), counts.max()) else {
+            continue;
+        };
+        if least.0 < most.0 {
+            let name = name
+                .as_str()
+                .map(|name| format!(" '{name}'"))
+                .unwrap_or_default();
+            return Err(SpecError::new(format!(
+                "{form}[{index}]{name} has {} file(s) of '{}' and {} of '{}': a model reads the \
+                 same sources in each partition, so give this one the same files in both",
+                most.0, most.1, least.0, least.1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Refuse two entries with one name: a name chooses a variation, and tells which source is which.
 fn refuse_same_names(form: &str, list: &[Value]) -> Result<(), SpecError> {
     let mut seen = BTreeSet::new();
@@ -308,18 +338,22 @@ pub(super) fn expand(mut config: Map<String, Value>) -> Result<Map<String, Value
         } else {
             list.clone()
         };
-        let mut files = Vec::new();
-        let mut one_each = true;
-        for (index, entry) in entries.iter().enumerate() {
-            let own = entry_files(&format!("{form}[{index}]"), entry)?;
-            let first = files.first().unwrap_or(&own[0]).partition;
-            one_each &= own.iter().filter(|file| file.partition == first).count() == 1;
-            files.extend(own);
-        }
+        let entries = entries.into_iter().enumerate().map(|(index, mut entry)| {
+            let own = entry_files(&format!("{form}[{index}]"), &entry)?;
+            Ok((entry["name"].take(), own))
+        });
+        let entries = entries.collect::<Result<Vec<_>, SpecError>>()?;
+        refuse_unpaired(form, &entries)?;
         // Each source keeps its name, which a recipe can ask for.
-        let given: Option<Vec<&str>> = entries.iter().map(|entry| entry["name"].as_str()).collect();
-        names = given.filter(|_| one_each).map(Value::from);
-        files
+        let given: Option<Vec<&str>> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        let first = entries[0].1[0].partition;
+        let one = |files: &Vec<FeatureFile>| {
+            files.iter().filter(|file| file.partition == first).count() == 1
+        };
+        names = given
+            .filter(|_| entries.iter().all(|(_, files)| one(files)))
+            .map(Value::from);
+        entries.into_iter().flat_map(|(_, files)| files).collect()
     };
     for partition in PARTITIONS {
         let own: Vec<&FeatureFile> = files.iter().filter(|f| f.partition == partition).collect();
