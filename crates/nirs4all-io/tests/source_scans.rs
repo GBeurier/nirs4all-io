@@ -194,51 +194,6 @@ fn rows_keep_the_source_that_made_each_scan() {
     assert_eq!(read.rows.sources[1].absent, [0, 1, 5, 6, 10, 11]);
 }
 
-/// The configuration of 1.10 gives the same rows as the short names.
-#[test]
-fn the_names_of_1_10_say_the_same() {
-    let former = |plan: Value, influence: &str, strict: bool| {
-        let mut more = json!({
-            "experimental_relation_pipeline": true,
-            "repetition_spec": {
-                "sample_id": "sample_id", "link_by": "sample_id", "target_level": "physical_sample",
-                "strict_cardinality": strict,
-                "sources": {"MIR": {"rep_col": "rep", "expected": 2}, "RAMAN": {"rep_col": "rep", "expected": 3}}
-            },
-            "representations": [plan],
-            "fit_influence": {"mode": influence}
-        });
-        more["reducers"] = json!([{"role": "score", "method": "mean"}]);
-        read(more).unwrap()
-    };
-    for (name, join) in [
-        ("per_source_aggregate", "mean"),
-        ("per_source_observation", "rows"),
-        ("cartesian_full", "combinations"),
-        ("stack_fixed", "columns"),
-        ("stack_padded_masked", "columns"),
-    ] {
-        let (old, new) = (former(json!({"name": name}), "auto", true), joined(join));
-        assert_eq!(old.matrices, new.matrices, "{name}");
-        assert_eq!(old.rows, new.rows, "{name}");
-    }
-    let drawn = former(
-        json!({"name": "cartesian_mc", "max_combos_per_sample": 4, "random_state": 3}),
-        "uniform_rows",
-        false,
-    );
-    assert_eq!(ids(&drawn).len(), 12);
-    assert_eq!(drawn.rows.independent_unit_ids, None);
-    assert!(
-        drawn
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("The seed is 3")),
-        "{:?}",
-        drawn.warnings
-    );
-}
-
 /// A specification that was written by `to_spec` is read as the configuration that made it.
 #[test]
 fn the_specification_can_be_written_and_read_again() {
@@ -265,12 +220,9 @@ fn a_refusal_names_the_file_or_the_key() {
         no_sample.contains("`sample` names the column"),
         "{no_sample}"
     );
-    // `relations` of 1.10 without the columns that relate the files.
-    let former = read(json!({"relations": {"a": "b"}})).unwrap_err();
-    assert!(
-        former.contains("`representations` lists the one way"),
-        "{former}"
-    );
+    let old = read(json!({"repetition_spec": {}, "representations": ["per_source_aggregate"]}))
+        .unwrap_err();
+    assert!(old.contains("use `repetitions`"), "{old}");
     let folds = refused(json!({"folds": {"n_splits": 3}}));
     assert!(
         folds.contains("write the splitter in the recipe"),

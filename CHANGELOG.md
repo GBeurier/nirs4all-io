@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
 - The record of a dataset keeps `float32` as the type of targets that the user or a file gave in float32 (`target_dtype` of the
   rows). It always said `float64`. The values stay 64-bit numbers.
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
@@ -104,8 +105,8 @@
   `metadata_columns` and `dataset_item`.
 - Sources that measured a sample another number of times, as twice by one instrument and three times by another, are joined
   by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
-  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
-  and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
+  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`.
+  In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
   A `limit` is obeyed whatever the number of rows. Without it, more than 1,000,000 combinations are refused, with their number.
 - Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
   absent samples, and writes a table in their place.

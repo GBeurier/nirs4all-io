@@ -2,8 +2,7 @@
 //! A configuration whose sources have their own table of scans, with the name of the sample in a
 //! column. The files of its targets and of its metadata have one row for each sample.
 //!
-//! Its key `repetitions` says how the scans are joined: see [`crate::source_scans`]. The names of
-//! nirs4all 1.10, `repetition_spec` and `representations`, are read as the same settings.
+//! Its key `repetitions` says how the scans are joined: see [`crate::source_scans`].
 
 use serde_json::{json, Map, Value};
 
@@ -28,17 +27,27 @@ fn present<'a>(entry: &'a Value, key: &str) -> Option<&'a Value> {
 /// The spec of a configuration with scans, or None for another configuration.
 pub(super) fn expand(config: &Map<String, Value>) -> Result<Option<Value>> {
     let aliased = apply_key_aliases(config);
-    let own = aliased.get("repetition").filter(|how| how.is_object());
-    let config_of = |key: &str| config.get(key).filter(|how| !how.is_null());
-    let nested = config_of("relations").and_then(|spec| present(spec, "repetition_spec"));
-    let former = config_of("repetition_spec").or(nested);
-    let former = former.or_else(|| config_of("relations").or(config_of("representations")));
-    if own.is_none() && former.is_none() {
-        if config_of("fit_influence").is_some() {
-            return refuse("`fit_influence` says how the rows of a sample weigh, and this dataset joins no scans. Remove it");
-        }
-        return Ok(None);
+    if let Some(key) = [
+        "repetition_spec",
+        "relations",
+        "representations",
+        "experimental_relation_pipeline",
+        "fit_influence",
+    ]
+    .into_iter()
+    .find(|key| config.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return refuse(format!(
+            "remove `{key}` and use `repetitions` to join scans"
+        ));
     }
+    let Some(mut how) = aliased
+        .get("repetition")
+        .and_then(Value::as_object)
+        .cloned()
+    else {
+        return Ok(None);
+    };
     let sources = aliased.get("sources").and_then(Value::as_array);
     let sources = sources.filter(|sources| !sources.is_empty());
     let Some(sources) = sources else {
@@ -46,22 +55,13 @@ pub(super) fn expand(config: &Map<String, Value>) -> Result<Option<Value>> {
             "`sources` lists the sources, each with its `name` and its files `train_x`, `test_x`",
         );
     };
-    if own.is_some()
-        && sources
-            .iter()
-            .any(|source| present(source, "input").is_some())
+    if sources
+        .iter()
+        .any(|source| present(source, "input").is_some())
     {
         // A spec that this function wrote.
         return Ok(Some(Value::Object(config.clone())));
     }
-    let how = match (own, former) {
-        (Some(_), Some(_)) => {
-            return refuse("`repetitions` and `repetition_spec` say the same: keep one of them")
-        }
-        (Some(own), None) => own.clone(),
-        (None, former) => of_1_10(former.unwrap_or(&Value::Null), config)?,
-    };
-    let mut how = how.as_object().cloned().unwrap_or_default();
     let Some(sample) = how.remove("sample") else {
         return refuse("`sample` names the column with the sample of each scan");
     };
@@ -229,84 +229,4 @@ pub fn name_columns(source: &SourceSpec) -> Vec<String> {
         Some(Selector::Names(names)) => names.clone(),
         _ => Vec::new(),
     }
-}
-
-/// The settings of `repetition_spec`, `representations` and `fit_influence` of nirs4all 1.10.
-fn of_1_10(spec: &Value, config: &Map<String, Value>) -> Result<Value> {
-    if present(spec, "target_level").is_some_and(|level| level != "physical_sample") {
-        return refuse(
-            "`target_level` is `physical_sample`: the targets have one row for each sample",
-        );
-    }
-    let sample = present(spec, "link_by").or(present(spec, "sample_id"));
-    let sample = sample.cloned().unwrap_or(json!("sample_id"));
-    let (mut names, mut counts) = (Map::new(), Map::new());
-    for (source, own) in spec["sources"].as_object().into_iter().flatten() {
-        if let Some(column) = present(own, "rep_col") {
-            names.insert(source.clone(), column.clone());
-        }
-        if let Some(count) = present(own, "expected") {
-            counts.insert(source.clone(), count.clone());
-        }
-    }
-    let plan = match config.get("representations") {
-        Some(Value::Array(plans)) if plans.len() == 1 => plans[0].clone(),
-        Some(plan @ (Value::Object(_) | Value::String(_))) => plan.clone(),
-        _ => return refuse(
-            "`representations` lists the one way to join the scans: write one dataset for each way",
-        ),
-    };
-    let name = plan
-        .as_str()
-        .or(plan["name"].as_str())
-        .or(plan["representation"].as_str());
-    let limit = present(&plan, "max_combos_per_sample");
-    let mut how = Map::new();
-    let mut set = |key: &str, value: Value| how.insert(key.into(), value);
-    match name.unwrap_or_default() {
-        "per_source_aggregate" | "sample_aggregate" => {
-            set("join", present(&plan, "method").cloned().unwrap_or(json!("mean")));
-        }
-        "per_source_observation" => {
-            set("join", json!("rows"));
-        }
-        "stack_fixed" | "stack_padded_masked" => {
-            set("join", json!("columns"));
-        }
-        "cartesian_full" => {
-            set("join", json!("combinations"));
-            if let Some(limit) = limit {
-                set("limit", limit.clone());
-                set("draw", json!(false));
-            }
-        }
-        "cartesian_mc" => {
-            set("join", json!("combinations"));
-            set("limit", limit.cloned().unwrap_or(json!(1)));
-            set("seed", present(&plan, "random_state").cloned().unwrap_or(json!(0)));
-        }
-        other => return refuse(format!("the representation `{other}` of nirs4all 1.10 has no other name here. Write `repetitions` with `join`: `mean`, `median`, `combinations`, `columns` or `rows`")),
-    }
-    set("sample", sample);
-    if !names.is_empty() {
-        set("repetition", Value::Object(names));
-    }
-    if !counts.is_empty() {
-        set("counts", Value::Object(counts));
-    }
-    if name == Some("stack_fixed") || spec["strict_cardinality"] == true {
-        set("complete", json!(true));
-    }
-    let mode = config.get("fit_influence");
-    let mode = mode.and_then(|mode| mode.as_str().or(mode["mode"].as_str()));
-    match mode {
-        None | Some("auto" | "equal_sample_influence" | "backend_loss_weight") => {}
-        Some("uniform_rows" | "scorer_only") => {
-            if name.is_some_and(|name| name.starts_with("cartesian")) {
-                set("weight", json!("row"));
-            }
-        }
-        Some(other) => return refuse(format!("`fit_influence` {} has no other name here: write `equal_sample_influence` or `uniform_rows`", py_repr(&json!(other)))),
-    }
-    Ok(Value::Object(how))
 }

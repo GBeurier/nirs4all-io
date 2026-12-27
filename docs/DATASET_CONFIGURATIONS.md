@@ -729,10 +729,6 @@ A dataset record has the same member, `dataset.repetitions`, without the names o
 then repeats the samples, and its optional `repetition_ids` names the scans. Python: `MultimodalDataset(...,
 repetitions={"join": "mean"})`.
 
-The names of nirs4all 1.10 are read too: `repetition_spec`, and one entry of `representations`.
-`per_source_aggregate` is `mean`, `cartesian_full` and `cartesian_mc` are `combinations`, `stack_fixed` and
-`stack_padded_masked` are `columns`, and `per_source_observation` is `rows`.
-
 ---
 
 ## 12. Legacy / alias keys
