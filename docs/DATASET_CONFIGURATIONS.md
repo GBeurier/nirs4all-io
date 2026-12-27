@@ -658,9 +658,55 @@ aggregate: { by: Sample_ID, method: median,   # ✅ mean | median | vote | robus
 ```
 
 These map to `SpectroDataset.set_repetition` / `set_aggregate*` at materialization.
+The scores per sample know the threshold 0.95 only, and the rows of a training refuse another one.
 `repetition` names the column whose equal values are repeated measurements of one
 physical sample; it is opt-in and is never derived from the per-scan
 `sample_index.repetition_id`.
+
+### Sources that measured a sample another number of times
+
+A sample can have two scans by one instrument and three by another. Each source then has its own
+table, with the name of the sample in a column, and `repetitions` joins them:
+
+```yaml
+sources:
+  - { name: MIR, train_x: MIR_train.csv, test_x: MIR_test.csv }
+  - { name: RAMAN, train_x: RAMAN_train.csv, test_x: RAMAN_test.csv }
+shared_targets: { path: Y.csv }               # one row for each sample; shared_metadata is optional
+repetitions:
+  sample: sample_id                           # the column of the sample, in every file
+  repetition: rep                             # optional: the column that names the scans of a sample
+  join: combinations
+```
+
+| `join` | Rows | Sources |
+|---|---|---|
+| `mean`, `median` | one for each sample | the same, with the mean or the median of the scans |
+| `combinations` | one for each choice of one scan in each source | the same |
+| `columns` | one for each sample | one for each scan: `MIR_1`, `MIR_2`, in the order of the names of the scans |
+| `rows` | one for each scan | the same; a row has only the source that made it |
+
+`sample` and `repetition` are one name, or one for each source: `{MIR: id, RAMAN: sample_id}`.
+
+- `limit` is the most combinations of a sample. A sample with more has a draw of `limit` of them, with the `seed`
+  (0 by default), and a warning gives the seed. `draw: false` refuses this sample.
+- `counts: {MIR: 2, RAMAN: 3}` says how many scans a sample has, and refuses more. `complete: true` refuses fewer.
+- With `combinations` and `rows`, the sample is the independent unit of its rows, and the metadata column `sample`
+  names it: the folds keep its rows together, and it counts once in the fits and in the scores.
+  `weight: row` with `combinations` gives each row the same weight in the fits and in the scores. The folds
+  still keep the rows of a sample together. A `MultimodalDataset` refuses it: use a file or a record.
+- Of files, the samples come in the order of their first scan in the first source. An unshuffled splitter follows it.
+- Each other column of a file is a measurement: name the column of the scans in `repetition`, or it is one.
+- A sample that lacks a scan with `columns`, or a source with `combinations`, has no row there: the recipe says what a
+  model then reads, with `missing_source_policy`.
+
+A dataset record has the same member, `dataset.repetitions`, without the names of the columns: `sample_ids` of a source
+then repeats the samples, and its optional `repetition_ids` names the scans. Python: `MultimodalDataset(...,
+repetitions={"join": "mean"})`.
+
+The names of nirs4all 1.10 are read too: `repetition_spec`, and one entry of `representations`.
+`per_source_aggregate` is `mean`, `cartesian_full` and `cartesian_mc` are `combinations`, `stack_fixed` and
+`stack_padded_masked` are `columns`, and `per_source_observation` is `rows`.
 
 ---
 

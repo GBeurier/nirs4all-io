@@ -14,6 +14,7 @@
 pub mod bands;
 pub mod canonical_json;
 pub mod conventions;
+pub mod dataset_item;
 pub mod dataset_rows;
 pub mod file_rows;
 pub mod fold_rows;
@@ -24,7 +25,9 @@ pub mod public_dataset;
 pub mod pyfmt;
 pub mod rectangular_projection;
 pub mod repetitions;
+pub mod scan_rows;
 pub mod series;
+pub mod source_scans;
 pub mod spec;
 pub mod targets;
 pub mod training_record;

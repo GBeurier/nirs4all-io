@@ -215,19 +215,18 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 3,
+                "n_samples": 2,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "5ef64637dd9abf3f0000000000000000000000000000f83f",
+                    "data_bytes_hex": "5ef64637dd9abf3f000000000000f83f",
                     "validity": [
                       true,
-                      false,
                       true
                     ],
                     "precision": {
@@ -274,11 +273,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 3,
+                        "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                        "data_bytes_hex": "000000000000f03f0000000000000840",
                         "validity": [
-                          true,
                           true,
                           true
                         ],
@@ -300,11 +298,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 3,
+                  "n_rows": 2,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f000000000000f03f",
                   "validity": [
-                    true,
                     true,
                     true
                   ],
@@ -339,7 +336,12 @@
           },
           {
             "pointer": "/audits",
-            "value": []
+            "value": [
+              {
+                "operation": "remove_na_samples",
+                "removed": 1
+              }
+            ]
           },
           {
             "pointer": "/warnings",
@@ -356,11 +358,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                    "data_bytes_hex": "000000000000f03f0000000000000840",
                     "validity": [
-                      true,
                       true,
                       true
                     ],
@@ -2010,19 +2011,18 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 3,
+                "n_samples": 2,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000800000000000000000000000000000f83f",
+                    "data_bytes_hex": "0000000000000080000000000000f83f",
                     "validity": [
                       true,
-                      false,
                       true
                     ],
                     "precision": {
@@ -2069,11 +2069,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 3,
+                        "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                        "data_bytes_hex": "000000000000f03f0000000000000840",
                         "validity": [
-                          true,
                           true,
                           true
                         ],
@@ -2095,11 +2094,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 3,
+                  "n_rows": 2,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f000000000000f03f",
                   "validity": [
-                    true,
                     true,
                     true
                   ],
@@ -2134,7 +2132,12 @@
           },
           {
             "pointer": "/audits",
-            "value": []
+            "value": [
+              {
+                "operation": "remove_na_samples",
+                "removed": 1
+              }
+            ]
           },
           {
             "pointer": "/warnings",
@@ -2151,11 +2154,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                    "data_bytes_hex": "000000000000f03f0000000000000840",
                     "validity": [
-                      true,
                       true,
                       true
                     ],
@@ -3805,19 +3807,18 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 3,
+                "n_samples": 2,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "010000000000f03f0000000000000000000000000000f83f",
+                    "data_bytes_hex": "010000000000f03f000000000000f83f",
                     "validity": [
                       true,
-                      false,
                       true
                     ],
                     "precision": {
@@ -3864,11 +3865,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 3,
+                        "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                        "data_bytes_hex": "000000000000f03f0000000000000840",
                         "validity": [
-                          true,
                           true,
                           true
                         ],
@@ -3890,11 +3890,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 3,
+                  "n_rows": 2,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f000000000000f03f",
                   "validity": [
-                    true,
                     true,
                     true
                   ],
@@ -3929,7 +3928,12 @@
           },
           {
             "pointer": "/audits",
-            "value": []
+            "value": [
+              {
+                "operation": "remove_na_samples",
+                "removed": 1
+              }
+            ]
           },
           {
             "pointer": "/warnings",
@@ -3946,11 +3950,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                    "data_bytes_hex": "000000000000f03f0000000000000840",
                     "validity": [
-                      true,
                       true,
                       true
                     ],
@@ -7284,19 +7287,18 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 3,
+                "n_samples": 2,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000008400000000000000000000000000000f83f",
+                    "data_bytes_hex": "0000000000000840000000000000f83f",
                     "validity": [
                       true,
-                      false,
                       true
                     ],
                     "precision": {
@@ -7343,11 +7345,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 3,
+                        "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                        "data_bytes_hex": "000000000000f03f0000000000000840",
                         "validity": [
-                          true,
                           true,
                           true
                         ],
@@ -7369,11 +7370,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 3,
+                  "n_rows": 2,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f000000000000f03f",
                   "validity": [
-                    true,
                     true,
                     true
                   ],
@@ -7408,7 +7408,12 @@
           },
           {
             "pointer": "/audits",
-            "value": []
+            "value": [
+              {
+                "operation": "remove_na_samples",
+                "removed": 1
+              }
+            ]
           },
           {
             "pointer": "/warnings",
@@ -7425,11 +7430,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 3,
+                    "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
+                    "data_bytes_hex": "000000000000f03f0000000000000840",
                     "validity": [
-                      true,
                       true,
                       true
                     ],
@@ -8887,6 +8891,212 @@
             "pointer": "/blocks",
             "value": {
               "train": {
+                "n_samples": 1,
+                "source_ids": [
+                  "t"
+                ],
+                "x": [
+                  {
+                    "dtype": "float64",
+                    "n_rows": 1,
+                    "n_cols": 2,
+                    "data_bytes_hex": "000000000000f83f0000000000000c40",
+                    "validity": [
+                      true,
+                      true
+                    ],
+                    "precision": {
+                      "dtype": "float64",
+                      "origin": "default",
+                      "source_dtype": null,
+                      "requested_dtype": null,
+                      "consumer": null
+                    }
+                  }
+                ],
+                "feature_headers": [
+                  [
+                    "x",
+                    "z"
+                  ]
+                ],
+                "feature_names": [
+                  [
+                    "x",
+                    "z"
+                  ]
+                ],
+                "feature_axes": [
+                  [
+                    {
+                      "name": "feature",
+                      "unit": null,
+                      "coordinates": null
+                    }
+                  ]
+                ],
+                "representation_ids": [
+                  "signal_1d"
+                ],
+                "header_units": [
+                  "text"
+                ],
+                "signal_types": [
+                  null
+                ],
+                "y": {
+                  "columns": [
+                    {
+                      "name": "y",
+                      "kind": "numeric",
+                      "block": {
+                        "dtype": "float64",
+                        "n_rows": 1,
+                        "n_cols": 1,
+                        "data_bytes_hex": "0000000000000840",
+                        "validity": [
+                          true
+                        ],
+                        "precision": {
+                          "dtype": "float64",
+                          "origin": "default",
+                          "source_dtype": null,
+                          "requested_dtype": null,
+                          "consumer": null
+                        }
+                      }
+                    }
+                  ]
+                },
+                "y_headers": [
+                  "y"
+                ],
+                "y_categorical": {},
+                "metadata": null,
+                "weights": {
+                  "dtype": "float64",
+                  "n_rows": 1,
+                  "n_cols": 1,
+                  "data_bytes_hex": "000000000000f03f",
+                  "validity": [
+                    true
+                  ],
+                  "precision": {
+                    "dtype": "float64",
+                    "origin": "default",
+                    "source_dtype": null,
+                    "requested_dtype": null,
+                    "consumer": null
+                  }
+                },
+                "weights_header": "w",
+                "processings": [
+                  []
+                ]
+              }
+            }
+          },
+          {
+            "pointer": "/identity",
+            "value": {
+              "provenance": {
+                "source_ids": [
+                  "t"
+                ],
+                "sample_id": null,
+                "observation_id": null,
+                "repetition_id": null,
+                "group_id": null
+              }
+            }
+          },
+          {
+            "pointer": "/audits",
+            "value": [
+              {
+                "source": "t",
+                "na": {
+                  "strategy": "ignore",
+                  "na_detected": true,
+                  "na_count": 1,
+                  "na_samples": 1,
+                  "na_features": 1,
+                  "removed_samples": [],
+                  "removed_features": [],
+                  "fill_method": null,
+                  "na_preserved": true
+                }
+              },
+              {
+                "operation": "remove_na_samples",
+                "removed": 2
+              }
+            ]
+          },
+          {
+            "pointer": "/warnings",
+            "value": []
+          }
+        ],
+        "package_assertions": [
+          {
+            "pointer": "/partitions/train/payloads/train~1y/value",
+            "value": {
+              "columns": [
+                {
+                  "name": "y",
+                  "kind": "numeric",
+                  "block": {
+                    "dtype": "float64",
+                    "n_rows": 1,
+                    "n_cols": 1,
+                    "data_bytes_hex": "0000000000000840",
+                    "validity": [
+                      true
+                    ],
+                    "precision": {
+                      "dtype": "float64",
+                      "origin": "default",
+                      "source_dtype": null,
+                      "requested_dtype": null,
+                      "consumer": null
+                    }
+                  }
+                }
+              ],
+              "categorical": {},
+              "representation_id": "target_numeric"
+            }
+          }
+        ],
+        "projection": {
+          "outcome": "refuse",
+          "category": "unstable_identity"
+        }
+      }
+    },
+    {
+      "id": "ingest.work-text.Xkeep-peer-D",
+      "condition": "work-text:Xkeep-peer-D",
+      "operation": "file_package",
+      "hosts": [
+        "rust",
+        "python"
+      ],
+      "input": {
+        "spec_text": "{\"sources\":[{\"id\":\"t\",\"input\":\"d.csv\",\"columns\":[{\"role\":\"features\",\"select\":[\"x\",\"z\"]},{\"role\":\"targets\",\"select\":[\"y\"]},{\"role\":\"weights\",\"select\":[\"w\"]}]}],\"params\":{\"delimiter\":\",\",\"na\":{\"policy\":\"remove_sample\"}}}",
+        "files": {
+          "d.csv": "x,z,y,w\n0.12345678901234567,0.5,1.0,1.0\nabc,2.5,2.0,1.0\n1.5,3.5,3.0,1.0\n"
+        }
+      },
+      "expected": {
+        "outcome": "accept",
+        "category": "accepted",
+        "assertions": [
+          {
+            "pointer": "/blocks",
+            "value": {
+              "train": {
                 "n_samples": 2,
                 "source_ids": [
                   "t"
@@ -8896,9 +9106,9 @@
                     "dtype": "float64",
                     "n_rows": 2,
                     "n_cols": 2,
-                    "data_bytes_hex": "00000000000000000000000000000440000000000000f83f0000000000000c40",
+                    "data_bytes_hex": "5ef64637dd9abf3f000000000000e03f000000000000f83f0000000000000c40",
                     "validity": [
-                      false,
+                      true,
                       true,
                       true,
                       true
@@ -8951,7 +9161,7 @@
                         "dtype": "float64",
                         "n_rows": 2,
                         "n_cols": 1,
-                        "data_bytes_hex": "00000000000000400000000000000840",
+                        "data_bytes_hex": "000000000000f03f0000000000000840",
                         "validity": [
                           true,
                           true
@@ -9014,20 +9224,6 @@
             "pointer": "/audits",
             "value": [
               {
-                "source": "t",
-                "na": {
-                  "strategy": "ignore",
-                  "na_detected": true,
-                  "na_count": 1,
-                  "na_samples": 1,
-                  "na_features": 1,
-                  "removed_samples": [],
-                  "removed_features": [],
-                  "fill_method": null,
-                  "na_preserved": true
-                }
-              },
-              {
                 "operation": "remove_na_samples",
                 "removed": 1
               }
@@ -9050,205 +9246,8 @@
                     "dtype": "float64",
                     "n_rows": 2,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000400000000000000840",
+                    "data_bytes_hex": "000000000000f03f0000000000000840",
                     "validity": [
-                      true,
-                      true
-                    ],
-                    "precision": {
-                      "dtype": "float64",
-                      "origin": "default",
-                      "source_dtype": null,
-                      "requested_dtype": null,
-                      "consumer": null
-                    }
-                  }
-                }
-              ],
-              "categorical": {},
-              "representation_id": "target_numeric"
-            }
-          }
-        ],
-        "projection": {
-          "outcome": "refuse",
-          "category": "unstable_identity"
-        }
-      }
-    },
-    {
-      "id": "ingest.work-text.Xkeep-peer-D",
-      "condition": "work-text:Xkeep-peer-D",
-      "operation": "file_package",
-      "hosts": [
-        "rust",
-        "python"
-      ],
-      "input": {
-        "spec_text": "{\"sources\":[{\"id\":\"t\",\"input\":\"d.csv\",\"columns\":[{\"role\":\"features\",\"select\":[\"x\",\"z\"]},{\"role\":\"targets\",\"select\":[\"y\"]},{\"role\":\"weights\",\"select\":[\"w\"]}]}],\"params\":{\"delimiter\":\",\",\"na\":{\"policy\":\"remove_sample\"}}}",
-        "files": {
-          "d.csv": "x,z,y,w\n0.12345678901234567,0.5,1.0,1.0\nabc,2.5,2.0,1.0\n1.5,3.5,3.0,1.0\n"
-        }
-      },
-      "expected": {
-        "outcome": "accept",
-        "category": "accepted",
-        "assertions": [
-          {
-            "pointer": "/blocks",
-            "value": {
-              "train": {
-                "n_samples": 3,
-                "source_ids": [
-                  "t"
-                ],
-                "x": [
-                  {
-                    "dtype": "float64",
-                    "n_rows": 3,
-                    "n_cols": 2,
-                    "data_bytes_hex": "5ef64637dd9abf3f000000000000e03f00000000000000000000000000000440000000000000f83f0000000000000c40",
-                    "validity": [
-                      true,
-                      true,
-                      false,
-                      true,
-                      true,
-                      true
-                    ],
-                    "precision": {
-                      "dtype": "float64",
-                      "origin": "default",
-                      "source_dtype": null,
-                      "requested_dtype": null,
-                      "consumer": null
-                    }
-                  }
-                ],
-                "feature_headers": [
-                  [
-                    "x",
-                    "z"
-                  ]
-                ],
-                "feature_names": [
-                  [
-                    "x",
-                    "z"
-                  ]
-                ],
-                "feature_axes": [
-                  [
-                    {
-                      "name": "feature",
-                      "unit": null,
-                      "coordinates": null
-                    }
-                  ]
-                ],
-                "representation_ids": [
-                  "signal_1d"
-                ],
-                "header_units": [
-                  "text"
-                ],
-                "signal_types": [
-                  null
-                ],
-                "y": {
-                  "columns": [
-                    {
-                      "name": "y",
-                      "kind": "numeric",
-                      "block": {
-                        "dtype": "float64",
-                        "n_rows": 3,
-                        "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
-                        "validity": [
-                          true,
-                          true,
-                          true
-                        ],
-                        "precision": {
-                          "dtype": "float64",
-                          "origin": "default",
-                          "source_dtype": null,
-                          "requested_dtype": null,
-                          "consumer": null
-                        }
-                      }
-                    }
-                  ]
-                },
-                "y_headers": [
-                  "y"
-                ],
-                "y_categorical": {},
-                "metadata": null,
-                "weights": {
-                  "dtype": "float64",
-                  "n_rows": 3,
-                  "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f000000000000f03f",
-                  "validity": [
-                    true,
-                    true,
-                    true
-                  ],
-                  "precision": {
-                    "dtype": "float64",
-                    "origin": "default",
-                    "source_dtype": null,
-                    "requested_dtype": null,
-                    "consumer": null
-                  }
-                },
-                "weights_header": "w",
-                "processings": [
-                  []
-                ]
-              }
-            }
-          },
-          {
-            "pointer": "/identity",
-            "value": {
-              "provenance": {
-                "source_ids": [
-                  "t"
-                ],
-                "sample_id": null,
-                "observation_id": null,
-                "repetition_id": null,
-                "group_id": null
-              }
-            }
-          },
-          {
-            "pointer": "/audits",
-            "value": []
-          },
-          {
-            "pointer": "/warnings",
-            "value": []
-          }
-        ],
-        "package_assertions": [
-          {
-            "pointer": "/partitions/train/payloads/train~1y/value",
-            "value": {
-              "columns": [
-                {
-                  "name": "y",
-                  "kind": "numeric",
-                  "block": {
-                    "dtype": "float64",
-                    "n_rows": 3,
-                    "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f00000000000000400000000000000840",
-                    "validity": [
-                      true,
                       true,
                       true
                     ],
@@ -9295,19 +9294,17 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 2,
+                "n_samples": 1,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 2,
-                    "data_bytes_hex": "00000000000000000000000000000440000000000000f83f0000000000000c40",
+                    "data_bytes_hex": "000000000000f83f0000000000000c40",
                     "validity": [
-                      false,
-                      true,
                       true,
                       true
                     ],
@@ -9357,11 +9354,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 2,
+                        "n_rows": 1,
                         "n_cols": 1,
-                        "data_bytes_hex": "00000000000000400000000000000840",
+                        "data_bytes_hex": "0000000000000840",
                         "validity": [
-                          true,
                           true
                         ],
                         "precision": {
@@ -9382,11 +9378,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 2,
+                  "n_rows": 1,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f",
                   "validity": [
-                    true,
                     true
                   ],
                   "precision": {
@@ -9437,7 +9432,7 @@
               },
               {
                 "operation": "remove_na_samples",
-                "removed": 1
+                "removed": 2
               }
             ]
           },
@@ -9456,11 +9451,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000400000000000000840",
+                    "data_bytes_hex": "0000000000000840",
                     "validity": [
-                      true,
                       true
                     ],
                     "precision": {
@@ -9526,19 +9520,17 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 2,
+                "n_samples": 1,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 2,
-                    "data_bytes_hex": "00000000000000000000000000000440000000000000f83f0000000000000c40",
+                    "data_bytes_hex": "000000000000f83f0000000000000c40",
                     "validity": [
-                      false,
-                      true,
                       true,
                       true
                     ],
@@ -9588,11 +9580,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 2,
+                        "n_rows": 1,
                         "n_cols": 1,
-                        "data_bytes_hex": "00000000000000400000000000000840",
+                        "data_bytes_hex": "0000000000000840",
                         "validity": [
-                          true,
                           true
                         ],
                         "precision": {
@@ -9613,11 +9604,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 2,
+                  "n_rows": 1,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f",
                   "validity": [
-                    true,
                     true
                   ],
                   "precision": {
@@ -9668,7 +9658,7 @@
               },
               {
                 "operation": "remove_na_samples",
-                "removed": 1
+                "removed": 2
               }
             ]
           },
@@ -9687,11 +9677,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000400000000000000840",
+                    "data_bytes_hex": "0000000000000840",
                     "validity": [
-                      true,
                       true
                     ],
                     "precision": {
@@ -9757,19 +9746,17 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 2,
+                "n_samples": 1,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 2,
-                    "data_bytes_hex": "00000000000000000000000000000440000000000000f83f0000000000000c40",
+                    "data_bytes_hex": "000000000000f83f0000000000000c40",
                     "validity": [
-                      false,
-                      true,
                       true,
                       true
                     ],
@@ -9819,11 +9806,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 2,
+                        "n_rows": 1,
                         "n_cols": 1,
-                        "data_bytes_hex": "00000000000000400000000000000840",
+                        "data_bytes_hex": "0000000000000840",
                         "validity": [
-                          true,
                           true
                         ],
                         "precision": {
@@ -9844,11 +9830,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 2,
+                  "n_rows": 1,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f",
                   "validity": [
-                    true,
                     true
                   ],
                   "precision": {
@@ -9899,7 +9884,7 @@
               },
               {
                 "operation": "remove_na_samples",
-                "removed": 1
+                "removed": 2
               }
             ]
           },
@@ -9918,11 +9903,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000400000000000000840",
+                    "data_bytes_hex": "0000000000000840",
                     "validity": [
-                      true,
                       true
                     ],
                     "precision": {
@@ -9988,19 +9972,17 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 2,
+                "n_samples": 1,
                 "source_ids": [
                   "t"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 2,
-                    "data_bytes_hex": "00000000000000000000000000000440000000000000f83f0000000000000c40",
+                    "data_bytes_hex": "000000000000f83f0000000000000c40",
                     "validity": [
-                      false,
-                      true,
                       true,
                       true
                     ],
@@ -10050,11 +10032,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 2,
+                        "n_rows": 1,
                         "n_cols": 1,
-                        "data_bytes_hex": "00000000000000400000000000000840",
+                        "data_bytes_hex": "0000000000000840",
                         "validity": [
-                          true,
                           true
                         ],
                         "precision": {
@@ -10075,11 +10056,10 @@
                 "metadata": null,
                 "weights": {
                   "dtype": "float64",
-                  "n_rows": 2,
+                  "n_rows": 1,
                   "n_cols": 1,
-                  "data_bytes_hex": "000000000000f03f000000000000f03f",
+                  "data_bytes_hex": "000000000000f03f",
                   "validity": [
-                    true,
                     true
                   ],
                   "precision": {
@@ -10130,7 +10110,7 @@
               },
               {
                 "operation": "remove_na_samples",
-                "removed": 1
+                "removed": 2
               }
             ]
           },
@@ -10149,11 +10129,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 2,
+                    "n_rows": 1,
                     "n_cols": 1,
-                    "data_bytes_hex": "00000000000000400000000000000840",
+                    "data_bytes_hex": "0000000000000840",
                     "validity": [
-                      true,
                       true
                     ],
                     "precision": {
@@ -70135,22 +70114,20 @@
             "pointer": "/blocks",
             "value": {
               "train": {
-                "n_samples": 4,
+                "n_samples": 3,
                 "source_ids": [
                   "d"
                 ],
                 "x": [
                   {
                     "dtype": "float64",
-                    "n_rows": 4,
+                    "n_rows": 3,
                     "n_cols": 2,
-                    "data_bytes_hex": "0000000000000080000000000000f03f000000000000f83f00000000000008400000000000000000000000000000104000000000000004400000000000001440",
+                    "data_bytes_hex": "0000000000000080000000000000f03f000000000000f83f000000000000084000000000000004400000000000001440",
                     "validity": [
                       true,
                       true,
                       true,
-                      true,
-                      false,
                       true,
                       true,
                       true
@@ -70201,11 +70178,10 @@
                       "kind": "numeric",
                       "block": {
                         "dtype": "float64",
-                        "n_rows": 4,
+                        "n_rows": 3,
                         "n_cols": 1,
-                        "data_bytes_hex": "000000000000f03f000000000000084000000000000010400000000000001440",
+                        "data_bytes_hex": "000000000000f03f00000000000008400000000000001440",
                         "validity": [
-                          true,
                           true,
                           true,
                           true
@@ -70272,7 +70248,7 @@
               },
               {
                 "operation": "remove_na_samples",
-                "removed": 1
+                "removed": 2
               }
             ]
           },
@@ -70291,11 +70267,10 @@
                   "kind": "numeric",
                   "block": {
                     "dtype": "float64",
-                    "n_rows": 4,
+                    "n_rows": 3,
                     "n_cols": 1,
-                    "data_bytes_hex": "000000000000f03f000000000000084000000000000010400000000000001440",
+                    "data_bytes_hex": "000000000000f03f00000000000008400000000000001440",
                     "validity": [
-                      true,
                       true,
                       true,
                       true
@@ -148548,22 +148523,17 @@
               "n_sources": 1,
               "blocks": {
                 "train": {
-                  "n_samples": 2,
+                  "n_samples": 0,
                   "source_ids": [
                     "t"
                   ],
                   "x": [
                     {
                       "dtype": "float64",
-                      "n_rows": 2,
+                      "n_rows": 0,
                       "n_cols": 2,
-                      "data_bytes_hex": "000000000000f83f00000000000000000000000000000c400000000000000000",
-                      "validity": [
-                        true,
-                        false,
-                        true,
-                        false
-                      ],
+                      "data_bytes_hex": "",
+                      "validity": [],
                       "precision": {
                         "dtype": "float64",
                         "origin": "default",
@@ -148647,7 +148617,7 @@
                 },
                 {
                   "operation": "remove_na_samples",
-                  "removed": 1
+                  "removed": 3
                 }
               ]
             }
@@ -148687,7 +148657,7 @@
               "aggregate": null,
               "partitions": {
                 "train": {
-                  "n_samples": 2,
+                  "n_samples": 0,
                   "source_ids": [
                     "t"
                   ],
@@ -148697,15 +148667,10 @@
                       "value": {
                         "matrix": {
                           "dtype": "float64",
-                          "n_rows": 2,
+                          "n_rows": 0,
                           "n_cols": 2,
-                          "data_bytes_hex": "000000000000f83f00000000000000000000000000000c400000000000000000",
-                          "validity": [
-                            true,
-                            false,
-                            true,
-                            false
-                          ],
+                          "data_bytes_hex": "",
+                          "validity": [],
                           "precision": {
                             "dtype": "float64",
                             "origin": "default",
@@ -148740,7 +148705,7 @@
                 }
               },
               "manifest": {
-                "root": "a18d698b08e0ea196ab5f4e1a284abe8c5d66c9c77752c438d99d9c478d19209",
+                "root": "1b90ac18f6f1653a4c233122988a788cc52d93356b20adccd509df16c526d706",
                 "entries": [
                   {
                     "id": "train/x0",
@@ -148750,15 +148715,15 @@
                     "representation_id": "signal_1d",
                     "dtype": "float64",
                     "shape": [
-                      2,
+                      0,
                       2
                     ],
                     "axes": [
                       "sample",
                       "feature"
                     ],
-                    "content_hash": "fd77032ea2142ce26331a14e1e9d06b849f3c298ab57cd64b115e19b9023413e",
-                    "byte_len": 218,
+                    "content_hash": "58e0b93baf69de3ac0e606de0d4c0a2d45921cea75cae37a078f1abc9b38f6a2",
+                    "byte_len": 182,
                     "storage": "inline",
                     "uri": null,
                     "codec": null
@@ -148785,7 +148750,7 @@
                 },
                 {
                   "operation": "remove_na_samples",
-                  "removed": 1
+                  "removed": 3
                 }
               ]
             }
@@ -148844,11 +148809,11 @@
                       "data_bytes_hex": "000000000000f83f0000000000000000000000000000044000000000000000000000000000000c400000000000000000",
                       "validity": [
                         true,
-                        false,
                         true,
                         true,
                         true,
-                        false
+                        true,
+                        true
                       ],
                       "precision": {
                         "dtype": "float64",
@@ -148984,11 +148949,11 @@
                           "data_bytes_hex": "000000000000f83f0000000000000000000000000000044000000000000000000000000000000c400000000000000000",
                           "validity": [
                             true,
-                            false,
                             true,
                             true,
                             true,
-                            false
+                            true,
+                            true
                           ],
                           "precision": {
                             "dtype": "float64",
@@ -149024,7 +148989,7 @@
                 }
               },
               "manifest": {
-                "root": "a1617cdcc5408c8e2a82fc30b29f5ea747cdbdae98c7bc5177f0cbb14adb84ee",
+                "root": "7d2d9780ef3f0f08540737953ba137cfaf48f742ccf82bbb0ff62cb5c2683724",
                 "entries": [
                   {
                     "id": "train/x0",
@@ -149041,7 +149006,7 @@
                       "sample",
                       "feature"
                     ],
-                    "content_hash": "bfc36bdb2101f0c3dfd65157c8f5d93c5767bfe6deb8a0aeff2819cc91da86af",
+                    "content_hash": "5f9c4dd25a1a328b3e3f0dd69bc244ff10bd8f39d7a1ae290b8c194aeccee70a",
                     "byte_len": 236,
                     "storage": "inline",
                     "uri": null,

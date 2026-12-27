@@ -42,7 +42,8 @@ The repository includes an independent Python parity implementation in
 `src/nirs4all_io/`. Its development distribution is `nirs4all-io-oracle`.
 It shares the import name `nirs4all_io` with the native wheel. Use separate
 virtual environments when testing the two distributions. Install the oracle
-with development extras to run its test suite.
+with development extras to run its test suite. It has no `spectrodataset`
+target. Use the native wheel to fill a `SpectroDataset`.
 
 ```bash
 git clone https://github.com/GBeurier/nirs4all-io

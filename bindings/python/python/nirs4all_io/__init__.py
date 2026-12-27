@@ -203,10 +203,10 @@ def _adapt_to_io_spec(input: Any, *, base_dir: str | Path | None = None) -> Any:
     if not isinstance(raw, dict):
         return raw
 
-    spec = _plain_data(raw)
     if explicit_base is not None:
-        _absolutize_dataset_spec_refs(spec, explicit_base)
-    return spec
+        # The keys of a configuration, as `train_x`, name files too.
+        return dict(to_spec(raw, base_dir=explicit_base, resolve=True))
+    return _plain_data(raw)
 
 
 class DatasetSpec(dict):
@@ -454,9 +454,9 @@ def _native_arguments(input: Any, conventions: list[str] | None, name: str | Non
         _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
     elif isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
         named = _native_to_spec(native_input, conventions, name)
-        if names_array_file(named):
+        if base_dir is not None or names_array_file(named):
             native_input = named
-            _absolutize_dataset_spec_refs(native_input, Path(source).resolve().parent)
+            _absolutize_dataset_spec_refs(native_input, Path(base_dir or Path(source).resolve().parent))
     options: dict[str, Any] = {} if limits is None else {"limits": limits}
     if isinstance(native_input, dict):
         named, tables = take_tables(native_input)

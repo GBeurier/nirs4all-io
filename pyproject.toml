@@ -94,6 +94,6 @@ exclude = ['^bindings/']
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "parity: dev-only tests that import nirs4all as a read-only parity oracle",
+    "parity: tests that compare the wheel with the reader of nirs4all 1.10.0",
     "formats: tests that require the nirs4all-formats reader library",
 ]

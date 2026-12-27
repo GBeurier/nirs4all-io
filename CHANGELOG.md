@@ -2,6 +2,11 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust: `read_dataset` gives the dataset of a run from one request: a file, a folder, a configuration in
+  YAML or JSON, or the matrices of a host with `DatasetRows` as JSON. With files, the declared rows replace
+  what the files say. `dataset_item` is its part without files, for a browser.
+- `DatasetRows` takes `target_names`, `groups` as one value for each row or as the name of a column, and `folds` with
+  their `fold_id`.
 - Rust and Python: one function writes the record of a dataset for a training. In Rust, `load_rows` reads files, a
   configuration or tables of the host, and `dataset_rows::DatasetRows` takes what a host says about its
   rows: the sources, the rows of each partition, the targets, the columns of metadata, the
@@ -9,6 +14,10 @@
   sample names, missing targets, classes, groups and folds in one place. The numbers of the
   sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
   `metadata_columns` and `dataset_item`.
+- Sources that measured a sample another number of times, as twice by one instrument and three times by another, are joined
+  by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
+  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
+  and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
 - Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
   absent samples, and writes a table in their place.
 - Rust: `fold_rows` edits a record for the folds of a training: the groups that a fold keeps whole, the rows that
@@ -31,10 +40,15 @@
   left out, and gives no unit when no file declares one. The argument `align` is gone, and so is the
   way for a consumer without `set_identity_columns`. A source with several processings is refused
   by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
+- Python: `load(config, base_dir=...)` reads the files of keys such as `train_x`, and those of a JSON configuration, from that
+  folder. It read them from the working directory or beside the configuration, and could load another file with the same name.
+- Rust and Python: the rows of a training refuse an `aggregate.outlier_threshold` other than 0.95, the only one that
+  the scores per sample use. It was lost without a word.
 - A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
+  A date among the spectra is treated the same way. The Python oracle has the same rule.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
-  make one class of two. Give such labels as text.
+  make one class of two, also beside a missing cell or a decimal number. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
 - Python: a date in a table of a configuration has the same text as in a record, `2024-01-31`. It
   was `2024-01-31 00:00:00`, so a model did not find its groups again in new rows.

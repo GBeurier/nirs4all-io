@@ -479,7 +479,7 @@ def _temporal_spec(role: str = "features", policy: str = "ignore") -> dict[str, 
 
 @pytest.mark.parametrize("kind", ["mix-date", "small-date", "date-first", "all-date", "date-blank", "time", "dur", "all-dur", "text-ctl", "bool-ctl"])
 @pytest.mark.parametrize("policy", ["ignore", "remove_sample", "replace", "remove_feature", "abort", "auto"])
-def test_date_features_use_nonnumeric_masks_after_existing_na_stage(tmp_path: Path, kind: str, policy: str) -> None:
+def test_a_declared_policy_treats_a_date_among_the_features_as_missing(tmp_path: Path, kind: str, policy: str) -> None:
     cells = _temporal_cells(kind)
     _sheet(tmp_path / "d.xlsx", [["x", "m"], *[[i + 1.5, cell] for i, cell in enumerate(cells)]])
     if kind == "date-blank" and policy in ("abort", "auto"):
@@ -487,19 +487,20 @@ def test_date_features_use_nonnumeric_masks_after_existing_na_stage(tmp_path: Pa
             nio.load(_temporal_spec(policy=policy), target="assembled", base_dir=tmp_path)
         return
     block = nio.load(_temporal_spec(policy=policy), target="assembled", base_dir=tmp_path).blocks["train"]
-    rows = [0, 2] if kind == "date-blank" and policy == "remove_sample" else [0, 1, 2]
+    missing = [not isinstance(cell, (int, float, bool)) for cell in cells]
+    rows = [row for row in range(3) if policy != "remove_sample" or not missing[row]]
     assert block.n_samples == len(rows)
     np.testing.assert_array_equal(block.X[0][:, 0], [i + 1.5 for i in rows])
-    if kind == "date-blank" and policy == "remove_feature":
+    if any(missing) and policy == "remove_feature":
         assert block.feature_headers == [["x"]]
         return
     expected = []
     for row in rows:
         cell = cells[row]
-        expected.append(0.0 if cell is None and policy == "replace" else float(cell) if isinstance(cell, (int, float, bool)) else np.nan)
+        expected.append(float(cell) if not missing[row] else 0.0 if policy == "replace" else np.nan)
     np.testing.assert_array_equal(np.isnan(block.X[0][:, 1]), np.isnan(expected))
     np.testing.assert_array_equal(block.X[0][:, 1], expected)
-    if kind == "mix-date":
+    if kind == "mix-date" and rows:
         assert struct.pack(">d", block.X[0][0, 1]).hex() == "46293e5939a08cea"
 
 
@@ -663,8 +664,6 @@ def test_qw_parquet_weight_refusal_is_route_specific_not_universal(tmp_path: Pat
     assert raw.n_samples == 3 and np.isnan(raw.weights).all()
     with pytest.raises(ValueError, match="object"):
         nio.to_dataset_package(spec, base_dir=tmp_path)
-    with pytest.raises(ValueError, match="object"):
-        nio.load(spec, target="spectrodataset", base_dir=tmp_path, weights="float32")
 
 
 @pytest.mark.parametrize("cells,expected", [([1e30, True, datetime.datetime(2026, 1, 2)], [1e30, 1.0, np.nan]), ([5, True, datetime.datetime(2026, 1, 2)], [5.0, 1.0, np.nan]), ([5, "abc", datetime.datetime(2026, 1, 2)], [5.0, np.nan, np.nan]), ([datetime.datetime(2026, 1, 2), True, "abc"], [np.nan, 1.0, np.nan]), ([True, False, datetime.datetime(2026, 1, 2)], [1.0, 0.0, np.nan])])

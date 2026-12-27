@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 import nirs4all_io as nio
 
@@ -44,7 +45,7 @@ def _workspace_root() -> Path:
 def _datasets_root() -> Path:
     root = _workspace_root() / "nirs4all-datasets"
     if not root.exists():
-        raise FileNotFoundError(f"missing sibling repository: {root}")
+        pytest.skip(f"The repository nirs4all-datasets is not beside this one: {root}")
     return root
 
 

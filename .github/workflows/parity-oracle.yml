@@ -34,7 +34,7 @@ jobs:
         run: |
           python -m pip install maturin
           maturin build --locked -m bindings/python/Cargo.toml --interpreter python3 --out "$RUNNER_TEMP/parity-dist"
-      - name: Verify the two wheel origins and run all three parity cases
+      - name: Verify the two wheel origins and run the two parity cases
         env:
           CUDA_VISIBLE_DEVICES: ""
         run: |
@@ -82,7 +82,7 @@ jobs:
               raise SystemExit(result)
           cases = ElementTree.parse(report).findall(".//testcase")
           unsuccessful = {"skipped", "failure", "error"}
-          assert len(cases) == 3 and not any(child.tag in unsuccessful for case in cases for child in case), (
-              "Expected three passing parity cases without skips"
+          assert len(cases) == 2 and not any(child.tag in unsuccessful for case in cases for child in case), (
+              "Expected two passing parity cases without skips"
           )
           PY
