@@ -273,6 +273,7 @@ regex = "1.10"
 toml = "0.8"
 indexmap = { version = "2.2", features = ["serde"] }
 csv = "1.3"
+yaml_serde = "0.10.4"
 
 # Bound Cargo's release profile to a modest, reproducible setting (the monorepo
 # root has no [profile.release] override; defaults are fine, kept explicit here).
