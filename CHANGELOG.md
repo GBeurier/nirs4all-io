@@ -3,8 +3,8 @@
 ## [0.8.0] - Unreleased
 
 - Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
-- The record of a dataset keeps `float32` as the type of targets that the user or a file gave in float32 (`target_dtype` of the
-  rows). It always said `float64`. The values stay 64-bit numbers.
+- Targets keep `float32` from Python mappings and `.npy` files. Only datasets with `float32` targets in every labelled
+  partition use that type, so a `float32` training file no longer rounds the `float64` test targets of a Parquet file.
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
   training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.

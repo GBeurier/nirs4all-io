@@ -390,7 +390,14 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
     if let (Some(origin), Some(last)) = (labelled.first(), labelled.last()) {
         let table = origin.targets.ok_or("Targets required")?;
         let headers = &table.headers;
-        target_dtype.clone_from(&table.matrix.precision.source_dtype);
+        let dtype = &table.matrix.precision.source_dtype;
+        if labelled
+            .iter()
+            .filter_map(|part| part.targets)
+            .all(|other| other.matrix.precision.source_dtype == *dtype)
+        {
+            target_dtype.clone_from(dtype);
+        }
         targets = vec![Vec::new(); headers.len()];
         // A table without a header has numbers.
         let mut names = headers.iter().enumerate();

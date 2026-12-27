@@ -235,7 +235,8 @@ def _table(value: Any, name: str) -> dict[str, Any]:
     frame = pd.DataFrame(value)
     table = {"name": name, "columns": [str(column) for column in frame.columns]}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
-        return {**table, "float64": frame.to_numpy(dtype="<f8").tobytes()}
+        dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"
+        return {**table, "source_dtype": dtype, "float64": frame.to_numpy(dtype="<f8").tobytes()}
     return {**table, "rows": [list(row) for row in zip(*([_cell(cell) for cell in frame.iloc[:, index]] for index in range(frame.shape[1])), strict=True)]}
 
 

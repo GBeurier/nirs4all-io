@@ -138,6 +138,33 @@ def test_a_repetition_and_an_aggregate_complete_each_other(settings, sample, joi
         assert (item.get("repetition"), item.get("aggregate", {}).get("column")) == (sample, joined)
 
 
+@pytest.mark.parametrize("file", [False, True])
+def test_target_precision_of_arrays_and_numpy_files(tmp_path, file):
+    y = np.array([0.24206192069, 0.3, 0.4], dtype=np.float32)
+    config = {"X": np.eye(3), "y": y}
+    if file:
+        np.save(tmp_path / "y.npy", y)
+        config = {"train_x": np.eye(3), "train_y": str(tmp_path / "y.npy")}
+    target = nio.dataset_item(*nio.load_rows(config))["dataset"]["dataset"]["y"]
+    assert target["dtype"] == "float32"
+    np.testing.assert_array_equal(target["values"], y)
+
+
+@pytest.mark.parametrize("test_dtype", ["float32", "float64"])
+def test_target_precision_of_parquet_partitions(tmp_path, test_dtype):
+    pytest.importorskip("pyarrow")
+    config = {}
+    for part, dtype in (("train", "float32"), ("test", test_dtype)):
+        path = tmp_path / f"{part}.parquet"
+        y = pd.Series([1000.00001, 1000.25], dtype=dtype)
+        y.to_frame("y").to_parquet(path, index=False)
+        config[f"{part}_x"] = np.eye(2)
+        config[f"{part}_y"] = str(path)
+    target = nio.dataset_item(*nio.load_rows(config))["dataset"]["dataset"]["y"]
+    assert target["dtype"] == test_dtype
+    assert target["values"][2] == float(y[0])
+
+
 def test_arrays_by_name_are_a_configuration():
     x, y = X[:3], np.arange(3.0)
     whole = {"X": x, "y": y, "groups": [1, 1, 2], "sample_ids": ["a", "b", "c"], "metadata": {"site": ["A", "A", "B"]}, "task_type": "regression"}

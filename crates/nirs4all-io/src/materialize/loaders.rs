@@ -180,6 +180,42 @@ pub(crate) fn decode_arrays(
     Ok(file)
 }
 
+/// Formats has checked the NPY header and widened its numbers to doubles. Keep the
+/// original width of a floating-point column from the size of the data after the header.
+pub(super) fn npy_frame(
+    file: &ArrayFile,
+    path: &Path,
+    raw: &[u8],
+    limits: LoadLimits,
+) -> Result<Frame, SpecError> {
+    let mut table = array_table(
+        file,
+        &path.to_string_lossy(),
+        &LoadingParams::default(),
+        false,
+        Some(limits.tabular()),
+    )?;
+    let start = if raw[6] == 1 {
+        10 + u16::from_le_bytes([raw[8], raw[9]]) as usize
+    } else {
+        12 + u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) as usize
+    };
+    let cells = table.n_rows * table.columns.len();
+    let bytes = raw.len() - start;
+    for column in table
+        .columns
+        .iter_mut()
+        .filter(|column| column.is_float_dtype())
+    {
+        column.source_dtype = match bytes {
+            size if size == 4 * cells => Some("float32".into()),
+            size if size == 8 * cells => Some("float64".into()),
+            _ => None,
+        };
+    }
+    Ok(table)
+}
+
 fn is_xls(path: &Path) -> bool {
     let extension = path.extension().and_then(|ext| ext.to_str());
     extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xls"))
@@ -825,8 +861,16 @@ pub fn read_table_with_limits(
     }
     if is_array_path(&path) {
         let file = decode_arrays(&path, &bytes, &mut budget)?;
-        let name = path.to_string_lossy();
-        let table = array_table(&file, &name, params, false, Some(limits.tabular()))?;
+        let table = match file.format {
+            ArrayFormat::Npy => npy_frame(&file, &path, &bytes, limits)?,
+            _ => array_table(
+                &file,
+                &path.to_string_lossy(),
+                params,
+                false,
+                Some(limits.tabular()),
+            )?,
+        };
         return frame_with_params(&table, params);
     }
     read_table_bytes_with_limits(&bytes, params, limits.tabular())

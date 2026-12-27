@@ -290,7 +290,16 @@ fn decode_payload(
             budget,
         )?)
     } else if is_array_path(path) {
-        SourcePayload::Arrays(decode_arrays(path, &bytes, budget)?)
+        let file = decode_arrays(path, &bytes, budget)?;
+        match file.format {
+            nirs4all_formats::ArrayFormat::Npy => SourcePayload::Frame(super::loaders::npy_frame(
+                &file,
+                path,
+                &bytes,
+                budget.limits,
+            )?),
+            _ => SourcePayload::Arrays(file),
+        }
     } else {
         SourcePayload::Bytes(bytes)
     })
