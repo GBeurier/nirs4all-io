@@ -12,6 +12,9 @@
 - A configuration reads `target` as `target_column`.
 - The unit of a source of arrays has the names of `header_unit`, as `wavenumber`, and another one is refused.
 - `partitions: unknown values in` a column names the values.
+- `signal_type` of a configuration and of a request of `read_dataset` also takes `log(1/T)`, `preprocessed` and `unknown`,
+  and reads the other names of a signal, as `A`, `%R`, `km` or `-log(R)`. An unknown name in a request is refused with the
+  list. It was kept as it was written. `auto` in a request declares nothing. Python: `normalize_signal_type`.
 - One table with names, a target and spectra, as `id;moisture;1000;1010`, is read with `target` of `read_dataset`
   or `target_column` of a configuration alone. A column of texts or dates is metadata, with a warning. It was refused, with an
   advice that did not work. A column of numbers that has a word as its name among wavelengths stays a feature,

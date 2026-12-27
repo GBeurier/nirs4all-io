@@ -30,7 +30,10 @@
         "transmittance",
         "transmittance%",
         "log(1/R)",
-        "kubelka-munk"
+        "log(1/T)",
+        "kubelka-munk",
+        "preprocessed",
+        "unknown"
       ]
     },
     "conventions": {

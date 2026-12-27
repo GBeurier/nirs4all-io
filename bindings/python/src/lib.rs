@@ -343,6 +343,14 @@ fn declare_settings(
     to_py(py, &settings.into())
 }
 
+/// The name of a signal in a specification, from any of its names. An unknown one is refused with the list.
+#[pyfunction]
+fn normalize_signal_type(name: &str) -> PyResult<&'static str> {
+    nirs4all_io_facade::core::spec::enums::SignalType::coerce_str(name, "signal_type")
+        .map(|signal| signal.value())
+        .map_err(|e| PyValueError::new_err(e.message))
+}
+
 fn dataset_request(request: &Bound<'_, PyAny>) -> PyResult<read_dataset::DatasetRequest> {
     depythonize(request)
         .map_err(|error| PyValueError::new_err(format!("the request of a dataset: {error}")))
@@ -666,6 +674,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(describe_rows, m)?)?;
     m.add_function(wrap_pyfunction!(declared_rows, m)?)?;
     m.add_function(wrap_pyfunction!(declare_settings, m)?)?;
+    m.add_function(wrap_pyfunction!(normalize_signal_type, m)?)?;
     m.add_function(wrap_pyfunction!(joined_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(assembled_rows, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;

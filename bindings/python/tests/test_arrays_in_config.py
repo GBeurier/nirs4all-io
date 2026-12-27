@@ -155,3 +155,10 @@ def test_arrays_by_name_are_a_configuration():
     for limits in ({"max_cells": 1}, {"max_rows": 1}, {"max_columns": 1}, {"max_decoded_total_bytes": 1}, {"max_files": 1}, {"max_field_bytes": 1}):
         with pytest.raises(ValueError, match="exceed"):
             nio.load_rows(whole, limits=limits)
+
+
+def test_a_signal_has_one_name_in_a_specification():
+    names = ("A", "%R", "km", "log(1/t)", "log_1_r", "preprocessed")
+    assert [nio.normalize_signal_type(name) for name in names] == ["absorbance", "reflectance%", "kubelka-munk", "log(1/T)", "log(1/R)", "preprocessed"]
+    with pytest.raises(ValueError, match="'volts' is not valid; expected one of 'auto', 'absorbance'"):
+        nio.normalize_signal_type("volts")

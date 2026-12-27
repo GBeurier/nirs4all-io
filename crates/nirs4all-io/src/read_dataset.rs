@@ -10,8 +10,9 @@ use nirs4all_io_core::file_rows::FileRows;
 use nirs4all_io_core::materialize::InMemorySource;
 use nirs4all_io_core::pyfmt::{py_repr_str, py_str_scalar, py_truthy};
 use nirs4all_io_core::row_settings::{declare_settings, Declared};
+use nirs4all_io_core::spec::enums::{Role, SignalType};
 use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key};
-use nirs4all_io_core::spec::{enums::Role, DatasetSpec, SpecError};
+use nirs4all_io_core::spec::{DatasetSpec, SpecError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -41,7 +42,8 @@ pub struct DatasetRequest {
     pub metadata: Option<Value>,
     /// The profiles of file names that scan a folder.
     pub conventions: Option<Vec<String>>,
-    /// What every source measures, as `absorbance`, in place of what the files say.
+    /// What every source measures, as `absorbance`, in place of what the files say. The names are
+    /// those of [`SignalType`], and `auto` declares nothing.
     pub signal_type: Option<String>,
     /// The fields of [`DatasetRows`](nirs4all_io_core::dataset_rows::DatasetRows). With `input`, they
     /// replace those of the files. `repetition` and `aggregate` complete each other, and false refuses either.
@@ -87,7 +89,7 @@ pub fn read_rows(
     limits: LoadLimits,
 ) -> Result<FileRows> {
     let error = |message: String| SpecError::new(message);
-    let signal = request.signal_type.clone();
+    let signal = declared_signal(&request)?;
     let mut read = if request.input.is_none() {
         let only = "a file has one: write the values in `rows.targets`";
         if request.target.is_some() {
@@ -118,12 +120,28 @@ pub fn read_rows(
         warn_about_paired_sources(&mut read);
         read
     };
-    if let Some(signal) = signal {
-        for source in &mut read.rows.sources {
-            source.signal = Some(signal.clone());
+    for source in &mut read.rows.sources {
+        if signal.is_some() {
+            source.signal = signal.clone();
+        } else if let Some(own) = &source.signal {
+            source.signal = Some(signal_name(own)?);
         }
     }
     Ok(read)
+}
+
+/// The signal of every source that a request declares.
+fn declared_signal(request: &DatasetRequest) -> Result<Option<String>> {
+    let signal = request
+        .signal_type
+        .as_deref()
+        .map(signal_name)
+        .transpose()?;
+    Ok(signal.filter(|signal| signal != SignalType::Auto.value()))
+}
+
+fn signal_name(name: &str) -> Result<String> {
+    Ok(SignalType::coerce_str(name, "signal_type")?.value().into())
 }
 
 /// What a request with an `input` names, without reading its data: the same request with a
@@ -142,6 +160,7 @@ pub fn describe(
             "write `input` or `matrices`: a dataset has its numbers from files or from arrays";
         return Err(SpecError::new(detail));
     }
+    let signal_type = declared_signal(&request)?;
     let mut warnings = Vec::new();
     let mut found = specification(&request, &mut warnings)?;
     if found.spec.sources.is_empty() {
@@ -161,7 +180,7 @@ pub fn describe(
     spec["name"] = found.settings["name"].clone();
     let described = DatasetRequest {
         input: Some(spec),
-        signal_type: request.signal_type,
+        signal_type,
         rows: found.settings,
         ..Default::default()
     };

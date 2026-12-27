@@ -47,6 +47,7 @@ All functions are re-exported from `nirs4all_io`.
 | `declare_settings` | `declare_settings(dataset, declared)` | puts the `repetition`, the `aggregate` and the task type of a user on a dataset in memory, and keeps its other settings |
 | `sample_column` | `sample_column(rows)` | the metadata column that names the sample of each row, as a run reads it |
 | `header_unit` | `header_unit(name)` | the one name of a unit of the headers, as `cm-1` for `wavenumber` |
+| `normalize_signal_type` | `normalize_signal_type(name)` | the name of a signal in a specification, from any of its names, as `"reflectance%"` from `"%R"`; raises `ValueError` with the list if unknown |
 | `dataset_item` | `dataset_item(rows, matrices, *, targets_read=False)` | the record of a training, with its folds and its aggregation. `rows` comes from `load_rows` or from `source_rows`, `target_columns` and `metadata_columns` for arrays |
 
 **Inputs** (`input`) accept a `str` path, a `pathlib.Path`, a sequence of either

@@ -180,6 +180,7 @@ str_enum! {
 }
 
 str_enum! {
+    /// What the values of a spectrum are.
     SignalType {
         Auto => "auto",
         Absorbance => "absorbance",
@@ -188,7 +189,20 @@ str_enum! {
         Transmittance => "transmittance",
         TransmittancePct => "transmittance%",
         Log1R => "log(1/R)",
+        Log1T => "log(1/T)",
         KubelkaMunk => "kubelka-munk",
+        Preprocessed => "preprocessed",
+        Unknown => "unknown",
+    }
+    aliases {
+        "a" => "absorbance", "abs" => "absorbance", "absorption" => "absorbance",
+        "r" => "reflectance", "ref" => "reflectance", "refl" => "reflectance",
+        "%r" => "reflectance%", "r%" => "reflectance%", "percent_reflectance" => "reflectance%", "reflectance_percent" => "reflectance%",
+        "t" => "transmittance", "trans" => "transmittance", "transmission" => "transmittance",
+        "%t" => "transmittance%", "t%" => "transmittance%", "percent_transmittance" => "transmittance%", "transmittance_percent" => "transmittance%",
+        "log_1_r" => "log(1/R)", "_log(r)" => "log(1/R)", "_log10(r)" => "log(1/R)",
+        "log_1_t" => "log(1/T)", "_log(t)" => "log(1/T)", "_log10(t)" => "log(1/T)",
+        "km" => "kubelka-munk", "f(r)" => "kubelka-munk"
     }
 }
 
@@ -288,6 +302,29 @@ mod tests {
             SignalType::Log1R
         );
         assert_eq!(SignalType::Log1R.value(), "log(1/R)");
+        for (name, signal) in [
+            ("A", "absorbance"),
+            (" %R ", "reflectance%"),
+            ("percent_transmittance", "transmittance%"),
+            ("km", "kubelka-munk"),
+            ("kubelka_munk", "kubelka-munk"),
+            ("F(R)", "kubelka-munk"),
+            ("log_1_r", "log(1/R)"),
+            ("-log10(T)", "log(1/T)"),
+            ("log(1/t)", "log(1/T)"),
+            ("preprocessed", "preprocessed"),
+            ("unknown", "unknown"),
+        ] {
+            assert_eq!(SignalType::coerce_str(name, "s").unwrap().value(), signal);
+        }
+        assert_eq!(
+            SignalType::coerce_str("absorbence", "signal_type")
+                .unwrap_err()
+                .message,
+            "signal_type: 'absorbence' is not valid; expected one of 'auto', 'absorbance', \
+             'reflectance', 'reflectance%', 'transmittance', 'transmittance%', 'log(1/R)', \
+             'log(1/T)', 'kubelka-munk', 'preprocessed', 'unknown'"
+        );
         assert_eq!(
             Partition::coerce_str(" Calibration ", "p").unwrap(),
             Partition::Train

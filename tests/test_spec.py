@@ -253,3 +253,11 @@ def test_lookup_with_columns_defaults_to_mixed_and_roundtrips():
     assert spec.sources[1].role is Role.MIXED
     # round-trip keeps role 'mixed' (not silently 'features')
     assert DatasetSpec.from_dict(spec.to_dict()).sources[1].role is Role.MIXED
+
+
+def test_a_signal_has_the_names_of_the_rust_owner():
+    source = {"id": "x", "role": "features", "input": "x.csv"}
+    for name, signal in (("A", "absorbance"), ("%R", "reflectance%"), ("km", "kubelka-munk"), ("-log10(T)", "log(1/T)"), ("log_1_r", "log(1/R)"), ("unknown", "unknown")):
+        assert validate_dict({"signal_type": name, "sources": [source]}).to_dict()["signal_type"] == signal
+    with pytest.raises(SpecError, match="'volts' is not valid; expected one of 'auto', 'absorbance'"):
+        validate_dict({"signal_type": "volts", "sources": [source]})

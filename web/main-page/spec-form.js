@@ -21,7 +21,7 @@ const JOIN_CARDINALITIES = ["1:1", "m:1", "1:m"];
 
 const JOIN_COVERAGE = ["complete", "warn", "drop", "error"];
 
-export const SIGNAL_TYPES = ["auto", "absorbance", "reflectance", "reflectance%", "transmittance", "transmittance%", "log(1/R)", "kubelka-munk"];
+export const SIGNAL_TYPES = ["auto", "absorbance", "reflectance", "reflectance%", "transmittance", "transmittance%", "log(1/R)", "log(1/T)", "kubelka-munk", "preprocessed", "unknown"];
 
 const HEADER_UNITS = ["", "nm", "cm-1", "none", "text", "index"];
 
