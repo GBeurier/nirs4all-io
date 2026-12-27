@@ -16,6 +16,8 @@ use crate::spec::SpecError;
 
 /// The array of the file `name` that `params` chooses, as a table whose columns are `0`, `1`...
 /// An array of one dimension is one column. NaN and an empty text are missing cells.
+/// MATLAB has no array of one dimension, and `[1 2 3]` is a row: when the source gives one value
+/// for each sample (`by_sample`, all but the spectra), one row of a `.mat` file is one column.
 ///
 /// # Errors
 /// When the choice is missing or wrong, or when the array holds no table of numbers or texts.
@@ -23,6 +25,7 @@ pub fn array_table(
     file: &ArrayFile,
     name: &str,
     params: &LoadingParams,
+    by_sample: bool,
     limits: Option<TabularReadLimits>,
 ) -> Result<Frame, SpecError> {
     let array = chosen_array(file, name, params)?;
@@ -38,6 +41,7 @@ pub fn array_table(
     })?;
     let (rows, columns) = match array.shape[..] {
         [rows] => (rows, 1),
+        [1, values] if by_sample && matches!(file.format, ArrayFormat::Mat) => (values, 1),
         [rows, columns] => (rows, columns),
         _ => {
             return Err(SpecError::new(format!(

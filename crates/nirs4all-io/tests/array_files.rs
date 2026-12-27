@@ -129,6 +129,22 @@ fn sources_choose_the_arrays_of_one_file() {
 }
 
 #[test]
+fn a_matlab_row_gives_one_target_for_each_sample() {
+    let folder = folder(&[
+        ("X.mat", mat(&[("X", [2, 3], &[1., 4., 2., 5., 3., 6.5])])),
+        ("y.mat", mat(&[("y", [1, 2], &[0.1, 0.2])])),
+        ("y.npy", numbers("(1, 2)", &[0.1, 0.2])),
+    ]);
+    let config = |y: &str| json!({"train_x": "X.mat", "train_y": y});
+    let data = read(config("y.mat"), folder.path()).unwrap();
+    let expected = (vec![1., 2., 3., 4., 5., 6.5], Some(vec![0.1, 0.2]));
+    assert_eq!(training(&data), expected);
+    // NumPy has arrays of one dimension: there, one row is one sample.
+    let error = read(config("y.npy"), folder.path()).unwrap_err();
+    assert!(error.contains("(1 rows) is not row-aligned"), "{error}");
+}
+
+#[test]
 fn a_folder_and_a_list_name_array_files_like_text_files() {
     let folder = folder(&[
         ("Xcal.npy", matrix()),

@@ -765,14 +765,14 @@ fn unique_match<'a>(
 /// Decode one in-memory source into a [`Frame`].
 fn frame_from_source(
     src: &InMemorySource,
-    source_id: &str,
+    source: &SourceSpec,
     params: &LoadingParams,
     tabular_limits: Option<TabularReadLimits>,
     lexical_keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     match read_payload(src, params)? {
         SourcePayload::Bytes(bytes) => {
-            refuse_undeclared_delimiter(bytes, params, source_id, &src.name)?;
+            refuse_undeclared_delimiter(bytes, params, &source.id, &src.name)?;
             read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys)
         }
         SourcePayload::Frame(frame) => {
@@ -782,10 +782,11 @@ fn frame_from_source(
             frame_with_params(frame, params)
         }
         SourcePayload::Sheets(sheets) => read_sheet(sheets, params, tabular_limits),
-        SourcePayload::Arrays(file) => frame_with_params(
-            &array_table(file, &src.name, params, tabular_limits)?,
-            params,
-        ),
+        SourcePayload::Arrays(file) => {
+            let by_sample = source.role != Role::Features;
+            let table = array_table(file, &src.name, params, by_sample, tabular_limits)?;
+            frame_with_params(&table, params)
+        }
         SourcePayload::Rows(rows) => rows_to_frame(rows, params, tabular_limits),
         SourcePayload::Records(records) => {
             let signal = select_signal(records, params, &src.name)?;
@@ -865,7 +866,7 @@ fn load_source_frame_mem(
     let lexical_keys = source_lexical_keys(source, spec);
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
+        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     for frame in &frames {
         if let Some(report) = super::loaders::ignored_input_na_report(frame) {
@@ -1480,7 +1481,7 @@ fn read_variation_frame_mem(
     let lexical_keys = HashSet::new();
     let frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, &source.id, &params, tabular_limits, &lexical_keys))
+        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
     let names: Vec<String> = (0..frames.len()).map(|i| i.to_string()).collect();
     let scope = NumericScope::inputs(

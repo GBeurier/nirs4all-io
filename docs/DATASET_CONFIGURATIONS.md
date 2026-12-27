@@ -363,7 +363,8 @@ dimension is a column, for example the targets of `train_y`. A file given alone,
 configuration, is a matrix of spectra, and one with a single dimension is refused. An array of
 texts, as class names, gives text cells, and an empty text is a missing cell. A MATLAB array of
 characters gives one text for each row, without the spaces at its end, and a cell array of
-texts one for each cell. Python objects, complex numbers, other cell arrays, structures and
+texts one for each cell. MATLAB writes a list as one row: a `.mat` file with one row of targets,
+metadata or groups gives one value for each sample. Python objects, complex numbers, other cell arrays, structures and
 sparse matrices are refused with the name of the array, and so is a whole number above 2^53
 that double precision would round.
 
