@@ -513,7 +513,7 @@ def test_source_array_public_metadata_identity_is_forwarded(source_array_transpo
     metadata = pd.DataFrame({"sid": ["train0", "train1"]})
     ds = nio.load({"X": np.array([[1., -0.], [3., np.nan]]), "y": np.array([.25, np.nan]), "metadata": metadata},
                   target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert state["calls"][0]["frames"][2] == {"name": "array_metadata", "columns": ["sid"], "rows": [["train0"], ["train1"]]}
+    assert state["calls"][0]["frames"][2] == {"name": "<train_group>", "columns": ["sid"], "rows": [["train0"], ["train1"]]}
     assert ds.metadata[0]["sid"].tolist() == ["train0", "train1"]
 
 
@@ -558,11 +558,8 @@ def test_source_memory_declared_spec_keeps_four_partitions_ids_and_folds(source_
 @pytest.mark.parametrize("limits", [{"max_cells": 1}, {"max_rows": 1}, {"max_columns": 1},
                                     {"max_decoded_total_bytes": 1}, {"max_files": 1}, {"max_field_bytes": 1}])
 def test_source_array_public_limits_refuse_before_native_transport(source_array_transport, limits):
-    x = np.ones((2, 2))
-    y = np.ones(2)
-    metadata = pd.DataFrame({"sid": ["long", "text"]})
     with pytest.raises(ValueError, match="budget"):
-        nio.load({"X": x, "y": y, "metadata": metadata}, target="spectrodataset", limits=limits)
+        nio.load((np.ones((2, 2)), np.array(["long", "text"])), target="spectrodataset", limits=limits)
     assert source_array_transport["calls"] == []
 
 

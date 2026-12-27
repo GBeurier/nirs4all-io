@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 """Arrays and DataFrames where a configuration names files, and the alignment that a caller chooses."""
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -120,11 +122,39 @@ def test_matrices_of_the_host_are_described_and_not_copied():
             nio.load_rows(matrices=[x], **refused)
 
 
-def test_a_repetition_and_an_aggregate_complete_each_other():
-    assert nio.settle_settings({"repetition": "leaf"}) == {"repetition": "leaf", "aggregate": {"column": "leaf"}}
-    assert nio.settle_settings({"aggregate": "leaf"}) == {"repetition": "leaf", "aggregate": {"column": "leaf"}}
-    assert nio.settle_settings({"aggregate": "leaf"}, "plant") == {"aggregate": {"column": "leaf"}}
-    assert nio.settle_settings({"repetition": "leaf", "aggregate": False}) == {"repetition": "leaf"}
+@pytest.mark.parametrize("settings, sample, joined", [
+    ({"repetition": "leaf"}, "leaf", "leaf"), ({"aggregate": "leaf"}, "leaf", "leaf"), ({"repetition": "leaf", "aggregate": False}, "leaf", None),
+    ({"repetition": False, "aggregate": "leaf"}, None, "leaf"), ({"repetition": "plant", "aggregate": "leaf"}, "plant", "leaf"),
+])
+def test_a_repetition_and_an_aggregate_complete_each_other(settings, sample, joined):
+    table = {"leaf": ["a", "a", "b"], "plant": ["p", "p", "p"]}
+    config = {"train_x": X[:3], "train_y": np.arange(3.0), "train_group": pd.DataFrame(table)}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        files = nio.dataset_item(*nio.load_rows(config, rows=settings))
+        arrays = nio.dataset_item(*nio.load_rows(matrices=[X[:3]], rows={"targets": [[0.0, 1.0, 2.0]], "metadata": table, **settings}))
+    assert len(caught) == (2 if settings == {"aggregate": "leaf"} else 0)
+    for item in (files, arrays):
+        assert (item.get("repetition"), item.get("aggregate", {}).get("column")) == (sample, joined)
+
+
+def test_arrays_by_name_are_a_configuration():
+    x, y = X[:3], np.arange(3.0)
+    whole = {"X": x, "y": y, "groups": [1, 1, 2], "sample_ids": ["a", "b", "c"], "metadata": {"site": ["A", "A", "B"]}, "task_type": "regression"}
+    described = nio.describe_rows(whole)
+    for rows, (read,) in (nio.load_rows(whole), nio.load_rows(**described)):
+        record = nio.dataset_item(rows, [read])["dataset"]["dataset"]
+        assert record["sample_ids"] == ["a", "b", "c"] and record["groups"]["values"] == ["1", "1", "2"] and record["metadata"]["site"] == ["A", "A", "B"]
+        np.testing.assert_array_equal(read, x)
+    # The metadata as one mapping for each row, and a missing name.
+    rows, _ = nio.load_rows({"X": x, "metadata": [{"site": "A"}, {"site": "B"}, {}]})
+    assert rows["metadata"]["site"] == ["A", "B", None]
+    for wrong, message in (({"groups": [1, 2]}, "'groups' has 2 values for the 3 rows of X"), ({"train_y": y}, "must not mix X/y"), ({"metadata": {"groups": [1, 2, 3]}}, "two different 'groups'")):
+        with pytest.raises(ValueError, match=message):
+            nio.load_rows({**whole, **wrong})
+    for limits in ({"max_cells": 1}, {"max_rows": 1}, {"max_columns": 1}, {"max_decoded_total_bytes": 1}, {"max_files": 1}, {"max_field_bytes": 1}):
+        with pytest.raises(ValueError, match="exceed"):
+            nio.load_rows(whole, limits=limits)
 
 
 def test_a_signal_has_one_name_in_a_specification():

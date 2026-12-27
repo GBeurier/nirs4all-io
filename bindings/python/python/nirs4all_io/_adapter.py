@@ -114,18 +114,26 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
         dataset.add_metadata(pd.DataFrame({name: pd.Series(cells, dtype="float64" if name == "__sample_weight__" else object) for name, cells in rows["metadata"].items()}))
     if identity := {role: column for role, column in rows["identity"].items() if column is not None}:
         dataset.set_identity_columns(**identity)
-    if rows["task_type"]:
-        dataset.set_task_type(rows["task_type"], forced=True)
     if rows["folds"]:
         dataset.set_folds([tuple(fold) for fold in rows["folds"]])
-    if rows["repetition"]:
-        dataset.set_repetition(rows["repetition"])
-    if aggregate := rows["aggregate"]:
-        dataset.set_aggregate(True if aggregate["column"] == "y" else aggregate["column"])
-        dataset.set_aggregate_method(aggregate["method"])
-        if aggregate["exclude_outliers"]:
-            dataset.set_aggregate_exclude_outliers(True)
+    put_settings(dataset, rows)
     return dataset
+
+
+def put_settings(dataset: Any, settings: Mapping[str, Any]) -> None:
+    """Give a `SpectroDataset` its task, its repetition and its aggregate, where False refuses one of the last two."""
+    if settings.get("task_type"):
+        dataset.set_task_type(settings["task_type"], forced=True)
+    if (repetition := settings.get("repetition")) is not None:
+        dataset.set_repetition(repetition)
+    aggregate = settings.get("aggregate")
+    if aggregate is False:
+        dataset.set_aggregate(False)
+    elif aggregate:
+        dataset.set_aggregate(aggregate.get("column"))
+        dataset.set_aggregate_method(aggregate.get("method"))
+        if (exclude := aggregate.get("exclude_outliers")) is not None:
+            dataset.set_aggregate_exclude_outliers(exclude)
 
 
 def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) -> Any:

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,37 @@ def is_arrays(inp: Any) -> bool:
     """Whether an input is arrays: X, (X, y), (X, y, split) or {"X": X, "y": y}."""
     return (isinstance(inp, np.ndarray) or isinstance(inp, tuple) and bool(inp) and isinstance(inp[0], np.ndarray)
             or isinstance(inp, dict) and any(isinstance(inp.get(key), np.ndarray) for key in ("X", "x")))
+
+
+def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
+    """Arrays by name, with the keys of a configuration beside them, as a configuration and what it declares about its rows.
+
+    The metadata, the groups and the names are one table, so that they stay beside their rows when the reading removes some.
+    """
+    if not isinstance(config, Mapping) or not ("X" in config or isinstance(config.get("x"), np.ndarray)):
+        return config, {}
+    config = {{"x": "X", "Y": "y", "meta": "metadata"}.get(key, key): value for key, value in config.items()}
+    if "train_x" in config or "y" in config and "train_y" in config:
+        raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
+    given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids")}
+    config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
+    table = {} if given["metadata"] is None else {str(name): cells.to_numpy() for name, cells in pd.DataFrame(given["metadata"]).items()}
+    rows: dict[str, Any] = {}
+    if given["groups"] is not None:
+        groups = np.asarray(given["groups"]).reshape(-1)
+        if "groups" in table and table["groups"].tolist() != groups.tolist():
+            raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
+        table["groups"], rows["groups"] = groups, "groups"
+    if given["sample_ids"] is not None:
+        table["sample_ids"], rows["identity"] = np.asarray(given["sample_ids"]).reshape(-1), {"sample_id": "sample_ids"}
+    if table:
+        if "train_group" in config:
+            raise ValueError("dataset must not mix groups/metadata and train_group declarations")
+        count = len(given["X"][0] if isinstance(given["X"], list) and np.ndim(given["X"][0]) == 2 else given["X"])
+        if wrong := [name for name, cells in table.items() if len(cells) != count]:
+            raise ValueError(f"{wrong[0]!r} has {len(table[wrong[0]])} values for the {count} rows of X")
+        config["train_group"] = pd.DataFrame(table)
+    return config, rows
 
 
 def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[dict]] | None:

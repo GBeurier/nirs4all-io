@@ -259,6 +259,7 @@ fn another_threshold_of_the_outliers_is_refused_and_not_lost() {
         )
     };
     let aggregate = load(true, 0.95).unwrap().rows.aggregate.unwrap();
+    let aggregate = aggregate.given().unwrap();
     assert!(aggregate.exclude_outliers && aggregate.column == "leaf");
     assert!(load(false, 0.5).is_ok());
     assert!(load(true, 0.5)

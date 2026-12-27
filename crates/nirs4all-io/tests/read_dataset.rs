@@ -5,7 +5,7 @@ use std::path::Path;
 use nirs4all_io::api::LoadLimits;
 use nirs4all_io::core::dataset_item::DatasetItem;
 use nirs4all_io::read_dataset::{describe, read_dataset, read_rows, DatasetRequest};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 fn read(request: Value) -> Result<DatasetItem, String> {
     let request: DatasetRequest = serde_json::from_value(request).unwrap();
@@ -265,6 +265,83 @@ fn settings(config: Value, rows: Value) -> Result<(DatasetItem, Value), String> 
     Ok((made, how))
 }
 
+/// The same for the same rows from arrays.
+fn of_arrays(settings: Map<String, Value>) -> Result<(DatasetItem, Value), String> {
+    let mut rows = json!({
+        "targets": [[1.5, 2.5, 3.5, 4.5]], "metadata": {"sample": ["a", "a", "b", "b"], "lot": ["p", "p", "q", "q"]},
+    });
+    rows.as_object_mut().unwrap().extend(settings);
+    let made = read(
+        json!({"matrices": [[[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]], "rows": rows}),
+    )?;
+    let how = &made.item["aggregate"];
+    let how = json!([
+        made.item["repetition"],
+        how["column"],
+        how["method"],
+        how["exclude_outliers"]
+    ]);
+    Ok((made, how))
+}
+
+/// Whether the rows of a request can have these settings of a configuration.
+fn short_names(config: &Value) -> bool {
+    let by = &config["aggregate"]["by"];
+    let mut keys = config.as_object().unwrap().keys();
+    by.is_null() && keys.all(|key| key == "repetition" || key == "aggregate")
+}
+
+#[test]
+fn an_aggregate_alone_keeps_its_rows_together_with_a_warning() {
+    let read = |given: Value| {
+        let (files, _) = settings(json!({}), given.clone()).unwrap();
+        let (arrays, _) = of_arrays(given.as_object().unwrap().clone()).unwrap();
+        for part in ["repetition", "aggregate"] {
+            assert_eq!(files.item[part], arrays.item[part], "{given}");
+        }
+        assert_eq!(
+            files.item["dataset"]["origin_ids"],
+            arrays.item["dataset"]["origin_ids"]
+        );
+        assert_eq!(files.warnings, arrays.warnings);
+        (files.item["dataset"]["origin_ids"].clone(), files.warnings)
+    };
+    let (origins, warnings) = read(json!({"aggregate": "lot"}));
+    assert_eq!(origins, json!(["p", "p", "q", "q"]));
+    let [warning] = &warnings[..] else {
+        panic!("{warnings:?}")
+    };
+    for part in [
+        "`aggregate` names the column 'lot'",
+        "the folds keep the rows",
+        "write `repetition` as false",
+    ] {
+        assert!(warning.contains(part), "{warning}");
+    }
+    let alone = json!(["s0", "s1", "s2", "s3"]);
+    for (settings, expected) in [
+        (json!({"aggregate": "lot", "repetition": "lot"}), &origins),
+        (json!({"aggregate": "lot", "repetition": false}), &alone),
+        (json!({"aggregate": false, "repetition": "lot"}), &origins),
+        (json!({"repetition": "lot"}), &origins),
+        (json!({"repetition": false}), &alone),
+    ] {
+        assert_eq!(
+            read(settings.clone()),
+            (expected.clone(), vec![]),
+            "{settings}"
+        );
+    }
+    for target in [json!(true), json!("y"), json!({"column": "y"})] {
+        let settings = json!({"aggregate": target}).as_object().unwrap().clone();
+        let refused = of_arrays(settings).unwrap_err();
+        assert!(
+            refused.contains("the target does not name the samples"),
+            "{refused}"
+        );
+    }
+}
+
 #[test]
 fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
     let none = json!([null, null, null, null]);
@@ -289,11 +366,6 @@ fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
             json!({"aggregate_by": "lot"}),
             json!({}),
             json!(["lot", "lot", "mean", false]),
-        ),
-        (
-            json!({"aggregate": true}),
-            json!({}),
-            json!([null, "y", "mean", false]),
         ),
         (json!({"aggregate": false}), json!({}), none.clone()),
         (
@@ -330,7 +402,7 @@ fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
         (
             json!({"aggregate": "lot"}),
             json!({"aggregate": "sample"}),
-            json!(["lot", "sample", "mean", false]),
+            json!(["sample", "sample", "mean", false]),
         ),
         (
             json!({"aggregate": "sample", "aggregate_exclude_outliers": true}),
@@ -350,11 +422,21 @@ fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
         (
             json!({"aggregate": {"method": "vote"}}),
             json!({}),
-            json!([null, "y", "vote", false]),
+            none.clone(),
         ),
     ] {
         let (_, found) = settings(config.clone(), rows.clone()).unwrap();
         assert_eq!(found, expected, "{config} {rows}");
+        // The same settings beside arrays, where a request has all of them.
+        if config == json!({}) || rows == json!({}) && short_names(&config) {
+            let mut settings = config.as_object().unwrap().clone();
+            settings.extend(rows.as_object().unwrap().clone());
+            assert_eq!(
+                of_arrays(settings.clone()).unwrap().1,
+                expected,
+                "{settings:?}"
+            );
+        }
     }
     // Classes vote, unless the user names another method.
     let classes =
@@ -373,6 +455,16 @@ fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
     let outliers =
         json!({"aggregate": {"by": "lot", "exclude_outliers": true, "outlier_threshold": 0.5}});
     for (config, rows, expected) in [
+        (
+            json!({"aggregate": true}),
+            json!({}),
+            "the target does not name the samples",
+        ),
+        (
+            json!({"aggregate": {"by": "y"}}),
+            json!({}),
+            "the target does not name the samples",
+        ),
         (
             outliers,
             json!({}),
@@ -418,7 +510,7 @@ fn a_group_by_is_an_aggregate_or_says_that_it_is_not_read() {
     for key in ["group_by", "groupby"] {
         let (made, how) = settings(json!({key: "lot"}), json!({})).unwrap();
         assert_eq!(how, json!(["lot", "lot", "mean", false]));
-        let [warning] = &made.warnings[..] else {
+        let [warning, _] = &made.warnings[..] else {
             panic!("{:?}", made.warnings)
         };
         assert!(

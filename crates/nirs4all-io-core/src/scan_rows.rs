@@ -11,6 +11,7 @@ use crate::file_rows::FileRows;
 use crate::materialize::frame::metadata_cell_value;
 use crate::materialize::Frame;
 use crate::pyfmt::{py_repr_str, py_str_scalar};
+use crate::row_settings::Declared;
 use crate::source_scans::{column_taken, Repetitions, Scans, Weight, SAMPLE};
 use crate::targets::read_targets;
 
@@ -252,10 +253,12 @@ pub fn join_scans(
             metadata: cells,
             task_type,
             independent_unit_ids: counted.then(sample).flatten(),
-            repetition: every_row.then(sample).flatten(),
-            aggregate: every_row.then(|| RowAggregate {
-                column: SAMPLE.into(),
-                ..Default::default()
+            repetition: every_row.then(|| Declared::As(SAMPLE.into())),
+            aggregate: every_row.then(|| {
+                Declared::As(RowAggregate {
+                    column: SAMPLE.into(),
+                    ..Default::default()
+                })
             }),
             ..Default::default()
         },

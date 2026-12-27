@@ -4,6 +4,16 @@
 
 - A class label above 9007199254740991 is refused by its value. The message was
   "Classification label exceeds portable integer cap".
+- `aggregate` that names a column gives `repetition`, and `repetition` gives `aggregate`, for files, arrays and datasets in
+  memory alike. So `aggregate` alone keeps the rows of a sample in one fold, and a warning names the column when nothing
+  else names the sample. `repetition: false` and `aggregate: false` turn each one off.
+- `aggregate: true` and `aggregate: "y"` are refused with one text: two samples can have the same target, so the target does not name them.
+- `aggregate` without a column joins nothing, and a column that the metadata does not have is refused.
+- Python: arrays by name, as `{"X": X, "y": y, "groups": groups, "sample_ids": names, "metadata": metadata}`, are a configuration.
+  `declare_settings`, `sample_column` and `header_unit` give the rules of IO to a dataset in memory.
+- A configuration reads `target` as `target_column`.
+- The unit of a source of arrays has the names of `header_unit`, as `wavenumber`, and another one is refused.
+- `partitions: unknown values in` a column names the values.
 - `signal_type` of a configuration and of a request of `read_dataset` also takes `log(1/T)`, `preprocessed` and `unknown`,
   and reads the other names of a signal, as `A`, `%R`, `km` or `-log(R)`. An unknown name in a request is refused with the
   list. It was kept as it was written. `auto` in a request declares nothing. Python: `normalize_signal_type`.

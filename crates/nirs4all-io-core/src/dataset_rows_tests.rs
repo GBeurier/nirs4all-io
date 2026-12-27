@@ -537,7 +537,7 @@ fn an_aggregate_joins_amounts_by_the_mean_and_classes_by_the_vote() {
         "mean"
     );
     let given = item(
-        json!({"targets": [[1.5]], "aggregate": {"column": "lot", "method": "median", "exclude_outliers": true}}),
+        json!({"targets": [[1.5]], "metadata": {"lot": ["a"]}, "aggregate": {"column": "lot", "method": "median", "exclude_outliers": true}}),
     );
     assert_eq!(
         given["aggregate"],
