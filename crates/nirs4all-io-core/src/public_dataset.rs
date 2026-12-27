@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Fixed-size raw dataset transport. Identity alignment belongs to IO.
+use crate::dataset_rows::block_labels;
 use crate::multimodal_import::shared_group_warning;
 use serde::{Serialize, Serializer};
 use serde_json::{json, Map, Value};
@@ -1223,13 +1224,14 @@ fn complete_mask(value: &Value) -> bool {
 /// Write the groups of the metadata `columns` in a record. With several columns, a group is a
 /// combination of their values. Groups that the record already has must be the same ones.
 ///
-/// Nobody knows the group of a row without a value: the rows of one partition without it are
-/// one group, and a text for the user gives their number.
+/// The rows without a value follow the rule of [`block_labels`], which gives a text for the user.
 pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<Vec<String>> {
     let data = &mut record["dataset"];
     let names = data["sample_ids"].as_array().cloned().unwrap_or_default();
-    let part = data["partitions"]["values"].as_array();
-    let part = |row: usize| part.and_then(|parts| parts.get(row)?.as_str());
+    let parts = data["partitions"]["values"].as_array();
+    let part = |row: usize| parts.and_then(|parts| parts.get(row)?.as_str());
+    let parts = (0..names.len()).map(|row| part(row).unwrap_or("all"));
+    let parts = parts.collect::<Vec<_>>();
     let mut labels = vec![Vec::new(); names.len()];
     let mut warnings = Vec::new();
     for column in columns {
@@ -1241,20 +1243,15 @@ pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<V
             let known = known.collect::<Vec<_>>().join(", ");
             format!("the metadata of the dataset has no column `{column}`; it has: {known}")
         })?;
-        let mut unknown = 0;
-        for (row, (label, value)) in labels.iter_mut().zip(values).enumerate() {
+        let texts = values.iter().map(|value| {
             let text = metadata_text(value).filter(|text| !text.trim().is_empty());
-            label.push(text.unwrap_or_else(|| {
-                unknown += 1;
-                format!("{} rows without {column}", part(row).unwrap_or("all"))
-            }));
+            json!(text)
+        });
+        let (own, warning) = block_labels(&texts.collect::<Vec<_>>(), column, &parts, None);
+        for (label, own) in labels.iter_mut().zip(own) {
+            label.push(own);
         }
-        if unknown > 0 {
-            warnings.push(format!(
-                "{unknown} of {} rows have no `{column}`, so their group is unknown. The folds keep them together as one group, but can separate them from the rows of their true group. Fill in the values, or remove these rows",
-                names.len()
-            ));
-        }
+        warnings.extend(warning);
     }
     let labels = labels.into_iter().map(|mut label| match label.len() {
         1 => label.remove(0),

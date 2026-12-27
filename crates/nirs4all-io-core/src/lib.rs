@@ -16,6 +16,7 @@ pub mod canonical_json;
 pub mod conventions;
 pub mod dataset_rows;
 pub mod file_rows;
+pub mod fold_rows;
 pub mod infer;
 pub mod materialize;
 pub mod multimodal_import;

@@ -206,7 +206,8 @@ pub fn metadata_column(cells: &[Value]) -> Vec<Value> {
 /// The sample or the group of each row, and a warning for the training rows that have none.
 ///
 /// Nobody knows the group of a row without a label. The rows of one partition without it are one
-/// block, or each one is alone under the name that `alone` gives.
+/// block, or each one is alone under the name that `alone` gives. The partition of a record without
+/// partitions is `all`.
 pub fn block_labels(
     cells: &[Value],
     name: &str,
@@ -220,17 +221,21 @@ pub fn block_labels(
     };
     let labels = cells.iter().enumerate().map(label).collect();
     let training = cells.iter().zip(partitions);
-    let training = training.filter(|(_, part)| **part == "train");
+    let training = training.filter(|(_, part)| matches!(**part, "train" | "all"));
     let training = training.map(|(cell, _)| cell.is_null()).collect::<Vec<_>>();
     let unknown = training.iter().filter(|unknown| **unknown).count();
     let warning = (unknown > 0).then(|| {
-        format!(
-            "{unknown} of {} training rows have no label in {}, so their sample or group is unknown. The folds keep them together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows.",
-            training.len(),
-            py_repr_str(name)
-        )
+        unlabelled_rows(unknown, training.len(), name) + " The folds keep them together as one block, but can separate them from labelled rows of the same sample or group. Fill in the labels, or remove these rows."
     });
     (labels, warning)
+}
+
+/// What the user reads first about training rows without a label.
+pub(crate) fn unlabelled_rows(unknown: usize, training: usize, name: &str) -> String {
+    format!(
+        "{unknown} of {training} training rows have no label in {}, so their sample or group is unknown.",
+        py_repr_str(name)
+    )
 }
 
 /// A warning when a name of `column` is in the training rows and in other rows. Each row is a sample of
