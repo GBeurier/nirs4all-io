@@ -79,6 +79,7 @@ pub(super) fn expand(config: &Map<String, Value>) -> Result<Option<Value>> {
         ("test_y", "write the file of the targets in `shared_targets`, with a column for the sample"),
         ("train_group", "write the file of the metadata in `shared_metadata`, with a column for the sample"),
         ("test_group", "write the file of the metadata in `shared_metadata`, with a column for the sample"),
+        ("metadata_columns", "write the file of the metadata in `shared_metadata`, with a column for the sample"),
     ] {
         if aliased.get(key).is_some_and(|value| !value.is_null() && *value != Value::Bool(false)) {
             return refuse(format!("`{key}` is not read beside them: {reason}"));

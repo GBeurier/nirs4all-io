@@ -448,11 +448,12 @@ pub(crate) fn read_rows(
         };
         if matches!(policy(source), NaPolicy::Auto | NaPolicy::Abort) {
             return Err(SpecError::new(format!(
-                "{} has text among the spectra: column {}, row {}: {}. Remove this column, name it in 'train_group' or as a target, or declare an na_policy that reads text as a missing value.",
+                "{} has text among the spectra: column {}, row {}: {}. Remove this column, name it {}, name it as the target, or declare an na_policy that reads text as a missing value.",
                 nirs4all_io_core::pyfmt::py_str_scalar(&source.input),
                 nirs4all_io_core::pyfmt::py_repr(&cell["column"]),
                 cell["row"].as_u64().unwrap_or_default() + 1,
                 nirs4all_io_core::pyfmt::py_repr(&cell["text"]),
+                nirs4all_io_core::materialize::assemble::METADATA_KEYS,
             )));
         }
     }

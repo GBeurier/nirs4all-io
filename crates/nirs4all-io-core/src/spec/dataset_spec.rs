@@ -620,6 +620,8 @@ pub struct SourceSpec {
     pub key: Value,
     pub columns: Vec<ColumnRole>,
     pub strict_columns: bool,
+    /// A column of texts that `rest` would make a feature is metadata, and a warning names it.
+    pub text_is_metadata: bool,
     pub columns_from_map: bool,
     pub join: Option<JoinSpec>,
     pub params: LoadingParams,
@@ -672,6 +674,7 @@ impl SourceSpec {
             key: m.get("key").cloned().unwrap_or(Value::Null),
             columns,
             strict_columns: bool_default(m, "strict_columns", true),
+            text_is_metadata: bool_default(m, "text_is_metadata", false),
             columns_from_map: from_map,
             join,
             params: LoadingParams::from_value(m.get("params"))?,
@@ -717,6 +720,9 @@ impl SourceSpec {
         }
         if !self.strict_columns {
             out.insert("strict_columns".into(), Value::Bool(false));
+        }
+        if self.text_is_metadata {
+            out.insert("text_is_metadata".into(), Value::Bool(true));
         }
         if let Some(j) = &self.join {
             out.insert("join".into(), j.to_value());

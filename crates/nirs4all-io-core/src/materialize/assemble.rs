@@ -23,8 +23,8 @@ mod records;
 use block::encode_categorical;
 use block::{assemble_block, slice_block};
 use missing::{
-    apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_in_spectra,
-    text_to_missing,
+    apply_role_na_policy, defer_sample_removal, missing_rows, removed_columns, text_columns,
+    text_in_spectra, text_to_missing,
 };
 #[cfg(test)]
 use partitions::mask_from_index_lists;
@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::conventions::engine::get_stem;
 use crate::spec::dataset_spec::{
-    AggregateSpec, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
+    AggregateSpec, ColumnRole, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
 };
 use crate::spec::enums::{
     Cardinality, Coverage, HeaderUnit, MergeMode, NaPolicy, Role, SourceKind,
@@ -47,9 +47,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
 
 use super::folds::Fold;
-#[cfg(test)]
-use super::frame::Column;
-use super::frame::{Cell, Frame, Matrix};
+use super::frame::{Cell, Column, Frame, Matrix};
 use super::join::{
     concat_features_with_limits, concat_samples_with_limits, join_tables_with_limits,
     merge_by_key_with_limits,
@@ -457,6 +455,10 @@ fn frame_full(f: &Frame) -> Value {
     serde_json::json!({ "n_rows": f.n_rows, "columns": columns })
 }
 
+/// Where a user names a column that is not a band. A request for one table has its own key.
+pub const METADATA_KEYS: &str =
+    "in 'metadata_columns' of the configuration, or in 'metadata' beside 'target'";
+
 struct SourceTable {
     source_id: String,
     df: Frame,
@@ -475,6 +477,10 @@ struct SourceTable {
     /// Original source positions to remove, applied only after all sources align.
     remove_rows: Option<Vec<bool>>,
     first_row: FirstRow,
+    /// The columns of texts that became metadata, with their first text.
+    text_metadata: Vec<(String, String)>,
+    /// The features with a word as their name among wavelengths.
+    word_features: Vec<String>,
     findings: Map<String, Value>,
 }
 
@@ -1278,6 +1284,26 @@ fn build_source_table(
             roles.push((identity_column.to_string(), "metadata".to_string()));
         }
     }
+    let bands = |roles: &[(String, String)], df: &Frame| -> Vec<String> {
+        let is_band = |name: &String| roles.iter().any(|(c, r)| c == name && r == "features");
+        df.column_names().into_iter().filter(is_band).collect()
+    };
+    let decimal = |column: &str, row: usize| numeric_scope.decimal(column, row);
+    let mut text_metadata = Vec::new();
+    if source.text_is_metadata {
+        let features = bands(&roles, &df);
+        let texts = text_columns(&df, &features, decimal);
+        // When every column is text, the decimal mark is wrong and the refusal shows a cell.
+        if texts.len() < features.len() {
+            for (column, role) in &mut roles {
+                if texts.iter().any(|(name, _)| name == column) {
+                    *role = "metadata".into();
+                }
+            }
+            text_metadata = texts;
+        }
+    }
+    let word_features = word_features(source, &df, &bands(&roles, &df), decimal);
     let features: Vec<&str> = roles
         .iter()
         .filter(|(_, role)| role == "features")
@@ -1297,10 +1323,6 @@ fn build_source_table(
     if source.role == Role::Metadata && na.policy != NaPolicy::RemoveSample {
         na.policy = NaPolicy::Ignore;
     }
-    let bands = |roles: &[(String, String)], df: &Frame| -> Vec<String> {
-        let is_band = |name: &String| roles.iter().any(|(c, r)| c == name && r == "features");
-        df.column_names().into_iter().filter(is_band).collect()
-    };
     let before = bands(&roles, &df);
     let mut findings = Map::new();
     if let Some((column, row, text)) = text_in_spectra(&df, &before, |column, row| {
@@ -1371,8 +1393,38 @@ fn build_source_table(
         variations,
         remove_rows,
         first_row,
+        text_metadata,
+        word_features,
         findings,
     })
+}
+
+/// The features of numbers whose name is a word when the names of most features are wavelengths,
+/// unless the source names its features.
+fn word_features(
+    source: &SourceSpec,
+    df: &Frame,
+    features: &[String],
+    decimal: impl Fn(&str, usize) -> char,
+) -> Vec<String> {
+    let named = |one: &ColumnRole| one.role == Role::Features && one.select != Selector::Rest;
+    if source.columns.iter().any(named) {
+        return vec![];
+    }
+    let is_word = |name: &&String| {
+        // `1000#1` is a second column `1000`.
+        let bare = name.split_once('#').map_or(name.as_str(), |(bare, _)| bare);
+        let number = super::frame::numeric_view(bare, decimal(name, 0)).into_owned();
+        crate::bands::band_positions(&[number]).is_none()
+    };
+    let mut words: Vec<String> = features.iter().filter(is_word).cloned().collect();
+    // Spectra have more wavelengths than words. In a table of measurements or of markers, a word
+    // is the usual name of a feature.
+    if words.len() * 2 >= features.len() {
+        return vec![];
+    }
+    words.retain(|name| df.column(name).is_some_and(Column::is_numeric_dtype));
+    words
 }
 
 /// The metadata columns of the first source of a specification, which needs no spectra.
@@ -1780,6 +1832,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     warn_names_with_spaces(&mut assembled);
     warn_lost_samples(spec, &tables, &mut assembled.warnings);
     warn_targets_among_spectra(spec, &tables, &mut assembled.warnings);
+    warn_columns_beside_bands(spec, &tables, &mut assembled.warnings);
     let found = tables
         .iter()
         .filter(|(_, table)| !table.findings.is_empty());
@@ -1830,6 +1883,55 @@ fn warn_targets_among_spectra(
                 ));
             }
         }
+    }
+}
+
+/// Say which columns of texts became metadata, and which columns of numbers stay features beside
+/// wavelengths although their name is a word. The files with the same columns share a message.
+fn warn_columns_beside_bands(
+    spec: &DatasetSpec,
+    tables: &IndexMap<String, SourceTable>,
+    warnings: &mut Vec<String>,
+) {
+    let mut texts: IndexMap<Vec<&str>, (Vec<String>, &str)> = IndexMap::new();
+    let mut words: IndexMap<&[String], Vec<String>> = IndexMap::new();
+    for source in &spec.sources {
+        let Some(table) = tables.get(&source.id) else {
+            continue;
+        };
+        let file = crate::pyfmt::py_str_scalar(&source.input);
+        if let Some((_, text)) = table.text_metadata.first() {
+            let names = table.text_metadata.iter().map(|(name, _)| name.as_str());
+            let entry = texts.entry(names.collect()).or_insert((vec![], text));
+            entry.0.push(file.clone());
+        }
+        if !table.word_features.is_empty() {
+            words.entry(&table.word_features).or_default().push(file);
+        }
+    }
+    // Five names show which columns they are.
+    let listed = |names: &[&str]| {
+        let shown = names.iter().take(5).map(|name| format!("'{name}'"));
+        let more = if names.len() > 5 { ", ..." } else { "" };
+        format!("{}{more}", shown.collect::<Vec<_>>().join(", "))
+    };
+    for (names, (files, text)) in texts {
+        warnings.push(format!(
+            "{}: {} column(s) hold text, as '{text}', and are read as metadata, not as spectra: {}",
+            files.join(", "),
+            names.len(),
+            listed(&names),
+        ));
+    }
+    for (names, files) in words {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        warnings.push(format!(
+            "{}: {} column(s) of numbers have a word as their name and are features beside the \
+             wavelengths: {}; to leave them out of the spectra, name them {METADATA_KEYS}",
+            files.join(", "),
+            names.len(),
+            listed(&names),
+        ));
     }
 }
 
