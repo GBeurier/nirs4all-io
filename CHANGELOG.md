@@ -27,11 +27,15 @@
   left out, and gives no unit when no file declares one. The argument `align` is gone, and so is the
   way for a consumer without `set_identity_columns`. A source with several processings is refused
   by its name: such data stays available with `target="dataset_package"`, whose `findings` lists what the reading found.
+- Python: `load(config, base_dir=...)` reads the files of keys such as `train_x`, and those of a JSON configuration, from that
+  folder. It read them from the working directory or beside the configuration, and could load another file with the same name.
+- Rust and Python: the rows of a training refuse an `aggregate.outlier_threshold` other than 0.95, the only one that
+  the scores per sample use. It was lost without a word.
 - A text among the spectra follows the declared policy for missing values. `remove_feature` kept its
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
   A date among the spectra is treated the same way. The Python oracle has the same rule.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
-  make one class of two. Give such labels as text.
+  make one class of two, also beside a missing cell or a decimal number. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
 - Python: a date in a table of a configuration has the same text as in a record, `2024-01-31`. It
   was `2024-01-31 00:00:00`, so a model did not find its groups again in new rows.

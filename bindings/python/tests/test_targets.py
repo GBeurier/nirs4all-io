@@ -43,6 +43,13 @@ def test_labels_that_a_number_would_round_are_refused_and_stay_apart_as_text():
         nio.target_cells(labels)
     assert nio.read_targets(labels.astype(str), task="binary")[0].ravel().tolist() == [0, 1]
     assert nio.target_cells([2**53, 1]).dtype == np.int64
+    # float64 would join these two classes beside a missing cell.
+    for cells in ([2**53, 2**53 + 1, None], [2**53, 2**53 + 1, np.nan], np.array([2**53, 2**53 + 1, None], dtype=object)):
+        with pytest.raises(ValueError, match="integers above 2"):
+            nio.target_cells(cells)
+        with pytest.raises(ValueError, match="integers above 2|not exactly representable"):
+            nio.load((np.ones((3, 1)), cells), target="dataset_package")
+    assert nio.target_cells([2**53 + 1, "a"]).ravel().tolist() == ["9007199254740993", "a"]
 
 
 def test_the_training_gives_the_task_and_the_first_classes():

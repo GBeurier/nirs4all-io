@@ -2,9 +2,8 @@
 """Behavioural gates of the Float64 owner contract on the Python oracle (A-J).
 
 Exact F64 execution IR, source-dtype capture before widening, one quantization
-point, explicit masks, target kinds and exactness, independent base identities,
-strict full-wire readers and the SpectroDataset projection (via a recording
-double; the real SDK controls live in ``test_sdk_consumer.py``).
+point, explicit masks, target kinds and exactness, independent base identities
+and strict full-wire readers.
 """
 
 from __future__ import annotations
@@ -31,7 +30,6 @@ from nirs4all_io.materialize import (
 from nirs4all_io.materialize.assemble import AssembledDataset, PartitionBlock
 from nirs4all_io.materialize.package import FeatureMatrix, TargetTable, WeightsVector
 from nirs4all_io.materialize.projection import ExecutedProjectionIdentityV1
-from nirs4all_io.materialize.spectrodataset import project_spectrodataset
 from nirs4all_io.public_content import canonical_content_bytes
 
 
@@ -653,107 +651,6 @@ def test_options_validate_roles() -> None:
             NumericStorageOptions(**bad)
 
 
-# --------------------------------------------------------------------------- #
-# B: SpectroDataset projection (recording double)                               #
-# --------------------------------------------------------------------------- #
-class _Double:
-    def __init__(self, name="ds"):
-        self.samples, self.targets, self.metadata, self.features_calls = [], [], [], []
-
-    def add_samples(self, data, indexes, headers=None, header_unit=None):
-        self.samples.append((indexes.get("partition"), data))
-
-    def add_features(self, features, processings, source=-1):
-        self.features_calls.append((np.asarray(features[0]), list(processings)))
-
-    def add_targets(self, y):
-        self.targets.append(y)
-
-    def add_metadata(self, data, headers=None):
-        self.metadata.append(data)
-
-    def set_signal_type(self, *a, **k): ...
-    def set_task_type(self, *a, **k): ...
-    def set_folds(self, *a, **k): ...
-    def set_repetition(self, *a, **k): ...
-
-
-def test_projection_gives_the_exact_f64_features_and_targets() -> None:
-    fine = 1.0 + 2.0**-30
-    arrays = (np.array([[1.0, fine], [1e300, 1e-320]]), np.array([fine, 2.0]))
-    ds, receipt = project_spectrodataset(nio.load(arrays, target="assembled"), spectro_dataset_cls=_Double)
-    (_, data), = ds.samples
-    assert data.dtype == np.float64 and data.tobytes() == arrays[0].tobytes()
-    assert receipt["features"][0]["precision"] == {"dtype": "float64", "origin": "source-declared", "source_dtype": "float64", "requested_dtype": None, "consumer": None}
-    assert ds.targets[0].dtype == np.float64 and ds.targets[0][0, 0] == fine, "raw regression targets are preserved"
-    assert receipt["numerical_target_view"] is None and "SDK" in receipt["numerical_target_view_declined"]
-    loaded = nio.load(arrays, spectro_dataset_cls=_Double)
-    assert loaded.samples[0][1].tobytes() == arrays[0].tobytes()
-
-
-def test_projection_keeps_raw_integer_and_string_targets() -> None:
-    ints = nio.load((np.zeros((2, 1)), np.array([16777217, 16777218])), target="assembled")
-    ds, _ = project_spectrodataset(ints, spectro_dataset_cls=_Double)
-    assert ds.targets[0].dtype == np.int64 and ds.targets[0].ravel().tolist() == [16777217, 16777218]
-
-
-@pytest.mark.parametrize("dtype", ["float32", "float64"])
-def test_projection_obeys_an_explicit_request_for_features_and_targets(dtype) -> None:
-    fine = 1.0 + 2.0**-30
-    arrays = (np.array([[fine]]), np.array([fine]))
-    expected = np.array([[fine]]).astype(dtype)
-    requested = nio.to_dataset_package(arrays, features=dtype, targets=dtype)
-    for ds in (
-        project_spectrodataset(nio.load(arrays, target="assembled"), spectro_dataset_cls=_Double, features=dtype, targets=dtype)[0],
-        nio.load(arrays, spectro_dataset_cls=_Double, features=dtype, targets=dtype),
-        nio.load(requested, spectro_dataset_cls=_Double),
-    ):
-        data = ds.samples[0][1]
-        assert data.dtype == np.dtype(dtype) and data.tobytes() == expected.tobytes()
-        assert ds.targets[0][0, 0] == expected[0, 0]
-    if dtype == "float32":
-        for options in ({"features": "float64"}, {"targets": "float64"}):
-            with pytest.raises(NumericContractError, match="Cannot re-select float64"):
-                project_spectrodataset(requested.to_assembled(), spectro_dataset_cls=_Double, **options)
-
-
-def test_projection_f32_target_request_obeys_owner_exactness() -> None:
-    ok = _classification([16777218, 16777216])
-    ds, receipt = project_spectrodataset(ok, spectro_dataset_cls=_Double, targets="float32")
-    assert ds.targets[0].dtype == np.float32 and ds.targets[0].ravel().tolist() == [16777218.0, 16777216.0]
-    assert receipt["targets"]["precision"][0]["requested_dtype"] == "float32"
-    bad = _classification([16777217, 16777216])
-    with pytest.raises(NumericContractError, match="not exact in float32"):
-        project_spectrodataset(bad, spectro_dataset_cls=_Double, targets="float32")
-    regression = _classification([16777217, 16777216], task="regression")  # numeric targets may round: no label rule
-    ds, _ = project_spectrodataset(regression, spectro_dataset_cls=_Double, targets="float32")
-    assert ds.targets[0].ravel().tolist() == [16777216.0, 16777216.0]
-    with pytest.raises(NumericContractError):
-        project_spectrodataset(_classification([2**53 - 1, 0]), spectro_dataset_cls=_Double, targets="float32")
-
-
-def test_projection_string_targets_refuse_numeric_requests_and_missing_stays_nan(tmp_path) -> None:
-    (tmp_path / "d.csv").write_text("a;y\n1;red\n2;blue\n", encoding="utf-8")
-    spec = {"sources": [{"id": "d", "role": "mixed", "input": "d.csv", "columns": [{"role": "features", "select": ["a"]}, {"role": "targets", "select": ["y"]}], "params": {"delimiter": ";"}}]}
-    assembled = nio.load(spec, target="assembled", base_dir=tmp_path)
-    ds, _ = project_spectrodataset(assembled, spectro_dataset_cls=_Double)
-    assert ds.targets[0].ravel().tolist() == ["red", "blue"]
-    with pytest.raises(NumericContractError, match="string"):
-        project_spectrodataset(assembled, spectro_dataset_cls=_Double, targets="float32")
-    nan = nio.load((np.array([[np.nan], [1.0]]), np.zeros(2)), target="assembled")
-    ds, _ = project_spectrodataset(nan, spectro_dataset_cls=_Double)
-    assert np.isnan(ds.samples[0][1][0, 0]), "missing X stays NaN: transported, never imputed"
-
-
-def test_projection_processings_and_weights_are_the_exact_package_values(tmp_path) -> None:
-    assembled = nio.load(_weights_variations_spec(tmp_path), target="assembled", base_dir=tmp_path)
-    ds, receipt = project_spectrodataset(assembled, spectro_dataset_cls=_Double)
-    child = _feature(nio.to_dataset_package(assembled)).processings[0][1]
-    assert ds.features_calls[0][1] == ["snv"] and ds.features_calls[0][0].dtype == np.float64
-    assert np.array_equal(ds.features_calls[0][0], child.to_ir(), equal_nan=True)
-    assert receipt["processings"][0]["precision"] == child.precision.to_dict()
-    meta = ds.metadata[0]
-    assert meta["__sample_weight__"].dtype == np.float64, "weights keep their raw precision"
 
 
 def test_new_modules_keep_the_sdk_import_lazy() -> None:

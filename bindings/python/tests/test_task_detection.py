@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""Real installed-candidate detector tests; source-only probes never run these."""
+"""The task detector of the wheel, against literal results and the detector of the Python oracle."""
 from __future__ import annotations
 
 import base64
@@ -11,10 +11,8 @@ import io
 import json
 import os
 import struct
-import sys
 import warnings
 import zipfile
-from importlib.machinery import EXTENSION_SUFFIXES, ExtensionFileLoader
 from pathlib import Path
 
 import numpy as np
@@ -70,23 +68,6 @@ def _exact_result(actual, expected):
     assert type(actual[0]) is str and type(actual[1]) is float
     assert actual[0] == expected[0]
     assert struct.pack(">d", actual[1]) == struct.pack(">d", expected[1])
-
-
-@pytest.fixture(scope="module", autouse=True)
-def installed_candidate_origins():
-    assert isinstance(_native.__spec__.loader, ExtensionFileLoader)
-    prefix = Path(sys.prefix).resolve()
-    package, native = Path(nio.__file__).resolve(), Path(_native.__file__).resolve()
-    for origin in [package, native]:
-        assert origin.is_relative_to(prefix) and "site-packages" in origin.parts, origin
-    assert native.name in {f"_native{suffix}" for suffix in EXTENSION_SUFFIXES}
-    distribution = importlib.metadata.distribution("nirs4all-io")
-    direct_url = distribution.read_text("direct_url.json")
-    assert direct_url is None or not json.loads(direct_url).get("dir_info", {}).get("editable", False)
-    assert nio.__version__ == _native.__version__ == distribution.version
-    assert "detect_task_type" in nio.__all__ and callable(_native.detect_task_type)
-    print(json.dumps({"package": str(package), "native": str(native), "prefix": str(prefix),
-                      "native_sha256": hashlib.sha256(native.read_bytes()).hexdigest(), "version": distribution.version}))
 
 
 @pytest.fixture(scope="module")

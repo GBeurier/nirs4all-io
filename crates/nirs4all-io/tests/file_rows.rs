@@ -246,3 +246,22 @@ fn a_source_keeps_the_name_that_the_user_gave() {
     .rows;
     assert!(keys.sources.iter().all(|source| source.name.is_none()));
 }
+
+#[test]
+fn another_threshold_of_the_outliers_is_refused_and_not_lost() {
+    let files = [("X.csv", X), ("y.csv", Y), ("m.csv", "leaf\na\nb\n")];
+    let load = |exclude: bool, threshold: f64| {
+        let aggregate =
+            json!({"by": "leaf", "exclude_outliers": exclude, "outlier_threshold": threshold});
+        read(
+            &files,
+            json!({"train_x": "X.csv", "train_y": "y.csv", "train_m": "m.csv", "aggregate": aggregate}),
+        )
+    };
+    let aggregate = load(true, 0.95).unwrap().rows.aggregate.unwrap();
+    assert!(aggregate.exclude_outliers && aggregate.column == "leaf");
+    assert!(load(false, 0.5).is_ok());
+    assert!(load(true, 0.5)
+        .unwrap_err()
+        .contains("outlier_threshold: 0.5 is not supported"));
+}

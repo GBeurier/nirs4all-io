@@ -664,8 +664,6 @@ def test_qw_parquet_weight_refusal_is_route_specific_not_universal(tmp_path: Pat
     assert raw.n_samples == 3 and np.isnan(raw.weights).all()
     with pytest.raises(ValueError, match="object"):
         nio.to_dataset_package(spec, base_dir=tmp_path)
-    with pytest.raises(ValueError, match="object"):
-        nio.load(spec, target="spectrodataset", base_dir=tmp_path, weights="float32")
 
 
 @pytest.mark.parametrize("cells,expected", [([1e30, True, datetime.datetime(2026, 1, 2)], [1e30, 1.0, np.nan]), ([5, True, datetime.datetime(2026, 1, 2)], [5.0, 1.0, np.nan]), ([5, "abc", datetime.datetime(2026, 1, 2)], [5.0, np.nan, np.nan]), ([datetime.datetime(2026, 1, 2), True, "abc"], [np.nan, 1.0, np.nan]), ([True, False, datetime.datetime(2026, 1, 2)], [1.0, 0.0, np.nan])])

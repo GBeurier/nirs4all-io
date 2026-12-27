@@ -5,9 +5,8 @@ Flow per source: load (loaders) -> merge multi-file input (join engine) ->
 split columns by role (selectors). Then, per partition: align feature sources
 (multi-source X), join targets/metadata/lookup sources onto the sample rows, and
 collect X / y / metadata. The result is an :class:`AssembledDataset` IR that
-``to_spectrodataset`` and ``DatasetPackage`` adapt on the Python MVP side, while
-the Rust bridge crate adapts the same IR to ``dag-ml-data``. Keeping the IR
-target-agnostic lets the assembly logic be tested without nirs4all.
+``DatasetPackage`` adapts on the Python side, while the Rust bridge crate adapts
+the same IR to ``dag-ml-data``.
 """
 
 from __future__ import annotations
@@ -146,7 +145,7 @@ class PartitionBlock:
     header_units: list[str] = field(default_factory=list)
     signal_types: list[str | None] = field(default_factory=list)
     # Per feature source, the list of named preprocessing variants (additional
-    # processings on the SpectroDataset side, parallel to X[src_idx]). Empty
+    # processings of the source, parallel to X[src_idx]). Empty
     # outer list when no source declares variations.
     processings: list[list[tuple[str, np.ndarray]]] = field(default_factory=list)
     # Declared source dtype per X source / for the numeric target columns / for
@@ -179,8 +178,7 @@ class PartitionBlock:
     y_headers: list[str] = field(default_factory=list)
     y_categorical: dict[str, dict] = field(default_factory=dict)
     metadata: pd.DataFrame | None = None
-    # Per-sample training weights (sklearn-style `sample_weight`), surfaced on
-    # the SpectroDataset side as a metadata column.
+    # Per-sample training weights (sklearn-style `sample_weight`).
     weights: np.ndarray | None = None
     weights_header: str | None = None
 
