@@ -108,3 +108,20 @@ def test_a_declared_unit_makes_wavelengths_of_whole_numbers(tmp_path):
     assert nio.load(files, target="spectrodataset").headers(0) is None
     declared = nio.load({**files, "global_params": {"header_unit": "nm"}}, target="spectrodataset")
     assert declared.float_headers(0).tolist() == [0.0, 1.0, 2.0]
+
+
+def test_matrices_of_the_host_are_described_and_not_copied():
+    x = np.arange(6.0, dtype=np.float32).reshape(3, 2)
+    rows, (kept,) = nio.load_rows(matrices=[x], rows={"targets": [[1, 2, 3]]})
+    assert kept is x and rows["name"] == "array_dataset" and rows["sources"][0]["shape"] == [3, 2]
+    assert nio.dataset_item(rows, [x])["dataset"]["dataset"]["name"] == "array_dataset"
+    for refused, message in (({"rows": {"sources": [{}, {}]}}, "2 sources need one matrix each, got 1"), ({"input": "x.csv"}, "write `input` or `matrices`"), ({"rows": {"colour": 1}}, "colour")):
+        with pytest.raises(ValueError, match=message):
+            nio.load_rows(matrices=[x], **refused)
+
+
+def test_a_repetition_and_an_aggregate_complete_each_other():
+    assert nio.settle_settings({"repetition": "leaf"}) == {"repetition": "leaf", "aggregate": {"column": "leaf"}}
+    assert nio.settle_settings({"aggregate": "leaf"}) == {"repetition": "leaf", "aggregate": {"column": "leaf"}}
+    assert nio.settle_settings({"aggregate": "leaf"}, "plant") == {"aggregate": {"column": "leaf"}}
+    assert nio.settle_settings({"repetition": "leaf", "aggregate": False}) == {"repetition": "leaf"}

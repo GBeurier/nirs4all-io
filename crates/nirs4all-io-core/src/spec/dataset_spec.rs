@@ -1051,6 +1051,17 @@ pub struct AggregateSpec {
 }
 
 impl AggregateSpec {
+    /// Refuse a threshold that the scores do not have.
+    ///
+    /// # Errors
+    /// When outliers are left out with another threshold than 0.95.
+    pub fn refuse_other_threshold(&self) -> Result<(), SpecError> {
+        if self.exclude_outliers && self.outlier_threshold != 0.95 {
+            return Err(SpecError::new(format!("aggregate.outlier_threshold: {} is not supported; the scores per sample always use 0.95", self.outlier_threshold)));
+        }
+        Ok(())
+    }
+
     pub(crate) fn from_value(d: Option<&Value>) -> Result<Option<Self>, SpecError> {
         let Some(d) = d.filter(|v| !v.is_null()) else {
             return Ok(None);
