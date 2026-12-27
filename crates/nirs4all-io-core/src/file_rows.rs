@@ -438,6 +438,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             headers: bands.named.then(|| matrix.headers.clone()),
             unit: bands.unit.clone(),
             signal: matrix.signal_type.clone(),
+            absent: Vec::new(),
         }
     };
     let partitions = parts

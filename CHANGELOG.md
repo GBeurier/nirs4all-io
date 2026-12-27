@@ -9,6 +9,10 @@
   sample names, missing targets, classes, groups and folds in one place. The numbers of the
   sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
   `metadata_columns` and `dataset_item`.
+- Sources that measured a sample another number of times, as twice by one instrument and three times by another, are joined
+  by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
+  `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
+  and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
 - A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
 - Rust: `bands::unchecked_bands` says nothing about a training whose labels only count its columns.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.

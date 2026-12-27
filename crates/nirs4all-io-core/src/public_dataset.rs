@@ -682,6 +682,7 @@ fn normalize_dataset_record(
     options: &crate::materialize::NumericStorageOptions,
     masked_ragged: bool,
 ) -> DatasetResult<Value> {
+    crate::source_scans::join_record(&mut out)?;
     closed(
         &out,
         &[
