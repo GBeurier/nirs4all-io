@@ -6,14 +6,12 @@ Pipeline: **Resolve -> Infer -> Configure -> Materialize**.
 - ``DatasetSpec``  -- the canonical, serializable configuration IR (Appendix E).
 - ``DatasetPlan``  -- a confidence-scored recommendation produced by ``infer``.
 - ``infer(input)`` -- inspect any input and propose a ``DatasetPlan``.
-- ``load(input)``  -- materialize a spec/plan/input into a target (default: SpectroDataset).
+- ``load(input)``  -- materialize a spec/plan/input into an assembled dataset (default) or a package.
 - ``to_dataset_package(input)`` -- materialize into the v4 target-agnostic package
   (exact F64 execution IR; optional per-role ``features``/``targets``/``weights`` storage requests).
 
-This package is **self-contained**: it has no runtime dependency on ``nirs4all``.
-The only touch-point is a lazy import of the ``SpectroDataset`` class at
-materialization time (see ``nirs4all_io.materialize``). ``nirs4all`` may be used
-**dev/test-only** as a read-only parity oracle.
+This package is **self-contained**: it never imports ``nirs4all``. The published
+wheel builds the ``SpectroDataset`` of the SDK.
 """
 
 from ._version import __version__

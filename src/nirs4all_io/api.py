@@ -4,8 +4,7 @@
 ``load`` is the end-to-end entry: *resolve -> configure -> materialize*. It
 accepts a ``DatasetSpec``, a dict/JSON/YAML config (alias-normalized), a
 directory or file list (matched against conventions), or in-memory arrays, and
-materializes a ``SpectroDataset`` (default), the target-agnostic
-``AssembledDataset``, or a ``DatasetPackage``. Objects from sibling catalog
+materializes an ``AssembledDataset`` (default) or a ``DatasetPackage``. Objects from sibling catalog
 packages may also expose a ``to_io_spec()`` adapter; the returned spec is then
 materialized by this package.
 """
@@ -27,7 +26,6 @@ from .materialize.assemble import AssembledDataset, PartitionBlock, _assemble_ra
 from .materialize.loaders import proposed_delimiter
 from .materialize.numeric import NumericContractError, NumericStorageOptions, to_ir_f64
 from .materialize.package import DatasetPackage, finalize_selected_storage
-from .materialize.spectrodataset import to_spectrodataset
 from .resolve import resolve
 from .resolve.resolver import _absolutize_file_references, _file_reference_table
 from .spec import DatasetSpec
@@ -286,32 +284,25 @@ def _assemble_in_memory_raw(inp: Any, name: str | None, options: NumericStorageO
 def load(
     inp: Any,
     *,
-    target: str = "spectrodataset",
+    target: str = "assembled",
     conventions: list[str] | None = None,
     base_dir: str | Path | None = None,
     name: str | None = None,
-    spectro_dataset_cls: type | None = None,
     features: Any = None,
     targets: Any = None,
     weights: Any = None,
 ) -> Any:
-    """Materialize ``inp`` into a dataset (default target: a nirs4all SpectroDataset).
+    """Materialize ``inp`` into an ``AssembledDataset`` (default) or a ``DatasetPackage``.
 
     It returns what the files hold: training and test spectra of different widths
     stay different. ``DatasetConfigs.from_io`` of the Python SDK checks the alignment.
 
     ``features`` / ``targets`` / ``weights`` are optional per-role numeric storage
-    requests (``"float32"`` / ``"float64"``). The SpectroDataset target gives float64
-    spectra by default (see ``project_spectrodataset``).
+    requests (``"float32"`` / ``"float64"``).
     """
-    # SpectroDataset stores float64. The explicit request gives a source and its processings one storage
-    # dtype when the files declare different ones. A built package keeps the storage that it already fixed.
-    if target == "spectrodataset" and features is None and not isinstance(inp, DatasetPackage):
-        features = "float64"
     # ``request`` is the caller's REAL request; the raw assembly takes its integer coercion
     # from it, so the precision records stay truthful. Only the ``assembled`` exit
-    # finalizes the requested roles here; ``package`` selects once in ``from_assembled`` and ``spectrodataset``
-    # keeps its own ``project_spectrodataset`` boundary (no package-level selection, no new refusal paths).
+    # finalizes the requested roles here; ``package`` selects once in ``from_assembled``.
     request = NumericStorageOptions(features, targets, weights)
     finalize = target == "assembled"
     if _is_in_memory(inp):
@@ -339,14 +330,12 @@ def load(
         return assembled
     if target in ("dataset_package", "package"):
         return DatasetPackage.from_assembled(assembled, features=features, targets=targets, weights=weights)
-    if target == "spectrodataset":
-        return to_spectrodataset(assembled, spectro_dataset_cls=spectro_dataset_cls, features=features, targets=targets, weights=weights)
     if target in ("dag-ml-data", "dag_ml_data"):
         raise NotImplementedError(
             "target 'dag-ml-data' is not exposed by the Python MVP load() surface; use the Rust bridge crate "
             "`crates/nirs4all-io-dagml` (`to_dag_ml_data` / `emit-dagml`)"
         )
-    raise SpecError(f"unknown target {target!r}; expected 'spectrodataset' | 'assembled' | 'dataset_package' | 'package'")
+    raise SpecError(f"unknown target {target!r}; expected 'assembled' | 'dataset_package' | 'package'")
 
 
 def to_dataset_package(

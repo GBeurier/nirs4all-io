@@ -319,8 +319,7 @@ class VariationSpec:
     The file(s) hold the same samples (in the same row order) as the parent
     source, transformed by an external preprocessing (e.g. SNV, MSC pre-applied
     in a vendor tool). At load time, each variation becomes a named *processing*
-    on the parent SpectroDataset source -- i.e. ``ds.add_features(variation_array,
-    ["<name>"], source=<src_idx>)``. Variations are not augmentations and not
+    of the parent source. Variations are not augmentations and not
     repetitions: they are alternative views of the same samples.
 
     Same column count as the parent feature block (the variation's role-selected
@@ -365,7 +364,7 @@ class SourceSpec:
     join: JoinSpec | None = None
     params: LoadingParams = field(default_factory=LoadingParams)
     # Pre-computed preprocessing variants attached to this (feature) source --
-    # one named *processing* per variation in the resulting SpectroDataset.
+    # one named *processing* per variation.
     variations: list[VariationSpec] = field(default_factory=list)
 
     @classmethod
