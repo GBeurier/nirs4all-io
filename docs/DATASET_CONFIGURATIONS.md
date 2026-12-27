@@ -701,7 +701,8 @@ repetitions:
 `sample` and `repetition` are one name, or one for each source: `{MIR: id, RAMAN: sample_id}`.
 
 - `limit` is the most combinations of a sample. A sample with more has a draw of `limit` of them, with the `seed`
-  (0 by default), and a warning gives the seed. `draw: false` refuses this sample.
+  (0 by default), and a warning gives the seed. `draw: false` refuses this sample. Without `limit`, more than 1,000,000
+  combinations are refused, with their number.
 - `counts: {MIR: 2, RAMAN: 3}` says how many scans a sample has, and refuses more. `complete: true` refuses fewer.
 - With `combinations` and `rows`, the sample is the independent unit of its rows, and the metadata column `sample`
   names it: the folds keep its rows together, and it counts once in the fits and in the scores.

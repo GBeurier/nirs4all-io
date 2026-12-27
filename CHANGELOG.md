@@ -26,6 +26,7 @@
   by the name of the sample. `repetitions` of a dataset file, of a record and of `MultimodalDataset` says how: `mean`,
   `median`, `combinations` with a `limit` and a seed, `columns` or `rows`. The names of nirs4all 1.10, `repetition_spec`
   and `representations`, are read. In Python, `TensorSource` has `repetition_ids` and can repeat a sample.
+  A `limit` is obeyed whatever the number of rows. Without it, more than 1,000,000 combinations are refused, with their number.
 - Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
   absent samples, and writes a table in their place.
 - Rust: `fold_rows` edits a record for the folds of a training: the groups that a fold keeps whole, the rows that
