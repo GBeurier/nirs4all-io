@@ -2,6 +2,11 @@
 
 ## [0.8.0] - Unreleased
 
+- Rust: `read_dataset` gives the dataset of a run from one request: a file, a folder, a configuration in
+  YAML or JSON, or the matrices of a host with `DatasetRows` as JSON. With files, the declared rows replace
+  what the files say. `dataset_item` is its part without files, for a browser.
+- `DatasetRows` takes `target_names`, `groups` as one value for each row or as the name of a column, and `folds` with
+  their `fold_id`.
 - Rust and Python: one function writes the record of a dataset for a training. In Rust, `load_rows` reads files, a
   configuration or tables of the host, and `dataset_rows::DatasetRows` takes what a host says about its
   rows: the sources, the rows of each partition, the targets, the columns of metadata, the

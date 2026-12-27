@@ -34,19 +34,21 @@ pub struct DatasetRows {
     pub sample_ids: Option<Vec<Value>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
+    /// The name of each target. By default `y`, or `y0`, `y1` and so on.
+    pub target_names: Vec<String>,
     /// The cells of each metadata column. The last partitions can have none.
     pub metadata: Map<String, Value>,
     /// The last rows are copies: the row that each one copies.
     pub copies: Vec<usize>,
-    /// The names of the training rows and of the validation rows of each fold.
-    pub folds: Vec<(Vec<Value>, Vec<Value>)>,
+    /// The rows of each fold, by their `sample_ids`, or by the names of the record.
+    pub folds: Vec<RowFold>,
     /// `regression`, `binary`, `multiclass` or `classification`. Without it, the models decide.
     pub task_type: Option<String>,
     /// Refuse a text among the numbers of a regression, instead of reading it as a missing value.
     pub refuse_missing: bool,
     pub identity: IdentityColumns,
-    /// The metadata column of the groups that every fold keeps whole. By default the `group_id`.
-    pub groups: Option<String>,
+    /// The groups that every fold keeps whole. By default the `group_id`.
+    pub groups: Option<Groups>,
     /// The metadata column whose rows count once in the scores.
     pub independent_unit_ids: Option<String>,
     /// The metadata column that names the sample of each scan.
@@ -61,11 +63,66 @@ pub struct RowSource {
     pub name: Option<String>,
     /// Its rows and its columns.
     pub shape: (usize, usize),
+    /// The names of the columns, or their positions as numbers.
+    #[serde(deserialize_with = "header_texts")]
     pub headers: Option<Vec<String>>,
     /// The declared unit of the headers.
     pub unit: Option<String>,
     /// The signal that the user or the file declared.
     pub signal: Option<String>,
+}
+
+/// Positions are numbers for a host, and text in a file.
+fn header_texts<'de, D: serde::Deserializer<'de>>(
+    headers: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    let headers = Option::<Vec<Value>>::deserialize(headers)?;
+    Ok(headers.map(|headers| headers.iter().map(py_str_scalar).collect()))
+}
+
+/// The training rows and the validation rows of a fold. A fold without a name gets its number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RowFold {
+    Pair(Vec<Value>, Vec<Value>),
+    Named {
+        fold_id: Option<String>,
+        train_sample_ids: Vec<Value>,
+        validation_sample_ids: Vec<Value>,
+    },
+}
+
+impl RowFold {
+    fn sides(&self) -> (&[Value], &[Value]) {
+        match self {
+            Self::Pair(train, held) => (train, held),
+            Self::Named {
+                train_sample_ids: train,
+                validation_sample_ids: held,
+                ..
+            } => (train, held),
+        }
+    }
+
+    fn name(&self, number: usize) -> String {
+        match self {
+            Self::Named {
+                fold_id: Some(name),
+                ..
+            } => name.clone(),
+            _ => format!("fold{number}"),
+        }
+    }
+}
+
+/// The groups of the rows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Groups {
+    /// The name of the metadata column that has them.
+    Column(String),
+    /// The group of each row, null when nobody knows it.
+    Rows(Vec<Value>),
 }
 
 /// The metadata columns with an identity.
@@ -92,7 +149,7 @@ pub struct RowAggregate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Partitions {
-    /// One name for each row.
+    /// One name for each row, or one name for all of them.
     Named(Vec<String>),
     /// The rows go by partition, in the order of the partitions. The other rows are left out.
     Chosen(IndexMap<String, Chosen>),
@@ -294,6 +351,10 @@ fn take<T: Clone>(cells: &[T], rows: &[usize]) -> Vec<T> {
     rows.iter().map(|row| cells[*row].clone()).collect()
 }
 
+fn unpaired_groups(given: usize, rows: usize) -> String {
+    format!("`groups` has {given} values for {rows} rows: give one for each row")
+}
+
 /// One value for each row: all the columns of a table, read row by row.
 fn by_row(columns: &[Vec<Value>]) -> Value {
     match columns {
@@ -483,6 +544,10 @@ impl DatasetRows {
         let count = self.count()?;
         let chosen = match &self.partitions {
             Partitions::Named(names) if names.len() == count => return Ok(None),
+            Partitions::Named(names) if names.len() == 1 => {
+                self.partitions = Partitions::Named(vec![names[0].clone(); count]);
+                return Ok(None);
+            }
             Partitions::Named(names) => {
                 return Err(format!(
                     "{count} samples need one partition each, got {}",
@@ -514,6 +579,12 @@ impl DatasetRows {
         }
         if let Some(names) = &mut self.sample_ids {
             *names = take(names, &rows);
+        }
+        if let Some(Groups::Rows(groups)) = &mut self.groups {
+            if groups.len() != count {
+                return Err(unpaired_groups(groups.len(), count));
+            }
+            *groups = take(groups, &rows);
         }
         Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
     }
@@ -712,17 +783,25 @@ impl DatasetRows {
         if let (None, Some(name)) = (&repetition, &self.identity.sample_id) {
             warnings.extend(shared_names(column(name)?, name, &partitions));
         }
-        let mut labels = |name: Option<&String>, alone: Option<&[String]>| -> Result<_> {
-            let Some(name) = name else { return Ok(None) };
-            let (labels, warning) = block_labels(column(name)?, name, &parts, alone);
+        let mut labels = |cells: &[Value], name: &str, alone: Option<&[String]>| {
+            let (labels, warning) = block_labels(cells, name, &parts, alone);
             warnings.extend(warning);
-            Ok(Some(labels))
+            labels
         };
-        let mut groups = labels(
-            self.groups.as_ref().or(self.identity.group_id.as_ref()),
-            None,
-        )?;
-        let mut units = labels(self.independent_unit_ids.as_ref(), Some(&ids))?;
+        let mut groups = match (&self.groups, &self.identity.group_id) {
+            (Some(Groups::Rows(cells)), _) if cells.len() != measured => {
+                return Err(unpaired_groups(cells.len(), measured));
+            }
+            (Some(Groups::Rows(cells)), _) => Some(labels(&metadata_column(cells), "groups", None)),
+            (Some(Groups::Column(name)), _) | (None, Some(name)) => {
+                Some(labels(column(name)?, name, None))
+            }
+            (None, None) => None,
+        };
+        let mut units = match &self.independent_unit_ids {
+            Some(name) => Some(labels(column(name)?, name, Some(&ids))),
+            None => None,
+        };
 
         // A transfer method names the rows of another partition. No fold and no score has them.
         let mut apart = BTreeMap::<String, Vec<usize>>::new();
@@ -783,9 +862,13 @@ impl DatasetRows {
             let classes = data["task_type"] == "classification";
             let (y, mask, known) = target_values(&self.targets, classes)?;
             version = if known { 1 } else { 2 };
-            data["target_names"] = match self.targets.len() {
-                1 => json!(["y"]),
-                count => (0..count).map(|column| format!("y{column}")).collect(),
+            data["target_names"] = match (self.target_names.len(), self.targets.len()) {
+                (0, 1) => json!(["y"]),
+                (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
+                (names, count) if names == count => json!(self.target_names),
+                (names, count) => {
+                    return Err(format!("{count} targets need one name each, got {names}"));
+                }
             };
             (data["y"], data["target_mask"]) = (y, mask);
         }
@@ -870,21 +953,25 @@ impl DatasetRows {
         let given = self.sample_ids.as_deref();
         let given =
             |row: &usize| given.map_or_else(|| row.to_string(), |names| names[*row].to_string());
-        let names = rows.iter().map(given).zip(ids).collect::<HashMap<_, _>>();
+        let own = ids.iter().map(|name| (json!(name).to_string(), name));
+        // What the user wrote goes before the name that the record has.
+        let names = own.chain(rows.iter().map(given).zip(ids));
+        let names = names.collect::<HashMap<_, _>>();
         let folds = self
             .folds
             .iter()
-            .filter(|(_, held)| !held.is_empty())
+            .filter(|fold| !fold.sides().1.is_empty())
             .enumerate();
-        let folds = folds.map(|(number, (train, held))| {
+        let folds = folds.map(|(number, fold)| {
+            let (train, held) = fold.sides();
             let known = |row: &Value| names.get(&row.to_string());
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
             if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
                 let count = lost.map(Value::to_string).collect::<BTreeSet<_>>().len();
-                return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: `set_folds` takes the sample numbers of the dataset."));
+                return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: write the names of its samples, or their numbers when they have no names."));
             }
             let named = |rows: &[Value]| rows.iter().filter_map(known).collect::<Vec<_>>();
-            Ok(json!({"fold_id": format!("fold{number}"), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
+            Ok(json!({"fold_id": fold.name(number), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
         });
         folds.collect()
     }

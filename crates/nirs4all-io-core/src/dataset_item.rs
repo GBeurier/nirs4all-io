@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+//! The dataset of a run with its numbers, from the arrays of a host or from files.
+//!
+//! [`DatasetRows::record`] leaves the numbers to a host that keeps them as matrices. A host that
+//! writes JSON gives them here, and gets the complete record.
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+use crate::dataset_rows::DatasetRows;
+use crate::file_rows::FileRows;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// One matrix as a host writes it: a list of rows, where null is a missing value.
+pub type Matrix = Vec<Vec<Option<f64>>>;
+
+/// The dataset of a run, and what its user must know.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DatasetItem {
+    /// The `dataset` of a run, with `folds`, `repetition`, `aggregate`, `row_numbers` and
+    /// `operands` beside it when the dataset has them.
+    pub item: Value,
+    pub warnings: Vec<String>,
+}
+
+/// The fields of [`DatasetRows`], by their names. The sources can be absent, and so can their shapes.
+///
+/// # Errors
+/// When a field has another type, or when the matrices are not those of the sources.
+pub fn declared_rows(mut rows: Map<String, Value>, matrices: Vec<Matrix>) -> Result<FileRows> {
+    let shapes = matrices
+        .iter()
+        .enumerate()
+        .map(|(number, matrix)| shape(number, matrix))
+        .collect::<Result<Vec<_>>>()?;
+    let sources = rows.entry("sources").or_insert(Value::Null);
+    if sources.is_null() {
+        *sources = shapes.iter().map(|_| json!({})).collect();
+    }
+    let sources = sources.as_array_mut().ok_or("`sources` is a list")?;
+    if sources.len() != shapes.len() {
+        return Err(format!(
+            "{} sources need one matrix each, got {}",
+            sources.len(),
+            shapes.len()
+        ));
+    }
+    for (number, (source, shape)) in sources.iter_mut().zip(&shapes).enumerate() {
+        let source = source.as_object_mut();
+        let source = source.ok_or("a source is an object with its `name` and its `headers`")?;
+        let headers = source.get("headers").and_then(Value::as_array);
+        if let Some(headers) = headers.filter(|headers| headers.len() != shape.1) {
+            return Err(format!(
+                "the source {number} has {} positions or names for {} columns",
+                headers.len(),
+                shape.1
+            ));
+        }
+        source.insert("shape".into(), json!(shape));
+    }
+    let values = matrices.into_iter().map(|matrix| {
+        let cells = matrix.into_iter().flatten();
+        cells.map(|cell| cell.unwrap_or(f64::NAN)).collect()
+    });
+    Ok(FileRows {
+        rows: read_rows(rows)?,
+        matrices: values.collect(),
+        warnings: vec![],
+    })
+}
+
+fn read_rows(rows: Map<String, Value>) -> Result<DatasetRows> {
+    let rows = serde_json::from_value(rows.into());
+    rows.map_err(|error| format!("the declared rows: {error}"))
+}
+
+fn shape(number: usize, matrix: &Matrix) -> Result<(usize, usize)> {
+    let columns = matrix.first().map_or(0, Vec::len);
+    if columns == 0 {
+        return Err(format!(
+            "the matrix {number} is empty: a source needs a row and a column"
+        ));
+    }
+    match matrix.iter().position(|row| row.len() != columns) {
+        Some(row) => Err(format!(
+            "the matrix {number} has {columns} columns in its first row and {} in the row {row}",
+            matrix[row].len()
+        )),
+        None => Ok((matrix.len(), columns)),
+    }
+}
+
+/// What a user declares over the rows of a file: each field of [`DatasetRows`] takes the place of that
+/// of the file, and the columns of `metadata` join those of the file.
+///
+/// # Errors
+/// When a field has another type, and for `sources`, which only the file has.
+pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result<()> {
+    if declared.is_empty() {
+        return Ok(());
+    }
+    if declared.contains_key("sources") {
+        return Err(
+            "the files give the `sources`: write the names and the units in the configuration"
+                .into(),
+        );
+    }
+    let rows = serde_json::to_value(&read.rows).map_err(|error| error.to_string())?;
+    let Value::Object(mut rows) = rows else {
+        return Err("the rows of a file are an object".into());
+    };
+    for (name, value) in declared {
+        match (rows.get_mut(&name), value) {
+            (Some(Value::Object(columns)), Value::Object(more)) if name == "metadata" => {
+                columns.extend(more);
+            }
+            (_, value) => {
+                rows.insert(name, value);
+            }
+        }
+    }
+    read.rows = read_rows(rows)?;
+    Ok(())
+}
+
+/// The dataset of a run from its rows and its matrices.
+///
+/// # Errors
+/// Those of [`DatasetRows::record`], and an infinite value among the numbers.
+pub fn dataset_item(read: FileRows) -> Result<DatasetItem> {
+    let FileRows {
+        rows,
+        matrices,
+        mut warnings,
+    } = read;
+    let cells = matrices.iter().flatten();
+    let infinite = cells.filter(|cell| cell.is_infinite()).count();
+    if infinite > 0 {
+        return Err(format!("A source of the dataset has {infinite} infinite value(s). A missing value is null; replace the infinite ones"));
+    }
+    let widths = rows.sources.iter().map(|source| source.shape.1);
+    let widths = widths.collect::<Vec<_>>();
+    let made = rows.record()?;
+    warnings.extend(made.target_warning);
+    warnings.extend(made.warnings);
+    let row = |source: usize, row: usize| {
+        let width = widths[source];
+        let cells = &matrices[source][row * width..(row + 1) * width];
+        cells.iter().map(|cell| json!(cell)).collect::<Vec<_>>()
+    };
+    let mut item = made.item;
+    let sources = item["dataset"]["dataset"]["sources"].as_array_mut();
+    for (number, source) in sources.into_iter().flatten().enumerate() {
+        let count = matrices[number].len() / widths[number];
+        let values = match &made.rows {
+            Some(rows) => rows.iter().map(|at| row(number, *at)).collect::<Value>(),
+            None => (0..count).map(|at| row(number, at)).collect(),
+        };
+        source["array"]["values"] = values;
+    }
+    for (part, places) in &made.apart {
+        let spectra = |place: &usize| {
+            let sources = 0..widths.len();
+            sources
+                .flat_map(|source| row(source, *place))
+                .collect::<Vec<_>>()
+        };
+        let rows = places.iter().enumerate();
+        let rows = rows.map(|(number, place)| (format!("{part}:{number}"), json!(spectra(place))));
+        item["operands"]["domains"][part] =
+            json!({"mode": "partition", "rows": rows.collect::<Map<_, _>>()});
+    }
+    Ok(DatasetItem { item, warnings })
+}
+
+#[cfg(test)]
+#[path = "dataset_item_tests.rs"]
+mod tests;
