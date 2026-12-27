@@ -1097,7 +1097,7 @@ fn metadata_columns_reach_the_package_and_do_not_change_other_records() {
     for (partition, columns) in shared["package_columns"].as_object().unwrap() {
         let frame = assembled.blocks[partition].metadata.as_ref().unwrap();
         let names: Vec<_> = frame.columns.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["sample_id", "origin_id", "batch", "site"]);
+        assert_eq!(names, ["io.sample_id", "origin_id", "batch", "site"]);
         for (name, cells) in columns.as_object().unwrap() {
             let column = frame.columns.iter().find(|c| &c.name == name).unwrap();
             let found = column.values.iter().map(|cell| match cell {
