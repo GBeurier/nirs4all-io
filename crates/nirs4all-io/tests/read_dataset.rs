@@ -119,6 +119,71 @@ fn the_targets_of_a_file_keep_the_names_of_their_columns() {
     }
 }
 
+/// A recipe asks for a source by the name that the list gives.
+#[test]
+fn a_list_of_sources_or_variations_gives_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        &[
+            ("nir.csv", "1000;1010\n0.1;0.2\n0.3;0.4\n"),
+            ("nir_new.csv", "1000;1010\n0.5;0.6\n"),
+            ("mir.csv", "500\n1\n2\n"),
+            ("mir_new.csv", "500\n3\n"),
+            ("y.csv", "protein\n7\n8\n"),
+            ("m.csv", "site\nA\nB\n"),
+        ],
+    );
+    let list = json!([
+        {"name": "NIR", "train_x": "nir.csv", "test_x": "nir_new.csv"},
+        {"name": "MIR", "files": ["mir.csv", {"path": "mir_new.csv", "partition": "test"}]},
+    ]);
+    for (config, name, sources) in [
+        (
+            json!({"sources": list}),
+            "multisource_NIR",
+            vec!["NIR", "MIR"],
+        ),
+        (
+            json!({"sources": list, "name": "corn"}),
+            "corn",
+            vec!["NIR", "MIR"],
+        ),
+        (
+            json!({"variations": list, "variation_mode": "concat"}),
+            "variations_NIR",
+            vec!["NIR", "MIR"],
+        ),
+        (
+            json!({"variations": list, "variation_mode": "select", "variation_select": "MIR"}),
+            "variations_NIR",
+            vec!["MIR"],
+        ),
+    ] {
+        let made = read(json!({"input": config, "base_dir": dir.path()})).unwrap();
+        let made = data(&made);
+        assert_eq!(made["name"], name);
+        let read = made["sources"].as_array().unwrap().iter();
+        let read = read.map(|source| (&source["name"], &source["array"]["values"]));
+        let values = |name: &str| match name {
+            "NIR" => json!([[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]]),
+            _ => json!([[1.0], [2.0], [3.0]]),
+        };
+        let expected = sources.iter().map(|name| (json!(name), values(name)));
+        let expected = expected.collect::<Vec<_>>();
+        assert_eq!(
+            read.map(|(name, x)| (name.clone(), x.clone()))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    // The shared targets and metadata are the paths of their files alone.
+    let bare = json!({"sources": [{"name": "NIR", "train_x": "nir.csv"}], "targets": "y.csv", "metadata": "m.csv"});
+    let made = read(json!({"input": bare, "base_dir": dir.path()})).unwrap();
+    assert_eq!(data(&made)["y"]["values"], json!([7.0, 8.0]));
+    assert_eq!(data(&made)["metadata"], json!({"site": ["A", "B"]}));
+}
+
 #[test]
 fn keys_without_effect_and_half_a_validation_are_said() {
     let dir = tempfile::tempdir().unwrap();

@@ -841,7 +841,10 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
         if let Some(x_val) = &x_val {
             let x_inputs = as_list(x_val);
             for (i, inp) in x_inputs.iter().enumerate() {
-                let sid = if x_inputs.len() == 1 {
+                let name = config.get(&format!("{partition}_x_names"));
+                let sid = if let Some(name) = name.and_then(|names| names[i].as_str()) {
+                    name.to_string()
+                } else if x_inputs.len() == 1 {
                     format!("{partition}_x")
                 } else {
                     format!("{partition}_x_{i}")

@@ -143,6 +143,7 @@ fn what_a_short_form_cannot_say_is_refused() {
     let pair = json!([{"name": "a", "train_x": "@Xcal.csv"}, {"name": "b", "train_x": "@raman_train.csv"}]);
     let unselected =
         json!({"variations": pair, "variation_mode": "select", "variation_select": ["c"]});
+    let twice = json!([{"name": "a", "train_x": "@Xcal.csv"}, {"name": "a", "train_x": "@raman_train.csv"}]);
     let joined = json!({"sources": [{"name": "a", "train_x": "@Xcal.csv", "link_by": "id"}]});
     let shared = json!({"train_x": "@Xcal.csv", "test_x": "@both.csv", "train_y": "@Ycal.csv", "test_y": "@Ycal.csv"});
     for (config, message) in [
@@ -157,6 +158,18 @@ fn what_a_short_form_cannot_say_is_refused() {
             "partition",
         ),
         (json!({"sources": [{"name": "a"}]}), "names no file"),
+        (
+            json!({"sources": twice}),
+            "several entries with the name 'a'",
+        ),
+        (
+            json!({"variations": twice, "variation_mode": "select", "variation_select": ["a"]}),
+            "several entries with the name 'a'",
+        ),
+        (
+            json!({"sources": [{"name": "a", "train_x": "@Xcal.csv", "files": ["@Xval.csv"]}]}),
+            "'files' and 'train_x'",
+        ),
         (
             json!({"sources": pair, "train_x": "@Xcal.csv"}),
             "both name spectra",

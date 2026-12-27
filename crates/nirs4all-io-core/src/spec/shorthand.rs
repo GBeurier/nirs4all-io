@@ -154,6 +154,12 @@ pub(super) fn entry_files(owner: &str, entry: &Value) -> Result<Vec<FeatureFile>
         }
     }
     if let Some(files) = present(entry, "files") {
+        if let Some(file) = out.first() {
+            return Err(SpecError::new(format!(
+                "{owner} has 'files' and '{}_x'; keep one of them",
+                file.partition
+            )));
+        }
         out.extend(listed_files(
             &format!("{owner}.files"),
             files,
@@ -167,6 +173,28 @@ pub(super) fn entry_files(owner: &str, entry: &Value) -> Result<Vec<FeatureFile>
         )));
     }
     Ok(out)
+}
+
+/// Refuse two entries with one name: a name chooses a variation, and tells which source is which.
+fn refuse_same_names(form: &str, list: &[Value]) -> Result<(), SpecError> {
+    let mut seen = BTreeSet::new();
+    let mut names = list.iter().filter_map(|entry| entry["name"].as_str());
+    names
+        .find(|name| !seen.insert(*name))
+        .map_or(Ok(()), |name| {
+            Err(SpecError::new(format!(
+                "'{form}' has several entries with the name '{name}'; give each one its own"
+            )))
+        })
+}
+
+/// The name of a dataset without one, from the first name of its `sources` or `variations`.
+pub fn name_of_list(config: &Map<String, Value>) -> Option<String> {
+    let named = |form: &str, start: &str| {
+        let first = config.get(form)?.as_array()?.first()?;
+        Some(format!("{start}_{}", first["name"].as_str()?))
+    };
+    named("sources", "multisource").or_else(|| named("variations", "variations"))
 }
 
 /// The variations to read. Several of them are the sources of one dataset only
@@ -269,19 +297,28 @@ pub(super) fn expand(mut config: Map<String, Value>) -> Result<Map<String, Value
     }
     let list = value.as_array().filter(|list| !list.is_empty());
     let list = list.ok_or_else(|| SpecError::new(format!("'{form}' must be a nonempty list")))?;
+    let mut names = None;
     let files = if form == "files" {
         let default = config.remove("partition").filter(|value| !value.is_null());
         listed_files("files", &value, &Map::new(), default.as_ref())?
     } else {
+        refuse_same_names(form, list)?;
         let entries = if form == "variations" {
             chosen_variations(&config, list)?
         } else {
             list.clone()
         };
         let mut files = Vec::new();
+        let mut one_each = true;
         for (index, entry) in entries.iter().enumerate() {
-            files.extend(entry_files(&format!("{form}[{index}]"), entry)?);
+            let own = entry_files(&format!("{form}[{index}]"), entry)?;
+            let first = files.first().unwrap_or(&own[0]).partition;
+            one_each &= own.iter().filter(|file| file.partition == first).count() == 1;
+            files.extend(own);
         }
+        // Each source keeps its name, which a recipe can ask for.
+        let given: Option<Vec<&str>> = entries.iter().map(|entry| entry["name"].as_str()).collect();
+        names = given.filter(|_| one_each).map(Value::from);
         files
     };
     for partition in PARTITIONS {
@@ -294,6 +331,12 @@ pub(super) fn expand(mut config: Map<String, Value>) -> Result<Map<String, Value
             .iter()
             .map(|file| Value::Object(file.params.clone()))
             .collect();
+        if let Some(names) = names
+            .as_ref()
+            .filter(|_| own[0].partition == files[0].partition)
+        {
+            config.insert(format!("{partition}_x_names"), names.clone());
+        }
         config.insert(format!("{partition}_x"), Value::Array(paths));
         config.insert(format!("{partition}_x_params"), Value::Array(params));
     }

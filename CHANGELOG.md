@@ -2,6 +2,13 @@
 
 ## [0.8.0] - Unreleased
 
+- Two entries of `sources` or `variations` with the same name are refused. The files of the second one took the place of
+  the first, or a later message named an internal key.
+- `files` beside `train_x` or another key of the same partition is refused in an entry of `sources` or `variations`. One
+  of them was ignored.
+- The names of the entries of `sources` stay the names of the sources also when each entry has one file.
+- A configuration with a list of `sources` or `variations` and without a name takes the one of its first entry, as in
+  nirs4all 1.10: `multisource_nir`, `variations_raw`.
 - A wavelength or another coordinate that two columns share is named in the error. It said "Coordinate values/length
   mismatch".
 - The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares

@@ -317,6 +317,7 @@ fn configured(
     let settings = take_settings(&keys, &mut spec)?;
     let name = keys.get("name").filter(|name| !name.is_null());
     let name = name.map(py_str_scalar).filter(|name| !name.is_empty());
+    let name = name.or_else(|| nirs4all_io_core::spec::name_of_list(&keys));
     Ok(Named {
         spec,
         base,
