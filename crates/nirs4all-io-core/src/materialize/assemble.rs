@@ -1894,7 +1894,7 @@ fn warn_columns_beside_bands(
     warnings: &mut Vec<String>,
 ) {
     let mut texts: IndexMap<Vec<&str>, (Vec<String>, &str)> = IndexMap::new();
-    let mut words: IndexMap<&[String], Vec<String>> = IndexMap::new();
+    let mut words: IndexMap<Vec<&str>, Vec<String>> = IndexMap::new();
     for source in &spec.sources {
         let Some(table) = tables.get(&source.id) else {
             continue;
@@ -1905,8 +1905,18 @@ fn warn_columns_beside_bands(
             let entry = texts.entry(names.collect()).or_insert((vec![], text));
             entry.0.push(file.clone());
         }
-        if !table.word_features.is_empty() {
-            words.entry(&table.word_features).or_default().push(file);
+        // `warn_targets_among_spectra` speaks of a target of the same file.
+        let same = spec.sources.iter().filter(|o| o.input == source.input);
+        let same = same.filter_map(|other| tables.get(&other.id));
+        let targets: HashSet<&str> = same
+            .flat_map(|table| &table.roles)
+            .filter(|(_, role)| role == "targets")
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let named = table.word_features.iter().map(String::as_str);
+        let named: Vec<&str> = named.filter(|name| !targets.contains(name)).collect();
+        if !named.is_empty() {
+            words.entry(named).or_default().push(file);
         }
     }
     // Five names show which columns they are.
@@ -1924,7 +1934,6 @@ fn warn_columns_beside_bands(
         ));
     }
     for (names, files) in words {
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         warnings.push(format!(
             "{}: {} column(s) of numbers have a word as their name and are features beside the \
              wavelengths: {}; to leave them out of the spectra, name them {METADATA_KEYS}",
