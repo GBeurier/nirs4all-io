@@ -8,6 +8,7 @@ import warnings
 import numpy as np
 import pytest
 from nirs4all_io import MultimodalDataset, TensorSource
+from nirs4all_io.public_dataset import Dataset
 
 NAMES = ["a", "b", "c"]
 MIR = np.arange(12.0).reshape(6, 2) ** 2
@@ -79,6 +80,21 @@ def test_a_source_that_repeats_a_sample_needs_a_way_to_join():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         scans({"join": "combinations"})
+
+
+def test_a_record_is_joined_and_keeps_the_sample_of_each_row():
+    data = scans({"join": "mean"}).to_dict()
+    tables = {"mir": (MIR, OF_MIR), "raman": (RAMAN, OF_RAMAN)}
+    for source in data["sources"]:
+        values, owners = tables[source["name"]]
+        source |= {"sample_ids": owners, "array": {"dtype": "float64", "shape": list(values.shape), "values": values.tolist()}}
+    data["repetitions"] = {"join": "combinations", "weight": "row"}
+    record = {"schema": "nirs4all.dataset.v1", "schema_version": 1, "origin_ids": NAMES, "fold_ids": ["f", "g", None], "dataset": data}
+    joined = Dataset(record)
+    assert joined.multimodal.independent_unit_ids is None
+    assert joined.origin_ids == tuple(name for name in joined.multimodal.metadata["sample"]) and joined.fold_ids[:6] == ("f",) * 6
+    del data["repetitions"]["weight"]
+    assert Dataset(record).multimodal.sample_ids == MultimodalDataset.from_dict(data).sample_ids == scans({"join": "combinations"}).sample_ids
 
 
 def test_the_names_of_the_scans_give_their_order():

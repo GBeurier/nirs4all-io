@@ -997,6 +997,8 @@ class MultimodalDataset:
         and all must be present. The array storage is borrowed without copying;
         the source retains the backing for the lifetime of the view.
         """
+        if isinstance(payload, Mapping) and payload.get("repetitions") is not None:
+            payload = joined_scans(payload)
         record = _closed_fields(
             payload, {"schema", "schema_version", "name", "sample_ids", "sources", "y", "groups", "partitions"},
             "multimodal dataset", optional=frozenset({"target_names", "target_mask", "task_type", "source_alignment", "independent_unit_ids", "repetition_ids", "metadata"}),
@@ -1067,10 +1069,19 @@ class MultimodalDataset:
         )
 
 
-def _joined(samples: MultimodalDataset, sources: Mapping[str, TensorSource | RaggedSeriesSource], repetitions: Mapping[str, Any]) -> MultimodalDataset:
-    """The dataset of the scans of ``sources``, joined by the rules of IO."""
+def joined_scans(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A dataset that has ``repetitions``, or its record, after the join by the rules of IO."""
     from . import _native
 
+    text, drawn = _native.joined_dataset_json(json.dumps(record, allow_nan=False))
+    if drawn:
+        warnings.warn(drawn, UserWarning, stacklevel=5)
+    joined: dict[str, Any] = json.loads(text)
+    return joined
+
+
+def _joined(samples: MultimodalDataset, sources: Mapping[str, TensorSource | RaggedSeriesSource], repetitions: Mapping[str, Any]) -> MultimodalDataset:
+    """The dataset of the scans of ``sources``, joined by the rules of IO."""
     def record(name: str, source: Any) -> dict[str, Any]:
         if not isinstance(source, (TensorSource, RaggedSeriesSource)):
             raise TypeError(f"Source {name!r} must be a TensorSource with the sample ID of each scan")
@@ -1078,10 +1089,7 @@ def _joined(samples: MultimodalDataset, sources: Mapping[str, TensorSource | Rag
         return {**source._to_record(name), **({} if names is None else {"repetition_ids": list(names)})}
 
     dataset = {**samples.to_dict(), "sources": [record(name, source) for name, source in sources.items()], "repetitions": dict(repetitions)}
-    text, drawn = _native.joined_dataset_json(json.dumps(dataset, allow_nan=False))
-    if drawn:
-        warnings.warn(drawn, UserWarning, stacklevel=4)
-    return MultimodalDataset.from_dict(json.loads(text))
+    return MultimodalDataset.from_dict(dataset)
 
 
 def _restore_tensor_source(

@@ -540,13 +540,18 @@ fn bands_in(labels: Vec<String>, unit: &str, wanted: &str) -> PyResult<Vec<f64>>
     nirs4all_io_facade::core::bands::bands_in(&labels, unit, wanted).map_err(PyValueError::new_err)
 }
 
-/// Join the scans of a dataset with `repetitions`: its JSON, and what was drawn.
+/// Join the scans of a dataset with `repetitions`, or of its record: the JSON, and what was drawn.
 #[pyfunction]
 fn joined_dataset_json(text: &str) -> PyResult<(String, Option<String>)> {
     let value = nirs4all_io_facade::core::canonical_json::parse_json_value(text)
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
-    let (joined, drawn) = nirs4all_io_facade::core::source_scans::joined_dataset(value)
-        .map_err(PyValueError::new_err)?;
+    let joined = if value.get("dataset").is_some() {
+        nirs4all_io_facade::core::source_scans::joined_record(&value)
+            .map(|joined| joined.unwrap_or((value, None)))
+    } else {
+        nirs4all_io_facade::core::source_scans::joined_dataset(value)
+    };
+    let (joined, drawn) = joined.map_err(PyValueError::new_err)?;
     let joined = serde_json::to_string(&joined);
     Ok((joined.map_err(|error| PyValueError::new_err(error.to_string()))?, drawn))
 }

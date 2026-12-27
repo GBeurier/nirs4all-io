@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from .dataset_facade import load_dataset_document, load_multimodal_definition, to_dense_regression, to_masked_matrix_regression, to_matrix_regression
-from .multimodal import MultimodalDataset, TensorSource
+from .multimodal import MultimodalDataset, TensorSource, joined_scans
 from .ragged import RaggedSeriesSource
 
 
@@ -174,6 +174,8 @@ class Dataset:
             raise ValueError("Unsupported public dataset schema")
         if not isinstance(value["origin_ids"], list) or not isinstance(value["fold_ids"], list):
             raise ValueError("origin_ids and fold_ids must be arrays")
+        if value["dataset"].get("repetitions") is not None:
+            value = joined_scans(value)
         if value["schema_version"] == 1 and any(source.get("source_kind") == "ragged_series" for source in value["dataset"]["sources"]):
             raise ValueError("Ragged sources require public dataset v2")
         raw = _missing_cells(deepcopy(value["dataset"]), None, {"nonfinite": "nan"})
