@@ -26,6 +26,14 @@ for (const [name, option] of [["two.npz", "key"], ["v7.mat", "variable"], ["v73.
   });
 }
 
+test("an array of texts gives class names", () => {
+  const header = "{'descr': '|S4', 'fortran_order': False, 'shape': (2,), }\n";
+  const bytes = Buffer.concat([Buffer.from("\x93NUMPY\x01\x00", "latin1"), Buffer.from([header.length, 0]), Buffer.from(`${header}low\0high`)]);
+  const targets = { ...source("y", "targets", "names.npy", {}), join: { to: "x", how: "1:1" } };
+  const { train } = assemble([file("two.npz"), { name: "names.npy", bytes }], [source("x", "features", "two.npz", { key: "X" }), targets]).blocks;
+  assert.deepStrictEqual([...train.y.data].map((code) => train.y_categorical[0].categories[code]), ["low", "high"]);
+});
+
 test("one file is a matrix of features", () => {
   const [data] = io.inferFiles([file("two.npz")], {}).resolved_spec.sources;
   assert.deepStrictEqual([data.role, data.input], ["features", "two.npz"]);
