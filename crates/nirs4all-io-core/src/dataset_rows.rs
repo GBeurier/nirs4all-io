@@ -181,7 +181,8 @@ pub enum Chosen {
 pub struct DatasetRecord {
     /// The `dataset` of a run, with its `repetition`, its `aggregate` and its `folds` if it has
     /// some, and with `row_numbers`, the numbers of its rows, when the record leaves rows out.
-    /// The `values` of its sources are null: the host writes them.
+    /// The `values` of its sources are null: the host writes them, and the `rows` of the
+    /// `operands`, one domain for each partition of `apart`, under the names `<partition>:<number>`.
     pub item: Value,
     /// The rows of the matrices that the record has, in its order. None for all of them.
     pub rows: Option<Vec<usize>>,
@@ -867,6 +868,17 @@ impl DatasetRows {
             names.push(name);
             every.push(*row);
         }
+        // The sample of each row apart: a transfer method refuses those that the run has too.
+        let mut domains = Map::new();
+        for (part, places) in &apart {
+            let mut domain = json!({"mode": "partition"});
+            if let Some(origins) = &origins {
+                let origins = places.iter().map(|row| json!(origins[*row]));
+                let names = (0..).map(|number| format!("{part}:{number}"));
+                domain["origins"] = names.zip(origins).collect::<Map<_, _>>().into();
+            }
+            domains.insert(part.clone(), domain);
+        }
         let ids = names;
         if !apart.is_empty() || !self.copies.is_empty() {
             partitions = take(&partitions, &every);
@@ -940,6 +952,9 @@ impl DatasetRows {
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
             item["row_numbers"] = json!(rows);
+        }
+        if !domains.is_empty() {
+            item["operands"] = json!({"domains": domains});
         }
         if let Some(repetition) = repetition {
             item["repetition"] = json!(repetition);

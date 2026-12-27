@@ -94,6 +94,14 @@ fn the_rows_of_another_partition_are_operands_of_a_transfer() {
     let sources = &made["dataset"]["dataset"]["sources"];
     assert_eq!(sources[0]["array"]["values"], json!([X[0], X[2]]));
     assert_eq!(sources[1]["array"]["values"], json!([[7.0], [9.0]]));
+    assert_eq!(domain["origins"], Value::Null);
+
+    // With repeated scans, the reader of the domain knows the sample of each row.
+    let rows = json!({"partitions": ["train", "slave", "train"], "repetition": "plot", "metadata": {"plot": ["a", "b", "b"]}});
+    let made = read(rows, json!([X])).unwrap().item;
+    let domain = &made["operands"]["domains"]["slave"];
+    assert_eq!(domain["origins"], json!({"slave:0": "b"}));
+    assert_eq!(made["dataset"]["origin_ids"], json!(["a", "b"]));
 }
 
 #[test]

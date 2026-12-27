@@ -69,7 +69,6 @@ def dataset_item(rows: Mapping[str, Any], matrices: Sequence[np.ndarray], *, tar
         source["array"]["values"] = matrix if made["rows"] is None else matrix[made["rows"]]
     if made["apart"]:
         spectra = matrices[0] if len(matrices) == 1 else np.concatenate(matrices, axis=1)
-        item["operands"] = {"domains": {
-            part: {"mode": "partition", "rows": {f"{part}:{number}": cells for number, cells in enumerate(spectra[places].tolist())}} for part, places in made["apart"].items()
-        }}
+        for part, places in made["apart"].items():
+            item["operands"]["domains"][part]["rows"] = {f"{part}:{number}": cells for number, cells in enumerate(spectra[places].tolist())}
     return item
