@@ -35,6 +35,18 @@ fn data(rows: Value) -> Value {
 }
 
 #[test]
+fn each_row_needs_its_name_also_when_the_partitions_order_the_rows() {
+    let rows = |names: Value| {
+        json!({"partitions": {"train": [2, 0], "test": [1]}, "targets": [[1.0, 2.0, 3.0]],
+               "sample_ids": names, "sources": [{"shape": [3, 2]}]})
+    };
+    let read = data(rows(json!(["a", "b", "c"])));
+    assert_eq!(read["sample_ids"], json!(["c", "a", "b"]));
+    let expected = "3 samples need one sample id each, got 2";
+    assert_eq!(refused(rows(json!(["a", "b"]))), expected);
+}
+
+#[test]
 fn rows_without_a_partition_train_and_have_their_numbers_as_names() {
     let item = item(json!({"name": "wheat", "targets": [[1.5, 2.5, 3.5]]}));
     let (record, data) = (&item["dataset"], &item["dataset"]["dataset"]);
