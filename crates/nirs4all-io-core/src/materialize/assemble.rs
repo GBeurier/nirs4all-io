@@ -2143,8 +2143,9 @@ fn refuse_moved_names(
         };
         if moved {
             return Err(SpecError::new(format!(
-                "source '{}': its column '{}' names the same samples as '{primary_id}', but in other rows; declare it as the join key",
-                t.source_id, column.name
+                "source '{}': its column '{}' names the same samples as '{primary_id}', but in other rows; declare it as the join key, \
+                 with `key: {name}` in each of the `sources` and `sample_index: {{by: id, key: {name}}}`",
+                t.source_id, column.name, name = column.name
             )));
         }
     }

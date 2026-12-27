@@ -588,6 +588,14 @@ fn a_group_by_is_an_aggregate_or_says_that_it_is_not_read() {
             made.warnings
         );
     }
+    let empty = json!({"group_by": null, "repetition": "sample"});
+    let (made, how) = settings(empty, json!({})).unwrap();
+    assert_eq!(how, json!(["sample", "sample", "mean", false]));
+    assert!(
+        made.warnings.iter().all(|text| !text.contains("group_by")),
+        "{:?}",
+        made.warnings
+    );
 }
 
 #[test]
