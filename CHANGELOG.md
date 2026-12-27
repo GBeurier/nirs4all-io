@@ -35,7 +35,7 @@
   column, full of NaN, `remove_sample` kept its row and `replace` did not fill the cell.
   A date among the spectra is treated the same way. The Python oracle has the same rule.
 - Python: a target with integers above 2**53 is refused, because the number of the record would
-  make one class of two. Give such labels as text.
+  make one class of two, also beside a missing cell or a decimal number. Give such labels as text.
   A date with a time and a duration are refused too. A `datetime.date` names a class by its text.
 - Python: a date in a table of a configuration has the same text as in a record, `2024-01-31`. It
   was `2024-01-31 00:00:00`, so a model did not find its groups again in new rows.
