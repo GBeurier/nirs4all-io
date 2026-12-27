@@ -5,6 +5,8 @@
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
   training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.
+- The names of the rows are in the column `io.sample_id` of the package of a dataset, never in `sample_id`, which is a name for a
+  column of the user.
 - **Each entry of `sources` and `variations` needs the same number of files in every partition that the list has.** An entry
   with `train_x` alone and another one with `test_x` alone were paired by position, so a model was tested on another
   sensor. The error names the entry.

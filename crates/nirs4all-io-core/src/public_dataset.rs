@@ -1903,11 +1903,8 @@ fn matrix_dataset_package_impl(
     } else {
         "origin_id"
     };
-    // A column of the user keeps its name.
-    let sample_key = match raw["metadata"].get("sample_id") {
-        Some(_) => "io.sample_id",
-        None => "sample_id",
-    };
+    // `sample_id` is a name for a column of the user.
+    let sample_key = "io.sample_id";
     let not_representable =
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
     let groups = raw["groups"]["values"].as_array().into_iter().flatten();
