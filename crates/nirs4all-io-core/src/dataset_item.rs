@@ -8,6 +8,7 @@ use serde_json::{json, Map, Value};
 
 use crate::dataset_rows::DatasetRows;
 use crate::file_rows::FileRows;
+use crate::spec::enums::HeaderUnit;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -75,6 +76,11 @@ pub fn rows_of_shapes(
                 headers.len(),
                 shape.1
             ));
+        }
+        let unit = source.get_mut("unit").filter(|unit| !unit.is_null());
+        if let Some(unit) = unit {
+            let known = HeaderUnit::coerce(unit, "unit").map_err(|error| error.message)?;
+            *unit = known.value().into();
         }
         source.insert("shape".into(), json!(shape));
     }

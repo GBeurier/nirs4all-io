@@ -176,7 +176,7 @@ str_enum! {
         Text => "text",
         Index => "index",
     }
-    aliases { "wavenumber" => "cm-1", "nanometer" => "nm", "nanometers" => "nm", "cm1" => "cm-1", "cm_1" => "cm-1" }
+    aliases { "wavenumber" => "cm-1", "nanometer" => "nm", "nanometers" => "nm", "cm1" => "cm-1", "cm_1" => "cm-1", "cm^_1" => "cm-1", "cm⁻¹" => "cm-1", "wavelength" => "nm", "" => "none" }
 }
 
 str_enum! {

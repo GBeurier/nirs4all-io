@@ -44,6 +44,12 @@ fn positions_are_numbers_and_groups_are_values_or_a_column() {
     );
     assert_eq!(made["groups"]["values"], json!(["b", "a", "b"]));
     assert_eq!(made["target_names"], json!(["protein"]));
+    // Another name of the unit is read, and an unknown one is refused.
+    let named = |unit: &str| json!({"sources": [{"headers": [4000, 3990], "unit": unit}]});
+    let units = data(named("Wavenumber"), json!([X]))["sources"][0]["axis_units"].take();
+    assert_eq!(units, json!({"feature": "cm-1"}));
+    let refused = read(named("inch"), json!([X])).unwrap_err();
+    assert!(refused.contains("unit: 'inch' is not valid"), "{refused}");
     let column = json!({"groups": "plot", "metadata": {"plot": ["b", "a", "b"]}});
     assert_eq!(data(column, json!([X]))["groups"], made["groups"]);
 
