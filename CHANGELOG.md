@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- A class label above 9007199254740991 is refused by its value. The message was
+  "Classification label exceeds portable integer cap".
 - `aggregate` that names a column gives `repetition`, and `repetition` gives `aggregate`, for files, arrays and datasets in
   memory alike. So `aggregate` alone keeps the rows of a sample in one fold, and a warning names the column when nothing
   else names the sample. `repetition: false` and `aggregate: false` turn each one off.

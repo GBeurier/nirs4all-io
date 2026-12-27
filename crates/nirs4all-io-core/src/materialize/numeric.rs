@@ -317,7 +317,9 @@ pub fn f32_integer(value: f32) -> Option<i128> {
 }
 pub fn validate_label(label: i64, dtype: NumericStorage) -> Result<(), String> {
     if label.unsigned_abs() > 9_007_199_254_740_991 {
-        return Err("Classification label exceeds portable integer cap".into());
+        return Err(format!(
+            "class label {label} is not exact in every language: the largest is 9007199254740991"
+        ));
     }
     if dtype == NumericStorage::Float32 && f32_integer(label as f32) != Some(i128::from(label)) {
         return Err("Classification label is not exact in float32 storage".into());
