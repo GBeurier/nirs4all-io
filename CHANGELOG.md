@@ -178,6 +178,8 @@
   `io.sample_id`. Other datasets keep their bytes and fingerprints.
 - `reshape_repetitions` puts the repetitions of each sample side by side, for `rep_to_sources`
   and `rep_to_pp`: one row for each sample and one source for each repetition.
+- `on_unequal: pad` of these steps keeps the samples with fewer scans. The scans that they do not have are cells without
+  a value, for an imputer or a model that reads missing values, and a warning names these samples. It was refused.
 
 - A dataset record of 2,000 rows and 700 columns becomes a run package in half the time. IO
   no longer copies the record for each reading, finds the rows by a table of names, and
