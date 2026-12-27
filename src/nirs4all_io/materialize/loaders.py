@@ -711,6 +711,19 @@ def _restore_excel_floats(path: Path, kwargs: dict[str, Any], df: pd.DataFrame, 
         raise LoaderError(f"physical Excel provenance read failed: {error}") from error
 
 
+def _read_decimal_texts(df: pd.DataFrame, raw: pd.DataFrame, column: str, mark: str) -> None:
+    """Read the texts of a column as numbers when they are numbers and one has the declared decimal mark."""
+    cells = raw[column].tolist()
+    if mark == "." or not any(isinstance(cell, str) and mark in cell for cell in cells):
+        return
+    try:
+        numbers = [float(cell.replace(mark, ".")) if isinstance(cell, str) else cell for cell in cells]
+    except ValueError:
+        return
+    df[column] = pd.Series(numbers, index=df.index)
+    raw[column] = pd.Series(numbers, index=raw.index, dtype=object)
+
+
 def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.DataFrame | None]:
     fmt = params.format.values
     has_header = True if params.has_header is None else params.has_header
@@ -740,6 +753,7 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
     if raw is not None:
         raw = _blank_declared(raw, params, None)
         for column in df.columns:
+            _read_decimal_texts(df, raw, column, params.decimal_separator or ".")
             missing = df[column].isna()
             unrecognised = raw[column].map(lambda cell: isinstance(cell, str) and cell in _vocabulary(params)) & ~missing
             if unrecognised.any():
