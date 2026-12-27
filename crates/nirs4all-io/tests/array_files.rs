@@ -213,10 +213,52 @@ fn a_matrix_alone_is_a_source_and_a_vector_alone_needs_a_configuration() {
 }
 
 #[test]
-fn what_is_no_table_of_numbers_is_refused_with_its_name() {
+fn an_array_of_texts_is_a_column_of_text_cells() {
+    let folder = folder(&[(
+        "a.npz",
+        npz(&[
+            ("X", matrix()),
+            ("y", npy("|S4", "(2,)", b"low\0high")),
+            ("gap", npy("|S4", "(2,)", b"low\0\0\0\0\0")),
+        ]),
+    )]);
+    let config = |y: &str| {
+        json!({
+            "train_x": "a.npz", "train_x_params": {"key": "X"},
+            "train_y": "a.npz", "train_y_params": {"key": y},
+        })
+    };
+    let written = |text: &str| {
+        std::fs::write(folder.path().join("y.csv"), text).unwrap();
+        let config = json!({
+            "train_x": "a.npz", "train_x_params": {"key": "X"},
+            "train_y": "y.csv", "train_y_params": {"has_header": false},
+        });
+        read(config, folder.path())
+    };
+    let (data, table) = (
+        read(config("y"), folder.path()).unwrap(),
+        written("low\nhigh\n").unwrap(),
+    );
+    assert_eq!(training(&data), training(&table));
+    assert_eq!(data.task_type, table.task_type);
+    // An empty text is a missing cell, as in a text file.
+    let data = read(config("gap"), folder.path()).unwrap();
+    let targets = data.blocks["train"].y.as_ref().unwrap();
+    assert_eq!(targets.validity, [true, false]);
+    let error = read(
+        json!({"train_y": "a.npz", "train_x": "a.npz"}),
+        folder.path(),
+    )
+    .unwrap_err();
+    assert!(error.contains("several arrays: X, y, gap"), "{error}");
+}
+
+#[test]
+fn what_is_no_table_is_refused_with_its_name() {
     let above = ((1_i64 << 53) + 1).to_le_bytes();
     let folder = folder(&[
-        ("text.npy", npy("<U1", "(1,)", &[97, 0, 0, 0])),
+        ("objects.npy", npy("|O", "(1,)", &[])),
         ("complex.npy", npy("<c16", "(1, 1)", &[0; 16])),
         ("above.npy", npy("<i8", "(1, 1)", &above)),
         ("cube.npy", numbers("(1, 1, 2)", &[1., 2.])),
@@ -227,11 +269,11 @@ fn what_is_no_table_of_numbers_is_refused_with_its_name() {
         ("damaged.mat", vec![0; 30]),
         (
             "notes.npz",
-            npz(&[("X", matrix()), ("t", npy("<U1", "(1,)", &[97, 0, 0, 0]))]),
+            npz(&[("X", matrix()), ("t", npy("<c16", "(1,)", &[0; 16]))]),
         ),
     ]);
     for (name, reason) in [
-        ("text.npy", "text, not numbers"),
+        ("objects.npy", "|O is not read"),
         ("complex.npy", "complex numbers"),
         ("above.npy", "9007199254740993"),
         ("cube.npy", "one or two dimensions, not 3"),
@@ -245,13 +287,13 @@ fn what_is_no_table_of_numbers_is_refused_with_its_name() {
         assert!(error.contains(reason), "{name}: {error}");
         assert!(name == "gap.npy" || error.contains(name), "{name}: {error}");
     }
-    // The only array with numbers is the choice, and the other one says why it is not.
+    // The only array that can be read is the choice, and the other one says why it is not.
     let data = read(json!({"train_x": "notes.npz"}), folder.path()).unwrap();
     assert_eq!(data.blocks["train"].x[0].n_cols, 3);
     let chosen = json!({"train_x": "notes.npz", "train_x_params": {"key": "t"}});
     let error = read(chosen, folder.path()).unwrap_err();
     assert!(
-        error.contains("array 't'") && error.contains("text"),
+        error.contains("array 't'") && error.contains("complex"),
         "{error}"
     );
 }

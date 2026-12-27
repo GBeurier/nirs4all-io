@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""NumPy and MATLAB files: the numbers of NumPy, SciPy and h5py, in a configuration, a folder or alone."""
+"""NumPy and MATLAB files: the numbers and texts of NumPy, SciPy and h5py, in a configuration, a folder or alone."""
 
 import json
 
@@ -119,6 +119,48 @@ def test_the_numbers_are_those_of_numpy_scipy_and_h5py(tmp_path, name):
     assert read.tobytes() == expected.tobytes()
 
 
+NAMES = np.array(["low", "é€", " high", "low"])
+
+
+def _matlab_73_names(path):
+    """The characters and the cells of MATLAB 7.3: codes of UTF-16, and references to them."""
+    h5py = pytest.importorskip("h5py")
+
+    def characters(group, name, rows):
+        codes = np.array([[ord(letter) for letter in row.ljust(max(map(len, rows)))] for row in rows], np.uint16)
+        dataset = group.create_dataset(name, data=codes.T)
+        dataset.attrs["MATLAB_class"] = np.bytes_("char")
+        return dataset
+
+    with h5py.File(path, "w", userblock_size=512) as file:
+        characters(file, "rows", NAMES)
+        cells = [characters(file.require_group("#refs#"), f"c{place}", [name]).ref for place, name in enumerate(NAMES)]
+        file.create_dataset("cells", data=np.array([cells], h5py.ref_dtype), dtype=h5py.ref_dtype).attrs["MATLAB_class"] = np.bytes_("cell")
+    with open(path, "r+b") as file:
+        file.write(b"MATLAB 7.3 MAT-file, Platform: GLNXA64".ljust(124) + b"\x00\x02IM")
+
+
+@pytest.mark.parametrize("name", ["U.npy", "S.npy", "big_endian.npy", "named.npz", "version_5.mat", "version_7.3.mat"])
+def test_class_names_are_the_texts_of_numpy_scipy_and_h5py(tmp_path, name):
+    path, options = tmp_path / name, [{}]
+    if path.suffix == ".npy":
+        np.save(path, {"U": NAMES, "S": np.char.encode(NAMES, "utf-8"), "big_endian": NAMES.astype(">U5")}[path.stem])
+    elif path.suffix == ".npz":
+        np.savez(path, X=SPECTRA, y=NAMES)
+        options = [{"key": "y"}]
+    else:
+        options = [{"variable": "rows"}, {"variable": "cells"}]
+        if name == "version_5.mat":
+            _write_matlab(path, rows=NAMES, cells=NAMES.astype(object).reshape(-1, 1))
+        else:
+            _matlab_73_names(path)
+    np.save(tmp_path / "X.npy", SPECTRA)
+
+    for chosen in options:
+        config = {"train_x": str(tmp_path / "X.npy"), "train_y": str(path), "train_y_params": chosen}
+        assert _block(config, "train").y.ravel().tolist() == NAMES.tolist()
+
+
 def test_a_matrix_alone_is_the_spectra_and_a_vector_alone_is_refused(tmp_path):
     _write_numpy(tmp_path / "plain.npy")
     np.save(tmp_path / "vector.npy", CONCENTRATION)
@@ -148,7 +190,8 @@ def test_a_folder_and_a_list_can_hold_numpy_files(tmp_path):
 @pytest.mark.parametrize(
     ("name", "values", "reason"),
     [
-        ("text.npy", np.array([["a"], ["b"]]), "text, not numbers"),
+        ("latin1.npy", np.array([[b"\xe8"], [b"\xe9"]]), "no UTF-8 text"),
+        ("objects.npy", np.array([["a"], [1.0]], dtype=object), r"\|O is not read"),
         ("complex.npy", SPECTRA + 1j, "complex numbers"),
         ("above.npy", np.array([[2**53 + 1]]), "9007199254740993"),
         ("infinite.npy", np.array([[np.inf]]), "infinite"),

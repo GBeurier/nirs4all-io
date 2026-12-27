@@ -52,11 +52,9 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `flate2` | `MIT OR Apache-2.0` | https://github.com/rust-lang/flate2-rs |
 | `zip` | `MIT` | https://github.com/zip-rs/zip2 |
 | `calamine`, `quick-xml` (through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
-| `nirs4all-hdf5-reader`, `nirs4all-netcdf-reader`, `hdf5-core`, `netcdf-core` (through Formats) | `MIT OR Apache-2.0` | https://github.com/GBeurier/nirs4all-formats, https://github.com/roteiro-gis/netcdf-rust |
-| `matfile`, `rds2rust`, `libflate`, `lz4_flex`, `lru`, `nom` (through Formats) | `MIT` | https://crates.io |
-| `ndarray`, `rayon`, `parking_lot`, `memmap2` (through Formats) | `MIT OR Apache-2.0` | https://crates.io |
-| `adler32` (through `libflate`) | `Zlib` | https://github.com/remram44/adler32-rs |
-| `liblzma`, `liblzma-sys` (through `rds2rust`; not in WASM) | `MIT OR Apache-2.0`; the C library liblzma is `0BSD` | https://github.com/portable-network-archive/liblzma-rs, https://github.com/tukaani-project/xz |
+| `nirs4all-hdf5-reader`, `hdf5-core` (through Formats) | `MIT OR Apache-2.0` | https://github.com/GBeurier/nirs4all-formats, https://github.com/roteiro-gis/netcdf-rust |
+| `lru` (through Formats) | `MIT` | https://crates.io |
+| `ndarray`, `parking_lot`, `memmap2` (through Formats) | `MIT OR Apache-2.0` | https://crates.io |
 | `encoding_rs` (through `calamine`) | `MIT AND BSD-3-Clause` selected from `(Apache-2.0 OR MIT) AND BSD-3-Clause` | https://github.com/hsivonen/encoding_rs |
 | `byteorder` (through `calamine`) | `Unlicense OR MIT` | https://github.com/BurntSushi/byteorder |
 | `codepage`, `atoi_simd`, `fast-float2`, `simdutf8`, `scopeguard`, `debug_unsafe`, `multiversion_no_op`, `core_detect` (through `calamine`) | `MIT OR Apache-2.0` | https://crates.io |

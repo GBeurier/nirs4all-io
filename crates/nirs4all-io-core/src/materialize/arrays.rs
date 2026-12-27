@@ -4,7 +4,9 @@
 //! `nirs4all-formats` decodes the file. Here a source chooses one of its arrays, with the
 //! loading parameter `key` for a `.npz` file and `variable` for a `.mat` file.
 
-use nirs4all_formats_core::{ArrayFile, ArrayFormat, ArrayNumbers, FileArray, NumberKind};
+use nirs4all_formats_core::{
+    ArrayFile, ArrayFormat, ArrayNumbers, ArrayValues, FileArray, NumberKind,
+};
 use serde_json::Value;
 
 use super::frame::{Cell, Column, Frame};
@@ -13,10 +15,10 @@ use crate::spec::dataset_spec::LoadingParams;
 use crate::spec::SpecError;
 
 /// The array of the file `name` that `params` chooses, as a table whose columns are `0`, `1`...
-/// An array of one dimension is one column, and NaN is a missing cell.
+/// An array of one dimension is one column. NaN and an empty text are missing cells.
 ///
 /// # Errors
-/// When the choice is missing or wrong, or when the array holds no table of numbers.
+/// When the choice is missing or wrong, or when the array holds no table of numbers or texts.
 pub fn array_table(
     file: &ArrayFile,
     name: &str,
@@ -29,9 +31,9 @@ pub fn array_table(
     } else {
         format!("{name}: the array '{}'", array.name)
     };
-    let numbers = array.numbers.as_ref().map_err(|reason| {
+    let values = array.values.as_ref().map_err(|reason| {
         SpecError::new(format!(
-            "{label} cannot be read as a table: {reason}. Give it as numbers, or in a text table"
+            "{label} cannot be read as a table: {reason}. Give it as numbers or texts, or in a text table"
         ))
     })?;
     let (rows, columns) = match array.shape[..] {
@@ -47,13 +49,14 @@ pub fn array_table(
     if let Some(limits) = limits {
         limits.check_shape(rows as u64, columns as u64)?;
     }
-    if numbers.values.iter().any(|value| value.is_infinite()) {
+    if matches!(values, ArrayValues::Numbers(numbers) if numbers.values.iter().any(|value| value.is_infinite()))
+    {
         return Err(SpecError::new(format!(
             "{label}: infinite array values cannot be represented by the dataset wire"
         )));
     }
     let column = |index: usize| {
-        let cells = (0..rows).map(|row| cell(numbers, row * columns + index));
+        let cells = (0..rows).map(|row| cell(values, row * columns + index));
         Column::from_cells(&index.to_string(), cells.collect())
     };
     let mut table = Frame::from_columns((0..columns).map(column).collect(), "index");
@@ -90,7 +93,7 @@ fn chosen_array<'a>(
         Some(chosen) => file.arrays.iter().find(|array| array.name == chosen),
         // One array that can be read beside others that cannot is the only choice.
         None => only(file.arrays.iter())
-            .or_else(|| only(file.arrays.iter().filter(|array| array.numbers.is_ok()))),
+            .or_else(|| only(file.arrays.iter().filter(|array| array.values.is_ok()))),
     };
     found.ok_or_else(|| {
         if file.arrays.is_empty() {
@@ -115,7 +118,15 @@ fn only<'a>(mut arrays: impl Iterator<Item = &'a FileArray>) -> Option<&'a FileA
     arrays.next().filter(|_| arrays.next().is_none())
 }
 
-fn cell(numbers: &ArrayNumbers, index: usize) -> Cell {
+fn cell(values: &ArrayValues, index: usize) -> Cell {
+    match values {
+        ArrayValues::Numbers(numbers) => number_cell(numbers, index),
+        ArrayValues::Texts(texts) if texts[index].is_empty() => Cell::Na,
+        ArrayValues::Texts(texts) => Cell::Str(texts[index].clone()),
+    }
+}
+
+fn number_cell(numbers: &ArrayNumbers, index: usize) -> Cell {
     // The first whole number above the 64-bit integers.
     const ABOVE: f64 = 9_223_372_036_854_775_808.0;
     let value = numbers.values[index];

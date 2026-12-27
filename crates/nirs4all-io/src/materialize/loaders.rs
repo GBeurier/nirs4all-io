@@ -21,7 +21,7 @@ use arrow_array::{
 use arrow_schema::DataType;
 use nirs4all_formats::{
     builtin_probes, decode_xlsx_cells, probe_bytes, read_arrays, ArrayFile, ArrayFormat,
-    XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
+    ArrayValues, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
 };
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
 use nirs4all_io_core::materialize::arrays::array_table;
@@ -168,8 +168,15 @@ pub(crate) fn decode_arrays(
         };
         SpecError::new(format!("{}: {reason}", path.display()))
     })?;
-    let numbers = file.arrays.iter().flat_map(|array| &array.numbers);
-    budget.charge_decoded(8 * numbers.map(|all| all.values.len() as u64).sum::<u64>())?;
+    let size = |values: &ArrayValues| match values {
+        ArrayValues::Numbers(numbers) => size_of_val(numbers.values.as_slice()),
+        ArrayValues::Texts(texts) => texts
+            .iter()
+            .map(|text| size_of_val(text) + text.len())
+            .sum(),
+    };
+    let values = file.arrays.iter().flat_map(|array| &array.values);
+    budget.charge_decoded(values.map(|values| size(values) as u64).sum())?;
     Ok(file)
 }
 

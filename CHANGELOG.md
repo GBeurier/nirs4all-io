@@ -70,8 +70,8 @@
 - Every language reads `.npy`, `.npz` and `.mat` files (MATLAB 4, 5 to 7 and 7.3), in a configuration, a
   list, a folder or alone, and the browser reads their bytes. `nirs4all-formats` decodes them, so Python needs neither
   SciPy nor h5py. Several sources can each read an array of one file. Only Python read them, in a
-  configuration. An array of text, as class labels in a `.npy` file, is now refused with its name: give a text
-  table, or the array itself in Python.
+  configuration. An array of texts, as class names, is a column of text cells, and so are the characters and the
+  cell arrays of texts of a MATLAB file.
 - Rust: `SourcePayload::Arrays` holds the arrays of a decoded file.
 - A source that takes its targets from another sheet, member or array of the file of the spectra has no
   warning about columns that are features and targets at once.
