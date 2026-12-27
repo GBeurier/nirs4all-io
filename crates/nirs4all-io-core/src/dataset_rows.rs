@@ -308,7 +308,8 @@ pub(crate) fn unlabelled_rows(unknown: usize, training: usize, name: &str) -> St
 fn shared_names(cells: &[Value], column: &str, partitions: &[String]) -> Option<String> {
     let mut sides = [BTreeSet::new(), BTreeSet::new()];
     let named = cells.iter().zip(partitions);
-    for (cell, part) in named.filter(|(cell, _)| !cell.is_null()) {
+    let named = named.filter(|(cell, part)| !cell.is_null() && PARTITIONS.contains(&part.as_str()));
+    for (cell, part) in named {
         sides[usize::from(part == "train")].insert(py_str_scalar(cell));
     }
     let shared = sides[0].intersection(&sides[1]).count();
@@ -868,16 +869,30 @@ impl DatasetRows {
             names.push(name);
             every.push(*row);
         }
-        // The sample of each row apart: a transfer method refuses those that the run has too.
+        // The sample of each row apart: a transfer method refuses those that the run has too. A
+        // declared sample id names the sample of a single scan too, and the run can have it under
+        // the number of its row.
+        let samples = match (&origins, &self.identity.sample_id) {
+            (None, Some(name)) if !apart.is_empty() => column(name)?.clone(),
+            _ => Vec::new(),
+        };
+        let sample = |row: usize| match (&origins, samples.get(row)) {
+            (Some(origins), _) => &origins[row],
+            (None, Some(sample)) if !sample.is_null() => {
+                let same = |known: &&usize| samples[**known] == *sample;
+                &ids[*kept.iter().find(same).unwrap_or(&row)]
+            }
+            _ => &ids[row],
+        };
         let mut domains = Map::new();
         for (part, places) in &apart {
-            let mut domain = json!({"mode": "partition"});
-            if let Some(origins) = &origins {
-                let origins = places.iter().map(|row| json!(origins[*row]));
-                let names = (0..).map(|number| format!("{part}:{number}"));
-                domain["origins"] = names.zip(origins).collect::<Map<_, _>>().into();
-            }
-            domains.insert(part.clone(), domain);
+            let names = (0..).map(|number| format!("{part}:{number}"));
+            let samples = places.iter().map(|row| json!(sample(*row)));
+            let origins = names.zip(samples).collect::<Map<_, _>>();
+            domains.insert(
+                part.clone(),
+                json!({"mode": "partition", "origins": origins}),
+            );
         }
         let ids = names;
         if !apart.is_empty() || !self.copies.is_empty() {
