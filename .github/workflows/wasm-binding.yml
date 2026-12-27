@@ -44,3 +44,5 @@ jobs:
         run: node --test bindings/wasm/tests/inspection.mjs
       - name: Native assembled-wire decoder (includes WASM assembleDataset cross-check)
         run: node --test bindings/wasm/tests/assembled-wire.mjs
+      - name: NumPy and MATLAB files from bytes
+        run: node --test bindings/wasm/tests/array_files.mjs

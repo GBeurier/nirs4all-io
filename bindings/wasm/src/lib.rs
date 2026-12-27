@@ -500,8 +500,8 @@ fn assemble_from_js(
     let mut sources: Vec<InMemorySource> = Vec::with_capacity(files.len() + record_sets.len());
     for f in files {
         sources.push(InMemorySource {
+            payload: file_payload(&f.name, f.bytes)?,
             name: f.name,
-            payload: SourcePayload::Bytes(f.bytes),
         });
     }
     for set in record_sets {
@@ -512,6 +512,17 @@ fn assemble_from_js(
     }
 
     assemble_in_memory(&spec, &sources, &HashMap::new(), None).map_err(|e| JsError::new(&e.message))
+}
+
+/// The arrays of a NumPy or MATLAB file, or the text of a table.
+fn file_payload(name: &str, bytes: Vec<u8>) -> Result<SourcePayload, JsError> {
+    let path = Path::new(name);
+    if nirs4all_formats::ArrayFormat::of(path).is_none() {
+        return Ok(SourcePayload::Bytes(bytes));
+    }
+    nirs4all_formats::read_arrays(path, &bytes, u64::MAX)
+        .map(SourcePayload::Arrays)
+        .map_err(|error| JsError::new(&format!("{name}: {error}")))
 }
 
 /// The wire-contract (crate) version string.
