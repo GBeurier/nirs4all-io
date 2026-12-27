@@ -29,15 +29,15 @@ use super::archive::is_archive;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    decode_parquet_columns, decode_workbook, is_parquet_path, is_spreadsheet_path,
-    read_archive_member, read_source_bytes,
+    decode_arrays, decode_parquet_columns, decode_workbook, is_array_path, is_parquet_path,
+    is_spreadsheet_path, read_archive_member, read_source_bytes,
 };
 
 pub use nirs4all_io_core::materialize::{
     AssembledDataset, FoldProvenance, IdentityProvenance, PartitionBlock, ASSEMBLED_DATASET_VERSION,
 };
 
-fn is_glob(text: &str) -> bool {
+pub(crate) fn is_glob(text: &str) -> bool {
     text.chars().any(|c| matches!(c, '*' | '?' | '['))
 }
 
@@ -54,7 +54,7 @@ fn pattern_paths(pattern: &str) -> Vec<PathBuf> {
 }
 
 // Keep scoped glob construction testable independently of direct-path fallback.
-fn scoped_pattern(text: &str, base_dir: &Path) -> String {
+pub(crate) fn scoped_pattern(text: &str, base_dir: &Path) -> String {
     if Path::new(text).is_absolute() {
         text.to_string()
     } else {
@@ -289,6 +289,8 @@ fn decode_payload(
             parquet_columns,
             budget,
         )?)
+    } else if is_array_path(path) {
+        SourcePayload::Arrays(decode_arrays(path, &bytes, budget)?)
     } else {
         SourcePayload::Bytes(bytes)
     })

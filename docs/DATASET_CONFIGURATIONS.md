@@ -172,6 +172,7 @@ sources:
     key: Sample_ID            # alignment key(s): str | [composite] | "filename_stem"
     columns: [ ... ]          # per-column role selectors (§5.1) — for role: mixed
     strict_columns: true      # true (disjoint required) | false (first-match-wins)
+    text_is_metadata: false   # true: a column of texts that `rest` takes is metadata, with a warning
     join: { ... }             # relational join onto another source (§5.2)
     params: { ... }           # per-source loading params, override global (§6)
     variations: [ ... ]       # pre-computed preprocessing variants (§4.1)
@@ -340,8 +341,8 @@ params:
     skiprows: 0                # CSV/Excel: number of lines above the column names
     nrows: null                # CSV/Excel: number of rows to read
     columns: null              # Parquet
-    variable: null             # MATLAB/.npz
-    key: null                  # .npz
+    variable: null             # .mat: name of the array to read
+    key: null                  # .npz: name of the array to read
     member: null               # .zip, .tar: name of the file to read, such as data/x.csv
     signal: null               # vendor records: name of the signal to load
 ```
@@ -354,10 +355,21 @@ proposed in nm.
 
 The native loader reads delimited text (also in `.gz`, `.bz2` and `.xz`), `.xlsx`, `.xlsm`, `.xls`,
 Parquet, and one of these files in a `.zip`, `.tar`, `.tar.gz`, `.tar.bz2` or `.tar.xz`. It
-refuses other binary files. The
-Python binding reads `.npy`, `.npz` (`key`) and `.mat` (`variable`) files that a configuration
-names, with NumPy and SciPy. A MATLAB 7.3 file also needs h5py. In other languages, decode them first and supply the arrays. `usecols`, `index_col`,
-`skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
+refuses other binary files, except NumPy and MATLAB files.
+
+Every language reads `.npy`, `.npz` and `.mat` files (MATLAB 4, 5 to 7 and 7.3), the browser
+from their bytes. `key` names one of the arrays of a `.npz` file, and `variable` one of a
+`.mat` file, so several sources can read one file. The columns have no names. An array of one
+dimension is a column, for example the targets of `train_y`. A file given alone, without a
+configuration, is a matrix of spectra, and one with a single dimension is refused. An array of
+texts, as class names, gives text cells, and an empty text is a missing cell. A MATLAB array of
+characters gives one text for each row, without the spaces at its end, and a cell array of
+texts one for each cell. MATLAB writes a list as one row: a `.mat` file with one row of targets,
+metadata or groups gives one value for each sample. Python objects, complex numbers, other cell arrays, structures and
+sparse matrices are refused with the name of the array, and so is a whole number above 2^53
+that double precision would round.
+
+`usecols`, `index_col`, `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
 Parquet. A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the
 other parameters, and an unknown parameter is refused.
@@ -741,6 +753,25 @@ folder, `Xval.csv` stays the test file, as section 10 says.
 `target_column` names the target. It stands at the root, in `global_params` or in
 the parameters of one partition. The column is then never a feature. It is read
 from `train_y` when that file is given, else from the first `train_x` file.
+
+`metadata_columns` names the columns of the spectra file that are metadata, a name or a list, at the
+root. They are then never features. The first file must have them, and another partition can lack them.
+A source with an `input` names them in its own `columns`.
+
+The most usual file is one table, as `id;moisture;1000;1010;1020`:
+
+```yaml
+{ train_x: wheat.csv, target_column: moisture }      # id holds S1, S2: it is metadata
+---
+{ train_x: wheat.csv, target_column: moisture, metadata_columns: id }   # id holds 1, 2
+```
+
+- With `target_column`, a column whose cells are all texts, dates or empty is metadata, and a warning
+  names it. In the specification this is `text_is_metadata: true` of the source.
+- A column that mixes numbers and texts is refused, unless `metadata_columns` names it or an
+  `na_policy` reads its texts as missing values.
+- A column of numbers is a feature. When most names are wavelengths, a warning names the
+  columns that have a word as their name.
 
 `header_unit` and `signal_type` in `*_x_params` can be a list with one value for each file.
 

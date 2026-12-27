@@ -20,10 +20,12 @@ use arrow_array::{
 };
 use arrow_schema::DataType;
 use nirs4all_formats::{
-    builtin_probes, decode_xlsx_cells, probe_bytes, XlsxCellValue, XlsxDecodeError,
-    XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
+    builtin_probes, decode_xlsx_cells, probe_bytes, read_arrays, ArrayFile, ArrayFormat,
+    ArrayValues, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
 };
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
+use nirs4all_io_core::materialize::arrays::array_table;
+use nirs4all_io_core::materialize::assemble::frame_with_params;
 use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
 use nirs4all_io_core::materialize::loaders::{
     apply_na_policy, read_sheet, read_table_bytes_with_limits, refuse_unapplied_options, Sheet,
@@ -56,7 +58,7 @@ pub(crate) fn read_source_bytes(
     path: &Path,
     budget: &mut ReadBudget,
 ) -> Result<Vec<u8>, SpecError> {
-    if is_spreadsheet_path(path) || is_parquet_path(path) {
+    if is_spreadsheet_path(path) || is_parquet_path(path) || is_array_path(path) {
         return budget.read_raw(path);
     }
     read_tabular_source_bytes(path, budget)
@@ -146,6 +148,36 @@ pub(crate) fn is_spreadsheet_path(path: &Path) -> bool {
             .as_deref(),
         Some("xlsx" | "xlsm" | "xls")
     )
+}
+
+/// NumPy and MATLAB files: `.npy`, `.npz`, `.mat`.
+pub(crate) fn is_array_path(path: &Path) -> bool {
+    ArrayFormat::of(path).is_some()
+}
+
+/// The arrays of a NumPy or MATLAB file, which Formats decodes.
+pub(crate) fn decode_arrays(
+    path: &Path,
+    raw: &[u8],
+    budget: &mut ReadBudget,
+) -> Result<ArrayFile, SpecError> {
+    let file = read_arrays(path, raw, budget.decoded_allowance()).map_err(|error| {
+        let reason = match error {
+            nirs4all_formats::Error::InvalidRecord(reason) => reason,
+            other => other.to_string(),
+        };
+        SpecError::new(format!("{}: {reason}", path.display()))
+    })?;
+    let size = |values: &ArrayValues| match values {
+        ArrayValues::Numbers(numbers) => size_of_val(numbers.values.as_slice()),
+        ArrayValues::Texts(texts) => texts
+            .iter()
+            .map(|text| size_of_val(text) + text.len())
+            .sum(),
+    };
+    let values = file.arrays.iter().flat_map(|array| &array.values);
+    budget.charge_decoded(values.map(|values| size(values) as u64).sum())?;
+    Ok(file)
 }
 
 fn is_xls(path: &Path) -> bool {
@@ -790,6 +822,12 @@ pub fn read_table_with_limits(
     if is_parquet_path(&path) {
         let frame = decode_parquet(&path, bytes, params, &mut budget)?;
         return apply_na_policy(&frame, &params.na);
+    }
+    if is_array_path(&path) {
+        let file = decode_arrays(&path, &bytes, &mut budget)?;
+        let name = path.to_string_lossy();
+        let table = array_table(&file, &name, params, false, Some(limits.tabular()))?;
+        return frame_with_params(&table, params);
     }
     read_table_bytes_with_limits(&bytes, params, limits.tabular())
         .map_err(|e| SpecError::new(format!("{} in {}", e.message, path.display())))

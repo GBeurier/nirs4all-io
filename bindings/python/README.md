@@ -42,7 +42,9 @@ All functions are re-exported from `nirs4all_io`.
 | `to_dataset_package` | `to_dataset_package(input, *, conventions=None, base_dir=None, name=None)` | a target-agnostic `DatasetPackage` |
 | `describe_dataset_package` | `describe_dataset_package(input, *, conventions=None, base_dir=None, name=None, canonical=False)` | package summary dict or canonical JSON |
 | `to_spectrodataset` | `to_spectrodataset(full, *, spectro_dataset_cls=None)` | a `SpectroDataset` |
-| `load_rows` | `load_rows(input, *, conventions=None, name=None, base_dir=None, limits=None)` | `(rows, matrices)`: what the files declare about the rows, and one float64 matrix for each source |
+| `load_rows` | `load_rows(input=None, *, target=None, metadata=None, conventions=None, name=None, base_dir=None, signal_type=None, rows=None, matrices=None, limits=None)` | `(rows, matrices)`: what is declared about the rows, and one matrix for each source, in float64 when it comes from `input`. It is the function `read_dataset` of Rust |
+| `describe_rows` | `describe_rows(input, *, conventions=None, name=None, base_dir=None, signal_type=None, rows=None)` | the arguments of `load_rows` for the same dataset, with absolute paths, its name and its settings, without reading its data |
+| `settle_settings` | `settle_settings(declared, own=None)` | the `repetition` and the `aggregate` of a user, each one also the other when there is only one |
 | `dataset_item` | `dataset_item(rows, matrices, *, targets_read=False)` | the record of a training, with its folds and its aggregation. `rows` comes from `load_rows` or from `source_rows`, `target_columns` and `metadata_columns` for arrays |
 
 **Inputs** (`input`) accept a `str` path, a `pathlib.Path`, a sequence of either

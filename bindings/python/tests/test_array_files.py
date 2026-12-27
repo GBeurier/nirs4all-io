@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""A configuration can name NumPy and MATLAB files; alone or in a folder they are refused."""
+"""NumPy and MATLAB files: the numbers and texts of NumPy, SciPy and h5py, in a configuration, a folder or alone."""
 
 import json
 
@@ -59,18 +59,152 @@ def test_an_array_file_is_relative_to_the_configuration_and_cannot_hide_a_missin
         assert np.isnan(_block(str(tmp_path / name), "train").X[0][0, 1])
 
 
-@pytest.mark.parametrize("name", ["plain.npy", "plain.npz"])
-def test_a_numpy_file_alone_is_refused(tmp_path, name):
-    _write_numpy(tmp_path / name)
-    with pytest.raises(ValueError, match=f"{name}.*binary content.*supply its arrays"):
-        nio.load(str(tmp_path / name))
+def _matlab_73(path, **arrays):
+    """A file as MATLAB writes it: 512 bytes, then HDF5 with each matrix by columns."""
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(path, "w", userblock_size=512) as file:
+        for name, values in arrays.items():
+            file.create_dataset(name, data=values.T, compression="gzip")
+    with open(path, "r+b") as file:
+        file.write(b"MATLAB 7.3 MAT-file, Platform: GLNXA64".ljust(124) + b"\x00\x02IM")
 
 
-def test_a_folder_of_numpy_files_is_not_a_dataset(tmp_path):
+WHOLE = np.array([[2**53, -(2**53)], [-7, 2**60]])
+EXTREMES = np.array([[5e-324, 1.7976931348623157e308], [-0.0, 0.1 + 0.2]])
+REFERENCE_FILES = {
+    "float64.npy": SPECTRA,
+    "fortran.npy": np.asfortranarray(SPECTRA),
+    "big_endian.npy": SPECTRA.astype(">f8"),
+    "float32.npy": SPECTRA.astype(np.float32),
+    "float16.npy": SPECTRA.astype(np.float16),
+    "int64.npy": WHOLE,
+    "int16_big_endian.npy": (100 * SPECTRA).astype(">i2"),
+    "uint8.npy": np.arange(6, dtype=np.uint8).reshape(2, 3),
+    "bool.npy": SPECTRA > 0,
+    "vector.npy": CONCENTRATION,
+    "extremes.npy": EXTREMES,
+    "plain.npz": SPECTRA,
+    "packed.npz": np.asfortranarray(SPECTRA.astype(np.float32)),
+    "version_4.mat": SPECTRA,
+    "version_5.mat": EXTREMES,
+    "version_7.mat": WHOLE,
+    "version_7.3.mat": SPECTRA,
+}
+
+
+@pytest.mark.parametrize("name", REFERENCE_FILES)
+def test_the_numbers_are_those_of_numpy_scipy_and_h5py(tmp_path, name):
+    values, path = REFERENCE_FILES[name], tmp_path / name
+    chosen = {}
+    if path.suffix == ".npy":
+        np.save(path, values)
+        expected = np.load(path)
+    elif path.suffix == ".npz":
+        {"plain.npz": np.savez, "packed.npz": np.savez_compressed}[name](path, X=values, other=OTHER)
+        expected, chosen = np.load(path)["X"], {"key": "X"}
+    elif name == "version_7.3.mat":
+        _matlab_73(path, X=values, other=OTHER)
+        with pytest.importorskip("h5py").File(path) as file:
+            expected, chosen = file["X"][()].T, {"variable": "X"}
+    else:
+        io = pytest.importorskip("scipy.io")
+        io.savemat(path, {"X": values, "other": OTHER}, format="4" if name == "version_4.mat" else "5", do_compression=name == "version_7.mat")
+        expected, chosen = io.loadmat(path)["X"], {"variable": "X"}
+    expected = expected.reshape(len(expected), -1).astype(np.float64)
+
+    rows, (read,) = nio.load_rows({"train_x": str(path), "train_x_params": chosen})
+
+    assert rows["partitions"] == ["train"] * len(expected)
+    assert read.dtype == np.float64 and read.shape == expected.shape
+    assert read.tobytes() == expected.tobytes()
+
+
+NAMES = np.array(["low", "é€", " high", "low"])
+
+
+def _matlab_73_names(path):
+    """The characters and the cells of MATLAB 7.3: codes of UTF-16, and references to them."""
+    h5py = pytest.importorskip("h5py")
+
+    def characters(group, name, rows):
+        codes = np.array([[ord(letter) for letter in row.ljust(max(map(len, rows)))] for row in rows], np.uint16)
+        dataset = group.create_dataset(name, data=codes.T)
+        dataset.attrs["MATLAB_class"] = np.bytes_("char")
+        return dataset
+
+    with h5py.File(path, "w", userblock_size=512) as file:
+        characters(file, "rows", NAMES)
+        cells = [characters(file.require_group("#refs#"), f"c{place}", [name]).ref for place, name in enumerate(NAMES)]
+        file.create_dataset("cells", data=np.array([cells], h5py.ref_dtype), dtype=h5py.ref_dtype).attrs["MATLAB_class"] = np.bytes_("cell")
+    with open(path, "r+b") as file:
+        file.write(b"MATLAB 7.3 MAT-file, Platform: GLNXA64".ljust(124) + b"\x00\x02IM")
+
+
+@pytest.mark.parametrize("name", ["U.npy", "S.npy", "big_endian.npy", "named.npz", "version_5.mat", "version_7.3.mat"])
+def test_class_names_are_the_texts_of_numpy_scipy_and_h5py(tmp_path, name):
+    path, options = tmp_path / name, [{}]
+    if path.suffix == ".npy":
+        np.save(path, {"U": NAMES, "S": np.char.encode(NAMES, "utf-8"), "big_endian": NAMES.astype(">U5")}[path.stem])
+    elif path.suffix == ".npz":
+        np.savez(path, X=SPECTRA, y=NAMES)
+        options = [{"key": "y"}]
+    else:
+        options = [{"variable": "rows"}, {"variable": "cells"}]
+        if name == "version_5.mat":
+            _write_matlab(path, rows=NAMES, cells=NAMES.astype(object).reshape(-1, 1))
+        else:
+            _matlab_73_names(path)
+    np.save(tmp_path / "X.npy", SPECTRA)
+
+    for chosen in options:
+        config = {"train_x": str(tmp_path / "X.npy"), "train_y": str(path), "train_y_params": chosen}
+        assert _block(config, "train").y.ravel().tolist() == NAMES.tolist()
+
+
+def test_a_matrix_alone_is_the_spectra_and_a_vector_alone_is_refused(tmp_path):
+    _write_numpy(tmp_path / "plain.npy")
+    np.save(tmp_path / "vector.npy", CONCENTRATION)
+    _write_numpy(tmp_path / "plain.npz")
+
+    block = next(iter(nio.load(str(tmp_path / "plain.npy"), target="dataset_package").to_assembled().blocks.values()))
+    np.testing.assert_array_equal(block.X[0], SPECTRA)
+    assert block.y is None or not np.size(block.y)
+    assert nio.infer(str(tmp_path / "plain.npy")).to_dict()["resolved_spec"]["sources"][0]["role"] == "features"
+    for name, reason in (("vector.npy", "one dimension.*train_y"), ("plain.npz", "several arrays: X, Y.*'key'")):
+        with pytest.raises(ValueError, match=f"{name} .*{reason}"):
+            nio.load(str(tmp_path / name))
+        with pytest.raises(ValueError, match=f"{name} .*{reason}"):
+            nio.infer(str(tmp_path / name))
+
+
+def test_a_folder_and_a_list_can_hold_numpy_files(tmp_path):
     np.save(tmp_path / "Xcal.npy", SPECTRA)
+    np.save(tmp_path / "Ycal.npy", CONCENTRATION)
 
-    with pytest.raises(ValueError, match="no dataset files recognized.*Xcal.npy"):
-        nio.load(str(tmp_path))
+    for source in (str(tmp_path), [str(tmp_path / "Xcal.npy"), str(tmp_path / "Ycal.npy")], {"folder": str(tmp_path)}):
+        block = _block(source, "train")
+        np.testing.assert_array_equal(block.X[0], SPECTRA)
+        np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "reason"),
+    [
+        ("latin1.npy", np.array([[b"\xe8"], [b"\xe9"]]), "no UTF-8 text"),
+        ("objects.npy", np.array([["a"], [1.0]], dtype=object), r"\|O is not read"),
+        ("complex.npy", SPECTRA + 1j, "complex numbers"),
+        ("above.npy", np.array([[2**53 + 1]]), "9007199254740993"),
+        ("infinite.npy", np.array([[np.inf]]), "infinite"),
+        ("cells.mat", np.array([["a", 1.0]], dtype=object), "cell array"),
+    ],
+)
+def test_an_array_that_is_no_table_of_numbers_is_refused_with_its_name(tmp_path, name, values, reason):
+    if name.endswith(".mat"):
+        _write_matlab(tmp_path / name, X=values)
+    else:
+        np.save(tmp_path / name, values)
+    with pytest.raises(ValueError, match=f"{name}.*{reason}"):
+        nio.load({"train_x": str(tmp_path / name)})
 
 
 @pytest.mark.parametrize(("key", "expected"), [("X", SPECTRA), ("Y", OTHER)])
@@ -125,17 +259,8 @@ def test_a_matlab_row_is_not_turned_into_samples(tmp_path):
     np.testing.assert_array_equal(block.y.ravel(), CONCENTRATION)
 
 
-def test_the_arrays_of_a_matlab_73_file_are_read(tmp_path):
-    h5py = pytest.importorskip("h5py")
-    path = tmp_path / "both.mat"
-    # MATLAB writes 512 bytes before the HDF5 file, stores a matrix by columns, and a text as numbers.
-    with h5py.File(path, "w", userblock_size=512) as file:
-        file["X"] = SPECTRA.T
-        file["c"] = CONCENTRATION.reshape(1, -1)
-        file.create_group("notes")
-    head = b"MATLAB 7.3 MAT-file, Platform: GLNXA64".ljust(124) + b"\x00\x02IM"
-    with open(path, "r+b") as file:
-        file.write(head)
+def test_two_sources_read_the_arrays_of_one_matlab_73_file(tmp_path):
+    _matlab_73(tmp_path / "both.mat", X=SPECTRA, c=CONCENTRATION.reshape(-1, 1))
     (tmp_path / "d.json").write_text('{"train_x": "both.mat", "train_x_params": {"variable": "X"}, "train_y": "both.mat", "train_y_params": {"variable": "c"}}')
 
     block = _block(str(tmp_path / "d.json"), "train")
@@ -149,19 +274,22 @@ def test_a_folder_in_a_configuration_file_is_beside_that_file(tmp_path):
     (tmp_path / "data" / "Xcal.csv").write_text("1000;1002\n1.5;2.5\n")
     for name, text in (("d.yaml", "folder: data\nname: wheat\n"), ("d.json", '{"folder": "data", "name": "wheat"}')):
         (tmp_path / name).write_text(text)
-        spec = nio.to_spec(tmp_path / name, resolve=True)
-        assert spec["sources"][0]["input"] == str((tmp_path / "data" / "Xcal.csv").resolve())
+        described = nio.describe_rows(tmp_path / name)
+        assert described["input"]["sources"][0]["input"] == str(tmp_path / "data" / "Xcal.csv") and described["rows"] == {"name": "wheat"}
         data = nio.load(str(tmp_path / name), target="dataset_package").to_assembled()
         assert data.name == "wheat" and data.blocks["train"].X[0].tolist() == [[1.5, 2.5]]
 
 
-def test_a_resolved_specification_loads_from_any_place(tmp_path):
+def test_a_description_reads_the_same_dataset_from_any_folder(tmp_path, monkeypatch):
     (tmp_path / "Xcal.csv").write_text("1000;1002\n1.5;2.5\n")
     (tmp_path / "d.json").write_text('{"train_x": "Xcal.csv"}')
-    expected = str((tmp_path / "Xcal.csv").resolve())
-    for source in (tmp_path, tmp_path / "d.json", tmp_path / "Xcal.csv"):
-        assert nio.to_spec(source, resolve=True)["sources"][0]["input"] == expected
-    assert nio.to_spec({"train_x": "Xcal.csv"}, resolve=True, base_dir=tmp_path)["sources"][0]["input"] == expected
+    monkeypatch.chdir(tmp_path)
+    described = [nio.describe_rows(given) for given in (".", "d.json", "Xcal.csv", {"train_x": "Xcal.csv"}, {"train_x": np.array([[1.5, 2.5]])})]
+    described.append(nio.describe_rows({"train_x": "Xcal.csv"}, base_dir="../" + tmp_path.name))
+    monkeypatch.chdir("/")
+    for one in described:
+        rows, (x,) = nio.load_rows(**one)
+        assert x.tolist() == [[1.5, 2.5]] and rows["name"] == one["rows"]["name"]
 
 
 def test_every_form_of_a_configuration_takes_its_files_from_the_given_folder(tmp_path, monkeypatch):

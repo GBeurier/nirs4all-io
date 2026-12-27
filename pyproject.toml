@@ -38,18 +38,19 @@ dependencies = [
 dagml = ["dag-ml-data>=0.4,<0.5"]
 parquet = ["pyarrow>=14.0.0"]
 excel = ["openpyxl>=3.1.0"]
-matlab = ["scipy>=1.10.0", "h5py>=3.8.0"]
 # Vendor spectroscopy files (OPUS/JCAMP/ASD/...) are read through the
 # separately published reader library.
 formats = ["nirs4all-formats>=0.6,<0.7"]
-all = ["nirs4all-io-oracle[parquet,excel,matlab,formats,dagml]"]
+all = ["nirs4all-io-oracle[parquet,excel,formats,dagml]"]
 dev = [
     "pytest>=7.4",
     "ruff>=0.6",
     "mypy>=1.8",
     "pyarrow>=14.0.0",
     "openpyxl>=3.1.0",
+    # They write the MATLAB files of the tests.
     "scipy>=1.10.0",
+    "h5py>=3.8.0",
     # Dev/test-only parity oracle (read-only); MUST NOT be a runtime dependency.
     "nirs4all",
     "nirs4all-formats>=0.6,<0.7",

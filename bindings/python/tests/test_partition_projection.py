@@ -157,9 +157,9 @@ def test_public_routes_delegate_storage_selection_to_native(monkeypatch):
     monkeypatch.setattr(nio, "load_summary", transport)
     nio.load("transport.csv", target="assembled")
     package = nio.load("transport.csv", target="package")
-    monkeypatch.setattr(nio, "_native_load_rows", lambda *args, **kwargs: assembled_rows(transport(**kwargs)))
+    monkeypatch.setattr(nio, "_native_load_rows", lambda request, **kwargs: assembled_rows(transport(**kwargs)))
     nio.load("transport.csv", target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert calls == [{}, {}, {}]
+    assert calls == [{}, {}, {"limits": None, "tables": []}]
     assert isinstance(package, DatasetPackage)
 
 

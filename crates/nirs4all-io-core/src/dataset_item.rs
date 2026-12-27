@@ -14,6 +14,9 @@ type Result<T> = std::result::Result<T, String>;
 /// One matrix as a host writes it: a list of rows, where null is a missing value.
 pub type Matrix = Vec<Vec<Option<f64>>>;
 
+/// The name of a dataset of arrays that its user does not name. A run refuses an empty one.
+pub const ARRAY_NAME: &str = "array_dataset";
+
 /// The dataset of a run, and what its user must know.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DatasetItem {
@@ -27,12 +30,29 @@ pub struct DatasetItem {
 ///
 /// # Errors
 /// When a field has another type, or when the matrices are not those of the sources.
-pub fn declared_rows(mut rows: Map<String, Value>, matrices: Vec<Matrix>) -> Result<FileRows> {
-    let shapes = matrices
-        .iter()
-        .enumerate()
-        .map(|(number, matrix)| shape(number, matrix))
-        .collect::<Result<Vec<_>>>()?;
+pub fn declared_rows(rows: Map<String, Value>, matrices: Vec<Matrix>) -> Result<FileRows> {
+    let shapes = matrices.iter().enumerate();
+    let shapes = shapes.map(|(number, matrix)| shape(number, matrix));
+    let rows = rows_of_shapes(rows, &shapes.collect::<Result<Vec<_>>>()?)?;
+    let values = matrices.into_iter().map(|matrix| {
+        let cells = matrix.into_iter().flatten();
+        cells.map(|cell| cell.unwrap_or(f64::NAN)).collect()
+    });
+    Ok(FileRows {
+        rows,
+        matrices: values.collect(),
+        warnings: vec![],
+    })
+}
+
+/// [`declared_rows`] for a host that keeps its matrices, from their numbers of rows and of columns.
+///
+/// # Errors
+/// Those of [`declared_rows`].
+pub fn rows_of_shapes(
+    mut rows: Map<String, Value>,
+    shapes: &[(usize, usize)],
+) -> Result<DatasetRows> {
     let sources = rows.entry("sources").or_insert(Value::Null);
     if sources.is_null() {
         *sources = shapes.iter().map(|_| json!({})).collect();
@@ -45,7 +65,7 @@ pub fn declared_rows(mut rows: Map<String, Value>, matrices: Vec<Matrix>) -> Res
             shapes.len()
         ));
     }
-    for (number, (source, shape)) in sources.iter_mut().zip(&shapes).enumerate() {
+    for (number, (source, shape)) in sources.iter_mut().zip(shapes).enumerate() {
         let source = source.as_object_mut();
         let source = source.ok_or("a source is an object with its `name` and its `headers`")?;
         let headers = source.get("headers").and_then(Value::as_array);
@@ -58,15 +78,11 @@ pub fn declared_rows(mut rows: Map<String, Value>, matrices: Vec<Matrix>) -> Res
         }
         source.insert("shape".into(), json!(shape));
     }
-    let values = matrices.into_iter().map(|matrix| {
-        let cells = matrix.into_iter().flatten();
-        cells.map(|cell| cell.unwrap_or(f64::NAN)).collect()
-    });
-    Ok(FileRows {
-        rows: read_rows(rows)?,
-        matrices: values.collect(),
-        warnings: vec![],
-    })
+    let mut rows = read_rows(rows)?;
+    if rows.name.is_empty() {
+        rows.name = ARRAY_NAME.into();
+    }
+    Ok(rows)
 }
 
 fn read_rows(rows: Map<String, Value>) -> Result<DatasetRows> {

@@ -620,6 +620,8 @@ pub struct SourceSpec {
     pub key: Value,
     pub columns: Vec<ColumnRole>,
     pub strict_columns: bool,
+    /// A column of texts that `rest` would make a feature is metadata, and a warning names it.
+    pub text_is_metadata: bool,
     pub columns_from_map: bool,
     pub join: Option<JoinSpec>,
     pub params: LoadingParams,
@@ -672,6 +674,7 @@ impl SourceSpec {
             key: m.get("key").cloned().unwrap_or(Value::Null),
             columns,
             strict_columns: bool_default(m, "strict_columns", true),
+            text_is_metadata: bool_default(m, "text_is_metadata", false),
             columns_from_map: from_map,
             join,
             params: LoadingParams::from_value(m.get("params"))?,
@@ -717,6 +720,9 @@ impl SourceSpec {
         }
         if !self.strict_columns {
             out.insert("strict_columns".into(), Value::Bool(false));
+        }
+        if self.text_is_metadata {
+            out.insert("text_is_metadata".into(), Value::Bool(true));
         }
         if let Some(j) = &self.join {
             out.insert("join".into(), j.to_value());
@@ -1045,6 +1051,17 @@ pub struct AggregateSpec {
 }
 
 impl AggregateSpec {
+    /// Refuse a threshold that the scores do not have.
+    ///
+    /// # Errors
+    /// When outliers are left out with another threshold than 0.95.
+    pub fn refuse_other_threshold(&self) -> Result<(), SpecError> {
+        if self.exclude_outliers && self.outlier_threshold != 0.95 {
+            return Err(SpecError::new(format!("aggregate.outlier_threshold: {} is not supported; the scores per sample always use 0.95", self.outlier_threshold)));
+        }
+        Ok(())
+    }
+
     pub(crate) fn from_value(d: Option<&Value>) -> Result<Option<Self>, SpecError> {
         let Some(d) = d.filter(|v| !v.is_null()) else {
             return Ok(None);

@@ -432,9 +432,10 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
     }
 
     let aggregate = package.aggregate.as_ref();
-    if let Some(other) = aggregate.filter(|by| by.exclude_outliers && by.outlier_threshold != 0.95)
-    {
-        return Err(format!("aggregate.outlier_threshold: {} is not supported; the scores per sample always use 0.95", other.outlier_threshold));
+    if let Some(aggregate) = aggregate {
+        aggregate
+            .refuse_other_threshold()
+            .map_err(|error| error.message)?;
     }
     let own_names = !first.sources.iter().all(|(id, _)| is_key(id));
     let source = |(source, bands): (usize, &FileBands)| {

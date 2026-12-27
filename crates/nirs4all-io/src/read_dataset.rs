@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! One request that gives the dataset of a run, for every language: files, a folder, a
 //! configuration, or the arrays of the host.
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use nirs4all_io_core::dataset_item::{
-    dataset_item, declare_over, declared_rows, DatasetItem, Matrix,
+    dataset_item, declare_over, declared_rows, DatasetItem, Matrix, ARRAY_NAME,
 };
-use nirs4all_io_core::spec::normalize::canonical_key;
+use nirs4all_io_core::file_rows::FileRows;
+use nirs4all_io_core::materialize::InMemorySource;
+use nirs4all_io_core::pyfmt::{py_repr_str, py_str_scalar, py_truthy};
+use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key};
 use nirs4all_io_core::spec::{enums::Role, DatasetSpec, SpecError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::api::{load_rows, to_spec, to_spec_beside, Input, LoadLimits};
+use crate::materialize::assemble::{is_glob, scoped_pattern};
+use crate::settings::{declare_settings, settle, take_settings};
 
 type Result<T> = std::result::Result<T, SpecError>;
 
@@ -30,10 +35,15 @@ pub struct DatasetRequest {
     pub base_dir: Option<PathBuf>,
     /// The column of the target when `input` is one table.
     pub target: Option<String>,
+    /// The columns of metadata of this table, a name or a list, beside `target`. They are never
+    /// features.
+    pub metadata: Option<Value>,
     /// The profiles of file names that scan a folder.
     pub conventions: Option<Vec<String>>,
+    /// What every source measures, as `absorbance`, in place of what the files say.
+    pub signal_type: Option<String>,
     /// The fields of [`DatasetRows`](nirs4all_io_core::dataset_rows::DatasetRows). With `input`, they
-    /// replace those of the files.
+    /// replace those of the files, and [`settle`] says how `repetition` and `aggregate` go together.
     pub rows: Map<String, Value>,
     /// One matrix for each source: its rows, where null is a missing value.
     pub matrices: Vec<Matrix>,
@@ -45,28 +55,14 @@ pub struct DatasetRequest {
 /// When the files or the arrays give no dataset with paired rows.
 pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
     let error = |message: String| SpecError::new(message);
-    let Some(input) = &request.input else {
-        let only = "a file has one: write the values in `rows.targets`";
-        if request.target.is_some() {
-            return Err(error(format!(
-                "`target` names the column of a target, and {only}"
-            )));
-        }
-        if request.matrices.is_empty() {
-            return Err(error(
-                "a dataset needs `input`, the path of its files, or `matrices`".into(),
-            ));
-        }
-        let rows = declared_rows(request.rows, request.matrices).map_err(error)?;
-        return dataset_item(rows).map_err(error);
-    };
-    if !request.matrices.is_empty() {
-        let detail =
-            "write `input` or `matrices`: a dataset has its numbers from files or from arrays";
-        return Err(error(detail.into()));
-    }
-    if let Some(record) = written_record(input, request.base_dir.as_deref())? {
-        let declared = request.target.is_some() || request.rows.keys().any(|key| key != "name");
+    let input = request
+        .input
+        .as_ref()
+        .filter(|_| request.matrices.is_empty());
+    let record = input.map(|input| written_record(input, request.base_dir.as_deref()));
+    if let Some(record) = record.transpose()?.flatten() {
+        let columns = request.target.is_some() || request.metadata.is_some();
+        let declared = columns || request.rows.keys().any(|key| key != "name");
         if declared {
             let detail = "this file is the record of a dataset, which holds its targets, its names and its metadata: change them there";
             return Err(error(detail.into()));
@@ -74,18 +70,103 @@ pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
         let (item, warnings) = (json!({"dataset": record}), vec![]);
         return Ok(DatasetItem { item, warnings });
     }
-    let mut warnings = Vec::new();
-    let (spec, declared_name) = specification(&request, input, &mut warnings)?;
-    refuse_incomplete_validation(&spec)?;
-    let name = request.rows.get("name").and_then(Value::as_str);
-    let name = name.map(str::to_string).or(declared_name);
     // The user names these files, so no budget stops a large one.
-    let limits = LoadLimits::unlimited();
-    let input = Input::Spec(spec.to_value());
-    let mut read = load_rows(&input, None, name.as_deref(), limits, vec![])?;
-    read.warnings.splice(..0, warnings);
-    declare_over(&mut read, request.rows).map_err(error)?;
+    let read = read_rows(request, vec![], LoadLimits::unlimited())?;
     dataset_item(read).map_err(error)
+}
+
+/// What the rows of a request declare, and the matrix of each source. An input with the name of one
+/// of `tables`, which the host holds, reads this table and no file.
+///
+/// # Errors
+/// When the files or the arrays give no dataset with paired rows.
+pub fn read_rows(
+    request: DatasetRequest,
+    tables: Vec<InMemorySource>,
+    limits: LoadLimits,
+) -> Result<FileRows> {
+    let error = |message: String| SpecError::new(message);
+    let signal = request.signal_type.clone();
+    let mut read = if request.input.is_none() {
+        let only = "a file has one: write the values in `rows.targets`";
+        if request.target.is_some() {
+            return Err(error(format!(
+                "`target` names the column of a target, and {only}"
+            )));
+        }
+        if request.metadata.is_some() {
+            return Err(error(
+                "`metadata` names columns of a file: write the values in `rows.metadata`".into(),
+            ));
+        }
+        if request.matrices.is_empty() {
+            return Err(error(
+                "a dataset needs `input`, the path of its files, or `matrices`".into(),
+            ));
+        }
+        declared_rows(request.rows, request.matrices).map_err(error)?
+    } else {
+        let names = tables.iter().map(|table| table.name.clone());
+        let (request, warnings) = describe(request, &names.collect::<Vec<_>>())?;
+        let spec = Input::Spec(request.input.unwrap_or_default());
+        let mut read = load_rows(&spec, None, None, limits, tables)?;
+        read.warnings.splice(..0, warnings);
+        let mut declared = request.rows;
+        let rows = &read.rows;
+        let own = rows.repetition.as_ref().or_else(|| rows.specimen_column());
+        settle(&mut declared, own.map(String::as_str))?;
+        declare_over(&mut read, declared).map_err(error)?;
+        warn_about_paired_sources(&mut read);
+        read
+    };
+    if let Some(signal) = signal {
+        for source in &mut read.rows.sources {
+            source.signal = Some(signal.clone());
+        }
+    }
+    Ok(read)
+}
+
+/// What a request with an `input` names, without reading its data: the same request with a
+/// specification as its `input`, whose paths are absolute. Its `rows` have the name of the dataset and
+/// the settings of the configuration, unless the request declares others. The second value has the
+/// warnings. `tables` are the names of the tables that the host holds.
+///
+/// # Errors
+/// When the input is no valid configuration.
+pub fn describe(
+    request: DatasetRequest,
+    tables: &[String],
+) -> Result<(DatasetRequest, Vec<String>)> {
+    if !request.matrices.is_empty() {
+        let detail =
+            "write `input` or `matrices`: a dataset has its numbers from files or from arrays";
+        return Err(SpecError::new(detail));
+    }
+    let mut warnings = Vec::new();
+    let mut found = specification(&request, &mut warnings)?;
+    if found.spec.sources.is_empty() {
+        return Err(SpecError::new("The dataset configuration names no data: declare for example 'train_x', 'test_x', 'sources' or 'folder'"));
+    }
+    if found.spec.repetitions.is_none() {
+        refuse_incomplete_validation(&found.spec)?;
+    }
+    let mut spec = found.spec.to_value();
+    absolute_paths(&mut spec, &absolute(&found.base)?, tables);
+    let name = found.name;
+    let name = name.unwrap_or_else(|| name_of_files(&spec, tables));
+    found.settings.insert("name".into(), name.into());
+    let mut declared = request.rows;
+    declared.retain(|key, value| key != "name" || value.as_str() != Some(""));
+    declare_settings(&mut found.settings, declared);
+    spec["name"] = found.settings["name"].clone();
+    let described = DatasetRequest {
+        input: Some(spec),
+        signal_type: request.signal_type,
+        rows: found.settings,
+        ..Default::default()
+    };
+    Ok((described, warnings))
 }
 
 /// The record that a file holds, `nirs4all.dataset.v1` or a later one.
@@ -100,42 +181,55 @@ fn written_record(input: &Value, base: Option<&Path>) -> Result<Option<Value>> {
     }))
 }
 
-/// The specification of an input with absolute paths, and the name of the dataset.
-fn specification(
-    request: &DatasetRequest,
-    input: &Value,
-    warnings: &mut Vec<String>,
-) -> Result<(DatasetSpec, Option<String>)> {
+/// What the input of a request names.
+struct Named {
+    spec: DatasetSpec,
+    /// The folder of its relative paths.
+    base: PathBuf,
+    /// The settings of a configuration, which its specification no longer has.
+    settings: Map<String, Value>,
+    /// The name of the dataset. Without one, its files give it.
+    name: Option<String>,
+}
+
+fn specification(request: &DatasetRequest, warnings: &mut Vec<String>) -> Result<Named> {
+    let input = request.input.as_ref().unwrap_or(&Value::Null);
     let conventions = request.conventions.as_deref();
     let given = request.base_dir.clone().unwrap_or_default();
     let stem = |path: &Path| Some(path.file_stem()?.to_string_lossy().into_owned());
-    let (spec, base, name) = match input {
-        Value::String(path) => {
-            let path = given.join(path);
+    let named = |(spec, base): (DatasetSpec, PathBuf), name: Option<String>| Named {
+        spec,
+        base,
+        settings: Map::new(),
+        name,
+    };
+    let found = match input {
+        Value::String(written) => {
+            let path = given.join(written);
             if !path.exists() {
                 return Err(SpecError::new(format!(
                     "there is no file `{}`",
                     path.display()
                 )));
             }
-            let base = path.parent().unwrap_or(Path::new("")).to_path_buf();
             if let Some(config) = configuration(&path)? {
-                say_unknown_keys(&config, warnings);
-                let base = request.base_dir.as_ref().map_or(base, |_| given);
-                let spec = to_spec_beside(&config, &base, conventions, None)?;
-                let name = spec.name.clone().filter(|name| !name.is_empty());
-                (spec, base, name.or_else(|| stem(&path)))
+                let folder = path.parent().unwrap_or(Path::new(""));
+                let base = request.base_dir.as_deref().unwrap_or(folder);
+                let mut found = configured(&config, base, conventions, warnings)?;
+                found.name = found.name.or_else(|| stem(&path));
+                found
             } else {
                 let input = Input::Path(path.to_string_lossy().into_owned());
                 let (spec, base) = to_spec(&input, conventions, None)?;
                 match &request.target {
-                    None => (spec, base, None),
+                    None if path.is_dir() => named((spec, base), Some(folder_name(written))),
+                    None => named((spec, base), stem(&path)),
                     Some(target) => {
                         // The reading of the file has found its delimiter and its decimal mark.
                         let params = spec.to_value()["sources"][0]["params"].take();
-                        let config = json!({"train_x": path, "target_column": target, "train_x_params": params});
+                        let config = json!({"train_x": path.file_name().map(|name| name.to_string_lossy()), "target_column": target, "metadata_columns": request.metadata, "train_x_params": params});
                         let spec = to_spec_beside(&config, &base, conventions, None)?;
-                        (spec, base, stem(&path))
+                        named((spec, base), stem(&path))
                     }
                 }
             }
@@ -148,13 +242,17 @@ fn specification(
                 Ok(given.join(path).to_string_lossy().into_owned())
             };
             let input = Input::Paths(paths.iter().map(path).collect::<Result<_>>()?);
-            let (spec, base) = to_spec(&input, conventions, None)?;
-            (spec, base, None)
+            named(to_spec(&input, conventions, None)?, None)
         }
-        Value::Object(_) => {
-            say_unknown_keys(input, warnings);
-            let spec = to_spec_beside(input, &given, conventions, None)?;
-            (spec, given, None)
+        Value::Object(config) => {
+            let mut found = configured(input, &given, conventions, warnings)?;
+            let folder = apply_key_aliases(config);
+            let folder = folder
+                .get("folder")
+                .filter(|_| !folder.contains_key("sources"));
+            let folder = folder.and_then(Value::as_str).map(folder_name);
+            found.name = found.name.or(folder);
+            found
         }
         _ => {
             return Err(SpecError::new(
@@ -168,9 +266,94 @@ fn specification(
         let detail = "`target` names a column of one table: a configuration writes `target_column`";
         return Err(SpecError::new(detail));
     }
-    let mut spec = spec.to_value();
-    absolute_paths(&mut spec, &base);
-    Ok((DatasetSpec::from_value(&spec)?, name))
+    if request.metadata.is_some() && (request.target.is_none() || !alone) {
+        let detail = "`metadata` names columns of one table, beside `target`: a configuration writes `metadata_columns`";
+        return Err(SpecError::new(detail));
+    }
+    Ok(found)
+}
+
+/// The specification of a configuration in the folder `base`.
+fn configured(
+    config: &Value,
+    base: &Path,
+    conventions: Option<&[String]>,
+    warnings: &mut Vec<String>,
+) -> Result<Named> {
+    let mut config = config.as_object().cloned().unwrap_or_default();
+    say_unknown_keys(&config, warnings);
+    read_group_by(&mut config, warnings);
+    let base = absolute(base)?;
+    let keys = apply_key_aliases(&config);
+    let mut spec = to_spec_beside(&config.into(), &base, conventions, None)?;
+    let settings = take_settings(&keys, &mut spec)?;
+    let name = keys.get("name").filter(|name| !name.is_null());
+    let name = name.map(py_str_scalar).filter(|name| !name.is_empty());
+    Ok(Named {
+        spec,
+        base,
+        settings,
+        name,
+    })
+}
+
+/// A folder from the root, so that its files are found from any other one.
+fn absolute(folder: &Path) -> Result<PathBuf> {
+    let folder = match folder.as_os_str().is_empty() {
+        true => Path::new("."),
+        false => folder,
+    };
+    std::path::absolute(folder)
+        .map_err(|error| SpecError::new(format!("the folder `{}`: {error}", folder.display())))
+}
+
+/// The name of a dataset from its folder, as the user writes it: `My Folder` is `my_folder`.
+fn folder_name(folder: &str) -> String {
+    let mut parts = Path::new(folder).components();
+    let Some(last) = parts.rfind(|part| !matches!(part, Component::CurDir)) else {
+        return "Unknown_dataset".into();
+    };
+    let last = last.as_os_str().to_string_lossy();
+    let letter = |letter: char| {
+        if letter.is_alphanumeric() {
+            letter
+        } else {
+            '_'
+        }
+    };
+    last.chars().map(letter).collect::<String>().to_lowercase()
+}
+
+/// The name of a dataset from its first file of spectra and the folder of this file.
+fn name_of_files(spec: &Value, tables: &[String]) -> String {
+    let sources = spec["sources"].as_array().into_iter().flatten();
+    let spectra = sources.filter(|source| {
+        ["features", "mixed"]
+            .iter()
+            .any(|role| source["role"] == *role)
+    });
+    let mut files = spectra.filter_map(|source| match &source["input"] {
+        Value::Array(files) => files.first()?.as_str(),
+        file => file.as_str(),
+    });
+    let Some(file) = files.find(|file| !tables.iter().any(|table| table == file)) else {
+        return ARRAY_NAME.into();
+    };
+    let file = Path::new(file);
+    let folder = file.parent().unwrap_or(Path::new(""));
+    // A folder that ends with `..` has its name on the disk only.
+    let real = folder
+        .file_name()
+        .is_none()
+        .then(|| folder.canonicalize().ok());
+    let folder = real.flatten().unwrap_or_else(|| folder.to_path_buf());
+    let text =
+        |name: Option<&std::ffi::OsStr>| name.map(|name| name.to_string_lossy().into_owned());
+    format!(
+        "{}_{}",
+        text(folder.file_name()).unwrap_or_default(),
+        text(file.file_stem()).unwrap_or_default()
+    )
 }
 
 fn configuration_suffix(path: &Path) -> Option<String> {
@@ -200,30 +383,63 @@ fn configuration(path: &Path) -> Result<Option<Value>> {
     Ok(Some(config))
 }
 
-/// Say which keys change nothing, and what `group_by` does here.
-fn say_unknown_keys(config: &Value, warnings: &mut Vec<String>) {
-    let written = config.as_object().into_iter().flatten();
+/// Say which keys change nothing.
+fn say_unknown_keys(config: &Map<String, Value>, warnings: &mut Vec<String>) {
+    let written = config.iter();
     let written = written.filter(|(key, value)| !value.is_null() && !key.starts_with('_'));
     let written = written.map(|(key, _)| key.as_str());
-    let written = written.filter(|key| !NOTES.contains(key));
-    let mut unknown = Vec::new();
-    for key in written {
-        if key.to_lowercase().replace('_', "") == "groupby" {
-            warnings.push(format!("The dataset key '{key}' is read as 'aggregate': the results also give the scores of the joined predictions of the rows with one value in this column. No spectrum is averaged. To keep groups together in the folds, write `group_by` beside `split` in the recipe."));
-        } else if canonical_key(key).is_none() {
-            unknown.push(format!("'{key}'"));
-        }
-    }
+    let unknown = written.filter(|key| !NOTES.contains(key) && canonical_key(key).is_none());
+    let unknown = unknown.map(|key| format!("'{key}'")).collect::<Vec<_>>();
     if !unknown.is_empty() {
         warnings.push(format!("The dataset key(s) {} have no effect. Settings of a dataset are for example 'global_params', 'train_x_params', 'repetition', 'task_type' and 'signal_type'.", unknown.join(", ")));
     }
 }
 
-/// Put the folder before each relative path of a specification.
-fn absolute_paths(spec: &mut Value, base: &Path) {
+/// Say what `group_by` does here, because beside `split` the same word names the groups that the folds
+/// keep whole. It is another name of `aggregate`, and is left out when it is no column or when
+/// `aggregate` names another one.
+fn read_group_by(config: &mut Map<String, Value>, warnings: &mut Vec<String>) {
+    let is_group_by = |key: &str| key.to_lowercase().replace('_', "") == "groupby";
+    let mut written = config.iter();
+    let Some((key, column)) = written.find(|(key, column)| is_group_by(key) && py_truthy(column))
+    else {
+        return;
+    };
+    let others = config
+        .iter()
+        .filter(|(other, by)| *other != key && !by.is_null());
+    let mut others = others.filter(|(other, _)| canonical_key(other) == Some("aggregate"));
+    let read = column.is_string() && others.all(|(_, by)| by == column);
+    let effect = if read {
+        "is read as 'aggregate': the results also give the scores of the joined predictions of the rows with one value in this column. No spectrum is averaged. The folds keep these rows together only if the dataset has no other 'repetition'"
+    } else {
+        "is not used: it is another name of 'aggregate', which takes one column"
+    };
+    warnings.push(format!("The dataset key '{key}' {effect}. To keep groups together in the folds, write `group_by` beside `split` in the recipe."));
+    if !read {
+        config.retain(|key, _| !is_group_by(key));
+    }
+}
+
+/// Say how the rows of several sources are paired when a column describes them.
+fn warn_about_paired_sources(read: &mut FileRows) {
+    let rows = &read.rows;
+    let column = rows.aggregate.as_ref().map(|how| how.column.as_str());
+    if let Some(column) = column.filter(|column| *column != "y" && rows.sources.len() > 1) {
+        read.warnings.push(format!("{} describes the rows of all {} sources of dataset {}. The sources are paired by position: row i must be the same scan of the same sample in each source. The loader cannot check this.", py_repr_str(column), rows.sources.len(), py_repr_str(&rows.name)));
+    }
+}
+
+/// Put the folder before each relative path of a specification, but not before the name of a table.
+fn absolute_paths(spec: &mut Value, base: &Path, tables: &[String]) {
     let absolute = |path: &mut Value| {
-        if let Some(text) = path.as_str().filter(|text| !text.contains("://")) {
-            *path = base.join(text).to_string_lossy().into();
+        let file = |text: &&str| !text.contains("://") && !tables.iter().any(|table| table == text);
+        if let Some(text) = path.as_str().filter(file) {
+            let whole = base.join(text);
+            *path = match is_glob(text) && !whole.exists() {
+                true => scoped_pattern(text, base).into(),
+                false => whole.to_string_lossy().into(),
+            };
         }
     };
     let input = |holder: &mut Value| match &mut holder["input"] {
