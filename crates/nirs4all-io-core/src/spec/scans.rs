@@ -34,6 +34,9 @@ pub(super) fn expand(config: &Map<String, Value>) -> Result<Option<Value>> {
     let former = config_of("repetition_spec").or(nested);
     let former = former.or_else(|| config_of("relations").or(config_of("representations")));
     if own.is_none() && former.is_none() {
+        if config_of("fit_influence").is_some() {
+            return refuse("`fit_influence` says how the rows of a sample weigh, and this dataset joins no scans. Remove it");
+        }
         return Ok(None);
     }
     let sources = aliased.get("sources").and_then(Value::as_array);
