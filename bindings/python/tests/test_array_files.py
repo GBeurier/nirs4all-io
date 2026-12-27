@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 """A configuration can name NumPy and MATLAB files; alone or in a folder they are refused."""
 
+import json
+
 import numpy as np
 import pytest
 
@@ -160,3 +162,16 @@ def test_a_resolved_specification_loads_from_any_place(tmp_path):
     for source in (tmp_path, tmp_path / "d.json", tmp_path / "Xcal.csv"):
         assert nio.to_spec(source, resolve=True)["sources"][0]["input"] == expected
     assert nio.to_spec({"train_x": "Xcal.csv"}, resolve=True, base_dir=tmp_path)["sources"][0]["input"] == expected
+
+
+def test_every_form_of_a_configuration_takes_its_files_from_the_given_folder(tmp_path, monkeypatch):
+    for place, value in (("data", 1.5), ("elsewhere", 9.5)):
+        (tmp_path / place).mkdir()
+        (tmp_path / place / "x.csv").write_text(f"a\n{value}\n")
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    keys = {"train_x": "x.csv", "train_y": np.array([3.5])}
+    (tmp_path / "elsewhere/keys.json").write_text(json.dumps({"train_x": "x.csv"}))
+    for config in (keys, {"train_x": "x.csv"}, {"sources": [{"id": "x", "role": "features", "input": "x.csv"}]}, tmp_path / "elsewhere/keys.json"):
+        read = nio.load(config, target="dataset_package", base_dir=tmp_path / "data").to_assembled().blocks
+        assert next(iter(read.values())).X[0].tolist() == [[1.5]]
+        assert nio.load_rows(config, base_dir=tmp_path / "data")[1][0].tolist() == [[1.5]]
