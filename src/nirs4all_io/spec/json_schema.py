@@ -44,6 +44,7 @@ DATASET_SPEC_SCHEMA: dict[str, Any] = {
         "folds": {"$ref": "#/$defs/folds"},
         "aggregate": {"type": "object", "properties": {"by": {"type": "string"}, "method": {"enum": ["mean", "median", "vote", "robust_mean"]}, "exclude_outliers": {"type": "boolean"}, "outlier_threshold": {"type": "number"}}},
         "repetition": {"type": "string"},
+        "repetitions": {"type": "object"},
         "params": {"$ref": "#/$defs/params"},
         "validation": {"type": "object"},
     },

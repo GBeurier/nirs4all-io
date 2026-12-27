@@ -1150,6 +1150,8 @@ pub struct DatasetSpec {
     pub folds: Option<FoldsSpec>,
     pub aggregate: Option<AggregateSpec>,
     pub repetition: Option<String>,
+    /// How the scans of the sources are joined by sample: see [`crate::source_scans::Repetitions`].
+    pub repetitions: Option<Value>,
     pub params: LoadingParams,
     pub validation: ValidationSpec,
 }
@@ -1206,6 +1208,7 @@ impl DatasetSpec {
             folds: FoldsSpec::from_value(m.get("folds"))?,
             aggregate: AggregateSpec::from_value(m.get("aggregate"))?,
             repetition: column_name(m.get("repetition"), "repetition")?,
+            repetitions: m.get("repetitions").filter(|how| how.is_object()).cloned(),
             params: LoadingParams::from_value(m.get("params"))?,
             validation: ValidationSpec::from_value(m.get("validation"))?,
         })
@@ -1249,6 +1252,9 @@ impl DatasetSpec {
         }
         if let Some(rep) = self.repetition.as_ref().filter(|s| !s.is_empty()) {
             out.insert("repetition".into(), Value::from(rep.clone()));
+        }
+        if let Some(how) = &self.repetitions {
+            out.insert("repetitions".into(), how.clone());
         }
         if !self.params.is_empty_value() {
             out.insert("params".into(), self.params.to_value());

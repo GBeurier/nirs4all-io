@@ -26,6 +26,8 @@ positional row labels.
 
 from __future__ import annotations
 
+import json
+import warnings
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
 from datetime import date, datetime
@@ -67,13 +69,13 @@ _JSON_SCHEMA = "nirs4all.multimodal-dataset"
 _JSON_SCHEMA_VERSION = 1
 
 
-def _identities(values: Sequence[str], label: str) -> tuple[str, ...]:
+def _identities(values: Sequence[str], label: str, *, unique: bool = True) -> tuple[str, ...]:
     if isinstance(values, (str, bytes, Mapping)):
         raise ValueError(f"{label} must be a sequence of sample IDs, not a string")
     ids = tuple(values)
     if any(not isinstance(value, str) or not value.strip() for value in ids):
         raise ValueError(f"{label} must contain non-empty string IDs")
-    if len(set(ids)) != len(ids):
+    if unique and len(set(ids)) != len(ids):
         raise ValueError(f"{label} contains duplicate sample IDs")
     return ids
 
@@ -392,6 +394,10 @@ class TensorSource:
     as ``np.empty((0, height, width, 3))`` for an absent RGB source.
     NumPy masked arrays are rejected; use a plain array and ``presence_mask``
     so that missingness cannot be lost during array conversion.
+
+    A table with several scans of a sample repeats its ID in ``sample_ids``, and
+    ``repetition_ids`` names them. ``MultimodalDataset`` joins such tables with
+    ``repetitions``, and refuses them without it.
     """
 
     values: np.ndarray = field(repr=False)
@@ -402,10 +408,12 @@ class TensorSource:
     axis_units: Mapping[str, str | None] | None = field(default=None, kw_only=True)
     axis_coordinates: Mapping[str, Sequence[Any] | np.ndarray] | None = field(default=None, kw_only=True)
     presence_mask: Sequence[bool] | np.ndarray | None = field(default=None, kw_only=True, repr=False)
+    repetition_ids: Sequence[str] | None = field(default=None, kw_only=True)
     _borrow_values: InitVar[bool] = field(default=False, kw_only=True)
 
     def __post_init__(self, _borrow_values: bool) -> None:
-        ids = _identities(self.sample_ids, "source sample_ids")
+        ids = _identities(self.sample_ids, "source sample_ids", unique=False)
+        repetitions = _experimental_labels(self.repetition_ids, len(ids), "source repetition_ids")
         if self.representation_id not in _AXES:
             raise ValueError(f"Unsupported in-memory representation_id: {self.representation_id!r}")
         expected_axes = _AXES[self.representation_id]
@@ -458,11 +466,12 @@ class TensorSource:
         object.__setattr__(self, "axis_units", units)
         object.__setattr__(self, "axis_coordinates", coordinates)
         object.__setattr__(self, "presence_mask", presence)
+        object.__setattr__(self, "repetition_ids", repetitions)
 
     def take(self, sample_ids: Sequence[str]) -> TensorSource:
         """Select and reorder rows by ID, preserving every non-sample axis."""
         ids = _identities(sample_ids, "selection sample_ids")
-        lookup = {sample_id: index for index, sample_id in enumerate(self.sample_ids)}
+        lookup = {sample_id: index for index, sample_id in enumerate(_identities(self.sample_ids, "source sample_ids"))}
         missing = set(ids) - lookup.keys()
         if missing:
             raise ValueError(f"Unknown sample IDs in source selection: {sorted(missing)}")
@@ -479,8 +488,20 @@ class TensorSource:
         return (
             _restore_tensor_source,
             (self.values, self.sample_ids, self.representation_id, self.axes, self.feature_names,
-             dict(self.axis_units or {}), dict(self.axis_coordinates or {}), self.presence_mask, str(self.values.dtype)),
+             dict(self.axis_units or {}), dict(self.axis_coordinates or {}), self.presence_mask, str(self.values.dtype), self.repetition_ids),
         )
+
+    def _to_record(self, name: str, array: dict[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "name": name, "sample_ids": list(self.sample_ids),
+            "representation_id": self.representation_id,
+            "axes": list(self.axes or ()),
+            "feature_names": None if self.feature_names is None else list(self.feature_names),
+            "axis_units": dict(self.axis_units or {}),
+            "axis_coordinates": {axis: list(values) for axis, values in (self.axis_coordinates or {}).items()},
+            "array": _array_to_dict(self.values) if array is None else array,
+            "presence_mask": _array_to_dict(np.asarray(self.presence_mask)),
+        }
 
     def descriptor(self, source_id: str) -> dict[str, Any]:
         """Describe a source without feature values or variable presence flags."""
@@ -579,6 +600,19 @@ class MultimodalDataset:
 
     ``metadata`` holds named text columns, one text or None for each sample. A
     recipe can branch on them; they are never features.
+
+    ``repetitions`` joins sources that measured a sample another number of times.
+    Each source then repeats the ID of a sample for each of its scans, and the other
+    arguments have one cell for each sample. ``join`` is ``"mean"``, ``"median"``,
+    ``"combinations"``, ``"columns"`` or ``"rows"``; ``"combinations"`` takes ``limit``
+    and ``seed``. The dataset has the joined rows, where the sample is the independent
+    unit::
+
+        MultimodalDataset(
+            {"mir": TensorSource(mir, ["a", "a", "b", "b"], representation_id="signal_1d"),
+             "raman": TensorSource(raman, ["a", "a", "a", "b"], representation_id="signal_1d")},
+            sample_ids=["a", "b"], y=[1.0, 2.0], repetitions={"join": "combinations"},
+        )
     """
 
     def __init__(
@@ -597,10 +631,19 @@ class MultimodalDataset:
         partitions: Sequence[str] | np.ndarray | None = None,
         name: str = "multimodal",
         metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,
+        repetitions: Mapping[str, Any] | None = None,
     ) -> None:
         ids = _identities(sample_ids, "dataset sample_ids")
         if not sources:
             raise ValueError("At least one named source is required")
+        if repetitions is not None:
+            samples = MultimodalDataset(
+                {"samples": TensorSource(np.zeros((len(ids), 1)), ids, representation_id="tabular_numeric")},
+                sample_ids=ids, y=y, target_names=target_names, target_mask=target_mask, task_type=task_type, groups=groups,
+                independent_unit_ids=independent_unit_ids, repetition_ids=repetition_ids, partitions=partitions, name=name, metadata=metadata,
+            )
+            vars(self).update(vars(_joined(samples, sources, repetitions)))
+            return
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Dataset name must be a non-empty string")
         if task_type is not None and (not isinstance(task_type, str) or task_type not in ("regression", "classification")):
@@ -615,6 +658,8 @@ class MultimodalDataset:
                 raise ValueError("Source names must be non-empty strings")
             if not isinstance(source, (TensorSource, RaggedSeriesSource)):
                 raise TypeError(f"Source {source_id!r} must be a TensorSource or RaggedSeriesSource with explicit sample_ids")
+            if len(set(source.sample_ids)) != len(source.sample_ids):
+                raise ValueError(f"Source {source_id!r} contains duplicate sample IDs: say how its scans are joined, for example repetitions={{'join': 'mean'}}")
             actual = set(source.sample_ids)
             if actual - expected or (source_alignment == "strict" and actual != expected):
                 raise ValueError(f"Source {source_id!r} sample IDs do not match the cohort: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")
@@ -907,16 +952,7 @@ class MultimodalDataset:
             "sample_ids": list(self.sample_ids),
             "source_alignment": self.source_alignment,
             "sources": [
-                source._to_record(name) if isinstance(source, RaggedSeriesSource) else {
-                    "name": name, "sample_ids": list(source.sample_ids),
-                    "representation_id": source.representation_id,
-                    "axes": list(source.axes or ()),
-                    "feature_names": None if source.feature_names is None else list(source.feature_names),
-                    "axis_units": dict(source.axis_units or {}),
-                    "axis_coordinates": {axis: list(values) for axis, values in (source.axis_coordinates or {}).items()},
-                    "array": declarations[name] if name in declarations else _array_to_dict(source.values),
-                    "presence_mask": _array_to_dict(np.asarray(source.presence_mask)),
-                }
+                source._to_record(name) if isinstance(source, RaggedSeriesSource) else source._to_record(name, declarations.get(name))
                 for name, source in self.sources.items()
             ],
             "y": None if self.y is None else _array_to_dict(self.y),
@@ -961,6 +997,8 @@ class MultimodalDataset:
         and all must be present. The array storage is borrowed without copying;
         the source retains the backing for the lifetime of the view.
         """
+        if isinstance(payload, Mapping) and payload.get("repetitions") is not None:
+            payload = joined_scans(payload)
         record = _closed_fields(
             payload, {"schema", "schema_version", "name", "sample_ids", "sources", "y", "groups", "partitions"},
             "multimodal dataset", optional=frozenset({"target_names", "target_mask", "task_type", "source_alignment", "independent_unit_ids", "repetition_ids", "metadata"}),
@@ -1031,6 +1069,29 @@ class MultimodalDataset:
         )
 
 
+def joined_scans(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A dataset that has ``repetitions``, or its record, after the join by the rules of IO."""
+    from . import _native
+
+    text, drawn = _native.joined_dataset_json(json.dumps(record, allow_nan=False))
+    if drawn:
+        warnings.warn(drawn, UserWarning, stacklevel=5)
+    joined: dict[str, Any] = json.loads(text)
+    return joined
+
+
+def _joined(samples: MultimodalDataset, sources: Mapping[str, TensorSource | RaggedSeriesSource], repetitions: Mapping[str, Any]) -> MultimodalDataset:
+    """The dataset of the scans of ``sources``, joined by the rules of IO."""
+    def record(name: str, source: Any) -> dict[str, Any]:
+        if not isinstance(source, (TensorSource, RaggedSeriesSource)):
+            raise TypeError(f"Source {name!r} must be a TensorSource with the sample ID of each scan")
+        names = getattr(source, "repetition_ids", None)
+        return {**source._to_record(name), **({} if names is None else {"repetition_ids": list(names)})}
+
+    dataset = {**samples.to_dict(), "sources": [record(name, source) for name, source in sources.items()], "repetitions": dict(repetitions)}
+    return MultimodalDataset.from_dict(dataset)
+
+
 def _restore_tensor_source(
     values: np.ndarray,
     sample_ids: Sequence[str],
@@ -1041,11 +1102,12 @@ def _restore_tensor_source(
     axis_coordinates: Mapping[str, Sequence[Any]],
     presence_mask: np.ndarray,
     dtype: str,
+    repetition_ids: Sequence[str] | None = None,
 ) -> TensorSource:
     return TensorSource(
         np.asarray(values, dtype=dtype), sample_ids, representation_id=representation_id, axes=axes,
         feature_names=feature_names, axis_units=axis_units, axis_coordinates=axis_coordinates,
-        presence_mask=presence_mask,
+        presence_mask=presence_mask, repetition_ids=repetition_ids,
     )
 
 

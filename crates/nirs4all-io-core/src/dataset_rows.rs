@@ -70,6 +70,8 @@ pub struct RowSource {
     pub unit: Option<String>,
     /// The signal that the user or the file declared.
     pub signal: Option<String>,
+    /// The rows of the matrix that the source does not have. Their cells are 0.
+    pub absent: Vec<usize>,
 }
 
 /// Positions are numbers for a host, and text in a file.
@@ -368,7 +370,7 @@ fn by_row(columns: &[Vec<Value>]) -> Value {
 }
 
 /// Read the cells of a target: numbers, or a column with text.
-fn target_column(cells: &[Value]) -> TargetColumn {
+pub(crate) fn target_column(cells: &[Value]) -> TargetColumn {
     match cells.iter().any(Value::is_string) {
         true => {
             let text = |cell: &Value| (!cell.is_null()).then(|| py_str_scalar(cell));
@@ -703,9 +705,14 @@ impl DatasetRows {
         self.sources.iter().enumerate().map(source).collect()
     }
 
-    fn write_sources(&self, ids: &[String]) -> Vec<Value> {
+    /// `order` has the row of the matrices of each row of the record, or None for the same ones.
+    fn write_sources(&self, ids: &[String], order: Option<&[usize]>) -> Vec<Value> {
         let mut sources = self.source_bands();
-        for source in &mut sources {
+        for (source, own) in sources.iter_mut().zip(&self.sources) {
+            let absent = own.absent.iter().collect::<BTreeSet<_>>();
+            let row = |row: usize| order.map_or(row, |order| order[row]);
+            let present = (0..ids.len()).map(|at| !absent.contains(&row(at)));
+            let present = present.collect::<Vec<_>>();
             let columns = source["shape"][1].take();
             source
                 .as_object_mut()
@@ -713,7 +720,7 @@ impl DatasetRows {
             source["representation_id"] = json!("tabular_numeric");
             source["sample_ids"] = json!(ids);
             source["presence_mask"] =
-                json!({"dtype": "bool", "shape": [ids.len()], "values": vec![true; ids.len()]});
+                json!({"dtype": "bool", "shape": [ids.len()], "values": present});
             source["array"] =
                 json!({"dtype": "float64", "shape": [ids.len(), columns], "values": null});
         }
@@ -872,7 +879,10 @@ impl DatasetRows {
             };
             (data["y"], data["target_mask"]) = (y, mask);
         }
-        data["sources"] = json!(self.write_sources(&ids));
+        data["sources"] = json!(self.write_sources(&ids, order.as_deref()));
+        if self.sources.iter().any(|source| !source.absent.is_empty()) {
+            data["source_alignment"] = json!("left");
+        }
         data["partitions"] = text_array(&partitions);
         if let Some(groups) = groups {
             data["groups"] = text_array(&groups);

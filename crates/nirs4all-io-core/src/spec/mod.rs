@@ -9,6 +9,7 @@ pub mod dataset_spec;
 pub mod enums;
 pub mod normalize;
 pub mod role_tagged;
+pub mod scans;
 pub mod selectors;
 mod shorthand;
 pub mod validate;

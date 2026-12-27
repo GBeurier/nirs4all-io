@@ -118,6 +118,9 @@
     "repetition": {
       "type": "string"
     },
+    "repetitions": {
+      "type": "object"
+    },
     "params": {
       "$ref": "#/$defs/params"
     },

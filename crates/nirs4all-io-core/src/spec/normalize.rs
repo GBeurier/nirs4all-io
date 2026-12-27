@@ -1004,6 +1004,12 @@ pub fn canonical_key(key: &str) -> Option<&str> {
         "params",
         "validation",
         "schema_version",
+        // The settings of nirs4all 1.10 that `repetitions` replaces.
+        "repetition_spec",
+        "relations",
+        "representations",
+        "fit_influence",
+        "experimental_relation_pipeline",
     ];
     let known = ROOT_PARAM_KEYS.contains(&key) || OTHERS.contains(&key);
     let alias = alias_map().get(&normalize_key(key));
@@ -1017,6 +1023,9 @@ pub fn normalize_to_spec_dict(config: &Value) -> Result<Value, SpecError> {
         return Ok(config.clone());
     };
     refuse_data_named_twice(map)?;
+    if let Some(spec) = super::scans::expand(map)? {
+        return Ok(spec);
+    }
     let mut aliased = apply_key_aliases(map);
     if super::shorthand::is_short_form(&aliased) {
         aliased = super::shorthand::expand(aliased)?;
