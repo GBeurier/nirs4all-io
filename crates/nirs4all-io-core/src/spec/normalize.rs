@@ -90,6 +90,10 @@ const DATA_KEYS: &[&str] = &[
     "metadata",
 ];
 
+/// The name of `target_column` in a request, which a configuration can write too.
+const TARGET: &str = "target";
+const TARGET_COLUMN: &str = "target_column";
+
 /// Keys of the other forms, with the partition keys that name the same data.
 const OTHER_FORMS: &[(&str, &[&str])] = &[
     ("files", &["train_x", "val_x", "test_x"]),
@@ -463,6 +467,9 @@ pub fn apply_key_aliases(config: &Map<String, Value>) -> Map<String, Value> {
             normalized.insert(mapped.clone(), value.clone());
         }
         normalized.remove(key);
+    }
+    if let Some(column) = normalized.remove(TARGET) {
+        normalized.entry(TARGET_COLUMN).or_insert(column);
     }
     if let Some(name) = normalized.get("task_type").and_then(Value::as_str) {
         if let Some(short) = name.strip_suffix("_classification") {
@@ -1027,7 +1034,7 @@ fn refuse_one_file_for_two_partitions(config: &Map<String, Value>) -> Result<(),
 /// The one name of a root key of a configuration, or `None` for a key without effect.
 pub fn canonical_key(key: &str) -> Option<&str> {
     const OTHERS: &[&str] = &[
-        "target_column",
+        TARGET_COLUMN,
         "metadata_columns",
         "partition",
         "partitions",
@@ -1043,6 +1050,9 @@ pub fn canonical_key(key: &str) -> Option<&str> {
         "fit_influence",
         "experimental_relation_pipeline",
     ];
+    if key == TARGET {
+        return Some(TARGET_COLUMN);
+    }
     let known = ROOT_PARAM_KEYS.contains(&key) || OTHERS.contains(&key);
     let alias = alias_map().get(&normalize_key(key));
     alias.map(String::as_str).or(known.then_some(key))
@@ -1116,7 +1126,7 @@ mod tests {
 
     #[test]
     fn a_key_has_one_name_or_no_effect() {
-        let names = ["Xcal", "repeat_by", "delimiter", "target_column", "colour"];
+        let names = ["Xcal", "repeat_by", "delimiter", "target", "colour"];
         let found = names.map(canonical_key);
         let expected = ["train_x", "repetition", "delimiter", "target_column"].map(Some);
         assert_eq!(found[..4], expected);

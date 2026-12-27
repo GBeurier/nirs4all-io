@@ -156,7 +156,8 @@ fn words_are_usual_names_in_a_table_of_measurements() {
 #[test]
 fn the_files_of_the_partitions_share_the_rules_and_the_warnings() {
     let files = [("a.csv", TEXTS), ("b.csv", TEXTS)];
-    let config = json!({"train_x": "a.csv", "test_x": "b.csv", "target_column": "moisture"});
+    // A configuration can write the word of a request.
+    let config = json!({"train_x": "a.csv", "test_x": "b.csv", "target": "moisture"});
     let made = configured(&files, config.clone()).unwrap();
     assert_eq!(
         data(&made)["metadata"],
