@@ -910,11 +910,15 @@ impl DatasetRows {
             let classes = data["task_type"] == "classification";
             let (y, mask, known) = target_values(&self.targets, classes)?;
             version = if known { 1 } else { 2 };
+            let names = self.target_names.iter().collect::<BTreeSet<_>>();
             data["target_names"] = match (self.target_names.len(), self.targets.len()) {
                 (0, 1) => json!(["y"]),
                 (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
-                (names, count) if names == count => json!(self.target_names),
-                (names, count) => {
+                (given, count) if given == count && names.len() == count => {
+                    json!(self.target_names)
+                }
+                (_, count) => {
+                    let names = json!(self.target_names);
                     return Err(format!("{count} targets need one name each, got {names}"));
                 }
             };
