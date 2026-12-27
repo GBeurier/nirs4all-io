@@ -457,7 +457,7 @@ fn frame_full(f: &Frame) -> Value {
 
 /// Where a user names a column that is not a band. A request for one table has its own key.
 pub const METADATA_KEYS: &str =
-    "in 'metadata_columns' of the configuration, or in 'metadata' beside 'target'";
+    "in 'metadata_columns' of the configuration or in 'metadata' beside 'target'";
 
 struct SourceTable {
     source_id: String,
