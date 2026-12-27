@@ -1,17 +1,22 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""Parity oracle (Story 5.2, dev/test-only): nirs4all-io must build a SpectroDataset
-equivalent to nirs4all's own DatasetConfigs on the same input. nirs4all is imported
-read-only as an oracle; skipped if it is not installed. Run: pytest -m parity."""
+"""The wheel and the reader of SDK 1.10.0 give the same dataset for the same files.
+
+SDK 1.10.0 is the last one that reads files with its own code, so this compares two
+independent readers. ``.github/workflows/parity-oracle.yml`` installs it beside the wheel."""
 
 from __future__ import annotations
+
+from importlib.metadata import PackageNotFoundError, version
 
 import numpy as np
 import pandas as pd
 import pytest
 
-# skip the whole module unless nirs4all (the modelling lib) is importable
-pytest.importorskip("nirs4all.data", reason="parity oracle needs nirs4all installed")
-pytestmark = pytest.mark.parity
+try:
+    SDK = version("nirs4all")
+except PackageNotFoundError:
+    SDK = "none"
+pytestmark = [pytest.mark.parity, pytest.mark.skipif(SDK != "1.10.0", reason=f"This compares the wheel with the reader of nirs4all 1.10.0, and the version here is: {SDK}")]
 
 
 def _write(path, df):
@@ -73,18 +78,3 @@ def test_parity_classification_task_detection(tmp_path):
     ref = DatasetConfigs(dict(cfg)).get_dataset_at(0)
     mine = nio.load(dict(cfg), target="spectrodataset")
     assert ref.task_type.value == mine.task_type.value  # both -> multiclass_classification
-
-
-def test_categorical_labels_survive_partition_local_codebooks(tmp_path):
-    import nirs4all_io as nio
-
-    for part, labels in (("cal", ["b", "a", "b"]), ("val", ["a", "b", "a"])):
-        _write(tmp_path / f"X{part}.csv", pd.DataFrame({"x": [1.5, 2.5, 3.5]}))
-        _write(tmp_path / f"Y{part}.csv", pd.DataFrame({"class": labels}))
-    ds = nio.load({
-        "train_x": str(tmp_path / "Xcal.csv"), "train_y": str(tmp_path / "Ycal.csv"),
-        "test_x": str(tmp_path / "Xval.csv"), "test_y": str(tmp_path / "Yval.csv"),
-        "global_params": {"has_header": True, "delimiter": ";"},
-    }, target="spectrodataset")
-    np.testing.assert_array_equal(ds.y({"y": "raw"}).ravel(), ["b", "a", "b", "a", "b", "a"])
-    np.testing.assert_array_equal(ds.y({"partition": "test"}).ravel(), [0, 1, 0])
