@@ -126,7 +126,10 @@ class SignalType(_StrEnum):
     TRANSMITTANCE = "transmittance"
     TRANSMITTANCE_PCT = "transmittance%"
     LOG_1_R = "log(1/R)"
+    LOG_1_T = "log(1/T)"
     KUBELKA_MUNK = "kubelka-munk"
+    PREPROCESSED = "preprocessed"
+    UNKNOWN = "unknown"
 
 
 class NaPolicy(_StrEnum):
@@ -186,5 +189,15 @@ _ALIASES.update(
         Role: {"x": "features", "y": "targets", "meta": "metadata", "m": "metadata", "weight": "weights"},
         Partition: {"calibration": "train", "cal": "train", "validation": "val", "holdout": "test", "inference": "predict"},
         HeaderUnit: {"wavenumber": "cm-1", "nanometer": "nm", "nanometers": "nm", "cm1": "cm-1", "cm_1": "cm-1"},
+        SignalType: {
+            **dict.fromkeys(("a", "abs", "absorption"), "absorbance"),
+            **dict.fromkeys(("r", "ref", "refl"), "reflectance"),
+            **dict.fromkeys(("%r", "r%", "percent_reflectance", "reflectance_percent"), "reflectance%"),
+            **dict.fromkeys(("t", "trans", "transmission"), "transmittance"),
+            **dict.fromkeys(("%t", "t%", "percent_transmittance", "transmittance_percent"), "transmittance%"),
+            **dict.fromkeys(("log_1_r", "_log(r)", "_log10(r)"), "log(1/R)"),
+            **dict.fromkeys(("log_1_t", "_log(t)", "_log10(t)"), "log(1/T)"),
+            **dict.fromkeys(("km", "f(r)"), "kubelka-munk"),
+        },
     }
 )
