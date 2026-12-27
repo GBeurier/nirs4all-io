@@ -756,7 +756,9 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
         .take(50)
         .map(|row| row.iter().map(numbers).collect())
         .collect();
-    let has_header = reads_header(params, &first, '.') && !records.is_empty();
+    let decimal = params.decimal_separator.as_deref().unwrap_or(".");
+    let decimal = decimal.chars().next().unwrap_or('.');
+    let has_header = reads_header(params, &first, decimal) && !records.is_empty();
     let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
     if let Some(limits) = limits {
