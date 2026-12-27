@@ -58,6 +58,9 @@ pub struct DatasetRows {
     pub aggregate: Option<Declared<RowAggregate>>,
 }
 
+/// The name of the only source of a dataset whose user gives none.
+pub const UNNAMED_SOURCE: &str = "spectra";
+
 /// One matrix, which stays with the host.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -178,7 +181,8 @@ pub enum Chosen {
 pub struct DatasetRecord {
     /// The `dataset` of a run, with its `repetition`, its `aggregate` and its `folds` if it has
     /// some, and with `row_numbers`, the numbers of its rows, when the record leaves rows out.
-    /// The `values` of its sources are null: the host writes them.
+    /// The `values` of its sources are null: the host writes them, and the `rows` of the
+    /// `operands`, one domain for each partition of `apart`, under the names `<partition>:<number>`.
     pub item: Value,
     /// The rows of the matrices that the record has, in its order. None for all of them.
     pub rows: Option<Vec<usize>>,
@@ -706,8 +710,8 @@ impl DatasetRows {
         let named = self.sources.iter().all(|source| source.name.is_some());
         let source = |(number, source): (usize, &RowSource)| {
             let name = match &source.name {
-                _ if self.sources.len() == 1 => "spectra".into(),
                 Some(name) if named => name.clone(),
+                _ if self.sources.len() == 1 => UNNAMED_SOURCE.into(),
                 _ => format!("source_{number}"),
             };
             let headers = source.headers.as_deref().unwrap_or_default();
@@ -864,6 +868,17 @@ impl DatasetRows {
             names.push(name);
             every.push(*row);
         }
+        // The sample of each row apart: a transfer method refuses those that the run has too.
+        let mut domains = Map::new();
+        for (part, places) in &apart {
+            let mut domain = json!({"mode": "partition"});
+            if let Some(origins) = &origins {
+                let origins = places.iter().map(|row| json!(origins[*row]));
+                let names = (0..).map(|number| format!("{part}:{number}"));
+                domain["origins"] = names.zip(origins).collect::<Map<_, _>>().into();
+            }
+            domains.insert(part.clone(), domain);
+        }
         let ids = names;
         if !apart.is_empty() || !self.copies.is_empty() {
             partitions = take(&partitions, &every);
@@ -895,11 +910,15 @@ impl DatasetRows {
             let classes = data["task_type"] == "classification";
             let (y, mask, known) = target_values(&self.targets, classes)?;
             version = if known { 1 } else { 2 };
+            let names = self.target_names.iter().collect::<BTreeSet<_>>();
             data["target_names"] = match (self.target_names.len(), self.targets.len()) {
                 (0, 1) => json!(["y"]),
                 (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
-                (names, count) if names == count => json!(self.target_names),
-                (names, count) => {
+                (given, count) if given == count && names.len() == count => {
+                    json!(self.target_names)
+                }
+                (_, count) => {
+                    let names = json!(self.target_names);
                     return Err(format!("{count} targets need one name each, got {names}"));
                 }
             };
@@ -937,6 +956,9 @@ impl DatasetRows {
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
             item["row_numbers"] = json!(rows);
+        }
+        if !domains.is_empty() {
+            item["operands"] = json!({"domains": domains});
         }
         if let Some(repetition) = repetition {
             item["repetition"] = json!(repetition);

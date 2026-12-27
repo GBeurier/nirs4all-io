@@ -117,8 +117,9 @@ impl DatasetRows {
                 how.column.clone_from(column);
             }
             (Some(Declared::As(how)), None) if how.column.is_empty() => {
+                let asked = *how != RowAggregate::default();
                 self.aggregate = None;
-                return Some("`aggregate` names no column and there is no `repetition`: no prediction is joined. Write the metadata column that names the samples.".into());
+                return asked.then(|| "`aggregate` names no column and there is no `repetition`: no prediction is joined. Write the metadata column that names the samples.".into());
             }
             _ => {}
         }

@@ -508,7 +508,7 @@ def load_rows(
 
     Args:
         input: What :func:`load` reads, or arrays by name: `{"X": X, "y": y, "groups": labels, "sample_ids": names, "metadata": columns}`, with
-            the settings of a configuration beside them.
+            `target_names` for the columns of `y`, and with the settings of a configuration beside them.
         target: The column of the target when `input` is one table.
         metadata: The columns of metadata of this table, beside `target`.
         conventions: The names of the conventions that scan a folder.

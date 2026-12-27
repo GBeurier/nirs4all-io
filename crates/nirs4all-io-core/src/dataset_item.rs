@@ -192,8 +192,7 @@ pub fn dataset_item(read: FileRows) -> Result<DatasetItem> {
         };
         let rows = places.iter().enumerate();
         let rows = rows.map(|(number, place)| (format!("{part}:{number}"), json!(spectra(place))));
-        item["operands"]["domains"][part] =
-            json!({"mode": "partition", "rows": rows.collect::<Map<_, _>>()});
+        item["operands"]["domains"][part]["rows"] = rows.collect::<Map<_, _>>().into();
     }
     Ok(DatasetItem { item, warnings })
 }

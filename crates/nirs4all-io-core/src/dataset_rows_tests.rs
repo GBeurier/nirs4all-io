@@ -171,6 +171,10 @@ fn a_partition_with_another_name_is_apart() {
     );
     assert_eq!(read.item["row_numbers"], json!([0, 2, 4]));
     assert_eq!(
+        read.item["operands"],
+        json!({"domains": {"other": {"mode": "partition"}}})
+    );
+    assert_eq!(
         (&data["sample_ids"], &data["metadata"]["lot"]),
         (&json!(["s0", "s2", "s4"]), &json!(["a", "c", "e"]))
     );
@@ -477,6 +481,8 @@ fn the_columns_of_a_source_are_positions_in_a_unit_or_names() {
         (&bands["axis_coordinates"], &bands["feature_names"]),
         (&json!({"feature": [1000.0, 1010.5]}), &Value::Null)
     );
+    let named = data(json!({"sources": [{"name": "nir", "shape": [2, 2]}]}));
+    assert_eq!(named["sources"][0]["name"], "nir");
     let names = source(json!(["1000", "1010.5"]), Value::Null);
     assert_eq!(
         (&names["feature_names"], &names["axis_units"]),
@@ -557,6 +563,20 @@ fn an_aggregate_joins_amounts_by_the_mean_and_classes_by_the_vote() {
         given["aggregate"],
         json!({"column": "lot", "method": "median", "exclude_outliers": true})
     );
+}
+
+#[test]
+fn only_an_aggregate_that_asks_for_something_needs_a_column() {
+    let warnings = |aggregate: Value| {
+        read(json!({"targets": [[1.5, 2.5]], "aggregate": aggregate}))
+            .unwrap()
+            .warnings
+    };
+    // A dataset in memory writes its settings, also those that nobody set.
+    let unset = json!({"column": null, "method": null, "exclude_outliers": false});
+    assert_eq!(warnings(unset), Vec::<String>::new());
+    let asked = warnings(json!({"method": "median"}));
+    assert!(asked[0].contains("names no column"), "{asked:?}");
 }
 
 #[test]

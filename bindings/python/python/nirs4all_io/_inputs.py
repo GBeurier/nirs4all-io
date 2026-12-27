@@ -109,10 +109,12 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
     config = {{"x": "X", "Y": "y", "meta": "metadata"}.get(key, key): value for key, value in config.items()}
     if "train_x" in config or "y" in config and "train_y" in config:
         raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
-    given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids")}
+    given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids", "target_names")}
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
     table = {} if given["metadata"] is None else {str(name): cells.to_numpy() for name, cells in pd.DataFrame(given["metadata"]).items()}
     rows: dict[str, Any] = {}
+    if given["target_names"] is not None:
+        rows["target_names"] = [str(name) for name in given["target_names"]]
     if given["groups"] is not None:
         groups = np.asarray(given["groups"]).reshape(-1)
         if "groups" in table and table["groups"].tolist() != groups.tolist():

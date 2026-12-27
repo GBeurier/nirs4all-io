@@ -128,7 +128,32 @@ fn the_training_rows_give_the_number_of_scans() {
     let data = scans(&["a", "b", "a", "b", "c", "c", "c", "t"]);
     refused(&data, json!("leaf"), "samples have different numbers of repetitions: 2 for 2 sample(s), 3 for 1 sample(s); expected 2. Write `on_unequal`: `drop` or `truncate`");
     let options = |on_unequal: &str| json!({"column": "leaf", "on_unequal": on_unequal});
-    refused(&data, options("pad"), "`pad` leaves empty cells");
+    // `pad` keeps every sample. The scans that `a`, `b` and `t` do not have are empty.
+    let made = reshape(&data, options("pad")).unwrap();
+    assert_eq!(made.count, 3);
+    let raw = &normalize_dataset(&made.record).unwrap()["dataset"];
+    assert_eq!(raw["sample_ids"], json!(["a", "b", "c", "t"]));
+    let cells = |scan: usize| raw["sources"][scan]["array"]["values"].clone();
+    let none = json!([null, null]);
+    assert_eq!(
+        cells(1),
+        json!([[20.0, 21.0], [30.0, 31.0], [50.0, 51.0], none])
+    );
+    assert_eq!(cells(2), json!([none, none, [60.0, 61.0], none]));
+    assert_eq!(made.warnings, ["`rep_to_sources`: `pad` leaves cells without a value for 3 sample(s) with fewer than 3 repetitions: a, b, t"]);
+    let mut two = options("pad");
+    two["expected_reps"] = json!(2);
+    refused(&data, two, "`c` has 3 repetition(s); the model needs 2");
+    // These values are refused before the counts are read.
+    for (reps, text) in [(0, "`expected_reps` is 1 or more"), (-1, "integer `-1`")] {
+        let options = json!({"column": "leaf", "expected_reps": reps});
+        refused(&scans(&EVEN), options, text);
+    }
+    refused(
+        &scans(&EVEN),
+        options("trucnate"),
+        "unknown variant `trucnate`",
+    );
     refused(
         &data,
         options("truncate"),
@@ -164,6 +189,9 @@ fn the_training_rows_give_the_number_of_scans() {
         ask(options("drop")).unwrap().record["dataset"]["sample_ids"],
         json!(["t2"])
     );
+    let padded = ask(options("pad")).unwrap().record;
+    let third = &padded["dataset"]["sources"][2]["array"]["values"];
+    assert_eq!(*third, json!([[null, null], [40.0, 41.0]]));
 }
 
 #[test]
