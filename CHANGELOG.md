@@ -6,9 +6,10 @@
   "Classification label exceeds portable integer cap".
 - `aggregate` that names a column gives `repetition`, and `repetition` gives `aggregate`, for files, arrays and datasets in
   memory alike. So `aggregate` alone keeps the rows of a sample in one fold, and a warning names the column when nothing
-  else names the sample. `repetition: false` and `aggregate: false` turn each one off.
+  else names the sample. `repetition: false` and `aggregate: false` turn each one off, but rows with the
+  same `sample_id` stay in one fold.
 - `aggregate: true` and `aggregate: "y"` are refused with one text: two samples can have the same target, so the target does not name them.
-- `aggregate` without a column joins nothing, and a column that the metadata does not have is refused.
+- `aggregate` without a column joins nothing and a warning says so, and a column that the metadata does not have is refused.
 - Python: arrays by name, as `{"X": X, "y": y, "groups": groups, "sample_ids": names, "metadata": metadata}`, are a configuration.
   `declare_settings`, `sample_column` and `header_unit` give the rules of IO to a dataset in memory.
 - A configuration reads `target` as `target_column`.
