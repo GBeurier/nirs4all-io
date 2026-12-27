@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._native import resolved_load_limits
+from ._native import canonical_keys, resolved_load_limits
 from .multimodal import metadata_cells
 from .targets import exact_array
 
@@ -87,14 +87,20 @@ def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
     policy["max_files"] -= 1
     if min(policy.values()) <= 0:
         raise ValueError("YAML config exhausted aggregate input budget")
-    value.setdefault("name", path.stem)
+    if not any(key == "name" and value[own] for own, key in zip(value, canonical_keys(list(value)), strict=True)):
+        value["name"] = path.stem
     return value, path.resolve().parent, policy
+
+
+def is_arrays(inp: Any) -> bool:
+    """Whether an input is arrays: X, (X, y), (X, y, split) or {"X": X, "y": y}."""
+    return (isinstance(inp, np.ndarray) or isinstance(inp, tuple) and bool(inp) and isinstance(inp[0], np.ndarray)
+            or isinstance(inp, dict) and any(isinstance(inp.get(key), np.ndarray) for key in ("X", "x")))
 
 
 def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[dict]] | None:
     """Transport supported NumPy inputs as typed frames, without partitioning."""
-    if not (isinstance(inp, np.ndarray) or isinstance(inp, tuple) and inp and isinstance(inp[0], np.ndarray)
-            or isinstance(inp, dict) and any(isinstance(inp.get(key), np.ndarray) for key in ("X", "x"))):
+    if not is_arrays(inp):
         return None
     x = y = split = metadata = None
     if isinstance(inp, np.ndarray):

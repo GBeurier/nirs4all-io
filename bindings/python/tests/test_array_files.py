@@ -274,19 +274,22 @@ def test_a_folder_in_a_configuration_file_is_beside_that_file(tmp_path):
     (tmp_path / "data" / "Xcal.csv").write_text("1000;1002\n1.5;2.5\n")
     for name, text in (("d.yaml", "folder: data\nname: wheat\n"), ("d.json", '{"folder": "data", "name": "wheat"}')):
         (tmp_path / name).write_text(text)
-        spec = nio.to_spec(tmp_path / name, resolve=True)
-        assert spec["sources"][0]["input"] == str((tmp_path / "data" / "Xcal.csv").resolve())
+        described = nio.describe_rows(tmp_path / name)
+        assert described["input"]["sources"][0]["input"] == str(tmp_path / "data" / "Xcal.csv") and described["rows"] == {"name": "wheat"}
         data = nio.load(str(tmp_path / name), target="dataset_package").to_assembled()
         assert data.name == "wheat" and data.blocks["train"].X[0].tolist() == [[1.5, 2.5]]
 
 
-def test_a_resolved_specification_loads_from_any_place(tmp_path):
+def test_a_description_reads_the_same_dataset_from_any_folder(tmp_path, monkeypatch):
     (tmp_path / "Xcal.csv").write_text("1000;1002\n1.5;2.5\n")
     (tmp_path / "d.json").write_text('{"train_x": "Xcal.csv"}')
-    expected = str((tmp_path / "Xcal.csv").resolve())
-    for source in (tmp_path, tmp_path / "d.json", tmp_path / "Xcal.csv"):
-        assert nio.to_spec(source, resolve=True)["sources"][0]["input"] == expected
-    assert nio.to_spec({"train_x": "Xcal.csv"}, resolve=True, base_dir=tmp_path)["sources"][0]["input"] == expected
+    monkeypatch.chdir(tmp_path)
+    described = [nio.describe_rows(given) for given in (".", "d.json", "Xcal.csv", {"train_x": "Xcal.csv"}, {"train_x": np.array([[1.5, 2.5]])})]
+    described.append(nio.describe_rows({"train_x": "Xcal.csv"}, base_dir="../" + tmp_path.name))
+    monkeypatch.chdir("/")
+    for one in described:
+        rows, (x,) = nio.load_rows(**one)
+        assert x.tolist() == [[1.5, 2.5]] and rows["name"] == one["rows"]["name"]
 
 
 def test_every_form_of_a_configuration_takes_its_files_from_the_given_folder(tmp_path, monkeypatch):

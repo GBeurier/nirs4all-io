@@ -465,8 +465,8 @@ def source_array_transport(monkeypatch):
         state["calls"].append({"spec": deepcopy(spec), "frames": deepcopy(frames), "options": deepcopy(options)})
         return deepcopy(state["full"])
 
-    def rows(spec, conventions, name, tables, **options):
-        return _native.assembled_rows(transport(spec, tables, **options))
+    def rows(request, *, tables, **options):
+        return _native.assembled_rows(transport(request["input"], tables, **options))
 
     monkeypatch.setattr(_native, "assemble_frames", transport)
     monkeypatch.setattr(nio, "_native_load_rows", rows)
