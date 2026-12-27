@@ -22,7 +22,9 @@ use crate::infer::describe::{
 use crate::infer::detectors::{
     detect_signal_type, detect_target_task, detect_task_type, TargetCell,
 };
-use crate::infer::identity::{configure_generated_keys, detect_sample_id, repetition_profile};
+use crate::infer::identity::{
+    configure_generated_keys, detect_sample_id, propose_biological_samples, repetition_profile,
+};
 use crate::infer::plan::{DatasetPlan, Decision};
 use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
 use crate::infer::InferOptions;
@@ -306,6 +308,13 @@ pub fn infer_named_bytes(
     enrich_params(&mut spec_dict, &by_name, &mut plan);
     let mut tables = TableCache::default();
     infer_identity_and_alignment(&mut spec_dict, &by_name, &mut tables, &mut plan);
+    let global = spec_dict.get("params").cloned();
+    propose_biological_samples(&mut spec_dict, &mut plan, |source| {
+        let file = by_name.get(&source_first_input(source)?)?;
+        let params = params_from(source, global.as_ref());
+        let table = crate::materialize::loaders::discovery_table(&file.bytes, &params)?;
+        Some(table.to_table_profile())
+    });
     infer_signal_and_task(&mut spec_dict, &by_name, &mut tables, &mut plan);
     if let Some(t) = &plan.task_type {
         if matches!(t.value.as_str(), Some("binary") | Some("multiclass")) {

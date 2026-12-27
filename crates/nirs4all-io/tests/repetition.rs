@@ -2,6 +2,7 @@
 //! Several spectra of one sample: what is proposed, and how a name is derived.
 
 use nirs4all_io::api::{load_assembled, Input};
+use nirs4all_io::core::infer::memory::{infer_named_bytes, NamedBytes};
 use nirs4all_io::core::infer::{DatasetPlan, InferOptions};
 use nirs4all_io::core::materialize::{AssembledDataset, Cell};
 use nirs4all_io::core::spec::enums::AggregateMethod;
@@ -76,6 +77,63 @@ fn a_single_duplicate_is_a_warning_and_not_a_repetition() {
         warnings.contains("'sample_id' has 1 duplicate"),
         "{warnings}"
     );
+}
+
+/// The proposed repetition of a folder whose metadata file has these columns.
+fn proposed(metadata: &str) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "Xcal.csv",
+        "1000;1100;1200\n0.1;0.2;0.3\n0.2;0.3;0.4\n0.3;0.4;0.5\n0.4;0.5;0.6\n",
+    );
+    write("Ycal.csv", "protein\n1.5\n1.6\n3.5\n3.75\n");
+    write("Mcal.csv", metadata);
+    let path = dir.path().to_str().unwrap();
+    let plan = infer_path(path, &InferOptions::default()).unwrap();
+    let spec = plan.resolved_spec.as_ref().unwrap().to_value();
+    let data = load_assembled(&Input::Spec(spec.clone()), None, None).unwrap();
+    let column = spec["repetition"].as_str().map(String::from);
+    assert_eq!(data.repetition, column);
+    assert_eq!(data.aggregate.and_then(|aggregate| aggregate.by), column);
+    // The files as a browser holds them.
+    let files = ["Xcal.csv", "Ycal.csv", "Mcal.csv"].map(|name| NamedBytes {
+        name: name.into(),
+        bytes: std::fs::read(dir.path().join(name)).unwrap(),
+    });
+    let plan = infer_named_bytes(&files, &InferOptions::default()).unwrap();
+    let spec = plan.resolved_spec.as_ref().unwrap().to_value();
+    assert_eq!(spec["repetition"].as_str().map(String::from), column);
+    column
+}
+
+#[test]
+fn a_metadata_column_that_names_the_biological_sample_is_proposed() {
+    for (metadata, expected) in [
+        (
+            "set;bio_sample;note\ntrain;A;x\ntrain;A;y\ntest;B;z\ntest;B;w\n",
+            Some("bio_sample"),
+        ),
+        (
+            "Sample Group;note\ng1;x\ng1;y\ng2;z\ng2;w\n",
+            Some("Sample Group"),
+        ),
+        ("bio_sample;note\n;x\n;y\nA;z\nA;w\n", Some("bio_sample")),
+        // Two equal columns: the first one.
+        (
+            "sample_group;bio_sample\ng1;A\ng1;A\ng2;B\ng2;B\n",
+            Some("sample_group"),
+        ),
+        // No value is repeated.
+        ("bio_sample;note\nA;x\nB;y\nC;z\nD;w\n", None),
+        // A fold, a partition or a repetition number is no sample.
+        (
+            "fold;replicate;partition\n1;1;a\n1;2;a\n2;1;b\n2;2;b\n",
+            None,
+        ),
+    ] {
+        assert_eq!(proposed(metadata).as_deref(), expected, "{metadata}");
+    }
 }
 
 /// Sample names made from scan names by removing a suffix.
