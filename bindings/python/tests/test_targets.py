@@ -32,6 +32,12 @@ def test_a_date_with_a_time_is_refused_as_a_target(days):
     assert nio.target_cells(days.astype(str))[0, 0].startswith("2024-01-31")
 
 
+@pytest.mark.parametrize("cells", [np.array([1 + 2j, 3]), np.array([1 + 2j, None], dtype=object)])
+def test_complex_numbers_are_no_target(cells):
+    with pytest.raises(ValueError, match="complex"):
+        nio.target_cells(cells)
+
+
 def test_a_date_names_a_class():
     days = [datetime.date(2024, 1, 31), None, datetime.date(2024, 1, 1)]
     assert nio.target_cells(np.array(days, dtype=object)).ravel().tolist() == ["2024-01-31", None, "2024-01-01"]

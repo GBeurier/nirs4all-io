@@ -447,8 +447,17 @@ pub(crate) fn read_rows(
             continue;
         };
         if matches!(policy(source), NaPolicy::Auto | NaPolicy::Abort) {
+            // `5,125` is a number with a decimal comma.
+            let text = cell["text"].as_str().unwrap_or_default().trim();
+            let comma =
+                text.matches(',').count() == 1 && text.replace(',', ".").parse::<f64>().is_ok();
+            let comma = if comma {
+                " If the comma is the decimal mark, declare decimal_separator: ','."
+            } else {
+                ""
+            };
             return Err(SpecError::new(format!(
-                "{} has text among the spectra: column {}, row {}: {}. Remove this column, name it {}, name it as the target, or declare an na_policy that reads text as a missing value.",
+                "{} has text among the spectra: column {}, row {}: {}.{comma} Remove this column, name it {}, name it as the target, or declare an na_policy that reads text as a missing value.",
                 nirs4all_io_core::pyfmt::py_str_scalar(&source.input),
                 nirs4all_io_core::pyfmt::py_repr(&cell["column"]),
                 cell["row"].as_u64().unwrap_or_default() + 1,

@@ -172,7 +172,7 @@ fn a_partition_with_another_name_is_apart() {
     assert_eq!(read.item["row_numbers"], json!([0, 2, 4]));
     assert_eq!(
         read.item["operands"],
-        json!({"domains": {"other": {"mode": "partition"}}})
+        json!({"domains": {"other": {"mode": "partition", "origins": {"other:0": "s1", "other:1": "s3"}}}})
     );
     assert_eq!(
         (&data["sample_ids"], &data["metadata"]["lot"]),

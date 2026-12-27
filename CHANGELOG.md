@@ -9,10 +9,26 @@
 - The names of the entries of `sources` stay the names of the sources also when each entry has one file.
 - A configuration with a list of `sources` or `variations` and without a name takes the one of its first entry, as in
   nirs4all 1.10: `multisource_nir`, `variations_raw`.
+- Python: complex numbers in the targets are refused. Each of them became a class.
 - A wavelength or another coordinate that two columns share is named in the error. It said "Coordinate values/length
   mismatch".
-- The record of a dataset with a reference partition names the sample of each of its rows when the dataset declares
-  `repetition`. Core then refuses a reference that holds specimens of the training or test rows.
+- The record of a dataset with a reference partition names the sample of each of its rows, from `repetition` or from the
+  declared `sample_id`, also for single scans. Core then refuses a reference that holds specimens of the training or test
+  rows.
+- A workbook with several sheets gives a warning with the sheet that is read, the first one, and how to choose another
+  with `sheet_name`. A declared `sheet_name` gives none.
+- Two files that are paired by position, and whose columns of sample names differ in some rows, give a warning with the
+  number of these rows, also when the columns have two titles, as `sample_id` and `code`. With one title and the same
+  names in other rows they stay refused.
+- `decimal_separator` also acts on the texts of a sheet: a column of `1,25` is read as numbers. It stayed text, so a
+  target was a class. A column without this mark, or with a word, stays as it is. The Python oracle has the same rule.
+- `header: 1` and higher is the row with the names, as in pandas, for text files and sheets. The rows above it are left out.
+  `has_header` and `header` that say opposite things are refused: one of them won without a message.
+- The columns of a matrix without names have no wavelengths: its `header_unit` in `nm` or `cm-1` has no effect, with a
+  warning. The places 0, 1, 2 were read as wavelengths.
+- Messages: a text such as `5,125` among the spectra names `decimal_separator`. A row with one field more than the names
+  says to give the first column a title or to remove the last separator. A second column `0.85`, which pandas writes as
+  `0.85.1`, is not called a word any more.
 - A dataset in memory without `aggregate` gives no warning about it any more. It said that `aggregate` names no column.
 - Python: a dataset in memory with integers above 9007199254740991 as classes, groups or samples is refused with the solution: write
   them as text. The message was "must be exactly representable in JavaScript".

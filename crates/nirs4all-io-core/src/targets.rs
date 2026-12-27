@@ -228,6 +228,33 @@ mod tests {
     }
 
     #[test]
+    fn numbers_beside_whole_numbers_are_not_rounded() {
+        for offset in [1e-8, -1e-8] {
+            let values = [
+                1.5,
+                1. + offset,
+                2. + offset,
+                7.25,
+                1. + 2. * offset,
+                2. + 2. * offset,
+            ];
+            // The training rows alone look like the classes 1 and 2.
+            let measured = read(numbers(&values), &[1, 2, 4, 5], None);
+            assert_eq!(
+                (measured.task, &measured.columns[0][..]),
+                ("regression", &values[..])
+            );
+            assert_eq!(read(numbers(&values[1..3]), &[], None).task, "regression");
+        }
+        let labels = [1.00000001, 1.00000002, 1.00000001, 1.00000002];
+        let declared = read(numbers(&labels), &[0, 1], Some("binary"));
+        assert_eq!(
+            (declared.task, &declared.columns[0][..]),
+            ("binary", &[0., 1., 0., 1.][..])
+        );
+    }
+
+    #[test]
     fn classes_of_the_training_come_first() {
         let labels = text(&["c", "a", "b", "a", "0"]);
         let read_all = read(labels.clone(), &[], None);

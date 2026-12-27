@@ -38,6 +38,8 @@ def target_cells(values: Any) -> np.ndarray:
     table = table.reshape(-1, 1) if table.ndim == 1 else table
     if table.ndim != 2:
         raise ValueError(f"Targets have one row for each sample and one column for each target, and not {table.ndim} dimensions")
+    if table.dtype.kind == "c" or table.dtype == object and any(isinstance(cell, (complex, np.complexfloating)) for cell in table.flat):
+        raise ValueError("A target has real numbers, and not complex ones: give y.real, or another real value of each cell.")
     if table.dtype.kind in "mM" or table.dtype == object and any(isinstance(cell, (datetime, timedelta, np.datetime64, np.timedelta64)) for cell in table.flat):
         raise ValueError("A date with a time and a duration are no target. Write numbers to measure them, or the names of the classes as text, such as y.astype(str).")
     if table.dtype.kind in "iu" and table.size:
