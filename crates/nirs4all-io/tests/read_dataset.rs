@@ -503,6 +503,29 @@ fn the_declared_samples_stay_together_beside_another_aggregation() {
         (&item["repetition"], &item["aggregate"]["column"]),
         (&json!("sample"), &json!("lot"))
     );
+    // Rows with the same name are scans of one sample, also beside a `false`.
+    let rows = |settings: Value| {
+        let names =
+            json!({"identity": {"sample_id": "leaf"}, "metadata": {"leaf": ["a", "a", "b", "b"]}});
+        let mut rows = names.as_object().unwrap().clone();
+        rows.extend(settings.as_object().unwrap().clone());
+        of_arrays(rows).unwrap()
+    };
+    for settings in [json!({}), json!({"repetition": false})] {
+        let (made, _) = rows(settings.clone());
+        assert_eq!(made.item["repetition"], "leaf", "{settings}");
+        assert_eq!(
+            made.item["dataset"]["origin_ids"],
+            json!(["a", "a", "b", "b"])
+        );
+    }
+    let (made, _) = rows(json!({"aggregate": {"method": "median"}}));
+    assert!(made.item["aggregate"].is_null());
+    assert!(
+        made.warnings[0].contains("names no column"),
+        "{:?}",
+        made.warnings
+    );
 }
 
 #[test]

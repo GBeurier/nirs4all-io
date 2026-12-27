@@ -514,7 +514,8 @@ def load_rows(
         base_dir: The folder of the relative paths of a configuration.
         signal_type: What every source measures, as "absorbance", in place of what the files say.
         rows: What you declare about the rows, with the fields of `nirs4all_io.rows`. They replace what the files say. `repetition`
-            and `aggregate` name the same column when you write only one, and False refuses either.
+            and `aggregate` name the same column when you write only one, and False refuses either. Rows with the same
+            `sample_id` are scans of one sample in any case.
         matrices: Without `input`, one matrix for each source. They are not copied.
         limits: The limits of :func:`load`.
 
