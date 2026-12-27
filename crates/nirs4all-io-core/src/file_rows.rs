@@ -285,8 +285,8 @@ fn is_key(name: &str) -> bool {
 /// The rows of the partitions of a package, in the order train, val, test, predict.
 ///
 /// # Errors
-/// When two partitions have other sources, other targets, another signal, or when one lacks a band
-/// of the first one.
+/// When two partitions have other sources, other targets, another signal, when one lacks a band
+/// of the first one, or when the outliers of a sample have another threshold than 0.95.
 pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
     let mut warnings = Vec::new();
     let parts = PARTITIONS
@@ -429,6 +429,11 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
         }
     }
 
+    let aggregate = package.aggregate.as_ref();
+    if let Some(other) = aggregate.filter(|by| by.exclude_outliers && by.outlier_threshold != 0.95)
+    {
+        return Err(format!("aggregate.outlier_threshold: {} is not supported; the scores per sample always use 0.95", other.outlier_threshold));
+    }
     let own_names = !first.sources.iter().all(|(id, _)| is_key(id));
     let source = |(source, bands): (usize, &FileBands)| {
         let (id, matrix) = first.sources[source];
@@ -466,7 +471,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
                 repetition_id: identity.repetition_id.clone(),
             },
             repetition: package.repetition.clone(),
-            aggregate: package.aggregate.as_ref().map(|aggregate| RowAggregate {
+            aggregate: aggregate.map(|aggregate| RowAggregate {
                 column: aggregate.by.clone().unwrap_or_else(|| "y".into()),
                 method: Some(aggregate.method.value().into()),
                 exclude_outliers: aggregate.exclude_outliers,
