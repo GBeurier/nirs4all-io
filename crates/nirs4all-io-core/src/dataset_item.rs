@@ -14,6 +14,9 @@ type Result<T> = std::result::Result<T, String>;
 /// One matrix as a host writes it: a list of rows, where null is a missing value.
 pub type Matrix = Vec<Vec<Option<f64>>>;
 
+/// The name of a dataset of arrays that its user does not name. A run refuses an empty one.
+pub const ARRAY_NAME: &str = "array_dataset";
+
 /// The dataset of a run, and what its user must know.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DatasetItem {
@@ -62,8 +65,12 @@ pub fn declared_rows(mut rows: Map<String, Value>, matrices: Vec<Matrix>) -> Res
         let cells = matrix.into_iter().flatten();
         cells.map(|cell| cell.unwrap_or(f64::NAN)).collect()
     });
+    let mut rows = read_rows(rows)?;
+    if rows.name.is_empty() {
+        rows.name = ARRAY_NAME.into();
+    }
     Ok(FileRows {
-        rows: read_rows(rows)?,
+        rows,
         matrices: values.collect(),
         warnings: vec![],
     })

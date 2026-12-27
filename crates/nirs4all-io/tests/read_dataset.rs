@@ -109,6 +109,17 @@ fn keys_without_effect_and_half_a_validation_are_said() {
 }
 
 #[test]
+fn arrays_without_a_name_get_one() {
+    let name = |rows: Value| {
+        let made = read(json!({"matrices": [[[1, 2]]], "rows": rows})).unwrap();
+        data(&made)["name"].clone()
+    };
+    assert_eq!(name(json!({})), "array_dataset");
+    assert_eq!(name(json!({"name": ""})), "array_dataset");
+    assert_eq!(name(json!({"name": "corn"})), "corn");
+}
+
+#[test]
 fn a_request_has_files_or_arrays() {
     for (request, expected) in [
         (json!({}), "needs `input`"),
