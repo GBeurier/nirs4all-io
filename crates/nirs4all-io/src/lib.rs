@@ -15,6 +15,7 @@ pub mod multimodal_import;
 pub mod read_dataset;
 pub mod resolve;
 mod scans;
+pub mod settings;
 
 pub use api::{
     load_role_tagged_assembled, load_role_tagged_assembled_with_limits, to_spec_role_tagged,

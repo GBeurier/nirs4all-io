@@ -37,7 +37,7 @@ pub use nirs4all_io_core::materialize::{
     AssembledDataset, FoldProvenance, IdentityProvenance, PartitionBlock, ASSEMBLED_DATASET_VERSION,
 };
 
-fn is_glob(text: &str) -> bool {
+pub(crate) fn is_glob(text: &str) -> bool {
     text.chars().any(|c| matches!(c, '*' | '?' | '['))
 }
 
@@ -54,7 +54,7 @@ fn pattern_paths(pattern: &str) -> Vec<PathBuf> {
 }
 
 // Keep scoped glob construction testable independently of direct-path fallback.
-fn scoped_pattern(text: &str, base_dir: &Path) -> String {
+pub(crate) fn scoped_pattern(text: &str, base_dir: &Path) -> String {
     if Path::new(text).is_absolute() {
         text.to_string()
     } else {

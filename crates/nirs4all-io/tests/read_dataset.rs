@@ -2,8 +2,9 @@
 //! The dataset of a run from files, a folder, a configuration or arrays, by one request.
 use std::path::Path;
 
+use nirs4all_io::api::LoadLimits;
 use nirs4all_io::core::dataset_item::DatasetItem;
-use nirs4all_io::read_dataset::{read_dataset, DatasetRequest};
+use nirs4all_io::read_dataset::{describe, read_dataset, read_rows, DatasetRequest};
 use serde_json::{json, Value};
 
 fn read(request: Value) -> Result<DatasetItem, String> {
@@ -125,6 +126,18 @@ fn a_request_has_files_or_arrays() {
         (json!({}), "needs `input`"),
         (json!({"input": "none.csv"}), "there is no file `none.csv`"),
         (
+            json!({"input": {"task_type": "regression"}}),
+            "names no data: declare for example 'train_x'",
+        ),
+        (
+            json!({"input": {"train_x": "x.csv", "fit_influence": "auto"}}),
+            "this dataset joins no scans",
+        ),
+        (
+            json!({"input": {"schema_version": 2, "sources": [{"id": "x", "role": "features", "input": "x.csv"}]}}),
+            "schema_version 2 is not supported",
+        ),
+        (
             json!({"input": 3}),
             "is a path, a list of paths or a configuration",
         ),
@@ -144,4 +157,330 @@ fn a_request_has_files_or_arrays() {
         let found = read(request).unwrap_err();
         assert!(found.contains(expected), "{found}");
     }
+}
+
+/// A folder `Corn 2024` with files, and configurations in `conf`.
+fn corn(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Corn 2024");
+    std::fs::create_dir_all(folder.join("conf")).unwrap();
+    write(&folder, &FILES);
+    write(&folder, files);
+    (dir, folder)
+}
+
+#[test]
+fn a_dataset_has_a_name_from_its_configuration_its_folder_or_its_first_file() {
+    let own = r#"{"train_x": "../Xcal.csv"}"#;
+    let scanned = r#"{"folder": "../../Corn 2024"}"#;
+    let (_dir, folder) = corn(&[("conf/own.json", own), ("conf/scanned.json", scanned)]);
+    let name = |request: Value| data(&read(request).unwrap())["name"].clone();
+    let named = |config: Value| name(json!({"input": config, "base_dir": folder}));
+    assert_eq!(named(json!({"train_x": "Xcal.csv"})), "Corn 2024_Xcal");
+    assert_eq!(
+        named(json!({"train_x": "conf/../Xcal.csv"})),
+        "Corn 2024_Xcal"
+    );
+    let other = json!({"train_x": "Xcal.csv", "dataset_name": "Wheat"});
+    assert_eq!(named(other.clone()), "Wheat");
+    let request = json!({"input": other, "base_dir": folder, "rows": {"name": "rye"}});
+    assert_eq!(name(request), "rye");
+    assert_eq!(named(json!({"folder": folder})), "corn_2024");
+    assert_eq!(name(json!({"input": folder})), "corn_2024");
+    let files = json!([folder.join("Xcal.csv"), folder.join("Ycal.csv")]);
+    assert_eq!(name(json!({"input": files})), "Corn 2024_Xcal");
+    assert_eq!(name(json!({"input": folder.join("Xcal.csv")})), "Xcal");
+    for file in ["own", "scanned"] {
+        let path = folder.join(format!("conf/{file}.json"));
+        assert_eq!(name(json!({"input": path})), file);
+    }
+}
+
+#[test]
+fn a_description_finds_its_files_from_any_folder_and_reads_none() {
+    let (_dir, folder) = corn(&[]);
+    // The tests run in the folder of the crate.
+    let here = std::env::current_dir().unwrap();
+    let up = "../".repeat(here.components().count() - 1);
+    let relative = Path::new(&up).join(folder.strip_prefix("/").unwrap_or(&folder));
+    for (input, base) in [
+        (
+            json!({"train_x": "Xcal.csv", "train_y": "Ycal.csv", "aggregate": false}),
+            Some(&relative),
+        ),
+        (json!({"folder": "."}), Some(&relative)),
+        (json!(relative), None),
+    ] {
+        let request = json!({"input": input, "base_dir": base, "rows": {"name": "corn"}});
+        let request: DatasetRequest = serde_json::from_value(request).unwrap();
+        let (described, _) = describe(request.clone(), &[]).unwrap();
+        let spec = described.input.clone().unwrap();
+        let file = spec["sources"][0]["input"].as_str().unwrap();
+        assert!(Path::new(file).is_absolute(), "{file}");
+        let (again, warnings) = describe(described.clone(), &[]).unwrap();
+        assert_eq!(
+            (again.input, again.rows),
+            (described.input.clone(), described.rows.clone())
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let rows = |request| read_rows(request, vec![], LoadLimits::default()).unwrap();
+        assert_eq!(rows(described), rows(request));
+    }
+    let none = json!({"input": {"train_x": "none.csv"}, "base_dir": folder});
+    assert!(describe(serde_json::from_value(none).unwrap(), &[]).is_ok());
+}
+
+#[test]
+fn a_pattern_finds_its_files_in_a_folder_with_brackets() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("lot[1]");
+    std::fs::create_dir(&folder).unwrap();
+    write(&folder, &FILES);
+    let made = read(json!({"input": {"train_x": "Xc*.csv"}, "base_dir": folder})).unwrap();
+    assert_eq!(data(&made)["sources"][0]["array"]["shape"], json!([3, 2]));
+}
+
+const SCANS: [(&str, &str); 4] = [
+    ("X.csv", "1000;1010\n0.1;0.2\n0.3;0.4\n0.5;0.6\n0.7;0.8\n"),
+    ("Y.csv", "protein\n1.5\n2.5\n3.5\n4.5\n"),
+    ("C.csv", "kind\noat\noat\nrye\nrye\n"),
+    ("M.csv", "sample;lot\na;p\na;p\nb;q\nb;q\n"),
+];
+
+/// The repetition of a run and its aggregate as column, method and exclusion of outliers.
+fn settings(config: Value, rows: Value) -> Result<(DatasetItem, Value), String> {
+    let (_dir, folder) = corn(&SCANS);
+    let mut whole =
+        json!({"train_x": "X.csv", "train_y": "Y.csv", "train_group": "M.csv", "delimiter": ";"});
+    let config = config.as_object().unwrap().clone();
+    whole.as_object_mut().unwrap().extend(config);
+    let made = read(json!({"input": whole, "base_dir": folder, "rows": rows}))?;
+    let how = &made.item["aggregate"];
+    let how = json!([
+        made.item["repetition"],
+        how["column"],
+        how["method"],
+        how["exclude_outliers"]
+    ]);
+    Ok((made, how))
+}
+
+#[test]
+fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
+    let none = json!([null, null, null, null]);
+    for (config, rows, expected) in [
+        (json!({}), json!({}), none.clone()),
+        (
+            json!({"repetition": "sample"}),
+            json!({}),
+            json!(["sample", "sample", "mean", false]),
+        ),
+        (
+            json!({"repeat_by": "sample"}),
+            json!({}),
+            json!(["sample", "sample", "mean", false]),
+        ),
+        (
+            json!({"aggregate": "sample"}),
+            json!({}),
+            json!(["sample", "sample", "mean", false]),
+        ),
+        (
+            json!({"aggregate_by": "lot"}),
+            json!({}),
+            json!(["lot", "lot", "mean", false]),
+        ),
+        (
+            json!({"aggregate": true}),
+            json!({}),
+            json!([null, "y", "mean", false]),
+        ),
+        (json!({"aggregate": false}), json!({}), none.clone()),
+        (
+            json!({"aggregate_method": "median"}),
+            json!({}),
+            none.clone(),
+        ),
+        // A false says that there is none, whatever the other one is.
+        (
+            json!({"aggregate": false, "repetition": "sample"}),
+            json!({}),
+            json!(["sample", null, null, null]),
+        ),
+        (
+            json!({"aggregate": "lot", "repetition": false}),
+            json!({}),
+            json!([null, "lot", "mean", false]),
+        ),
+        (
+            json!({"repetition": "sample"}),
+            json!({"aggregate": false}),
+            json!(["sample", null, null, null]),
+        ),
+        (
+            json!({"repetition": "sample"}),
+            json!({"aggregate": "lot"}),
+            json!(["sample", "lot", "mean", false]),
+        ),
+        (
+            json!({"aggregate": "lot"}),
+            json!({"repetition": "sample"}),
+            json!(["sample", "lot", "mean", false]),
+        ),
+        (
+            json!({"aggregate": "lot"}),
+            json!({"aggregate": "sample"}),
+            json!(["lot", "sample", "mean", false]),
+        ),
+        (
+            json!({"aggregate": "sample", "aggregate_exclude_outliers": true}),
+            json!({"aggregate": {"exclude_outliers": false}}),
+            json!(["sample", "sample", "mean", false]),
+        ),
+        (
+            json!({"aggregate_method": "mean"}),
+            json!({"repetition": "lot", "aggregate": {"method": "median"}}),
+            json!(["lot", "lot", "median", false]),
+        ),
+        (
+            json!({"aggregate": {"by": "sample", "method": "median", "exclude_outliers": true}}),
+            json!({"aggregate": {"column": "lot"}}),
+            json!(["lot", "lot", "median", true]),
+        ),
+        (
+            json!({"aggregate": {"method": "vote"}}),
+            json!({}),
+            json!([null, "y", "vote", false]),
+        ),
+    ] {
+        let (_, found) = settings(config.clone(), rows.clone()).unwrap();
+        assert_eq!(found, expected, "{config} {rows}");
+    }
+    // Classes vote, unless the user names another method.
+    let classes =
+        json!({"train_y": "C.csv", "aggregate": "sample", "task_type": "binary_classification"});
+    let (made, how) = settings(classes.clone(), json!({})).unwrap();
+    assert_eq!(
+        (&how[2], &data(&made)["task_type"]),
+        (&json!("vote"), &json!("classification"))
+    );
+    let (made, _) = settings(
+        json!({"task_type": "multiclass"}),
+        json!({"task_type": "regression"}),
+    )
+    .unwrap();
+    assert_eq!(data(&made)["task_type"], "regression");
+    let outliers =
+        json!({"aggregate": {"by": "lot", "exclude_outliers": true, "outlier_threshold": 0.5}});
+    for (config, rows, expected) in [
+        (
+            outliers,
+            json!({}),
+            "outlier_threshold: 0.5 is not supported",
+        ),
+        (
+            json!({"aggregate": "lot"}),
+            json!({"aggregate": {"method": "avg"}}),
+            "aggregate.method",
+        ),
+        (
+            json!({"aggregate": "smaple"}),
+            json!({}),
+            "no metadata column `smaple`. Its columns: sample, lot",
+        ),
+    ] {
+        let refused = settings(config, rows).unwrap_err();
+        assert!(refused.contains(expected), "{refused}");
+    }
+}
+
+#[test]
+fn the_declared_samples_stay_together_beside_another_aggregation() {
+    let (_dir, folder) = corn(&SCANS);
+    let source = |file: &str, role: &str| json!({"id": role, "role": role, "input": file, "partition": "train", "params": {"delimiter": ";"}});
+    let files = [
+        source("X.csv", "features"),
+        source("Y.csv", "targets"),
+        source("M.csv", "metadata"),
+    ];
+    let index = json!({"by": "id", "key": "sample"});
+    let spec = json!({"sources": files, "sample_index": index, "aggregate": {"by": "lot"}});
+    let made = read(json!({"input": spec, "base_dir": folder})).unwrap();
+    let item = &made.item;
+    assert_eq!(
+        (&item["repetition"], &item["aggregate"]["column"]),
+        (&json!("sample"), &json!("lot"))
+    );
+}
+
+#[test]
+fn a_group_by_is_an_aggregate_or_says_that_it_is_not_read() {
+    for key in ["group_by", "groupby"] {
+        let (made, how) = settings(json!({key: "lot"}), json!({})).unwrap();
+        assert_eq!(how, json!(["lot", "lot", "mean", false]));
+        let [warning] = &made.warnings[..] else {
+            panic!("{:?}", made.warnings)
+        };
+        assert!(
+            warning.contains(&format!("'{key}' is read as 'aggregate'")),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("write `group_by` beside `split`"),
+            "{warning}"
+        );
+    }
+    let expected = [
+        json!([null, null, null, null]),
+        json!(["sample", "sample", "mean", false]),
+    ];
+    let configs = [
+        json!({"group_by": ["lot", "sample"]}),
+        json!({"aggregate": "sample", "group_by": "lot"}),
+    ];
+    for (config, expected) in configs.into_iter().zip(expected) {
+        let (made, how) = settings(config, json!({})).unwrap();
+        assert_eq!(how, expected);
+        assert!(
+            made.warnings[0].contains("'group_by' is not used"),
+            "{:?}",
+            made.warnings
+        );
+    }
+}
+
+#[test]
+fn several_sources_with_repetitions_say_how_they_are_paired() {
+    let pair = json!({"train_x": ["X.csv", "X.csv"]});
+    let (made, _) = settings(pair.clone(), json!({})).unwrap();
+    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let (made, _) = settings(pair, json!({"repetition": "sample"})).unwrap();
+    assert!(
+        made.warnings[0]
+            .contains("all 2 sources of dataset 'Corn 2024_X'. The sources are paired by position"),
+        "{:?}",
+        made.warnings
+    );
+}
+
+#[test]
+fn a_declared_signal_is_that_of_every_source() {
+    let (_dir, folder) = corn(&SCANS);
+    let config =
+        json!({"train_x": ["X.csv", "X.csv"], "train_x_params": {"signal_type": "absorbance"}});
+    let signals = |signal: Value| {
+        let request = json!({"input": config, "base_dir": folder, "signal_type": signal});
+        let request = serde_json::from_value(request).unwrap();
+        let read = read_rows(request, vec![], LoadLimits::default()).unwrap();
+        let signals = read.rows.sources.into_iter().map(|source| source.signal);
+        signals.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        signals(Value::Null),
+        vec![Some("absorbance".to_string()); 2]
+    );
+    assert_eq!(
+        signals(json!("reflectance")),
+        vec![Some("reflectance".to_string()); 2]
+    );
 }
