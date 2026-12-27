@@ -31,8 +31,8 @@ from ._adapter import fill, fill_new, put_settings, to_spectrodataset
 from ._assembled import require_assembled_dataset
 from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
 from ._native import canonical_keys as _native_canonical_keys
-from ._native import declared_rows as _native_declared_rows
 from ._native import declare_settings as _native_declare_settings
+from ._native import declared_rows as _native_declared_rows
 from ._native import describe_rows as _native_describe_rows
 from ._native import detect_target_task as _native_detect_target_task
 from ._native import detect_task_type as _native_detect_task_type
