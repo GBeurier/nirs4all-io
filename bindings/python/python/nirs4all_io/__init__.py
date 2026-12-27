@@ -82,7 +82,6 @@ __all__ = [
     "Dataset",
     "dataset",
     "name_samples",
-    "is_row_number",
     "metadata_cells",
     "read_targets",
     "target_cells",
@@ -681,16 +680,16 @@ def describe_dataset_package(
     return package.to_canonical_summary() if canonical else package.to_summary_dict()
 
 
-def name_samples(metadata: Mapping[str, Sequence[Any]], identity: Sequence[str], rows: int) -> tuple[list[str], dict[str, list[Any]]]:
+def name_samples(metadata: Mapping[str, Sequence[Any]], identity: Sequence[str], rows: int) -> tuple[list[str] | None, dict[str, list[Any]]]:
     """Name the rows of a table, and leave out the columns that a dataset record cannot hold.
 
     Args:
         metadata: The metadata columns.
         identity: The columns that can name a row. The first one with another value in each row gives the names.
-        rows: The number of rows. Without such a column their names are `s0`, `s1` and so on.
+        rows: The number of rows.
 
     Returns:
-        The names, and the columns of the record. A warning names each column left out: a record writes the
+        The names, or None without such a column, and the columns of the record. A warning names each column left out: a record writes the
         columns `partition`, `fold_id`, `group_id` and a few others itself.
     """
     from ._native import name_samples as name
@@ -699,13 +698,6 @@ def name_samples(metadata: Mapping[str, Sequence[Any]], identity: Sequence[str],
     for column in reserved:
         warnings.warn(f"The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it.", UserWarning, stacklevel=2)
     return names, {column: list(cells) for column, cells in metadata.items() if column not in reserved}
-
-
-def is_row_number(name: str) -> bool:
-    """Say whether `name` is the one that `name_samples` gives to a row without a name."""
-    from ._native import is_row_number as numbered
-
-    return numbered(name)
 
 
 def projected_matrix_dataset(record: Any, projections: Any) -> dict[str, Any]:

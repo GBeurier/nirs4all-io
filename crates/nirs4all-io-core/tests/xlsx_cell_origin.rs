@@ -1073,3 +1073,17 @@ fn u64_spellings_share_numeric_folds_and_preserve_the_declared_identity_type() {
         );
     }
 }
+
+/// The first sample of a sheet of texts is no header, as in a text file.
+#[test]
+fn the_declared_decimal_mark_also_reads_the_first_row() {
+    let row = |cells: [&str; 3]| cells.map(|cell| Cell::Str(cell.into())).to_vec();
+    let rows = vec![row(["1,4", "2,6", "3,1"]), row(["1,3", "3,4", "3,2"])];
+    let params = serde_json::json!({"decimal_separator": ",", "header_unit": "none"});
+    let params = LoadingParams::from_value(Some(&params)).unwrap();
+    let frame = read_sheet(&[("s".into(), rows)], &params, None).unwrap();
+    assert_eq!(
+        frame.columns[0].values,
+        [Cell::Float(1.4), Cell::Float(1.3)]
+    );
+}

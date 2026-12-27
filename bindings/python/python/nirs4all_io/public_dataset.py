@@ -169,7 +169,7 @@ class Dataset:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> Dataset:
-        if set(value) - {"copy_of"} != {"schema", "schema_version", "dataset", "origin_ids", "fold_ids"}:
+        if set(value) - {"copy_of", "numbered_rows"} != {"schema", "schema_version", "dataset", "origin_ids", "fold_ids"}:
             raise ValueError("Dataset envelope has invalid fields")
         if type(value["schema_version"]) is not int or (value["schema"], value["schema_version"]) not in (("nirs4all.dataset.v1", 1), ("nirs4all.dataset.v2", 2)):
             raise ValueError("Unsupported public dataset schema")
