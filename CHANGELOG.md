@@ -2,6 +2,10 @@
 
 ## [0.8.0] - Unreleased
 
+- `key` and `variable` at the root of a configuration name the array of the features only. The targets and the metadata
+  were read from this array too, or refused when their file did not have it.
+- Python: `target_names` beside `X` and `y` names the targets. The key had no effect. Two targets with one name are refused
+  by these names, and not as "Duplicate identities".
 - The only source of a dataset keeps the name that the user gives. It was always `spectra`, so a model could not see that
   the rows came from another instrument. `spectra` is the name of a source without one.
 - The targets of a file keep the names of their columns, as `protein`. They were `y`, or `y0` and `y1`. A table without a

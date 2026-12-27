@@ -154,7 +154,12 @@ fn a_refusal_names_what_is_wrong() {
         (
             json!({"targets": [[1, 2, 3]], "target_names": ["a", "b"]}),
             json!([X]),
-            "one name each, got 2",
+            r#"1 targets need one name each, got ["a","b"]"#,
+        ),
+        (
+            json!({"targets": [[1, 2, 3], [4, 5, 6]], "target_names": ["a", "a"]}),
+            json!([X]),
+            r#"2 targets need one name each, got ["a","a"]"#,
         ),
     ] {
         let found = read(rows, matrices).unwrap_err();
