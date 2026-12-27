@@ -32,25 +32,39 @@ pub fn rename_partition(record: &mut Value, from: &str, to: &str) {
 pub fn leave_out_partition(record: &mut Value, partition: &str) {
     let kept = partitions(record).map(|part| part != partition);
     let kept = kept.collect::<Vec<_>>();
+    keep_rows(record, &kept);
+}
+
+/// Keep the indicated rows of a normalized record, including their rows in each source.
+pub fn keep_rows(record: &mut Value, kept: &[bool]) {
     let ids = record["dataset"]["sample_ids"].as_array();
     let ids = ids.into_iter().flatten().filter_map(Value::as_str);
-    let left = ids.zip(&kept).filter(|(_, kept)| !**kept);
+    let left = ids.zip(kept).filter(|(_, kept)| !**kept);
     let left = left
         .map(|(id, _)| id.to_owned())
         .collect::<HashSet<String>>();
+    keep(
+        record
+            .get_mut(PARENT)
+            .and_then(|parent| parent.get_mut("rows")),
+        kept,
+    );
+    if let Some(numbers) = record.get_mut(NUMBERED).and_then(Value::as_array_mut) {
+        numbers.retain(|name| name.as_str().is_none_or(|name| !left.contains(name)));
+    }
     for key in ["origin_ids", "fold_ids", "copy_of"] {
-        keep(record.get_mut(key), &kept);
+        keep(record.get_mut(key), kept);
     }
     let raw = &mut record["dataset"];
     for key in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
-        keep(raw.get_mut(key), &kept);
+        keep(raw.get_mut(key), kept);
     }
     for key in ["y", "target_mask", "groups", "partitions"] {
-        keep_array(raw.get_mut(key), &kept);
+        keep_array(raw.get_mut(key), kept);
     }
     let columns = raw.get_mut("metadata").and_then(Value::as_object_mut);
     for column in columns.into_iter().flat_map(|columns| columns.values_mut()) {
-        keep(Some(column), &kept);
+        keep(Some(column), kept);
     }
     for source in raw["sources"].as_array_mut().into_iter().flatten() {
         // A source can have fewer samples than the dataset, in another order.
@@ -772,6 +786,7 @@ mod tests {
     fn the_rows_of_a_partition_leave_the_record() {
         let mut data = json!({
             "origin_ids": ["a", "b", "c"], "fold_ids": [null, "f", null],
+            "parent": {"dataset":"source", "rows":[2,1,0]}, "numbered_rows": ["b", "c"],
             "dataset": {
                 "sample_ids": ["a", "b", "c"],
                 "y": {"shape": [3], "values": [1, 2, 3]},
@@ -790,6 +805,7 @@ mod tests {
             data,
             json!({
                 "origin_ids": ["a", "c"], "fold_ids": [null, null],
+                "parent": {"dataset":"source", "rows":[2,0]}, "numbered_rows": ["c"],
                 "dataset": {
                     "sample_ids": ["a", "c"],
                     "y": {"shape": [2], "values": [1, 3]},
