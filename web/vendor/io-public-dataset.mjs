@@ -18,7 +18,7 @@ export function canonicalContentTree(value) {
 export const canonicalContentBytes=value=>new TextEncoder().encode(JSON.stringify(canonicalContentTree(value)));
 export function metadataNumber(value){if(typeof value==='string'){value=value.replace(/^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g,'');if(!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value))error('Metadata numeric column requires finite decimal numbers');}else if(typeof value!=='number')error('Metadata numeric column requires finite decimal numbers');const number=Number(value);if(!Number.isFinite(number))error('Metadata numeric column requires finite decimal numbers');return number;}
 export function canonicalSourceSchema(schema){const value=structuredClone(schema),identity=JSON.parse(value.identity);identity.axis_units=Object.fromEntries(Object.entries(identity.axis_units).filter(([,unit])=>unit!==null));if(value.representation_id==='tabular_mixed'){value.dtype='object';identity.dtype='object';}value.identity=JSON.stringify(stable(identity));return value;}
-export function datasetContentBytes(input){const {numbered_rows:_,...record}=dataset(input).record,raw=record.dataset,u07=equal(raw.sources.map(source=>source.name),['nir','image','series','metadata']);for(const source of raw.sources)if(source.representation_id==='tabular_mixed'){source.array.dtype='object';if(u07)for(const row of source.array.values)row[0]=metadataNumber(row[0]);}for(const field of ['partitions','groups','y'])if(raw[field]?.dtype.startsWith('<U')||(raw[field]?.dtype==='object'&&raw[field].values.flat(Infinity).every(value=>typeof value==='string')))raw[field].dtype='string';return canonicalContentBytes(record);}
+export function datasetContentBytes(input){const {numbered_rows:_,parent:__,...record}=dataset(input).record,raw=record.dataset,u07=equal(raw.sources.map(source=>source.name),['nir','image','series','metadata']);for(const source of raw.sources)if(source.representation_id==='tabular_mixed'){source.array.dtype='object';if(u07)for(const row of source.array.values)row[0]=metadataNumber(row[0]);}for(const field of ['partitions','groups','y'])if(raw[field]?.dtype.startsWith('<U')||(raw[field]?.dtype==='object'&&raw[field].values.flat(Infinity).every(value=>typeof value==='string')))raw[field].dtype='string';return canonicalContentBytes(record);}
 function closed(x, required, optional=[]) {
   if (x===null || Array.isArray(x) || typeof x!=='object' || required.some(k=>!Object.hasOwn(x,k)) || Object.keys(x).some(k=>!required.includes(k)&&!optional.includes(k))) error('Invalid dataset fields');
 }
@@ -73,7 +73,7 @@ function normalizeMaskedTargets(values,mask,shape,dtype){
 }
 
 export function normalizeDataset(input) {
-  closed(input,['schema','schema_version','dataset','origin_ids','fold_ids'],['numbered_rows']);
+  closed(input,['schema','schema_version','dataset','origin_ids','fold_ids'],['numbered_rows','parent']);
   if(typeof (input.numbered_rows??false)!=='boolean')ids(input.numbered_rows);
   const v2=input.schema==='nirs4all.dataset.v2'&&input.schema_version===2;
   if(!v2&&(input.schema!=='nirs4all.dataset.v1'||input.schema_version!==1))error('Unsupported public dataset schema');
