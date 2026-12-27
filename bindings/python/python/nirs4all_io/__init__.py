@@ -29,7 +29,7 @@ import numpy as np
 
 from ._adapter import fill, fill_new, to_spectrodataset
 from ._assembled import require_assembled_dataset
-from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json
+from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json, normalize_signal_type
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import declared_rows as _native_declared_rows
 from ._native import describe_rows as _native_describe_rows
@@ -96,6 +96,7 @@ __all__ = [
     "load_rows",
     "describe_rows",
     "settle_settings",
+    "normalize_signal_type",
     "fill",
     "class_labels",
     "dataset_item",

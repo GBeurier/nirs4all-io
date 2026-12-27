@@ -45,6 +45,7 @@ All functions are re-exported from `nirs4all_io`.
 | `load_rows` | `load_rows(input=None, *, target=None, metadata=None, conventions=None, name=None, base_dir=None, signal_type=None, rows=None, matrices=None, limits=None)` | `(rows, matrices)`: what is declared about the rows, and one matrix for each source, in float64 when it comes from `input`. It is the function `read_dataset` of Rust |
 | `describe_rows` | `describe_rows(input, *, conventions=None, name=None, base_dir=None, signal_type=None, rows=None)` | the arguments of `load_rows` for the same dataset, with absolute paths, its name and its settings, without reading its data |
 | `settle_settings` | `settle_settings(declared, own=None)` | the `repetition` and the `aggregate` of a user, each one also the other when there is only one |
+| `normalize_signal_type` | `normalize_signal_type(name)` | the name of a signal in a specification, from any of its names, as `"reflectance%"` from `"%R"`; raises `ValueError` with the list if unknown |
 | `dataset_item` | `dataset_item(rows, matrices, *, targets_read=False)` | the record of a training, with its folds and its aggregation. `rows` comes from `load_rows` or from `source_rows`, `target_columns` and `metadata_columns` for arrays |
 
 **Inputs** (`input`) accept a `str` path, a `pathlib.Path`, a sequence of either
