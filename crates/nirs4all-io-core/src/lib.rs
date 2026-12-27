@@ -24,6 +24,7 @@ pub mod public_dataset;
 pub mod pyfmt;
 pub mod rectangular_projection;
 pub mod repetitions;
+pub mod series;
 pub mod spec;
 pub mod targets;
 pub mod training_record;

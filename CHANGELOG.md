@@ -9,6 +9,10 @@
   sample names, missing targets, classes, groups and folds in one place. The numbers of the
   sources stay outside, as matrices of the host. Python: `load_rows`, `source_rows`, `target_columns`,
   `metadata_columns` and `dataset_item`.
+- Rust: `series` reads the packed series of different lengths of a record, without the hidden observations of
+  absent samples, and writes a table in their place.
+- Rust: `fold_rows` edits a record for the folds of a training: the groups that a fold keeps whole, the rows that
+  leave the training and those of a held-out fold.
 - A record can have rows without a group: those of one partition get one label. `complete_groups` gives the warning.
 - Rust: `bands::unchecked_bands` says nothing about a training whose labels only count its columns.
 - Rust: `bands::in_unit` gives the positions of an axis in `nm`, `um` or `cm-1`.
