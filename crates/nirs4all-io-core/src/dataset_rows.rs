@@ -58,6 +58,9 @@ pub struct DatasetRows {
     pub aggregate: Option<Declared<RowAggregate>>,
 }
 
+/// The name of the only source of a dataset whose user gives none.
+pub const UNNAMED_SOURCE: &str = "spectra";
+
 /// One matrix, which stays with the host.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -706,8 +709,8 @@ impl DatasetRows {
         let named = self.sources.iter().all(|source| source.name.is_some());
         let source = |(number, source): (usize, &RowSource)| {
             let name = match &source.name {
-                _ if self.sources.len() == 1 => "spectra".into(),
                 Some(name) if named => name.clone(),
+                _ if self.sources.len() == 1 => UNNAMED_SOURCE.into(),
                 _ => format!("source_{number}"),
             };
             let headers = source.headers.as_deref().unwrap_or_default();

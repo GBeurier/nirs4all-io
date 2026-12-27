@@ -477,6 +477,8 @@ fn the_columns_of_a_source_are_positions_in_a_unit_or_names() {
         (&bands["axis_coordinates"], &bands["feature_names"]),
         (&json!({"feature": [1000.0, 1010.5]}), &Value::Null)
     );
+    let named = data(json!({"sources": [{"name": "nir", "shape": [2, 2]}]}));
+    assert_eq!(named["sources"][0]["name"], "nir");
     let names = source(json!(["1000", "1010.5"]), Value::Null);
     assert_eq!(
         (&names["feature_names"], &names["axis_units"]),

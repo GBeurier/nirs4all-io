@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- The only source of a dataset keeps the name that the user gives. It was always `spectra`, so a model could not see that
+  the rows came from another instrument. `spectra` is the name of a source without one.
 - The targets of a file keep the names of their columns, as `protein`. They were `y`, or `y0` and `y1`. A table without a
   header, and arrays without `target_names`, keep these.
 - `read_dataset` refuses a sample id that several rows have, and a row without one, with its name or their number. A run
