@@ -1470,7 +1470,7 @@ fn check_units(
                 {
                     if label == "independent_unit_ids" {
                         return Err(format!(
-                            "Independent unit '{}' crosses partitions or folds",
+                            "An independent unit cannot cross partitions or folds: '{}'",
                             unit.as_str().unwrap()
                         ));
                     }
