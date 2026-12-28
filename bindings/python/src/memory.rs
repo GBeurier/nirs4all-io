@@ -205,7 +205,7 @@ pub(crate) fn tables(
                     _ => Err(PyValueError::new_err("array cells must be scalar")),
                 })
                 .collect();
-            columns.push(Column::from_cells(column, cells?));
+            columns.push(Column::from_array(column, cells?));
         }
         sources.push(InMemorySource {
             name: name.into(),

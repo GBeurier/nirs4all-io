@@ -3,6 +3,9 @@
 ## [0.8.0] - Unreleased
 
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.
+- Repeated `sample_id` values in metadata keep scans of the same specimen together in folds, scores and calibration. Explicit `sample_ids` take precedence.
+- Text targets such as `"01"` stay text in arrays and NumPy files. In Python a rectangular list of numeric rows is a single matrix.
+
 - Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
 - Targets keep `float32` from Python mappings and `.npy` files. Only datasets with `float32` targets in every labelled
   partition use that type, so a `float32` training file no longer rounds the `float64` test targets of a Parquet file.

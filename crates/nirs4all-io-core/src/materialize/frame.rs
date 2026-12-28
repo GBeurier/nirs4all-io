@@ -483,6 +483,14 @@ impl Column {
             values: cells.map(|cell| cell.map_or(Cell::Na, Cell::Str)).collect(),
         }
     }
+    /// Strings in an array are already typed, even when every label looks like a number.
+    pub fn from_array(name: &str, cells: Vec<Cell>) -> Self {
+        let mut column = Self::from_cells(name, cells);
+        if !column.is_numeric_dtype() {
+            column.source_dtype = Some("object".into());
+        }
+        column
+    }
     /// Build a column from cells, inferring the pandas dtype: object if any
     /// string; bool if all-bool; int64 if all-int and no NA; else float64
     /// (with int/bool→float and NA→NaN promotion, as pandas does on a join/concat).
