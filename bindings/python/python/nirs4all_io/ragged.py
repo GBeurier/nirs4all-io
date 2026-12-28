@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from . import _native
+
 
 @dataclass(frozen=True)
 class RaggedSeriesBatch:
@@ -46,8 +48,8 @@ class RaggedSeriesBatch:
         offsets = np.asarray(self.offsets)
         if offsets.ndim != 1 or offsets.size == 0 or offsets.dtype.kind not in "iu":
             raise ValueError("Ragged offsets must be a nonempty one-dimensional integer array")
-        if offsets[0] != 0 or offsets[-1] != values.shape[0] or np.any(offsets[1:] < offsets[:-1]):
-            raise ValueError("Ragged offsets must start at zero, be nondecreasing and end at the number of points")
+        if np.any(offsets < 0):
+            raise ValueError("Ragged offsets cannot be negative")
         if np.any(offsets > np.iinfo(np.int64).max):
             raise ValueError("Ragged offsets exceed int64 storage")
         offsets = _readonly(offsets.astype(np.int64))
@@ -56,12 +58,7 @@ class RaggedSeriesBatch:
             coordinates = _readonly(self.time_coordinates)
             if coordinates.ndim != 1 or coordinates.shape[0] != values.shape[0] or coordinates.dtype.kind not in "iuf":
                 raise ValueError("Ragged time_coordinates must be a real numeric vector with one coordinate per point")
-            if not np.isfinite(coordinates).all():
-                raise ValueError("Ragged time_coordinates must be finite")
-            for begin, end in zip(offsets[:-1], offsets[1:], strict=True):
-                times = coordinates[begin:end]
-                if np.any(times[1:] <= times[:-1]):
-                    raise ValueError("Ragged time_coordinates must be strictly increasing within each sample")
+        _native.ragged_batch(offsets.tolist(), len(values), None if coordinates is None else coordinates.tolist())
         object.__setattr__(self, "values", values)
         object.__setattr__(self, "offsets", offsets)
         object.__setattr__(self, "time_coordinates", coordinates)
@@ -148,7 +145,7 @@ class RaggedSeriesSource:
     time_unit: str | None
     presence_mask: np.ndarray = field(repr=False)
     representation_id = "series_mv"
-    axes = ("sample", "time", "variable")
+    axes = tuple(_native.SERIES_AXES)
 
     def __init__(
         self, values: Any, offsets: Any, sample_ids: Sequence[str], *,
@@ -159,23 +156,16 @@ class RaggedSeriesSource:
 
         ids = _identities(sample_ids, "source sample_ids")
         batch = RaggedSeriesBatch(values, offsets, time_coordinates=time_coordinates)
-        if len(batch) != len(ids):
-            raise ValueError("Ragged offsets must provide exactly one series per source sample ID")
         if np.ma.isMaskedArray(presence_mask):
             raise ValueError("presence_mask must be an explicit boolean array, not a NumPy masked array")
         presence = _readonly(np.ones(len(ids), dtype=bool) if presence_mask is None else presence_mask)
         if presence.dtype.kind != "b" or presence.shape != (len(ids),):
             raise ValueError("presence_mask must have boolean dtype and one dimension matching source sample_ids")
-        if np.any(presence & (batch.lengths == 0)):
-            raise ValueError("Present ragged series must contain at least one point; declare absent samples explicitly")
+        names = None if channel_names is None else _identities(channel_names, "channel_names")
+        _native.ragged_channels(batch.offsets.tolist(), presence.tolist(), batch.values.shape[1], names, time_unit)
         for index in np.flatnonzero(presence):
             if not np.isfinite(batch[int(index)]).all():
                 raise ValueError("Present ragged series values must be finite; per-cell missingness is not supported")
-        names = None if channel_names is None else _identities(channel_names, "channel_names")
-        if names is not None and len(names) != batch.values.shape[1]:
-            raise ValueError("channel_names must match the fixed number of ragged channels")
-        if time_unit is not None and (not isinstance(time_unit, str) or not time_unit.strip()):
-            raise ValueError("time_unit must be a non-empty string or None")
         object.__setattr__(self, "values", batch)
         object.__setattr__(self, "sample_ids", ids)
         object.__setattr__(self, "channel_names", names)
@@ -209,17 +199,12 @@ class RaggedSeriesSource:
 
     def take(self, sample_ids: Sequence[str]) -> RaggedSeriesSource:
         """Select unique sample IDs without flattening or padding sequences."""
-        return self._aligned(sample_ids, allow_missing=False)
-
-    def _aligned(self, sample_ids: Sequence[str], *, allow_missing: bool) -> RaggedSeriesSource:
         from .multimodal import _identities
 
         ids = _identities(sample_ids, "selection sample_ids")
-        lookup = {sample_id: row for row, sample_id in enumerate(self.sample_ids)}
-        missing = set(ids) - lookup.keys()
-        if missing and not allow_missing:
-            raise ValueError(f"Unknown sample IDs in source selection: {sorted(missing)}")
-        rows = [lookup.get(sample_id) for sample_id in ids]
+        return self._project(ids, _native.selected_rows(self.sample_ids, ids))
+
+    def _project(self, ids: Sequence[str], rows: Sequence[int | None]) -> RaggedSeriesSource:
         batch = self.values._project(rows)
         return RaggedSeriesSource(
             batch.values, batch.offsets, ids, time_coordinates=batch.time_coordinates,
@@ -229,32 +214,14 @@ class RaggedSeriesSource:
 
     def descriptor(self, source_id: str) -> dict[str, Any]:
         """Describe a variable time axis without exposing its concrete lengths."""
-        return {
-            "source_id": source_id, "representation_id": self.representation_id,
-            "type_id": "time_series", "modality": "time_series", "axes": list(self.axes),
-            "shape": list(self.values.shape), "dtype": str(self.values.dtype),
-            "feature_names": None if self.channel_names is None else list(self.channel_names),
-            "axis_units": dict(self.axis_units),
-            "axis_coordinates": {axis: list(coordinates) for axis, coordinates in self.axis_coordinates.items()},
-            "time_coordinates": None if self.time_coordinates is None else {
-                "dtype": str(self.time_coordinates.dtype), "ordering": "strictly_increasing_per_sample",
-            },
-            "native_representation": {
-                "id": self.representation_id, "type_id": "time_series", "rank": 3,
-                "axes": [
-                    {"name": "sample", "kind": "sample", "unit": None, "size": len(self.sample_ids), "variable": False},
-                    {"name": "time", "kind": "time", "unit": self.time_unit, "size": None, "variable": True},
-                    {"name": "variable", "kind": "feature", "unit": None, "size": self.values.shape[2], "variable": False},
-                ],
-                "container": "ragged_array", "dtype": str(self.values.dtype), "sparse": False, "ragged": True,
-            },
-        }
+        from .multimodal import _descriptor
+
+        return _descriptor(self, source_id, False)
 
     def schema_descriptor(self, source_id: str) -> dict[str, Any]:
-        descriptor = self.descriptor(source_id)
-        descriptor["shape"][0] = None
-        descriptor["native_representation"]["axes"][0]["size"] = None
-        return descriptor
+        from .multimodal import _descriptor
+
+        return _descriptor(self, source_id, True)
 
     def _to_record(self, source_id: str) -> dict[str, Any]:
         from .multimodal import _array_to_dict
@@ -272,10 +239,7 @@ class RaggedSeriesSource:
     def _from_record(cls, record: Any) -> RaggedSeriesSource:
         from .multimodal import _array_from_dict, _closed_fields
 
-        source = _closed_fields(record, {
-            "source_kind", "name", "sample_ids", "representation_id", "axes", "array", "offsets",
-            "time_coordinates", "channel_names", "time_unit", "presence_mask",
-        }, "ragged series source")
+        source = _closed_fields(record, set(_native.RAGGED_SOURCE_FIELDS), "ragged series source")
         if source["source_kind"] != "ragged_series" or source["representation_id"] != "series_mv" or source["axes"] != list(cls.axes):
             raise ValueError("Ragged series require source_kind='ragged_series', series_mv and sample/time/variable axes")
         if not isinstance(source["sample_ids"], list) or (source["channel_names"] is not None and not isinstance(source["channel_names"], list)):

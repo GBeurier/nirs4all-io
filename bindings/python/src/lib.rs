@@ -658,26 +658,27 @@ fn name_samples(
 #[pyfunction]
 #[pyo3(signature = (columns, trained, task=None, refuse_missing=false))]
 fn read_targets(
-    columns: Vec<(Option<Vec<f64>>, Vec<Option<String>>)>,
+    columns: &Bound<'_, PyAny>,
     trained: Vec<usize>,
     task: Option<&str>,
     refuse_missing: bool,
 ) -> PyResult<(&'static str, Vec<Vec<f64>>, Option<String>)> {
-    use nirs4all_io_facade::core::targets::{read_targets as read, TargetColumn};
-
-    let task = match task {
-        None => None,
-        Some("regression") => Some("regression"),
-        Some("binary") => Some("binary"),
-        Some("multiclass") => Some("multiclass"),
-        Some(task) => return Err(PyValueError::new_err(format!("unknown task {task:?}"))),
-    };
-    let column = |(numbers, texts)| match numbers {
-        Some(numbers) => TargetColumn::of_numbers(numbers),
-        None => TargetColumn::of_texts(texts),
-    };
-    let columns = columns.into_iter().map(column).collect::<Vec<_>>();
-    let found = read(&columns, &trained, task, refuse_missing).map_err(PyValueError::new_err)?;
+    use nirs4all_io_facade::core::targets::TargetColumn;
+    // JSON would turn both NaN and infinity into null.
+    let mut typed = Vec::new();
+    for column in columns.try_iter()? {
+        let column = column?;
+        typed.push(if let Ok(numbers) = column.extract::<Vec<f64>>() {
+            TargetColumn::of_numbers(numbers)
+        } else {
+            let cells: Vec<Value> =
+                depythonize(&column).map_err(|error| PyValueError::new_err(error.to_string()))?;
+            TargetColumn::from_cells(&cells)
+        });
+    }
+    let found =
+        nirs4all_io_facade::core::targets::read_targets(&typed, &trained, task, refuse_missing)
+            .map_err(PyValueError::new_err)?;
     Ok((found.task, found.columns, found.warning))
 }
 
@@ -749,9 +750,224 @@ fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
         .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
+use nirs4all_io_facade::core::public_dataset as dataset;
+
+#[pyfunction]
+fn package_summary(full: &Bound<'_, PyAny>) -> PyResult<String> {
+    Ok(DatasetPackage::from_full_value(&arguments(full)?)
+        .map_err(PyValueError::new_err)?
+        .to_canonical_summary())
+}
+
+#[pyfunction]
+fn identities(values: &Bound<'_, PyAny>, label: &str, unique: bool) -> PyResult<Vec<String>> {
+    dataset::strings(&arguments(values)?, unique).map_err(|why| {
+        PyValueError::new_err(format!("{label} must contain valid sample IDs: {why}"))
+    })
+}
+
+#[pyfunction]
+fn selected_rows(source: Vec<String>, ids: Vec<String>) -> PyResult<Vec<usize>> {
+    dataset::selected_rows(&source, &ids).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn tensor_descriptor(source: &Bound<'_, PyAny>, schema: bool) -> PyResult<Py<PyAny>> {
+    to_py(
+        source.py(),
+        &dataset::tensor_descriptor(&arguments(source)?, schema).map_err(PyValueError::new_err)?,
+    )
+}
+
+#[pyfunction]
+fn ragged_batch(offsets: Vec<usize>, points: usize, times: Option<Vec<f64>>) -> PyResult<()> {
+    dataset::check_offsets(&offsets, points).map_err(PyValueError::new_err)?;
+    if let Some(times) = times {
+        dataset::check_times(&offsets, &times).map_err(PyValueError::new_err)?;
+    }
+    Ok(())
+}
+
+#[pyfunction]
+fn ragged_channels(
+    offsets: Vec<usize>,
+    presence: Vec<bool>,
+    channels: usize,
+    names: &Bound<'_, PyAny>,
+    unit: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let present = presence.into_iter().map(Value::Bool).collect::<Vec<_>>();
+    dataset::ragged_channels(
+        &offsets,
+        &present,
+        channels,
+        &arguments(names)?,
+        &arguments(unit)?,
+    )
+    .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn compatible_source_schemas(
+    current: &Bound<'_, PyAny>,
+    saved: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    to_py(
+        current.py(),
+        &dataset::compatible_source_schemas(&arguments(current)?, &arguments(saved)?)
+            .map_err(PyValueError::new_err)?,
+    )
+}
+
+#[pyfunction]
+fn metadata_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    dataset::metadata_number(&arguments(value)?).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn canonical_content_bytes(value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    dataset::canonical_content_bytes(&arguments(value)?).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn missing_cell(py: Python<'_>, dtype: &str, target: bool) -> PyResult<Py<PyAny>> {
+    to_py(py, &dataset::missing_cell(dtype, target))
+}
+
+#[pyfunction]
+fn dataset_content_bytes(value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    dataset::dataset_content_bytes(&arguments(value)?).map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn matrix_arrays(
+    value: &Bound<'_, PyAny>,
+    source_id: &str,
+    vector: bool,
+    masked: bool,
+) -> PyResult<Py<PyAny>> {
+    to_py(
+        value.py(),
+        &dataset::matrix_arrays(&arguments(value)?, source_id, vector, masked)
+            .map_err(PyValueError::new_err)?,
+    )
+}
+
+use nirs4all_io_facade::core::{dataset_item, provider};
+
+#[pyfunction]
+fn provider_fingerprint(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    provider::provider_fingerprint(&arguments(value)?).map_err(PyValueError::new_err)
+}
+#[pyfunction]
+fn view_schema(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    provider::view_schema(arguments(value)?).map_err(PyValueError::new_err)
+}
+#[pyfunction]
+fn check_storage(
+    label: &str,
+    largest_integer: f64,
+    infinite: usize,
+    missing: bool,
+) -> PyResult<()> {
+    dataset::check_storage(label, largest_integer, infinite, missing).map_err(PyValueError::new_err)
+}
+#[pyfunction]
+fn check_unmasked(sources: bool, targets: bool) -> PyResult<()> {
+    provider::check_unmasked(sources, targets).map_err(PyValueError::new_err)
+}
+#[pyfunction]
+fn check_infinite(count: usize) -> PyResult<()> {
+    dataset_item::check_infinite(count).map_err(PyValueError::new_err)
+}
+#[pyfunction]
+fn domain_names(part: &str, count: usize) -> Vec<String> {
+    dataset_item::domain_names(part, count)
+}
+
+macro_rules! dataset_functions {
+    ($($owner:ident::$name:ident),*) => {
+        $(
+        #[pyfunction]
+        fn $name(value:&Bound<'_,PyAny>)->PyResult<Py<PyAny>>{
+            to_py(value.py(), &$owner::$name(&arguments(value)?).map_err(PyValueError::new_err)?)
+        }
+        )*
+        fn register_dataset_functions(m:&Bound<'_,PyModule>)->PyResult<()>{
+            $(m.add_function(wrap_pyfunction!($name,m)?)?;)*
+            Ok(())
+        }
+    };
+}
+dataset_functions!(
+    dataset::tensor_layout,
+    dataset::cohort_layout,
+    dataset::dataset_envelope,
+    dataset::normalize_dataset,
+    dataset::canonical_source_schema,
+    dataset::canonical_content_tree,
+    dataset::dataset_content_record,
+    dataset::dataset_identity_facts,
+    dataset::multimodal_runtime_input,
+    dataset::replay_plan,
+    dataset::u07_sources,
+    dataset::source_defaults,
+    provider::provider_recipe,
+    provider::provider_fields,
+    provider::provider_checkpoint,
+    provider::provider_view,
+    provider::provider_evidence,
+    provider::provider_batch,
+    provider::batch_checkpoint
+);
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDatasetView>()?;
+    register_dataset_functions(m)?;
+    m.add(
+        "DATASET_SCHEMAS",
+        dataset::PUBLIC_RECORD_CONTENT_TYPES
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+    )?;
+    m.add(
+        "MASKED_RAGGED_SCHEMA",
+        dataset::MASKED_RAGGED_DATASET_TYPE.0,
+    )?;
+    m.add("CONTENT_PROFILE", dataset::CONTENT_IDENTITY_PROFILES[1])?;
+    m.add("MULTIMODAL_TYPE", dataset::MULTIMODAL_TYPE)?;
+    m.add("MULTIMODAL_FIELDS", dataset::MULTIMODAL_FIELDS.to_vec())?;
+    m.add("MULTIMODAL_OPTIONAL", dataset::MULTIMODAL_OPTIONAL.to_vec())?;
+    m.add("DENSE_SOURCE_FIELDS", dataset::DENSE_SOURCE_FIELDS.to_vec())?;
+    m.add(
+        "RAGGED_SOURCE_FIELDS",
+        dataset::RAGGED_SOURCE_FIELDS.to_vec(),
+    )?;
+    m.add("MIXED_TABLES", dataset::MIXED_TABLES.to_vec())?;
+    m.add("SERIES_AXES", dataset::SERIES_AXES.to_vec())?;
+
+    m.add_function(wrap_pyfunction!(provider_fingerprint, m)?)?;
+    m.add_function(wrap_pyfunction!(view_schema, m)?)?;
+    m.add_function(wrap_pyfunction!(check_storage, m)?)?;
+    m.add_function(wrap_pyfunction!(check_unmasked, m)?)?;
+    m.add_function(wrap_pyfunction!(check_infinite, m)?)?;
+    m.add_function(wrap_pyfunction!(domain_names, m)?)?;
+
+    m.add_function(wrap_pyfunction!(matrix_arrays, m)?)?;
+    m.add_function(wrap_pyfunction!(package_summary, m)?)?;
+    m.add_function(wrap_pyfunction!(identities, m)?)?;
+    m.add_function(wrap_pyfunction!(selected_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(tensor_descriptor, m)?)?;
+    m.add_function(wrap_pyfunction!(ragged_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(ragged_channels, m)?)?;
+    m.add_function(wrap_pyfunction!(compatible_source_schemas, m)?)?;
+    m.add_function(wrap_pyfunction!(metadata_number, m)?)?;
+    m.add_function(wrap_pyfunction!(missing_cell, m)?)?;
+    m.add_function(wrap_pyfunction!(canonical_content_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(dataset_content_bytes, m)?)?;
+
     // The local Python candidate uses Cargo's X.Y.Z-dev.N and PEP 440's X.Y.Z.devN.
     m.add(
         "__version__",

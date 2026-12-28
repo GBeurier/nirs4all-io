@@ -5,6 +5,8 @@
 - IO reads YAML configurations and fold files for Python too. Dataset names keep leading zeros, repeated YAML keys are refused and `skiprows: 01` skips one row.
 
 - Dataset selectors and folds use the sample names in metadata. Added targets and test rows follow column names, including their missing values. Reading targets refuses extra rows.
+- Python providers keep specimen IDs, repetition IDs and metadata in row order. Python checks copies against their original targets and can fingerprint packed series. A left join keeps missing measurements distinct from absent rows in JSON.
+
 - A dataset record can select measured rows by partition, sample name and metadata with the same conditions as a view.
 
 - Predictions check that the names supplied by a caller and an estimator agree in row order.

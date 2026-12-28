@@ -381,7 +381,19 @@ fn content_bytes_match_shared_unicode_and_numeric_golden() {
         String::from_utf8(bytes.clone()).unwrap(),
         golden["canonical_content_utf8"]
     );
-    assert_eq!(format!("{:x}", Sha256::digest(bytes)), golden["sha256"]);
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), golden["sha256"]);
+    let reversed = golden["input"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .rev()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect::<Value>();
+    assert_eq!(canonical_content_bytes(&reversed).unwrap(), bytes);
+    assert_ne!(
+        canonical_content_bytes(&json!([1])).unwrap(),
+        canonical_content_bytes(&json!(["1"])).unwrap()
+    );
     assert_eq!(
         canonical_content_bytes(&json!([0, 1, 1000])).unwrap(),
         canonical_content_bytes(&json!([-0.0, 1.0, 1e3])).unwrap()
@@ -445,6 +457,17 @@ fn portable_validators_do_not_infer_from_invalid_declarations() {
 
 #[test]
 fn metadata_ascii_whitespace_includes_vertical_tab() {
+    use nirs4all_io_core::public_dataset::metadata_number;
+    assert_eq!(metadata_number(&json!("1e3")).unwrap(), 1000.);
+    for invalid in [
+        json!("0x10"),
+        json!("1_000"),
+        json!(""),
+        json!("NaN"),
+        json!(true),
+    ] {
+        assert!(metadata_number(&invalid).is_err());
+    }
     let original: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/runtime-u07-groups.json"
     ))
@@ -471,6 +494,20 @@ fn runtime_groups_preserve_string_ids_and_refuse_numeric_labels() {
     ))
     .unwrap();
     let output = multimodal_runtime_input(&original).unwrap();
+    use nirs4all_io_core::public_dataset::{replay_plan, tensor_descriptor};
+    let raw = &original["dataset"];
+    let descriptors: Vec<_> = raw["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| tensor_descriptor(source, false).unwrap())
+        .collect();
+    let plan=replay_plan(&json!({"source_ids":output["source_ids"],"descriptors":descriptors,"sample_ids":raw["sample_ids"],"name":raw["name"]})).unwrap();
+    assert_eq!(plan["schema"]["sources"][0]["id"], "src0");
+    assert_eq!(
+        plan["plan"]["steps"][4]["metadata"]["inputs"],
+        json!(["src:src0", "src:src1", "src:src2", "src:src3"])
+    );
     assert_eq!(
         output["coordinator_relations"]["records"][0]["group_id"],
         json!("1.0")
@@ -1271,4 +1308,212 @@ fn a_missing_cell_of_a_source_stays_missing() {
     assert!(normalize_dataset(&target).is_err());
     value["dataset"]["sources"][0]["array"]["dtype"] = json!("int64");
     assert!(normalize_dataset(&value).is_err());
+}
+
+#[test]
+fn host_rows_match_the_normalized_left_join_and_reject_split_specimens() {
+    use nirs4all_io_core::public_dataset::cohort_layout;
+    let mut layout = json!({"name":"samples","sample_ids":["a","b","c"],"source_alignment":"left",
+        "sources":{"nir":["c","a"]},"independent_unit_ids":["plant","plant","other"],"repetition_ids":["1","2","1"]});
+    let joined = cohort_layout(&layout).unwrap();
+    assert_eq!(joined["rows"]["nir"], json!([1, null, 0]));
+    assert_eq!(joined["partitions"], json!(["train", "train", "train"]));
+    layout["partitions"] = json!(["train", "test", "train"]);
+    assert!(cohort_layout(&layout).unwrap_err().contains("plant"));
+}
+
+#[test]
+fn host_time_runs_forward_and_wavelength_can_run_backward() {
+    use nirs4all_io_core::public_dataset::tensor_layout;
+    let mut source = json!({"rows":1,"representation_id":"series_mv","array":{"dtype":"float64","shape":[1,2,1]},
+        "axis_units":{},"axis_coordinates":{"time":[2,1]}});
+    assert!(tensor_layout(&source).unwrap_err().contains("time"));
+    source["representation_id"] = json!("signal_1d");
+    source["array"]["shape"] = json!([1, 2]);
+    source["axis_coordinates"] = json!({"wavelength":[902,901]});
+    assert_eq!(
+        tensor_layout(&source).unwrap(),
+        json!(["sample", "wavelength"])
+    );
+}
+
+#[test]
+fn producer_identity_uses_observed_targets_and_preserves_partitions() {
+    use nirs4all_io_core::public_dataset::{
+        dataset_identity_facts, labelled_dataset_content_identity,
+    };
+    let mut record = json!({"schema":"nirs4all.dataset.v2","schema_version":2,"origin_ids":["s1","s2","s3"],"fold_ids":[null,null,null],
+        "dataset":{"schema":"nirs4all.multimodal-dataset","schema_version":1,"name":"multimodal","sample_ids":["s1","s2","s3"],
+        "sources":[{"name":"nir","sample_ids":["s1","s2","s3"],"representation_id":"signal_1d","axes":["sample","wavelength"],
+        "feature_names":null,"axis_units":{"wavelength":"nm"},"axis_coordinates":{"wavelength":[900.,901.]},
+        "array":{"dtype":"float64","shape":[3,2],"values":[[1.,2.],[3.,4.],[5.,6.]]}}],
+        "target_names":["protein"],"task_type":"regression","target_mask":{"dtype":"bool","shape":[3],"values":[false,true,true]},
+        "y":{"dtype":"float64","shape":[3],"values":[7.,8.,9.]},"groups":{"dtype":"<U2","shape":[3],"values":["g1","g2","g3"]},
+        "partitions":{"dtype":"<U5","shape":[3],"values":["train","train","test"]}}});
+    let masked = dataset_identity_facts(&record).unwrap();
+    assert_eq!(masked["partition_counts"], json!({"test":1,"train":2}));
+    assert_eq!(masked["n_features"], 2);
+    assert_eq!(
+        masked["dataset_fingerprint"],
+        labelled_dataset_content_identity(&record).unwrap()["fingerprint"]
+    );
+    record["dataset"]["y"]["values"][0] = json!(123.);
+    assert_eq!(dataset_identity_facts(&record).unwrap(), masked);
+    record["dataset"]["target_mask"]["values"][0] = json!(true);
+    let observed = dataset_identity_facts(&record).unwrap();
+    assert_ne!(observed["target_fingerprint"], masked["target_fingerprint"]);
+    assert_ne!(
+        observed["dataset_fingerprint"],
+        masked["dataset_fingerprint"]
+    );
+    assert_eq!(
+        observed["sample_manifest_fingerprint"],
+        masked["sample_manifest_fingerprint"]
+    );
+    let ragged: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v2.json"
+    ))
+    .unwrap();
+    assert!(dataset_identity_facts(&ragged).unwrap()["n_features"].is_null());
+}
+
+#[test]
+fn array_projection_preserves_order_and_checks_class_precision() {
+    use nirs4all_io_core::public_dataset::matrix_arrays;
+    let mut record: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/public-dataset-v2.json"
+    ))
+    .unwrap();
+    let raw = &mut record["dataset"];
+    raw["task_type"] = json!("classification");
+    raw["target_names"] = json!(["class_a", "class_b"]);
+    raw["y"]["dtype"] = json!("int64");
+    raw["y"]["values"] = json!([[0, null], [1, 3], [0, 7], [1e99, 3]]);
+    let arrays = matrix_arrays(&record, "matrix", false, true).unwrap();
+    assert_eq!(arrays["y"], json!([[0, 0], [1, 3], [0, 7], [0, 3]]));
+    assert_eq!(arrays["target_names"], record["dataset"]["target_names"]);
+    assert_eq!(
+        arrays["target_mask"],
+        record["dataset"]["target_mask"]["values"]
+    );
+    assert!(matrix_arrays(&record, "matrix", false, false).is_err());
+    record["dataset"]["y"]["values"][1][1] = json!(16777217);
+    assert!(matrix_arrays(&record, "matrix", false, true)
+        .unwrap_err()
+        .contains("float32"));
+}
+
+#[test]
+fn public_storage_separates_missing_sources_from_rounded_integer_labels() {
+    use nirs4all_io_core::public_dataset::check_storage;
+    assert!(check_storage("source", 0., 0, true).is_ok());
+    assert!(check_storage("source", 0., 1, false).is_err());
+    assert!(check_storage("target", 0., 0, true).is_err());
+    assert!(check_storage("target", 9_007_199_254_740_992., 0, false).is_err());
+    assert!(check_storage("target", 9_007_199_254_740_991., 0, false).is_ok());
+}
+
+#[test]
+fn packed_series_keep_time_order_within_each_boundary() {
+    use nirs4all_io_core::public_dataset::{check_offsets, check_times};
+    for offsets in [vec![], vec![1, 2], vec![0, 1], vec![0, 3, 2]] {
+        assert!(check_offsets(&offsets, 2).is_err());
+    }
+    for times in [
+        vec![0.],
+        vec![0., 0.],
+        vec![2., 1.],
+        vec![0., f64::NAN],
+        vec![0., f64::INFINITY],
+    ] {
+        assert!(check_times(&[0, 2], &times).is_err());
+    }
+    assert!(check_times(&[0, 1, 2], &[2., 1.]).is_ok());
+}
+
+#[test]
+fn tensor_shape_and_axes_follow_the_representation() {
+    use nirs4all_io_core::public_dataset::tensor_layout;
+    let mut source =
+        json!({"rows":2,"array":{"dtype":"float64"},"axis_units":{},"axis_coordinates":{}});
+    for (name, shape) in [
+        ("signal_1d", json!([2, 3, 1])),
+        ("rgb_image", json!([2, 3, 3])),
+        ("series_mv", json!([2, 3])),
+        ("rgb_image", json!([2, 3, 3, 4])),
+        ("signal_1d", json!([2, 0])),
+    ] {
+        source["representation_id"] = json!(name);
+        source["array"]["shape"] = shape;
+        assert!(tensor_layout(&source).is_err());
+    }
+    source["representation_id"] = json!("series_mv");
+    source["array"]["shape"] = json!([2, 3, 2]);
+    source["axes"] = json!(["sample", "channel", "time"]);
+    assert!(tensor_layout(&source)
+        .unwrap_err()
+        .contains("requires axes"));
+    source["axes"] = json!(["sample", "time", "variable"]);
+    assert!(tensor_layout(&source).is_ok());
+    for times in [
+        json!([0, 0, 1]),
+        json!([2, 1, 0]),
+        json!([0, 2, 1]),
+        json!(["0", "1", "2"]),
+    ] {
+        source["axis_coordinates"]["time"] = times;
+        assert!(tensor_layout(&source).is_err());
+    }
+}
+
+#[test]
+fn partitions_bind_units_and_let_groups_cross_boundaries() {
+    use nirs4all_io_core::public_dataset::cohort_layout;
+    let base = json!({"name":"samples","sample_ids":["a","b"],"sources":{"nir":["a","b"]}});
+    for parts in [["train", "test"], ["train", "predict"], ["test", "predict"]] {
+        let mut layout = base.clone();
+        layout["partitions"] = json!(parts);
+        layout["groups"] = json!({"values":["plant","plant"]});
+        assert_eq!(cohort_layout(&layout).unwrap()["partitions"], json!(parts));
+        layout["independent_unit_ids"] = json!(["plant", "plant"]);
+        layout["repetition_ids"] = json!(["1", "2"]);
+        assert!(cohort_layout(&layout)
+            .unwrap_err()
+            .contains("Independent unit 'plant'"));
+    }
+    for wrong in [
+        json!({"y":{"shape":[1]}}),
+        json!({"partitions":["train"]}),
+        json!({"partitions":["train","dev"]}),
+        json!({"groups":{"values":["a"]}}),
+        json!({"groups":{"values":["a",null]}}),
+    ] {
+        let mut layout = base.clone();
+        layout
+            .as_object_mut()
+            .unwrap()
+            .extend(wrong.as_object().unwrap().clone());
+        assert!(cohort_layout(&layout).is_err());
+    }
+}
+
+#[test]
+fn two_targets_have_two_distinct_names() {
+    use nirs4all_io_core::public_dataset::cohort_layout;
+    let mut layout = json!({"name":"samples","sample_ids":["a","b","c","d"],"sources":{"nir":["a","b","c","d"]},"y":{"shape":[4,2]}});
+    assert_eq!(
+        cohort_layout(&layout).unwrap()["target_names"],
+        json!(["y0", "y1"])
+    );
+    for names in [
+        json!("protein"),
+        json!([]),
+        json!(["protein"]),
+        json!(["protein", "protein"]),
+        json!(["protein", ""]),
+        json!(["protein", 1]),
+    ] {
+        layout["target_names"] = names;
+        assert!(cohort_layout(&layout).unwrap_err().contains("target_names"));
+    }
 }

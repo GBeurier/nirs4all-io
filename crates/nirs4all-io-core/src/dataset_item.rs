@@ -160,9 +160,7 @@ pub fn dataset_item(read: FileRows) -> Result<DatasetItem> {
     } = read;
     let cells = matrices.iter().flatten();
     let infinite = cells.filter(|cell| cell.is_infinite()).count();
-    if infinite > 0 {
-        return Err(format!("A source of the dataset has {infinite} infinite value(s). A missing value is null; replace the infinite ones"));
-    }
+    check_infinite(infinite)?;
     let widths = rows.sources.iter().map(|source| source.shape.1);
     let widths = widths.collect::<Vec<_>>();
     let made = rows.record()?;
@@ -190,9 +188,11 @@ pub fn dataset_item(read: FileRows) -> Result<DatasetItem> {
                 .flat_map(|source| row(source, *place))
                 .collect::<Vec<_>>()
         };
-        let rows = places.iter().enumerate();
-        let rows = rows.map(|(number, place)| (format!("{part}:{number}"), json!(spectra(place))));
-        item["operands"]["domains"][part]["rows"] = rows.collect::<Map<_, _>>().into();
+        item["operands"]["domains"][part]["rows"] = domain_names(part, places.len())
+            .into_iter()
+            .zip(places.iter().map(spectra).map(Value::Array))
+            .collect::<Map<_, _>>()
+            .into();
     }
     Ok(DatasetItem { item, warnings })
 }
@@ -205,6 +205,21 @@ pub fn editable_dataset(read: FileRows) -> Result<DatasetItem> {
     made.item["view"] = Value::String(json!(view).to_string());
     made.item["order"] = json!(order);
     Ok(made)
+}
+
+/// Keep missing spectra distinct from infinities when a host holds the arrays.
+pub fn check_infinite(infinite: usize) -> Result<()> {
+    if infinite > 0 {
+        return Err(format!("A source of the dataset has {infinite} infinite value(s). A missing value is null; replace the infinite ones"));
+    }
+    Ok(())
+}
+
+/// Row names for one domain in the order selected by the dataset.
+pub fn domain_names(part: &str, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|number| format!("{part}:{number}"))
+        .collect()
 }
 
 #[cfg(test)]

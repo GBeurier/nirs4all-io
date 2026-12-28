@@ -68,9 +68,6 @@ def read_targets(values: Any, *, trained: Sequence[int] = (), task: str | None =
     Returns:
         The numbers with NaN for a missing value, the task, and a warning when a regression has cells that are no number.
     """
-    columns = []
-    for cells in target_cells(values).T:
-        named = cells.dtype == object and any(isinstance(cell, str) for cell in cells)
-        columns.append((None, [None if cell is None or cell != cell else str(cell) for cell in cells]) if named else (np.array(cells, dtype=float).tolist(), []))
+    columns = target_cells(values).T.tolist()
     found, numbers, warning = _read_targets(columns, [int(row) for row in trained], task, refuse_missing)
     return np.array(numbers, dtype=float).T.reshape(-1, len(columns)), found, warning

@@ -20,6 +20,52 @@ pub type DatasetResult<T> = Result<T, String>;
 fn fail<T>(label: &str) -> DatasetResult<T> {
     Err(label.to_owned())
 }
+pub const MULTIMODAL_TYPE: (&str, u32) = ("nirs4all.multimodal-dataset", 1);
+pub const SERIES_AXES: &[&str] = &["sample", "time", "variable"];
+pub const MIXED_TABLES: &[&str] = &["tabular_mixed", "sample_metadata"];
+pub const MULTIMODAL_FIELDS: &[&str] = &[
+    "schema",
+    "schema_version",
+    "name",
+    "sample_ids",
+    "sources",
+    "y",
+    "groups",
+    "partitions",
+];
+pub const MULTIMODAL_OPTIONAL: &[&str] = &[
+    "target_names",
+    "target_mask",
+    "task_type",
+    "source_alignment",
+    "independent_unit_ids",
+    "repetition_ids",
+    "metadata",
+];
+pub const DENSE_SOURCE_FIELDS: &[&str] = &[
+    "name",
+    "sample_ids",
+    "representation_id",
+    "axes",
+    "feature_names",
+    "axis_units",
+    "axis_coordinates",
+    "array",
+];
+pub const RAGGED_SOURCE_FIELDS: &[&str] = &[
+    "source_kind",
+    "name",
+    "sample_ids",
+    "representation_id",
+    "axes",
+    "array",
+    "offsets",
+    "time_coordinates",
+    "channel_names",
+    "time_unit",
+    "presence_mask",
+];
+
 fn closed(value: &Value, required: &[&str], optional: &[&str]) -> DatasetResult<()> {
     let object = value.as_object().ok_or("Expected object")?;
     if required.iter().any(|key| !object.contains_key(*key))
@@ -31,7 +77,7 @@ fn closed(value: &Value, required: &[&str], optional: &[&str]) -> DatasetResult<
     }
     Ok(())
 }
-fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
+pub fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
     let mut seen = BTreeSet::new();
     value
         .as_array()
@@ -41,9 +87,9 @@ fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
             let s = v
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .ok_or("Nonempty string identities required")?;
+                .ok_or("expected non-empty strings")?;
             if unique && !seen.insert(s.to_owned()) {
-                return fail("Duplicate identities");
+                return fail("duplicate identities");
             }
             Ok(s.to_owned())
         })
@@ -406,25 +452,219 @@ fn axes(
             "multichannel_image",
             "image",
         ),
-        "series_mv" => (
-            &["sample", "time", "variable"],
-            "time_series",
-            "time_series",
-        ),
+        "series_mv" => (SERIES_AXES, "time_series", "time_series"),
         _ => return fail("Unsupported fixed-size representation"),
     })
 }
+/// Row positions in a host buffer. A missing position means an absent modality.
+fn aligned_rows(
+    source: &[String],
+    ids: &[String],
+    strict: bool,
+) -> DatasetResult<Vec<Option<usize>>> {
+    let places = source.iter().zip(0..).collect::<BTreeMap<_, _>>();
+    let rows: Vec<_> = ids.iter().map(|id| places.get(id).copied()).collect();
+    if rows.iter().flatten().count() != source.len() || strict && source.len() != ids.len() {
+        let expected = ids.iter().collect::<BTreeSet<_>>();
+        let actual = source.iter().collect::<BTreeSet<_>>();
+        return Err(format!(
+            "Source identity alignment mismatch: missing={:?}, extra={:?}",
+            expected.difference(&actual).collect::<Vec<_>>(),
+            actual.difference(&expected).collect::<Vec<_>>()
+        ));
+    }
+    Ok(rows)
+}
+
+pub fn selected_rows(source: &[String], ids: &[String]) -> DatasetResult<Vec<usize>> {
+    let places = source.iter().zip(0..).collect::<BTreeMap<_, _>>();
+    if places.len() != source.len() {
+        return fail("Source contains duplicate sample IDs");
+    }
+    ids.iter()
+        .map(|id| {
+            places
+                .get(id)
+                .copied()
+                .ok_or_else(|| format!("Unknown sample IDs in selection: {id}"))
+        })
+        .collect()
+}
+
+fn tensor_axes(source: &Value, shape: &[usize]) -> DatasetResult<&'static [&'static str]> {
+    let repr = source["representation_id"]
+        .as_str()
+        .ok_or("Representation required")?;
+    let (semantic_axes, _, _) = axes(repr)?;
+    if !source["axes"].is_null() && strings(&source["axes"], true)? != semantic_axes {
+        return Err(format!("{repr} requires axes {semantic_axes:?}"));
+    }
+    if shape.len() != semantic_axes.len()
+        || shape[1..].contains(&0)
+        || (repr == "rgb_image" && shape.last() != Some(&3))
+    {
+        return Err(format!("{repr} requires rank {} with non-empty axes and rgb_image requires exactly three channels", semantic_axes.len()));
+    }
+    let dtype = source["array"]["dtype"]
+        .as_str()
+        .ok_or("Dtype required")?
+        .to_owned();
+    if !MIXED_TABLES.contains(&repr) && (dtype == "object" || dtype.starts_with("<U")) {
+        return fail("Numeric representation requires numeric dtype");
+    }
+    if !source["feature_names"].is_null()
+        && (shape.len() != 2 || strings(&source["feature_names"], true)?.len() != shape[1])
+    {
+        return fail("Feature names mismatch");
+    }
+    for (axis, unit) in source["axis_units"]
+        .as_object()
+        .ok_or("Axis units object required")?
+    {
+        if axis == "sample"
+            || !semantic_axes.contains(&axis.as_str())
+            || (!unit.is_null() && unit.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return fail("Invalid axis unit");
+        }
+    }
+    for (axis, coordinates) in source["axis_coordinates"]
+        .as_object()
+        .ok_or("Coordinates object required")?
+    {
+        let index = semantic_axes
+            .iter()
+            .position(|x| *x == axis)
+            .filter(|i| *i > 0)
+            .ok_or("Invalid coordinate axis")?;
+        let coords = coordinates.as_array().ok_or("Coordinates array required")?;
+        if coords.iter().any(Value::is_string) && coords.iter().any(|value| !value.is_string()) {
+            return fail("Coordinates cannot mix numeric and string labels");
+        }
+
+        if coords.iter().any(|value| {
+            value.as_f64().is_some_and(|number| {
+                number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0
+            })
+        }) {
+            return fail("Axis coordinates must be exactly representable in JavaScript");
+        }
+        if coords.len() != shape[index]
+            || coords.iter().any(|v| {
+                !(v.as_str().is_some_and(|s| !s.trim().is_empty())
+                    || v.as_f64().is_some_and(f64::is_finite))
+            })
+        {
+            return Err(format!("Coordinate values/length mismatch on axis {axis}"));
+        }
+        let mut seen = BTreeSet::new();
+        let twice = coords.iter().position(|v| !seen.insert(metadata_text(v)));
+        if let Some(at) = twice {
+            return Err(format!(
+                "two columns are at {} on the axis `{axis}`: give each one its own position",
+                coords[at]
+            ));
+        }
+        if axis == "time" || axis == "wavelength" {
+            let numbers: Vec<f64> = coords
+                .iter()
+                .map(|x| {
+                    x.as_f64().ok_or_else(|| {
+                        "Coordinates on time/wavelength axes must be numeric".to_owned()
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            let increasing = numbers.windows(2).all(|w| w[1] > w[0]);
+            if !increasing && (axis == "time" || !numbers.windows(2).all(|w| w[1] < w[0])) {
+                return Err(format!(
+                    "Coordinates must be strictly monotonic on axis {axis}"
+                ));
+            }
+        }
+    }
+
+    Ok(semantic_axes)
+}
+pub fn tensor_layout(source: &Value) -> DatasetResult<Value> {
+    let shape = dimensions(&source["array"]["shape"])?;
+    let names = tensor_axes(source, &shape)?;
+    if source["rows"] != shape[0] {
+        return fail("Source rows differ from sample IDs");
+    }
+    Ok(json!(names))
+}
+
+pub fn check_offsets(offsets: &[usize], points: usize) -> DatasetResult<()> {
+    if offsets.first() != Some(&0)
+        || offsets.last() != Some(&points)
+        || offsets.windows(2).any(|pair| pair[1] < pair[0])
+    {
+        return fail("Ragged offsets must start at zero, increase and end at packed length");
+    }
+
+    Ok(())
+}
+pub fn check_times(offsets: &[usize], times: &[f64]) -> DatasetResult<()> {
+    if offsets.last() != Some(&times.len()) || times.iter().any(|x| !x.is_finite()) {
+        return fail("Ragged time_coordinates must be finite and match packed length");
+    }
+    if offsets.windows(2).any(|pair| {
+        times
+            .get(pair[0]..pair[1])
+            .is_none_or(|slice| slice.windows(2).any(|times| times[1] <= times[0]))
+    }) {
+        return fail("Ragged time_coordinates must strictly increase within each sample");
+    }
+
+    Ok(())
+}
+pub fn ragged_channels(
+    offsets: &[usize],
+    presence: &[Value],
+    channels: usize,
+    names: &Value,
+    unit: &Value,
+) -> DatasetResult<()> {
+    if presence.len() + 1 != offsets.len() {
+        return fail("Ragged offsets must provide exactly one series per source sample ID");
+    }
+    if presence
+        .iter()
+        .enumerate()
+        .any(|(index, present)| present == true && offsets[index] == offsets[index + 1])
+    {
+        return fail(
+            "Each present series needs at least one point between its packed point offsets",
+        );
+    }
+    if !names.is_null() && strings(names, true)?.len() != channels {
+        return fail("Ragged channel_names mismatch");
+    }
+    if !unit.is_null() && unit.as_str().is_none_or(|unit| unit.trim().is_empty()) {
+        return fail("Invalid ragged time_unit");
+    }
+
+    Ok(())
+}
+
+/// A host fills unobserved cells without sending the source matrix to IO.
+pub fn missing_cell(dtype: &str, target: bool) -> Value {
+    if dtype == "object" && !target {
+        Value::Null
+    } else if dtype == "bool" {
+        json!(false)
+    } else if dtype.starts_with("<U") {
+        json!("")
+    } else if target && dtype.starts_with("float") {
+        json!(0.0)
+    } else {
+        json!(0)
+    }
+}
+
 fn placeholder(shape: &[usize], dtype: &str) -> Value {
     if shape.is_empty() {
-        return if dtype == "object" {
-            Value::Null
-        } else if dtype == "bool" {
-            json!(false)
-        } else if dtype.starts_with("<U") {
-            json!("")
-        } else {
-            json!(0)
-        };
+        return missing_cell(dtype, false);
     }
     Value::Array(
         (0..shape[0])
@@ -441,41 +681,18 @@ pub(crate) fn normalize_ragged(
 ) -> DatasetResult<()> {
     closed(
         source,
-        &[
-            "source_kind",
-            "name",
-            "sample_ids",
-            "representation_id",
-            "axes",
-            "array",
-            "offsets",
-            "time_coordinates",
-            "channel_names",
-            "time_unit",
-            "presence_mask",
-        ],
+        RAGGED_SOURCE_FIELDS,
         if masked_ragged {
             &["value_validity"]
         } else {
             &[]
         },
     )?;
-    if source["representation_id"] != "series_mv"
-        || source["axes"] != json!(["sample", "time", "variable"])
-    {
+    if source["representation_id"] != "series_mv" || source["axes"] != json!(SERIES_AXES) {
         return fail("Invalid ragged representation or axes");
     }
     let source_ids = strings(&source["sample_ids"], true)?;
-    let positions = source_ids
-        .iter()
-        .enumerate()
-        .map(|(index, id)| (id, index))
-        .collect::<BTreeMap<_, _>>();
-    let cohort = ids.iter().collect::<BTreeSet<_>>();
-    if positions.keys().any(|id| !cohort.contains(id)) || (strict && source_ids.len() != ids.len())
-    {
-        return fail("Ragged source identity alignment mismatch");
-    }
+    let positions = aligned_rows(&source_ids, ids, strict)?;
     let validity = if masked_ragged {
         let validity = source
             .as_object_mut()
@@ -512,37 +729,20 @@ pub(crate) fn normalize_ragged(
                 .ok_or_else(|| "Invalid ragged offset".to_owned())
         })
         .collect::<Result<_, _>>()?;
-    if offsets.first() != Some(&0)
-        || offsets.last() != Some(&shape[0])
-        || offsets.windows(2).any(|pair| pair[1] < pair[0])
-    {
-        return fail("Ragged offsets must start at zero, increase and end at packed length");
-    }
+    check_offsets(&offsets, shape[0])?;
     if array(&source["presence_mask"])? != vec![source_ids.len()]
         || source["presence_mask"]["dtype"] != "bool"
     {
         return fail("Invalid ragged presence mask");
     }
     let presence = source["presence_mask"]["values"].as_array().unwrap();
-    if presence
-        .iter()
-        .enumerate()
-        .any(|(index, present)| present == true && offsets[index] == offsets[index + 1])
-    {
-        return fail("Present ragged samples require at least one packed point");
-    }
-    if !source["channel_names"].is_null()
-        && strings(&source["channel_names"], true)?.len() != shape[1]
-    {
-        return fail("Ragged channel names mismatch");
-    }
-    if !source["time_unit"].is_null()
-        && source["time_unit"]
-            .as_str()
-            .is_none_or(|unit| unit.trim().is_empty())
-    {
-        return fail("Invalid ragged time unit");
-    }
+    ragged_channels(
+        &offsets,
+        presence,
+        shape[1],
+        &source["channel_names"],
+        &source["time_unit"],
+    )?;
     let times = if source["time_coordinates"].is_null() {
         None
     } else {
@@ -567,14 +767,7 @@ pub(crate) fn normalize_ragged(
                     .ok_or_else(|| "Numeric ragged times required".to_owned())
             })
             .collect::<Result<_, _>>()?;
-        if offsets.windows(2).any(|pair| {
-            times[pair[0]..pair[1]]
-                .windows(2)
-                .any(|times| times[1] <= times[0])
-        }) {
-            return fail("Ragged times must strictly increase within each sample");
-        }
-        round_storage(&mut source["time_coordinates"])?;
+        check_times(&offsets, &times)?;
         Some(
             source["time_coordinates"]["values"]
                 .as_array()
@@ -589,8 +782,8 @@ pub(crate) fn normalize_ragged(
     let mut aligned_times = Vec::new();
     let mut aligned_validity = Vec::new();
     let mut present = Vec::new();
-    for id in ids {
-        if let Some(&index) = positions.get(id) {
+    for position in positions {
+        if let Some(index) = position {
             packed.extend_from_slice(&rows[offsets[index]..offsets[index + 1]]);
             if let Some(times) = &times {
                 aligned_times.extend_from_slice(&times[offsets[index]..offsets[index + 1]]);
@@ -687,15 +880,7 @@ fn normalize_masked_targets(
             {
                 return fail("Masked target storage requires null or finite numeric values");
             }
-            *values = if text {
-                json!("")
-            } else if dtype == "bool" {
-                json!(false)
-            } else if dtype.starts_with("float") {
-                json!(0.0)
-            } else {
-                json!(0)
-            };
+            *values = missing_cell(dtype, true);
         } else {
             cell_with_storage(
                 values,
@@ -778,41 +963,15 @@ fn normalize_dataset_record(
         .ok_or("Unsupported public dataset schema")?;
     let supports_ragged = content_type.1 >= 2;
     let raw = &mut out["dataset"];
-    closed(
-        raw,
-        &[
-            "schema",
-            "schema_version",
-            "name",
-            "sample_ids",
-            "sources",
-            "y",
-            "groups",
-            "partitions",
-        ],
-        &[
-            "target_names",
-            "target_mask",
-            "task_type",
-            "source_alignment",
-            "independent_unit_ids",
-            "repetition_ids",
-            "metadata",
-        ],
-    )?;
-    if raw["schema"] != "nirs4all.multimodal-dataset"
-        || raw["schema_version"].as_u64() != Some(1)
+    closed(raw, MULTIMODAL_FIELDS, MULTIMODAL_OPTIONAL)?;
+    if raw["schema"] != MULTIMODAL_TYPE.0
+        || raw["schema_version"] != MULTIMODAL_TYPE.1
         || raw["name"].as_str().is_none_or(|s| s.trim().is_empty())
     {
         return fail("Unsupported multimodal dataset schema/name");
     }
     let ids = strings(&raw["sample_ids"], true)?;
-    let strict = match raw.get("source_alignment") {
-        None => true,
-        Some(Value::String(value)) if value == "strict" => true,
-        Some(Value::String(value)) if value == "left" => false,
-        _ => return fail("source_alignment must be strict or left"),
-    };
+    let strict = strict_alignment(raw)?;
     raw["source_alignment"] = json!(if strict { "strict" } else { "left" });
     let sources = raw["sources"]
         .as_array_mut()
@@ -838,20 +997,7 @@ fn normalize_dataset_record(
             ragged_found = true;
             continue;
         }
-        closed(
-            source,
-            &[
-                "name",
-                "sample_ids",
-                "representation_id",
-                "axes",
-                "feature_names",
-                "axis_units",
-                "axis_coordinates",
-                "array",
-            ],
-            &["presence_mask"],
-        )?;
+        closed(source, DENSE_SOURCE_FIELDS, &["presence_mask"])?;
         let name = source["name"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -872,106 +1018,20 @@ fn normalize_dataset_record(
         };
         let shape = source_array(&source["array"], selected)?;
         round_storage(&mut source["array"])?;
-        let repr = source["representation_id"]
-            .as_str()
-            .ok_or("Representation required")?;
-        let (semantic_axes, _, _) = axes(repr)?;
-        if strings(&source["axes"], true)? != semantic_axes {
+        if source["axes"].is_null() {
             return fail("Semantic axes differ from representation");
         }
-        if shape.len() != semantic_axes.len()
-            || shape[1..].contains(&0)
-            || (repr == "rgb_image" && shape.last() != Some(&3))
-        {
-            return fail("Source rank/shape differs from representation");
-        }
-        let dtype = source["array"]["dtype"]
-            .as_str()
-            .ok_or("Dtype required")?
-            .to_owned();
-        if !["tabular_mixed", "sample_metadata"].contains(&repr)
-            && (dtype == "object" || dtype.starts_with("<U"))
-        {
-            return fail("Numeric representation requires numeric dtype");
-        }
+        tensor_axes(source, &shape)?;
+        let dtype = source["array"]["dtype"].as_str().unwrap().to_owned();
         let source_ids = strings(&source["sample_ids"], true)?;
-        let known = ids.iter().collect::<BTreeSet<_>>();
-        if source_ids.len() != shape[0]
-            || source_ids.iter().any(|s| !known.contains(s))
-            || (strict && source_ids.len() != ids.len())
-        {
+        if shape[0] != source_ids.len() {
             return fail("Source identity alignment mismatch");
         }
-        if !source["feature_names"].is_null()
-            && (shape.len() != 2 || strings(&source["feature_names"], true)?.len() != shape[1])
-        {
-            return fail("Feature names mismatch");
-        }
-        for (axis, unit) in source["axis_units"]
-            .as_object()
-            .ok_or("Axis units object required")?
-        {
-            if axis == "sample"
-                || !semantic_axes.contains(&axis.as_str())
-                || (!unit.is_null() && unit.as_str().is_none_or(|s| s.trim().is_empty()))
-            {
-                return fail("Invalid axis unit");
-            }
-        }
+        let positions = aligned_rows(&source_ids, &ids, strict)?;
         source["axis_units"]
             .as_object_mut()
             .unwrap()
-            .retain(|_, value| !value.is_null());
-        for (axis, coordinates) in source["axis_coordinates"]
-            .as_object()
-            .ok_or("Coordinates object required")?
-        {
-            let index = semantic_axes
-                .iter()
-                .position(|x| *x == axis)
-                .filter(|i| *i > 0)
-                .ok_or("Invalid coordinate axis")?;
-            let coords = coordinates.as_array().ok_or("Coordinates array required")?;
-            if coords.iter().any(Value::is_string) && coords.iter().any(|value| !value.is_string())
-            {
-                return fail("Coordinates cannot mix numeric and string labels");
-            }
-
-            if coords.iter().any(|value| {
-                value.as_f64().is_some_and(|number| {
-                    number.fract() == 0.0 && number.abs() > 9_007_199_254_740_991.0
-                })
-            }) {
-                return fail("Axis coordinates must be exactly representable in JavaScript");
-            }
-            if coords.len() != shape[index]
-                || coords
-                    .iter()
-                    .any(|v| !(v.is_string() || v.as_f64().is_some_and(f64::is_finite)))
-            {
-                return fail("Coordinate values/length mismatch");
-            }
-            let twice = (1..coords.len()).find(|at| coords[..*at].contains(&coords[*at]));
-            if let Some(at) = twice {
-                return Err(format!(
-                    "two columns are at {} on the axis `{axis}`: give each one its own position",
-                    coords[at]
-                ));
-            }
-            if axis == "time" || axis == "wavelength" {
-                let numbers: Vec<f64> = coords
-                    .iter()
-                    .map(|x| {
-                        x.as_f64()
-                            .ok_or_else(|| "Time/wavelength coordinates must be numeric".to_owned())
-                    })
-                    .collect::<Result<_, _>>()?;
-                let increasing = numbers.windows(2).all(|w| w[1] > w[0]);
-                if !increasing && (axis == "time" || !numbers.windows(2).all(|w| w[1] < w[0])) {
-                    return fail("Coordinates must be strictly monotonic");
-                }
-            }
-        }
+            .retain(|_, unit| !unit.is_null());
         let mask = match source.get("presence_mask") {
             Some(v) => {
                 if array(v)? != vec![source_ids.len()] || v["dtype"] != "bool" {
@@ -982,11 +1042,11 @@ fn normalize_dataset_record(
             None => vec![json!(true); source_ids.len()],
         };
         let rows = source["array"]["values"].as_array_mut().unwrap();
-        let positions = source_ids.iter().zip(0..).collect::<BTreeMap<_, usize>>();
+
         let mut aligned = Vec::new();
         let mut present = Vec::new();
-        for id in &ids {
-            if let Some(&index) = positions.get(id) {
+        for position in positions {
+            if let Some(index) = position {
                 aligned.push(rows[index].take());
                 present.push(mask[index].clone());
             } else {
@@ -1005,13 +1065,7 @@ fn normalize_dataset_record(
     if array(&raw["partitions"])? != vec![ids.len()] {
         return fail("Partition shape mismatch");
     }
-    let partitions = strings(&raw["partitions"]["values"], false)?;
-    if partitions
-        .iter()
-        .any(|p| !["train", "test", "val", "predict"].contains(&p.as_str()))
-    {
-        return fail("Invalid partition");
-    }
+    let partitions = partitions(&raw["partitions"]["values"], ids.len())?;
     if let Some((groups, _)) = crate::dataset_rows::complete_groups(raw) {
         raw["groups"] = groups;
     }
@@ -1051,46 +1105,17 @@ fn normalize_dataset_record(
         };
         let shape = array_with_storage(&raw["y"], selected, false)?;
         round_storage(&mut raw["y"])?;
-        if shape[0] != ids.len() || shape.len() > 2 || (shape.len() == 2 && shape[1] == 0) {
-            return fail("Target shape mismatch");
-        }
         if raw.get("target_mask").is_none_or(Value::is_null) {
             raw["target_mask"] = json!({"dtype":"bool","shape":shape,"values":mask_true(&shape)});
         } else if array(&raw["target_mask"])? != shape || raw["target_mask"]["dtype"] != "bool" {
             return fail("Target mask mismatch");
         }
     } else if raw.get("target_mask").is_some_and(|v| !v.is_null()) {
-        return fail("Absent targets require absent mask");
+        return fail("target_mask must be None when y is absent");
     }
-    if raw.get("target_names").is_none_or(Value::is_null) {
-        let width = raw["y"]["shape"]
-            .as_array()
-            .filter(|s| s.len() == 2)
-            .and_then(|s| s[1].as_u64())
-            .unwrap_or(1);
-        raw["target_names"] = json!(if raw["y"].is_null() {
-            vec![]
-        } else if width == 1 {
-            vec!["y".to_owned()]
-        } else {
-            (0..width).map(|i| format!("y{i}")).collect()
-        });
-    }
-    let targets = strings(&raw["target_names"], true)?;
-    if !raw["y"].is_null() {
-        let shape = dimensions(&raw["y"]["shape"])?;
-        if targets.len() != *shape.get(1).unwrap_or(&1) {
-            return fail("Target names mismatch");
-        }
-    }
+    target_names(raw, ids.len())?;
     if raw.get("task_type").is_none() {
         raw["task_type"] = Value::Null;
-    }
-    if !raw["task_type"].is_null()
-        && raw["task_type"] != "regression"
-        && raw["task_type"] != "classification"
-    {
-        return fail("Unsupported task_type");
     }
     if raw["task_type"] == "classification" && raw["y"]["dtype"] == "int64" {
         let mut labels = Vec::new();
@@ -1109,19 +1134,272 @@ fn normalize_dataset_record(
     if raw.get("target_mask").is_none() {
         raw["target_mask"] = Value::Null;
     }
+    check_annotations(raw, ids.len())?;
+    check_membership(&mut out, &ids, &partitions)?;
+    Ok(out)
+}
+
+fn strict_alignment(raw: &Value) -> DatasetResult<bool> {
+    match raw.get("source_alignment") {
+        None => Ok(true),
+        Some(value) if value == "strict" => Ok(true),
+        Some(value) if value == "left" => Ok(false),
+        _ => fail("source_alignment must be strict or left"),
+    }
+}
+
+/// A declaration has no feature cells. Return the positions to read from each buffer.
+pub fn cohort_layout(value: &Value) -> DatasetResult<Value> {
+    let mut raw = value.clone();
+    let ids = strings(&raw["sample_ids"], true)?;
+    if raw["name"]
+        .as_str()
+        .is_none_or(|name| name.trim().is_empty())
+    {
+        return fail("Dataset name must be a non-empty string");
+    }
+    let strict = strict_alignment(&raw)?;
+    let sources = raw["sources"]
+        .as_object()
+        .filter(|s| !s.is_empty())
+        .ok_or("At least one named source is required")?;
+    let mut rows = Map::new();
+    for (name, source) in sources {
+        if name.trim().is_empty() {
+            return fail("Source names must be non-empty strings");
+        }
+        let names = strings(source, true).map_err(|_|format!(
+            "Source {name} contains duplicate sample IDs: say how its scans are joined, for example repetitions={{'join': 'mean'}}"
+        ))?;
+        if names != ids {
+            rows.insert(name.clone(), json!(aligned_rows(&names, &ids, strict)?));
+        }
+    }
+    let parts = if raw["partitions"].is_null() {
+        vec!["train".to_owned(); ids.len()]
+    } else {
+        partitions(&raw["partitions"], ids.len())?
+    };
+    if !raw["groups"].is_null() {
+        let groups = raw["groups"]["values"]
+            .as_array()
+            .filter(|g| g.len() == ids.len())
+            .ok_or("groups must have one group ID per dataset sample ID")?;
+        if groups
+            .iter()
+            .any(|g| !g.is_number() && g.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return fail("Group IDs must be non-empty strings or finite numbers");
+        }
+    }
+    check_annotations(&raw, ids.len())?;
+    if raw.get("independent_unit_ids").is_some() {
+        check_units(
+            &raw,
+            &ids,
+            &parts,
+            &vec![Value::Null; ids.len()],
+            &BTreeSet::new(),
+        )?;
+    }
+    target_names(&mut raw, ids.len())?;
+    let mask = &raw["target_mask"];
+    let missing = &raw["missing"];
+    if raw["y"].is_null() && !mask.is_null() {
+        return fail("target_mask must be None when y is absent");
+    }
+    if !raw["y"].is_null() {
+        if !mask.is_null()
+            && (mask["dtype"] != "bool"
+                || mask["shape"] != raw["y"]["shape"]
+                || array(mask).is_err())
+        {
+            return fail("target_mask must have boolean dtype and exactly y.shape");
+        }
+        if let Some(places) = missing.as_array().filter(|m| !m.is_empty()) {
+            if mask.is_null() {
+                return fail(
+                    "An explicit target_mask is required when y contains None or non-finite labels",
+                );
+            }
+            let mut observed = Vec::new();
+            flatten(&mask["values"], &mut observed);
+            if places.iter().any(|i| {
+                i.as_u64()
+                    .and_then(|i| observed.get(i as usize))
+                    .is_none_or(|v| v != false)
+            }) {
+                return fail("target_mask marks a missing or non-finite label as observed (True)");
+            }
+        }
+    }
+    Ok(json!({"rows":rows,"partitions":parts,"target_names":raw["target_names"]}))
+}
+
+/// A host reports the extremes of an array before writing any of its cells to JSON.
+pub fn check_storage(
+    label: &str,
+    largest_integer: f64,
+    infinite: usize,
+    missing: bool,
+) -> DatasetResult<()> {
+    if label == "source" {
+        crate::dataset_item::check_infinite(infinite)?;
+    } else if infinite > 0 || missing {
+        return Err(format!(
+            "Public dataset transport requires finite {label} values"
+        ));
+    }
+    if largest_integer > 9_007_199_254_740_991.0 {
+        return Err(format!("The {label} values have integers above 2**53 - 1, which a number of 64 bits can round. Write names of classes, groups or samples as text"));
+    }
+    Ok(())
+}
+
+/// Construct the public envelope from row annotations. Targets are needed only to verify copies.
+pub fn dataset_envelope(value: &Value) -> DatasetResult<Value> {
+    let raw = &value["dataset"];
+    let ids = strings(&raw["sample_ids"], true)?;
+    let parts = partitions(&raw["partitions"], ids.len())?;
+    let mut envelope = value.clone();
+    for key in ["independent_unit_ids", "repetition_ids"] {
+        if raw[key]
+            .as_array()
+            .is_some_and(|labels| labels.len() != ids.len())
+        {
+            return fail("Experimental unit label shape mismatch");
+        }
+    }
+    let (schema, version) =
+        PUBLIC_RECORD_CONTENT_TYPES[usize::from(raw["ragged"] == true || raw["masked"] == true)];
+    envelope["schema"] = json!(schema);
+    envelope["schema_version"] = json!(version);
+    if value["origin_ids"].is_null() {
+        envelope["origin_ids"] = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| json!(value["copy_of"][i].as_str().unwrap_or(id)))
+            .collect();
+    }
+    if value["fold_ids"].is_null() {
+        envelope["fold_ids"] = json!(vec![Value::Null; ids.len()]);
+    }
+    if value["copy_of"].is_null() {
+        envelope.as_object_mut().unwrap().remove("copy_of");
+    }
+    check_membership(&mut envelope, &ids, &parts)?;
+    envelope.as_object_mut().unwrap().remove("dataset");
+    Ok(envelope)
+}
+
+/// Describe a dense or packed tensor. A replay schema leaves sample count unbound.
+pub fn tensor_descriptor(source: &Value, schema: bool) -> DatasetResult<Value> {
+    let repr = source["representation_id"]
+        .as_str()
+        .ok_or("Representation required")?;
+    let (names, type_id, modality) = axes(repr)?;
+    let mut shape = source["array"]["shape"]
+        .as_array()
+        .filter(|s| s.len() == names.len())
+        .ok_or("Source rank mismatch")?
+        .clone();
+    if schema {
+        shape[0] = Value::Null;
+    }
+    let dtype = &source["array"]["dtype"];
+    let ragged = source.get("time_coordinates").is_some();
+    let native_axes:Vec<_>=names.iter().enumerate().map(|(i,axis)|json!({
+        "name":axis,"kind":match *axis {"column"|"field"|"variable"=>"feature","band"=>"channel",s=>s},
+        "unit":source["axis_units"][*axis],"size":shape[i],"variable":ragged && i==1
+    })).collect();
+    let mut descriptor = json!({"source_id":source["name"],"representation_id":repr,"type_id":type_id,"modality":modality,
+        "axes":names,"shape":shape,"dtype":dtype,"feature_names":source["feature_names"],"axis_units":source["axis_units"],
+        "axis_coordinates":source["axis_coordinates"],"native_representation":{
+            "id":repr,"type_id":type_id,"rank":names.len(),"axes":native_axes,"container":if ragged{"ragged_array"}else{"ndarray"},
+            "dtype":if dtype=="object"||dtype.as_str().is_some_and(|s|s.starts_with("<U")||s.starts_with("|S")){&Value::Null}else{dtype},
+            "sparse":false,"ragged":ragged}});
+    if ragged {
+        descriptor["time_coordinates"] = source["time_coordinates"].as_str().map_or(
+            Value::Null,
+            |dtype| json!({"dtype":dtype,"ordering":"strictly_increasing_per_sample"}),
+        );
+    }
+    Ok(descriptor)
+}
+
+fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
+    if !raw["task_type"].is_null()
+        && raw["task_type"] != "regression"
+        && raw["task_type"] != "classification"
+    {
+        return fail("Unsupported task_type");
+    }
+    if raw.get("target_names").is_none_or(Value::is_null) {
+        let width = raw["y"]["shape"]
+            .as_array()
+            .filter(|s| s.len() == 2)
+            .and_then(|s| s[1].as_u64())
+            .unwrap_or(1);
+        raw["target_names"] = json!(if raw["y"].is_null() {
+            vec![]
+        } else if width == 1 {
+            vec!["y".to_owned()]
+        } else {
+            (0..width).map(|i| format!("y{i}")).collect()
+        });
+    }
+    let targets =
+        strings(&raw["target_names"], true).map_err(|why| format!("target_names: {why}"))?;
+    if !raw["y"].is_null() {
+        let shape = dimensions(&raw["y"]["shape"])?;
+        if shape[0] != size || shape.len() > 2 || (shape.len() == 2 && shape[1] == 0) {
+            return fail(
+                "Target shape mismatch: y needs one row per sample and at least one target",
+            );
+        }
+        if targets.len() != *shape.get(1).unwrap_or(&1) {
+            return fail("target_names mismatch");
+        }
+    }
+
+    Ok(())
+}
+
+fn check_annotations(raw: &Value, size: usize) -> DatasetResult<()> {
     if raw.get("repetition_ids").is_some() && raw.get("independent_unit_ids").is_none() {
         return fail("repetition_ids require independent_unit_ids");
     }
     for labels in ["independent_unit_ids", "repetition_ids"] {
         if let Some(v) = raw.get(labels) {
-            if strings(v, false)?.len() != ids.len() {
-                return fail("Experimental unit label shape mismatch");
+            let names = strings(v, false).map_err(|why| format!("{labels}: {why}"))?;
+            if names.len() != size || names.iter().any(|id| id.contains('\0')) {
+                return Err(format!("{labels} shape mismatch"));
             }
         }
     }
     if let Some(metadata) = raw.get("metadata") {
-        validate_metadata(metadata, ids.len())?;
+        validate_metadata(metadata, size)?;
     }
+
+    Ok(())
+}
+
+fn partitions(values: &Value, size: usize) -> DatasetResult<Vec<String>> {
+    let partitions = strings(values, false)?;
+    if partitions
+        .iter()
+        .any(|p| !["train", "test", "val", "predict"].contains(&p.as_str()))
+    {
+        return fail("Invalid partition");
+    }
+
+    if partitions.len() != size {
+        return fail("Partition shape mismatch");
+    }
+    Ok(partitions)
+}
+
+fn check_membership(out: &mut Value, ids: &[String], partitions: &[String]) -> DatasetResult<()> {
     let origins = strings(&out["origin_ids"], false)?;
     let folds = out["fold_ids"]
         .as_array()
@@ -1134,19 +1412,13 @@ fn normalize_dataset_record(
     {
         return fail("Origin/fold alignment mismatch");
     }
-    let copies = check_copies(&out, &ids, &origins, &partitions)?;
-    // The run decides what the validation rows are. It refuses a training part without the
-    // other rows of an origin, so an origin can have rows in both here.
-    let side = |i: usize| match partitions[i].as_str() {
-        "val" => "train".to_owned(),
-        other => other.to_owned(),
-    };
+    let copies = check_copies(out, ids, &origins, partitions)?;
     let mut membership = BTreeMap::new();
     for i in 0..ids.len() {
         if partitions[i] != "train" && !folds[i].is_null() {
             return fail("Only training samples can declare folds");
         }
-        let state = (side(i), folds[i].clone());
+        let state = (side(&partitions[i]), folds[i].clone());
         if membership
             .insert(origins[i].clone(), state.clone())
             .is_some_and(|old| old != state)
@@ -1154,11 +1426,35 @@ fn normalize_dataset_record(
             return fail("An origin cannot cross partitions or folds");
         }
     }
+    check_units(&out["dataset"], ids, partitions, folds, &copies)?;
+    if copies.is_empty() {
+        out.as_object_mut().unwrap().remove("copy_of");
+    }
+
+    Ok(())
+}
+
+// The run decides what the validation rows are. It refuses a training part without the
+// other rows of an origin, so an origin can have rows in both here.
+fn side(partition: &str) -> &str {
+    match partition {
+        "val" => "train",
+        other => other,
+    }
+}
+
+fn check_units(
+    raw: &Value,
+    ids: &[String],
+    partitions: &[String],
+    folds: &[Value],
+    copies: &BTreeSet<String>,
+) -> DatasetResult<()> {
     for label in ["groups", "independent_unit_ids"] {
         let values = if label == "groups" {
-            out["dataset"][label]["values"].as_array()
+            raw[label]["values"].as_array()
         } else {
-            out["dataset"][label].as_array()
+            raw[label].as_array()
         };
         if let Some(values) = values {
             let mut units = BTreeMap::new();
@@ -1167,18 +1463,24 @@ fn normalize_dataset_record(
                 if label == "groups" && partitions[i] != "train" {
                     continue;
                 }
-                let state = (side(i), folds[i].clone());
+                let state = (side(&partitions[i]), folds[i].clone());
                 if units
                     .insert(unit.to_string(), state.clone())
                     .is_some_and(|old| old != state)
                 {
+                    if label == "independent_unit_ids" {
+                        return Err(format!(
+                            "Independent unit '{}' crosses partitions or folds",
+                            unit.as_str().unwrap()
+                        ));
+                    }
                     return fail("A group/independent unit cannot cross partitions or folds");
                 }
             }
         }
     }
-    if let Some(units) = out["dataset"]["independent_unit_ids"].as_array() {
-        let repetitions = out["dataset"]["repetition_ids"].as_array();
+    if let Some(units) = raw["independent_unit_ids"].as_array() {
+        let repetitions = raw["repetition_ids"].as_array();
         let mut seen = BTreeSet::new();
         for (i, unit) in units.iter().enumerate() {
             if copies.contains(&ids[i]) {
@@ -1190,11 +1492,9 @@ fn normalize_dataset_record(
             }
         }
     }
-    if copies.is_empty() {
-        out.as_object_mut().unwrap().remove("copy_of");
-    }
-    Ok(out)
+    Ok(())
 }
+
 /// The rows of a normalized record that are copies, each with the row that it copies.
 pub fn copied_rows(normalized: &Value) -> BTreeMap<&str, &str> {
     let rows = normalized["copy_of"].as_array().into_iter().flatten();
@@ -1224,10 +1524,10 @@ fn check_copies(
         let copied = row.as_str().ok_or("copy_of needs sample IDs or null")?;
         let place = places.get(copied).copied();
         let place = place.ok_or_else(|| {
-            format!("`{id}` is a copy of `{copied}`, which is not a sample of the dataset")
+            format!("`{id}` is a copy of `{copied}`, which is not a sample of the dataset: a copy can only train a model with a measured row")
         })?;
         if !rows[place].is_null() {
-            return Err(format!("`{id}` is a copy of `{copied}`, which is a copy too: name the row that was measured"));
+            return Err(format!("`{id}` is a copy of `{copied}`, which is a copy too: a copy can only train a model with the row that was measured"));
         }
         if let Some(row) = [i, place]
             .into_iter()
@@ -1361,8 +1661,10 @@ fn mask_true(shape: &[usize]) -> Value {
 
 /// Project U07 raw sources and exact cohort-independent encoder contracts.
 pub fn u07_sources(value: &Value) -> DatasetResult<Value> {
-    let normalized = normalize_dataset(value)?;
-    let raw = &normalized["dataset"];
+    u07_blocks(&normalize_dataset(value)?["dataset"])
+}
+
+fn u07_blocks(raw: &Value) -> DatasetResult<Value> {
     let sources = raw["sources"].as_array().unwrap();
     let order = ["nir", "image", "series", "metadata"];
     let reprs = ["signal_1d", "rgb_image", "series_mv", "tabular_mixed"];
@@ -1387,9 +1689,6 @@ pub fn u07_sources(value: &Value) -> DatasetResult<Value> {
         {
             return fail("U07 source name, representation or missing input mismatch");
         }
-        if source["source_kind"] == "ragged_series" {
-            return fail("Matrix projection requires an explicit Methods ragged encoder");
-        }
         let shape = dimensions(&source["array"]["shape"])?;
         let dtype = source["array"]["dtype"].as_str().unwrap();
         if i < 3 && !["float32", "float64"].contains(&dtype) {
@@ -1403,11 +1702,7 @@ pub fn u07_sources(value: &Value) -> DatasetResult<Value> {
         {
             return fail("U07 metadata needs named numeric and category columns");
         }
-        let (axis_names, type_id, modality) = axes(reprs[i])?;
-        let mut contract_shape = json!(shape);
-        contract_shape[0] = Value::Null;
-        let native_axes: Vec<Value> = axis_names.iter().enumerate().map(|(j,axis)| json!({"name":axis,"kind":match *axis {"column"|"field"|"variable"=>"feature","band"=>"channel",s=>s},"unit":source["axis_units"][*axis],"size":if j == 0 {Value::Null} else {json!(shape[j])},"variable":false})).collect();
-        let descriptor = json!({"source_id":order[i],"representation_id":reprs[i],"type_id":type_id,"modality":modality,"axes":axis_names,"shape":contract_shape,"dtype":dtype,"feature_names":source["feature_names"],"axis_units":source["axis_units"],"axis_coordinates":source["axis_coordinates"],"native_representation":{"id":reprs[i],"type_id":type_id,"rank":shape.len(),"axes":native_axes,"container":"ndarray","dtype":if dtype=="object"||dtype.starts_with("<U") {Value::Null} else {json!(dtype)},"sparse":false,"ragged":false}});
+        let descriptor = tensor_descriptor(source, true)?;
         let schema = canonical_source_schema(
             &json!({"representation_id":reprs[i],"input_shape":shape[1..],"dtype":dtype,"identity":serde_json::to_string(&descriptor).map_err(|e| e.to_string())?}),
         )?;
@@ -1500,7 +1795,9 @@ pub fn metadata_number(value: &Value) -> DatasetResult<f64> {
         }
         crate::materialize::NumericStorage::Float64.decimal(text)?
     } else {
-        crate::materialize::numeric::exact_json_number_f64(value)?
+        crate::materialize::numeric::exact_json_number_f64(value).map_err(|why| {
+            format!("Metadata numeric column requires finite decimal numbers: {why}")
+        })?
     };
     if !number.is_finite() {
         return fail("Metadata numeric column requires finite decimal numbers");
@@ -1512,7 +1809,13 @@ pub fn dataset_content_bytes(value: &Value) -> DatasetResult<Vec<u8>> {
     dataset_content_bytes_normalized(normalize_dataset(value)?)
 }
 
-fn dataset_content_bytes_normalized(mut normalized: Value) -> DatasetResult<Vec<u8>> {
+fn dataset_content_bytes_normalized(normalized: Value) -> DatasetResult<Vec<u8>> {
+    canonical_content_bytes(&logical_content(normalized)?)
+}
+pub fn dataset_content_record(value: &Value) -> DatasetResult<Value> {
+    logical_content(normalize_dataset(value)?)
+}
+fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
     normalized
         .as_object_mut()
         .unwrap()
@@ -1546,7 +1849,54 @@ fn dataset_content_bytes_normalized(mut normalized: Value) -> DatasetResult<Vec<
             raw[field]["dtype"] = json!("string");
         }
     }
-    canonical_content_bytes(&normalized)
+    Ok(normalized)
+}
+
+/// Content identities for a fit, including the target and row annotations separately.
+pub fn dataset_identity_facts(value: &Value) -> DatasetResult<Value> {
+    use sha2::{Digest, Sha256};
+    let record = dataset_content_record(value)?;
+    let raw = &record["dataset"];
+    let target = json!({"namespace":"nirs4all.io.target-content.v1","sample_ids":raw["sample_ids"],"target_names":raw["target_names"],
+        "task_type":raw["task_type"],"y":raw["y"],"target_mask":raw["target_mask"]});
+    let mut manifest = json!({"namespace":"nirs4all.io.sample-manifest.v1","origin_ids":record["origin_ids"],"fold_ids":record["fold_ids"]});
+    for field in [
+        "sample_ids",
+        "groups",
+        "partitions",
+        "independent_unit_ids",
+        "repetition_ids",
+    ] {
+        manifest[field] = raw[field].clone();
+    }
+    if let Some(columns) = raw.get("metadata") {
+        manifest["metadata"] = columns.clone();
+    }
+    let sources = raw["sources"].as_array().unwrap();
+    let width: Option<u64> = sources
+        .iter()
+        .map(|s| {
+            let shape = s["array"]["shape"].as_array()?;
+            if s["source_kind"] == "ragged_series" || shape.len() != 2 {
+                None
+            } else {
+                shape[1].as_u64()
+            }
+        })
+        .sum();
+    let mut counts = BTreeMap::new();
+    for part in raw["partitions"]["values"].as_array().unwrap() {
+        *counts.entry(part.as_str().unwrap()).or_insert(0usize) += 1;
+    }
+    let digest = |data: &Value| {
+        canonical_content_bytes(data).map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+    };
+    Ok(
+        json!({"dataset_fingerprint":digest(&record)?,"content_profile":CONTENT_IDENTITY_PROFILES[1],
+        "target_fingerprint":digest(&target)?,"sample_manifest_fingerprint":digest(&manifest)?,
+        "n_samples":raw["sample_ids"].as_array().unwrap().len(),"n_features":width,"task_type":raw["task_type"],
+        "target_names":raw["target_names"],"source_ids":sources.iter().map(|s|&s["name"]).collect::<Vec<_>>(),"partition_counts":counts}),
+    )
 }
 
 pub fn canonical_source_schema(schema: &Value) -> DatasetResult<Value> {
@@ -1632,7 +1982,7 @@ pub fn multimodal_runtime_input(value: &Value) -> DatasetResult<Value> {
         return fail("U07 replay requires absent target names or ['y']");
     }
     let group_ids = runtime_group_ids(raw)?;
-    let mut output = u07_sources(&normalized)?;
+    let mut output = u07_blocks(raw)?;
     let records: Vec<Value> = raw["sample_ids"].as_array().unwrap().iter().enumerate().map(|(i, id)| {
         let mut metadata: serde_json::Map<String, Value> = metadata_row(raw, i).collect();
         metadata.insert("input_origin_id".into(), normalized["origin_ids"][i].clone());
@@ -1651,9 +2001,57 @@ pub fn multimodal_runtime_input(value: &Value) -> DatasetResult<Value> {
     output["coordinator_relations"] = json!({"records":records});
     output["data_content_fingerprint"] = json!(format!(
         "{:x}",
-        Sha256::digest(dataset_content_bytes(&normalized)?)
+        Sha256::digest(dataset_content_bytes_normalized(normalized)?)
     ));
     Ok(output)
+}
+
+/// The schema and materialization steps for a coordinator that consumes the replay blocks.
+pub fn replay_plan(request: &Value) -> DatasetResult<Value> {
+    let name = request["name"].as_str().ok_or("Dataset name required")?;
+    let ids = request["sample_ids"]
+        .as_array()
+        .ok_or("Sample IDs required")?;
+    let sources = request["descriptors"]
+        .as_array()
+        .ok_or("Source descriptors required")?;
+    let keys = request["source_ids"]
+        .as_array()
+        .filter(|keys| keys.len() == sources.len())
+        .ok_or("Source ID mismatch")?;
+    let mut inputs = Vec::new();
+    let mut steps = Vec::new();
+    let mut declarations = Vec::new();
+    for (key, source) in keys.iter().zip(sources) {
+        let key = key.as_str().ok_or("Source ID required")?;
+        let output = format!("src:{key}");
+        declarations.push(json!({
+            "id":key,"name":source["source_id"],"type_id":source["type_id"],"modality":source["modality"],
+            "native_representation":source["native_representation"],"sample_key":"sample_id",
+            "granularity":"per_sample","schema":{},"tags":{}
+        }));
+        steps.push(json!({
+            "kind":"materialize","source_id":key,"adapter_id":null,"input_representation":null,
+            "output_representation":source["representation_id"],"fit_scope":"stateless",
+            "requires_user_choice":false,"metadata":{"output":output}
+        }));
+        inputs.push(output);
+    }
+    steps.push(json!({
+        "kind":"join","source_id":null,"adapter_id":null,"input_representation":null,
+        "output_representation":"feature_block_set","fit_scope":"stateless","requires_user_choice":false,
+        "metadata":{"inputs":inputs,"output":"port:X"}
+    }));
+    let target = json!({
+        "id":"target_numeric_matrix","type_id":"target","rank":2,
+        "axes":[{"name":"sample","kind":"sample","unit":null,"size":ids.len(),"variable":false},
+                {"name":"target","kind":"target","unit":null,"size":1,"variable":false}],
+        "container":"array","dtype":"float64","sparse":false,"ragged":false
+    });
+    Ok(json!({
+        "schema":{"dataset_id":format!("nirs4all.{name}"),"sample_ids":ids,"sources":declarations,"targets":{"y":target},"metadata":{}},
+        "plan":{"id":format!("plan.{name}"),"steps":steps,"output_representation":"feature_block_set","issues":[]}
+    }))
 }
 
 /// Cohort-independent raw input contract for fitted predictor compatibility.
@@ -1915,25 +2313,8 @@ fn matrix_dataset_package_impl(
     };
     let codebooks = encode_text_classes(&mut normalized["dataset"])?;
     let raw = &normalized["dataset"];
-    let source = raw["sources"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["name"] == source_id)
-        .ok_or("Unknown selected source")?;
+    let source = matrix_source(raw, source_id)?;
     let shape = dimensions(&source["array"]["shape"])?;
-    if source["source_kind"] == "ragged_series"
-        || shape.len() != 2
-        || source["array"]["dtype"] == "object"
-        || source["array"]["dtype"].as_str().unwrap().starts_with("<U")
-        || source["presence_mask"]["values"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|x| x != true)
-    {
-        return fail("Dense workflow requires a complete numeric rank-2 source");
-    }
     let samples = strings(&raw["sample_ids"], true)?;
     let origins = strings(&normalized["origin_ids"], false)?;
     let copies = copied_rows(&normalized);
@@ -2719,4 +3100,132 @@ fn ascending_wavelengths(value: &Value) -> DatasetResult<Vec<f64>> {
         return fail("Wavelength coordinates must be strictly ascending");
     }
     Ok(coordinates)
+}
+
+fn matrix_source<'a>(raw: &'a Value, source_id: &str) -> DatasetResult<&'a Value> {
+    let source = raw["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["name"] == source_id)
+        .ok_or("Unknown selected source")?;
+    let shape = dimensions(&source["array"]["shape"])?;
+    if source["source_kind"] == "ragged_series"
+        || shape.len() != 2
+        || source["array"]["dtype"] == "object"
+        || source["array"]["dtype"].as_str().unwrap().starts_with("<U")
+        || source["presence_mask"]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x != true)
+    {
+        return fail("Dense workflow requires a complete numeric rank-2 source");
+    }
+
+    Ok(source)
+}
+
+/// Ordered arrays for callers that cannot represent a package's partitions or copies separately.
+pub fn matrix_arrays(
+    value: &Value,
+    source_id: &str,
+    vector: bool,
+    masked: bool,
+) -> DatasetResult<Value> {
+    use crate::materialize::{numeric::validate_label, NumericStorage};
+    let normalized = normalize_dataset(value)?;
+    if normalized.get("copy_of").is_some() {
+        return fail("These arrays cannot tell a copy from a measured row. Take the rows that are no copies first");
+    }
+    let raw = &normalized["dataset"];
+    let source = matrix_source(raw, source_id)?;
+    let mut x = source["array"]["values"].clone();
+    for row in x.as_array_mut().unwrap() {
+        for cell in row.as_array_mut().unwrap() {
+            let number = cell
+                .as_f64()
+                .or_else(|| cell.as_bool().map(f64::from))
+                .ok_or("Matrix projection requires a complete finite source")?;
+            *cell = json!(number);
+        }
+    }
+    let y = &raw["y"];
+    let classification = raw["task_type"] == "classification";
+    let one = y["shape"].as_array().is_some_and(|shape| shape.len() == 1);
+    if vector && (!one || classification) {
+        return fail("Dense regression requires one numeric target vector");
+    }
+    let mask = &raw["target_mask"]["values"];
+    let mut targets = y["values"].clone();
+    if !y.is_null() {
+        if !masked && !complete_mask(mask) {
+            return fail("Matrix projection requires observed targets");
+        }
+        let dtype = y["dtype"].as_str().unwrap();
+        if dtype == "object" || dtype.starts_with("<U") {
+            return fail("Matrix projection requires finite numeric targets");
+        }
+        if masked {
+            normalize_masked_targets(&mut targets, mask, &dimensions(&y["shape"])?, dtype, None)?;
+        }
+        if classification {
+            if dtype != "int64" || !one && !masked {
+                return fail("Matrix classification requires one int64 target vector");
+            }
+            let mut cells = Vec::new();
+            flatten(&targets, &mut cells);
+            for cell in cells {
+                validate_label(cell.as_i64().unwrap(), NumericStorage::Float32)?;
+            }
+        }
+        if one {
+            for cell in targets.as_array_mut().unwrap().iter_mut() {
+                *cell = if vector {
+                    json!(cell
+                        .as_f64()
+                        .or_else(|| cell.as_bool().map(f64::from))
+                        .unwrap())
+                } else {
+                    json!([cell])
+                };
+            }
+        }
+    }
+    let mut result = json!({"X":x,"y":targets,"sample_ids":raw["sample_ids"],"partitions":raw["partitions"]["values"],
+        "target_names":raw["target_names"],"groups":raw["groups"]["values"],
+        "independent_unit_ids":raw["independent_unit_ids"],"repetition_ids":raw["repetition_ids"]});
+    if let Some(columns) = raw.get("metadata") {
+        result["metadata"] = columns.clone();
+    }
+    if !vector {
+        result["task_type"] = json!(raw["task_type"].as_str().unwrap_or("regression"));
+    }
+    if masked {
+        result["target_mask"] = mask.clone();
+    }
+    Ok(result)
+}
+
+/// Defaults for a named set of arrays supplied without a public envelope.
+pub fn source_defaults(request: &Value) -> DatasetResult<Value> {
+    let names = strings(&request["names"], true)?;
+    let mut defaults = Map::new();
+    for name in names {
+        let representation = match name.as_str() {
+            "spectra" | "nir" => "signal_1d",
+            "image" => "rgb_image",
+            "series" => "series_mv",
+            "metadata" => "tabular_mixed",
+            _ => "tabular_numeric",
+        };
+        defaults.insert(name, json!(representation));
+    }
+    let count = request["rows"].as_u64().ok_or("Missing row count")? as usize;
+    let partition = if request["labelled"] == true {
+        "train"
+    } else {
+        "predict"
+    };
+    Ok(json!({"representations":defaults,"partitions":vec![partition;count]}))
 }
