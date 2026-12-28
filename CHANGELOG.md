@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- A dataset record can select measured rows by partition, sample name and metadata with the same conditions as a view.
+
 - Predictions check that the names supplied by a caller and an estimator agree in row order.
 - Score and calibration rows accept numeric text for measured targets. Dataset views return the original row names of a selection without its copies.
 

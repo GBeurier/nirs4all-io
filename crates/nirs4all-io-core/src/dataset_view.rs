@@ -84,6 +84,29 @@ fn equal(a: &Value, b: &Value) -> bool {
             && a.as_f64() == b.as_f64())
 }
 
+/// Select measured rows in the order of a normalized public dataset record.
+pub fn measured_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
+    if !selector.is_object() {
+        return Err("give a selector with partition, sample or metadata columns".into());
+    }
+    let data = &record["dataset"];
+    let rows = DatasetRows {
+        sample_ids: read(data["sample_ids"].clone())?,
+        partitions: read(data["partitions"]["values"].clone())?,
+        metadata: data["metadata"].as_object().cloned().unwrap_or_default(),
+        ..DatasetRows::default()
+    };
+    let view = DatasetView {
+        rows,
+        ..DatasetView::default()
+    };
+    let mut keep = vec![false; view.originals()];
+    for row in view.positions(selector, false, false)? {
+        keep[row] = record["copy_of"][row].is_null();
+    }
+    Ok(keep)
+}
+
 impl DatasetView {
     /// Place the rows once. The caller applies the returned order to its matrices.
     pub fn new(mut rows: DatasetRows) -> Result<(Self, Option<Vec<usize>>)> {
