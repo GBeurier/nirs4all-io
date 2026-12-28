@@ -265,6 +265,7 @@ fn file(names: &[&str], removed: &[usize]) -> FileBands {
     FileBands {
         names: names.iter().map(|name| name.to_string()).collect(),
         named: true,
+        counted: false,
         unit: None,
         removed: removed.to_vec(),
     }
@@ -387,4 +388,13 @@ fn bands_are_given_in_a_declared_unit() {
         let error = bands_in(&labels.map(String::from), unit, "nm").unwrap_err();
         assert!(error.contains(message), "{error}");
     }
+}
+
+#[test]
+fn the_message_keeps_the_labels_of_the_table() {
+    let trained = named(&["V2", "V1"], &[0, 1]);
+    let new = named(&["0", "1"], &[0, 1]);
+    let error = read(&new, &trained).unwrap_err();
+    assert!(error.contains("training data: V2"), "{error}");
+    assert!(error.contains(r#"expected ["V2", "V1"]"#), "{error}");
 }

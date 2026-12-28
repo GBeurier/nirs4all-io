@@ -146,8 +146,9 @@ pub(crate) fn tables(
     for frame in frames.try_iter()? {
         let frame = frame?;
         let numbered = frame.contains("named")? && !frame.get_item("named")?.extract::<bool>()?;
+        let counted = frame.contains("counted")? && frame.get_item("counted")?.extract::<bool>()?;
         let table = |columns| Frame {
-            numbered,
+            numbered, counted,
             ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
         };
         if let Ok(data) = frame.get_item("float64") {

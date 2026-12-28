@@ -2248,6 +2248,7 @@ mod tests {
             y: Some(matrix(2, 1)),
             y_headers: vec!["protein".into()],
             numbered_targets: false,
+            counted_targets: false,
             y_categorical: Default::default(),
             metadata: Some(Frame::from_columns(
                 vec![

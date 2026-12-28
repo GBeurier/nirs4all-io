@@ -15,14 +15,20 @@ from .multimodal import metadata_cells
 from .targets import exact_array, unmasked
 
 
+def counted_columns(value: Any) -> bool:
+    """A default DataFrame shows column numbers, even without explicit labels."""
+    if not isinstance(value, pd.DataFrame):
+        return False
+    columns = value.columns
+    return isinstance(columns, pd.RangeIndex) and columns.start == 0 and columns.step == 1
+
+
 def column_names(value: Any) -> list[str] | None:
     """Names supplied by the user, including explicit integer labels."""
     if isinstance(value, pd.Series) and value.name is not None:
         return [str(value.name)]
-    if isinstance(value, pd.DataFrame):
-        columns = value.columns
-        if not isinstance(columns, pd.RangeIndex) or columns.start != 0 or columns.step != 1:
-            return list(map(str, columns))
+    if isinstance(value, pd.DataFrame) and not counted_columns(value):
+        return list(map(str, value.columns))
     return None
 
 
@@ -123,6 +129,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
     def frame(array: Any, role: str, prefix: str) -> None:
         nonlocal total_cells, total_bytes
         names = column_names(array)
+        counted = counted_columns(array)
         array = np.asarray(unmasked(array))
         if array.ndim == 1:
             array = array.reshape(-1, 1)
@@ -142,7 +149,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
             raise ValueError("Array input exceeds shape/byte budget")
         columns = names or [f"{prefix}{i}" for i in range(array.shape[1])]
         identity = f"array_{role}"
-        frames.append({"name": identity, "columns": columns, "rows": array, "named": names is not None})
+        frames.append({"name": identity, "columns": columns, "rows": array, "named": names is not None, "counted": counted})
         source: dict[str, Any] = {"id": identity, "role": role, "input": identity}
         if role != "features":
             source["join"] = {"to": "array_features", "how": "1:1"}
@@ -196,7 +203,7 @@ def _table(value: Any, name: str) -> dict[str, Any]:
         raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
     frame = pd.DataFrame(unmasked(value))
     named = column_names(value) is not None
-    table = {"name": name, "columns": list(map(str, frame.columns)), "named": named}
+    table = {"name": name, "columns": list(map(str, frame.columns)), "named": named, "counted": counted_columns(value)}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
         dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"
         return {**table, "source_dtype": dtype, "float64": frame.to_numpy(dtype="<f8").tobytes()}

@@ -97,6 +97,7 @@ def _target_table(columns: Sequence[Sequence[Any]]) -> np.ndarray:
 def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) -> Any:
     """Give the rows of a dataset to an empty ``SpectroDataset``. Each row has its partition in ``rows``."""
     sources = rows["sources"]
+    matrices = [pd.DataFrame(matrix) if source["counted"] else matrix for source, matrix in zip(sources, matrices, strict=True)]
     headers = _one_or_list([source["headers"] for source in sources])
     units = _one_or_list([source["unit"] for source in sources])
     if rows["sample_ids"] is not None:
@@ -116,7 +117,9 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
         dataset.refuse_missing_targets()
     if rows["targets"]:
         table = _target_table(rows["targets"])
-        dataset.add_targets(table.astype(np.float32) if rows["target_dtype"] == "float32" else table)
+        if rows["target_dtype"] == "float32":
+            table = table.astype(np.float32)
+        dataset.add_targets(pd.DataFrame(table) if rows["counted_targets"] else table)
         dataset.target_names = rows["target_names"]
     if rows["metadata"]:
         dataset.add_metadata(pd.DataFrame({name: pd.Series(cells, dtype="float64" if name == "__sample_weight__" else object) for name, cells in rows["metadata"].items()}))

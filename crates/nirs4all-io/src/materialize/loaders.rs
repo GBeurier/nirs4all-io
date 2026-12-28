@@ -769,6 +769,7 @@ fn decode_parquet(
         n_rows,
         header_unit: parquet_header_unit(params),
         numbered: false,
+        counted: false,
     };
     if let Some(columns) = requested {
         frame = frame.select(&columns);

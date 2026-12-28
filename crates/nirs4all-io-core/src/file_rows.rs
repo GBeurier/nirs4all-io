@@ -103,6 +103,7 @@ impl<'a> Part<'a> {
         FileBands {
             names,
             named,
+            counted: found["counted"] == true,
             unit: (axis.is_some() && named).then(|| matrix.header_unit.clone()),
             removed: removed.into_keys().collect(),
         }
@@ -132,18 +133,23 @@ impl<'a> Part<'a> {
             && !table.numbered
             && names.len() == headers.len()
             && !names.iter().any(|name| headers.contains(name));
-        if disjoint {
-            warnings.push(format!("{}. They are paired by position.", detail()));
-        }
+
         let wanted = if origin.numbered { &[][..] } else { headers };
-        let given = if table.numbered || disjoint {
-            &[][..]
+        let columns = if disjoint {
+            warnings.push(format!("{}. They are paired by position.", detail()));
+            (0..names.len()).collect()
         } else {
-            names
+            let given = if table.numbered { &[][..] } else { names };
+            crate::training_record::target_columns(
+                wanted,
+                headers.len(),
+                given,
+                names.len(),
+                table.counted,
+                warnings,
+            )
+            .map_err(|_| detail())?
         };
-        let columns =
-            crate::training_record::target_columns(wanted, headers.len(), given, names.len())
-                .map_err(|_| detail())?;
         if table.matrix.n_rows != self.size {
             return Err(format!(
                 "The {} data has {} rows of targets for {} samples",
@@ -334,6 +340,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
         .iter()
         .filter_map(|part| Some((part.name, part.targets?)));
     let (mut targets, mut target_names) = (Vec::new(), Vec::new());
+    let mut counted_targets = false;
     let mut target_dtype = None;
     if let Some((origin, table)) = labelled.next() {
         let last = labelled
@@ -349,6 +356,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             target_dtype.clone_from(dtype);
         }
         targets = vec![Vec::new(); headers.len()];
+        counted_targets = table.counted;
         if !table.numbered {
             target_names.clone_from(headers);
         }
@@ -408,6 +416,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
         RowSource {
             name: own_names.then(|| id.to_string()),
             shape: (count, matrix.headers.len()),
+            counted: bands.counted,
             headers: bands.named.then(|| matrix.headers.clone()),
             unit: bands.unit.clone(),
             signal: matrix.signal_type.clone(),
@@ -427,6 +436,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             targets,
             target_dtype,
             target_names,
+            counted_targets,
             metadata,
             folds: package
                 .folds

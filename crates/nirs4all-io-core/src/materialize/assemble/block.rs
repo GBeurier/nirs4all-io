@@ -292,6 +292,9 @@ pub(super) fn assemble_block(
     if !target_cols.is_empty() {
         let numbered = |col: &String| tables[&role_cols[col].1].df.numbered;
         block.numbered_targets = target_cols.iter().all(numbered);
+        block.counted_targets = target_cols
+            .iter()
+            .all(|col| tables[&role_cols[col].1].df.counted);
         let unnamed = |col| !block.numbered_targets && numbered(col);
         let mut counts = HashMap::new();
         for col in &target_cols {
@@ -600,6 +603,7 @@ pub(super) fn slice_block(block: &PartitionBlock, mask: &[bool]) -> PartitionBlo
         y: block.y.as_ref().map(take),
         y_headers: block.y_headers.clone(),
         numbered_targets: block.numbered_targets,
+        counted_targets: block.counted_targets,
         y_categorical: block.y_categorical.clone(),
         metadata: block.metadata.as_ref().map(|f| f.mask_rows(mask)),
         weights: block.weights.as_ref().map(|w| {

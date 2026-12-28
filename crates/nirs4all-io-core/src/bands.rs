@@ -130,27 +130,11 @@ pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
 ///
 /// # Errors
 /// When a band of the training is missing, when a column of numbers lies half a band step or
-/// more from its band, when the two sides declare other units, and when the new columns have no
-/// name while those of the training count its columns in another order.
+/// more from its band, or when the two sides declare other units.
 pub fn training_columns(
     given: &Value,
     trained: &Value,
 ) -> DatasetResult<(Vec<usize>, Vec<String>)> {
-    let named = |of: &Value| {
-        let labels = band_axis(of).and_then(|axis| texts(&of["axis_coordinates"][axis]));
-        labels.or_else(|| texts(&of["feature_names"]))
-    };
-    if let (None, Some(trained)) = (named(given), texts(&trained["feature_names"])) {
-        let source = given["name"].as_str().unwrap_or_default();
-        crate::training_record::check_order_of_unnamed(&trained, &[])
-            .map_err(|error| format!("the source `{source}`: {error}"))?;
-    }
-    paired_columns(given, trained)
-}
-
-/// [`training_columns`], also for files, where columns without a name are in the order of the
-/// training.
-fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, Vec<String>)> {
     let columns = (0..width(given)).collect::<Vec<_>>();
     let (Some(axis), Some(trained_axis)) = (band_axis(given), band_axis(trained)) else {
         return Ok((columns, Vec::new()));
@@ -178,28 +162,23 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
     let same_width = columns.len() == width(trained);
     let [here, there] = positions.each_ref().map(Option::as_deref);
     let [given_names, trained_names] = names.each_ref().map(Option::as_deref);
-    let pair = match here.zip(there) {
-        Some((new, old)) => Some(in_one_form(new, old)),
-        None => {
-            let both = given_names.zip(trained_names);
-            let across = here.zip(trained_names).or(given_names.zip(there));
-            // On a tie prefer the two sets of names.
-            [across, both]
-                .into_iter()
-                .flatten()
-                .map(|(new, old)| in_one_form(new, old))
-                .max_by_key(share_a_band)
-        }
+    // Compare in one form but report the labels as written. On a tie prefer the two sets of names.
+    let pairs = match here.zip(there) {
+        Some(pair) => [None, Some(pair)],
+        None => [
+            here.zip(trained_names).or(given_names.zip(there)),
+            given_names.zip(trained_names),
+        ],
     };
-    let Some((new, old)) = &pair else {
+    let pair = pairs
+        .into_iter()
+        .flatten()
+        .map(|(new, old)| ((new, old), in_one_form(new, old)))
+        .max_by_key(|(_, labels)| share_a_band(labels));
+    let Some(((given_labels, trained_labels), (new, old))) = &pair else {
         let nothing_trained = there.is_none() && trained_names.is_none();
         if !same_width {
             return Err(format!("the source `{source}` has {} columns and the training data has {}, without a name that says which ones are the same", columns.len(), width(trained)));
-        }
-        if let Some(order) =
-            given_names.and_then(|names| crate::training_record::displayed_columns(names, ""))
-        {
-            return Ok((order, Vec::new()));
         }
         let notice = match nothing_trained {
             false => unchecked_bands(source, trained),
@@ -208,15 +187,21 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
                 "cannot check the bands of `{source}`, because the columns of the training data have no names: {BY_POSITION}"
             )),
         };
-        return Ok((columns, Vec::from_iter(notice)));
+        return Ok(crate::training_record::unnamed_columns(
+            trained_names.unwrap_or_default(),
+            given_names.unwrap_or_default(),
+            given["counted"] == true,
+            columns.len(),
+            notice,
+        ));
     };
     let mut places: HashMap<_, _> = new.iter().map(|name| key(name)).zip(0..).collect();
     let mut found = Vec::new();
     let mut missing = Vec::new();
-    for label in old {
+    for (index, label) in old.iter().enumerate() {
         match places.remove(&key(label)) {
             Some(at) => found.push(at),
-            None => missing.push(label.as_str()),
+            None => missing.push(index),
         }
     }
     if missing.is_empty() && found.len() + places.len() == new.len() {
@@ -231,7 +216,10 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
         }
         let mut left = places.into_values().collect::<Vec<_>>();
         left.sort_unstable();
-        let left = left.iter().map(|&at| new[at].as_str()).collect::<Vec<_>>();
+        let left = left
+            .iter()
+            .map(|&at| given_labels[at].as_str())
+            .collect::<Vec<_>>();
         let warning = format!(
             "{} column(s) of the source `{source}` are left out, because the training data does not have them: {}",
             left.len(),
@@ -251,10 +239,12 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
             Some(_) if counts => nothing_shared,
             Some((new, trained)) => {
                 let apart = half_a_step_apart(new, trained);
-                let named = apart.iter().map(|at| old[*at].as_str());
                 // A band that moved to another column is not missing.
-                let absent = named.filter(|label| missing.contains(label));
-                let absent = absent.collect::<Vec<_>>();
+                let absent = apart
+                    .iter()
+                    .copied()
+                    .filter(|at| missing.contains(at))
+                    .collect::<Vec<_>>();
                 if !absent.is_empty() {
                     missing = absent;
                 }
@@ -263,7 +253,7 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
             None => nothing_shared && numbers(new).is_some() != numbers(old).is_some(),
         };
         if by_position {
-            let mut pairs = new.iter().zip(old);
+            let mut pairs = given_labels.iter().zip(*trained_labels);
             let other = pairs.find(|(new, old)| key(new) != key(old));
             let warning = other.map(|(new, old)| {
                 format!(
@@ -278,15 +268,23 @@ fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, 
             "two columns of the source `{source}` or of the training data have the same name: give each band once"
         ));
     }
-    let nearest = axes.map_or_else(String::new, |(axis, _)| {
-        let band = number(missing[0]).unwrap_or_default();
-        let near = |at: &&f64| (**at - band).abs();
-        let near = axis.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
-        let near = near.copied().unwrap_or_default();
-        format!("; the nearest band to {} is {near}", missing[0])
+    let nearest = axes.map_or_else(String::new, |(axis, trained)| {
+        let band = trained[missing[0]];
+        let near = |at: &usize| (axis[*at] - band).abs();
+        let at = (0..axis.len())
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+            .unwrap();
+        format!(
+            "; the nearest band to {} is {}",
+            trained_labels[missing[0]], given_labels[at]
+        )
     });
+    let missing = missing
+        .iter()
+        .map(|&at| trained_labels[at].as_str())
+        .collect::<Vec<_>>();
     Err(format!(
-        "the source `{source}` lacks {} band(s) of the training data: {}{nearest}. Given {new:?}, expected {old:?}. If a file has no row of band names, declare that it has no header (`has_header: false`)",
+        "the source `{source}` lacks {} band(s) of the training data: {}{nearest}. Given {given_labels:?}, expected {trained_labels:?}. If a file has no row of band names, declare that it has no header (`has_header: false`)",
         missing.len(),
         listed(&missing)
     ))
@@ -298,6 +296,7 @@ pub struct FileBands {
     pub names: Vec<String>,
     /// Whether the file names its columns. Without a row of names, `names` only counts them.
     pub named: bool,
+    pub counted: bool,
     /// The unit that the user or the file declared.
     pub unit: Option<String>,
     /// The places of the removed columns.
@@ -325,7 +324,7 @@ impl FileBands {
         let unit = unit.filter(|unit| matches!(*unit, "nm" | "cm-1"));
         json!({
             "name": source, "axes": ["sample", "feature"], "shape": [null, columns.len()],
-            "feature_names": self.named.then(|| names.collect::<Vec<_>>()),
+            "counted": self.counted, "feature_names": self.named.then(|| names.collect::<Vec<_>>()),
             "axis_units": unit.map_or(json!({}), |unit| json!({"feature": unit})), "axis_coordinates": {},
         })
     }
@@ -348,7 +347,7 @@ pub fn partition_columns(
     let kept = trained.kept();
     let same_width = trained.names.len() == given.names.len();
     let compared = if same_width { &every } else { &kept };
-    let (mut columns, warnings) = paired_columns(
+    let (mut columns, warnings) = training_columns(
         &given.schema(source, &every),
         &trained.schema(source, compared),
     )?;

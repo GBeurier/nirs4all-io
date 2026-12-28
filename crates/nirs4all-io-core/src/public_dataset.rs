@@ -37,6 +37,7 @@ pub const MULTIMODAL_FIELDS: &[&str] = &[
 pub const UNNAMED_TARGETS: &str = "unnamed_targets";
 pub const MULTIMODAL_OPTIONAL: &[&str] = &[
     UNNAMED_TARGETS,
+    "counted_targets",
     "target_names",
     "target_mask",
     "task_type",
@@ -1000,7 +1001,7 @@ fn normalize_dataset_record(
             ragged_found = true;
             continue;
         }
-        closed(source, DENSE_SOURCE_FIELDS, &["presence_mask"])?;
+        closed(source, DENSE_SOURCE_FIELDS, &["presence_mask", "counted"])?;
         let name = source["name"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -1825,6 +1826,7 @@ fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
         .retain(|key, _| key != NUMBERED && key != PARENT);
     let raw = &mut normalized["dataset"];
     raw.as_object_mut().unwrap().remove(UNNAMED_TARGETS);
+    raw.as_object_mut().unwrap().remove("counted_targets");
     let u07 = raw["sources"]
         .as_array()
         .unwrap()
@@ -1833,6 +1835,7 @@ fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
         .collect::<Vec<_>>()
         == vec!["nir", "image", "series", "metadata"];
     for source in raw["sources"].as_array_mut().unwrap() {
+        source.as_object_mut().unwrap().remove("counted");
         if source["representation_id"] == "tabular_mixed" {
             source["array"]["dtype"] = json!("object");
             if u07 {
@@ -2361,6 +2364,11 @@ fn matrix_dataset_package_impl(
             json!({"source":normalized["schema"],"selected_source":source_id,"raw_projection_source":source,"raw_fold_assignments":normalized["fold_ids"],"owner_dataset_record":value,"dataset_content_identity":dataset_content_identity,"input_sample_ids":raw["sample_ids"],"raw_source_schema":public_source_schema_normalized(&normalized,source_id)?,"target_mask":raw["target_mask"],"target_names":raw["target_names"]}),
         ],
     };
+    if source["counted"] == true {
+        assembled
+            .findings
+            .insert(source_id.to_owned(), json!({"counted":true}));
+    }
     if not_representable {
         assembled.audits[0]["dataset_content_identity_unavailable"] = json!({
             "profile":"nirs4all.io.dataset-content.v1", "reason":"not_representable"
@@ -2567,6 +2575,7 @@ fn matrix_dataset_package_impl(
                 processings: vec![vec![]],
                 y,
                 numbered_targets: raw[UNNAMED_TARGETS] == true,
+                counted_targets: raw["counted_targets"] == true,
                 y_headers: strings(&raw["target_names"], true)?,
                 y_categorical: codebooks.clone(),
                 metadata: Some(metadata),
@@ -3027,8 +3036,10 @@ pub fn materialize_spectral_projection(
     }
     output[NUMBERED] = normalized[NUMBERED].clone();
     let out = &mut output["dataset"];
-    if let Some(mark) = raw.get(UNNAMED_TARGETS) {
-        out[UNNAMED_TARGETS] = mark.clone();
+    for key in [UNNAMED_TARGETS, "counted_targets"] {
+        if let Some(mark) = raw.get(key) {
+            out[key] = mark.clone();
+        }
     }
     for field in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
         if let Some(values) = raw.get(field) {
