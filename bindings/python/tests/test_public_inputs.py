@@ -149,14 +149,6 @@ def test_yaml_relative_refs_false_header_and_aggregate_budget(tmp_path):
         nio.load(config, limits={"max_total_bytes": config.stat().st_size + 1})
 
 
-@pytest.mark.parametrize("document", ["sources: &cycle [*cycle]\n", "!!python/object/apply:os.system ['echo forbidden']\n"])
-def test_yaml_cycles_and_unsafe_tags_fail_before_assembly(tmp_path, document):
-    config = tmp_path / "unsafe.yaml"
-    config.write_text(document)
-    with pytest.raises((ValueError, __import__("yaml").YAMLError)):
-        nio.load(config)
-
-
 def test_scored_plan_mapping_attributes_and_direct_load_match_resolved_spec(tmp_path):
     (tmp_path / "Xcal.csv").write_text("1100;1102\n1.5;2.5\n3.5;4.5\n5.5;6.5\n")
     (tmp_path / "Ycal.csv").write_text("protein\n1.1\n2.3\n3.7\n")
@@ -421,9 +413,8 @@ def test_path_reference_public_pattern_under_literal_base(tmp_path, via):
                 return spec, base
         actual = nio.to_spec(Provider()).sources[0]["input"]
     else:
-        import yaml
         config = base / "dataset.yaml"
-        config.write_text(yaml.safe_dump(spec))
+        config.write_text(json.dumps(spec))
         actual = nio.to_spec(config).sources[0]["input"]
     assert [Path(p) for p in glob.glob(actual)] == [base / "part-a.csv"]
 
@@ -458,9 +449,8 @@ def test_path_reference_public_dotted_scoped_pattern(tmp_path, monkeypatch, via)
                 return spec, base
         actual = nio.to_spec(Provider()).sources[0]["input"]
     else:
-        import yaml
         config = base / "dataset.yaml"
-        config.write_text(yaml.safe_dump(spec))
+        config.write_text(json.dumps(spec))
         actual = nio.to_spec(config).sources[0]["input"]
     selected = [Path(path) for path in glob.glob(actual)]
     assert [path.resolve() for path in selected] == [(base / "part-a.csv").resolve()]

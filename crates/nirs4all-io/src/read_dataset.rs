@@ -3,6 +3,7 @@
 //! configuration, or the arrays of the host.
 use std::path::{Component, Path, PathBuf};
 
+use nirs4all_io_core::canonical_json::{parse_json_value, parse_yaml_value};
 use nirs4all_io_core::dataset_item::{
     dataset_item, declare_over, declared_rows, DatasetItem, Matrix, ARRAY_NAME,
 };
@@ -12,12 +13,13 @@ use nirs4all_io_core::pyfmt::{py_repr_str, py_str_scalar, py_truthy};
 use nirs4all_io_core::row_settings::{declare_settings, Declared};
 use nirs4all_io_core::spec::enums::{Role, SignalType};
 use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key};
-use nirs4all_io_core::spec::{DatasetSpec, SpecError};
+use nirs4all_io_core::spec::{validate_spec, DatasetSpec, SpecError};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::api::{load_rows, to_spec, to_spec_beside, Input, LoadLimits};
+use crate::api::{self, to_spec, to_spec_beside, Input, LoadLimits};
 use crate::materialize::assemble::{is_glob, scoped_pattern};
+use crate::materialize::limits::ReadBudget;
 use crate::settings::take_settings;
 
 type Result<T> = std::result::Result<T, SpecError>;
@@ -117,7 +119,9 @@ pub fn read_rows(
         declared_rows(request.rows, request.matrices).map_err(error)?
     } else {
         let names = tables.iter().map(|table| table.name.clone());
-        let (request, warnings) = describe(request, &names.collect::<Vec<_>>())?;
+        let mut budget = ReadBudget::new(limits)?;
+        let (request, warnings) =
+            describe_with_budget(request, &names.collect::<Vec<_>>(), &mut budget)?;
         let input = request.input.unwrap_or_default();
         // The feature sources that follow the order of their file.
         let sources = input["sources"].as_array().into_iter().flatten();
@@ -126,8 +130,9 @@ pub fn read_rows(
                 && source["join"].is_null()
         });
         let by_position = by_position.count();
-        let spec = Input::Spec(input);
-        let mut read = load_rows(&spec, None, None, limits, tables)?;
+        let spec = DatasetSpec::from_value(&input)?;
+        validate_spec(&spec)?;
+        let mut read = api::read_rows(&spec, Path::new("."), &mut budget, tables)?;
         read.warnings.splice(..0, warnings);
         declare_over(&mut read, request.rows).map_err(error)?;
         let settled = read.rows.settle();
@@ -172,6 +177,18 @@ pub fn describe(
     request: DatasetRequest,
     tables: &[String],
 ) -> Result<(DatasetRequest, Vec<String>)> {
+    describe_with_budget(
+        request,
+        tables,
+        &mut ReadBudget::new(LoadLimits::unlimited())?,
+    )
+}
+
+fn describe_with_budget(
+    request: DatasetRequest,
+    tables: &[String],
+    budget: &mut ReadBudget,
+) -> Result<(DatasetRequest, Vec<String>)> {
     if !request.matrices.is_empty() {
         let detail =
             "write `input` or `matrices`: a dataset has its numbers from files or from arrays";
@@ -179,7 +196,7 @@ pub fn describe(
     }
     let signal_type = declared_signal(&request)?;
     let mut warnings = Vec::new();
-    let mut found = specification(&request, &mut warnings)?;
+    let mut found = specification(&request, &mut warnings, budget)?;
     if found.spec.sources.is_empty() {
         return Err(SpecError::new("The dataset configuration names no data: declare for example 'train_x', 'test_x', 'sources' or 'folder'"));
     }
@@ -209,7 +226,10 @@ fn written_record(input: &Value, base: Option<&Path>) -> Result<Option<Value>> {
     let Some(path) = input.as_str() else {
         return Ok(None);
     };
-    let config = configuration(&base.unwrap_or(Path::new("")).join(path))?;
+    let config = configuration(
+        &base.unwrap_or(Path::new("")).join(path),
+        &mut ReadBudget::new(LoadLimits::unlimited())?,
+    )?;
     Ok(config.filter(|config| {
         let schema = config["schema"].as_str();
         schema.is_some_and(|schema| schema.starts_with("nirs4all.dataset.v"))
@@ -227,7 +247,11 @@ struct Named {
     name: Option<String>,
 }
 
-fn specification(request: &DatasetRequest, warnings: &mut Vec<String>) -> Result<Named> {
+fn specification(
+    request: &DatasetRequest,
+    warnings: &mut Vec<String>,
+    budget: &mut ReadBudget,
+) -> Result<Named> {
     let input = request.input.as_ref().unwrap_or(&Value::Null);
     let conventions = request.conventions.as_deref();
     let given = request.base_dir.clone().unwrap_or_default();
@@ -241,13 +265,7 @@ fn specification(request: &DatasetRequest, warnings: &mut Vec<String>) -> Result
     let found = match input {
         Value::String(written) => {
             let path = given.join(written);
-            if !path.exists() {
-                return Err(SpecError::new(format!(
-                    "there is no file `{}`",
-                    path.display()
-                )));
-            }
-            if let Some(config) = configuration(&path)? {
+            if let Some(config) = configuration(&path, budget)? {
                 let folder = path.parent().unwrap_or(Path::new(""));
                 let base = request.base_dir.as_deref().unwrap_or(folder);
                 let mut found = configured(&config, base, conventions, warnings)?;
@@ -282,6 +300,9 @@ fn specification(request: &DatasetRequest, warnings: &mut Vec<String>) -> Result
         Value::Object(config) => {
             let mut found = configured(input, &given, conventions, warnings)?;
             let folder = apply_key_aliases(config);
+            found.name = found
+                .name
+                .or_else(|| nirs4all_io_core::spec::name_of_list(&folder));
             let folder = folder
                 .get("folder")
                 .filter(|_| !folder.contains_key("sources"));
@@ -324,7 +345,6 @@ fn configured(
     let settings = take_settings(&keys, &mut spec)?;
     let name = keys.get("name").filter(|name| !name.is_null());
     let name = name.map(py_str_scalar).filter(|name| !name.is_empty());
-    let name = name.or_else(|| nirs4all_io_core::spec::name_of_list(&keys));
     Ok(Named {
         spec,
         base,
@@ -334,7 +354,7 @@ fn configured(
 }
 
 /// A folder from the root, so that its files are found from any other one.
-fn absolute(folder: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute(folder: &Path) -> Result<PathBuf> {
     let folder = match folder.as_os_str().is_empty() {
         true => Path::new("."),
         false => folder,
@@ -392,31 +412,66 @@ fn name_of_files(spec: &Value, tables: &[String]) -> String {
     )
 }
 
-fn configuration_suffix(path: &Path) -> Option<String> {
-    let suffix = path.extension()?.to_str()?.to_ascii_lowercase();
-    ["json", "yaml", "yml"]
-        .contains(&suffix.as_str())
-        .then_some(suffix)
+pub(crate) fn configuration_suffix(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "json" => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        _ => None,
+    }
 }
 
-/// The configuration that a file in JSON or YAML holds.
-fn configuration(path: &Path) -> Result<Option<Value>> {
-    let Some(suffix) = configuration_suffix(path).filter(|_| path.is_file()) else {
+/// Read a dataset document from a path or from JSON or YAML text.
+pub fn dataset_document(source: &str, is_path: bool) -> Result<Value> {
+    let path = Path::new(source);
+    let text = source.contains('\n')
+        || source.trim_start().starts_with(['{', '['])
+        || source.contains(": ");
+    if is_path || !text && (configuration_suffix(path).is_some() || path.is_file()) {
+        return read_document(path, &mut ReadBudget::new(LoadLimits::unlimited())?);
+    }
+    parse_document(source, None)
+}
+
+pub(crate) fn configuration(path: &Path, budget: &mut ReadBudget) -> Result<Option<Value>> {
+    if configuration_suffix(path).is_none() || path.is_dir() {
         return Ok(None);
-    };
+    }
+    read_document(path, budget).map(Some)
+}
+
+fn read_document(path: &Path, budget: &mut ReadBudget) -> Result<Value> {
+    if !path.is_file() {
+        return Err(SpecError::new(format!(
+            "there is no file `{}`",
+            path.display()
+        )));
+    }
     let wrong = |error: &dyn std::fmt::Display| {
         SpecError::new(format!("the configuration `{}`: {error}", path.display()))
     };
-    let text = std::fs::read_to_string(path).map_err(|error| wrong(&error))?;
-    let config = match suffix.as_str() {
-        "json" => nirs4all_io_core::canonical_json::parse_json_value(&text)
-            .map_err(|error| wrong(&error))?,
-        _ => yaml_serde::from_str(&text).map_err(|error| wrong(&error))?,
+    let text = String::from_utf8(budget.read(path)?).map_err(|error| wrong(&error))?;
+    parse_document(&text, configuration_suffix(path)).map_err(|error| wrong(&error.message))
+}
+
+fn parse_document(text: &str, format: Option<&str>) -> Result<Value> {
+    let json = match format {
+        Some(kind) => kind == "json",
+        None => text
+            .trim_start()
+            .strip_prefix('{')
+            .is_some_and(|s| s.trim_start().starts_with(['"', '}'])),
     };
-    if !matches!(config, Value::Object(_)) {
-        return Err(wrong(&"it has no keys, as `train_x`"));
+    let config = if json {
+        parse_json_value(text).map_err(|error| SpecError::new(format!("invalid JSON: {error}")))?
+    } else {
+        parse_yaml_value(text).map_err(|error| SpecError::new(format!("invalid YAML: {error}")))?
+    };
+    if !config.is_object() {
+        return Err(SpecError::new(
+            "the dataset configuration must be a mapping",
+        ));
     }
-    Ok(Some(config))
+    Ok(config)
 }
 
 /// Say which keys change nothing.

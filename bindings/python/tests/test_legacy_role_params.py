@@ -35,8 +35,8 @@ class _NativeTargetRecorder:
         self.targets = None
         self.metadata = None
 
-    def add_samples(self, data, indexes, headers=None, header_unit=None):
-        self.samples.append((indexes["partition"], np.asarray(data).copy(), headers))
+    def add_samples(self, data, indexes, wavelengths=None, unit=None):
+        self.samples.append((indexes["partition"], np.asarray(data).copy(), wavelengths))
 
     def add_targets(self, y):
         self.targets = np.asarray(y).copy() if getattr(self, "targets", None) is None else np.concatenate([self.targets, y])

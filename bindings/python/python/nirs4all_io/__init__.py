@@ -17,7 +17,6 @@ structural summary dict; ``target="spectrodataset"`` builds a real nirs4all
 from __future__ import annotations
 
 import glob
-import json
 import os
 import warnings
 from collections.abc import Mapping, Sequence
@@ -40,7 +39,6 @@ from ._native import detect_task_type as _native_detect_task_type
 from ._native import infer as _native_infer
 from ._native import load_rows as _native_load_rows
 from ._native import parse_fold_file as _native_parse_fold_file
-from ._native import parse_fold_str as _native_parse_fold_str
 from ._native import to_spec as _native_to_spec
 from ._native import validate as _native_validate
 from ._package import (
@@ -376,11 +374,6 @@ def parse_fold_file(path: str | os.PathLike[str], format: str = "auto") -> list[
         FileNotFoundError: If the file does not exist.
         ValueError: If the format is unknown or a row number is not an integer.
     """
-    if (fold_file_format(path) if format == "auto" else format) in ("yaml", "yml"):
-        import yaml
-
-        # The Rust parser has no YAML reader: this package reads YAML, as for a configuration.
-        return _native_parse_fold_str(json.dumps(yaml.safe_load(Path(path).read_text(encoding="utf-8"))), "json")
     return _native_parse_fold_file(path, format)
 
 
@@ -419,14 +412,13 @@ def to_spec(input: Any, conventions: list[str] | None = None, name: str | None =
         A :class:`DatasetSpec` (a ``dict`` subclass) that round-trips through
         :func:`validate` and :func:`load`.
     """
-    from ._inputs import name_tables, restore_tables, yaml_config
-    input, config_base, _ = yaml_config(input)
+    from ._inputs import name_tables, restore_tables
     native_input = _normalize_input(_adapt_to_io_spec(input))
     named, tables = name_tables(native_input) if isinstance(native_input, dict) else (native_input, {})
-    spec = _native_to_spec(named, conventions, name, config_base)
+    spec = _native_to_spec(named, conventions, name)
     restore_tables(spec, tables)
-    if config_base is not None:
-        _absolutize_dataset_spec_refs(spec, config_base)
+    if isinstance(named, str) and Path(named).suffix.lower() in {".json", ".yaml", ".yml"}:
+        _absolutize_dataset_spec_refs(spec, Path(named).absolute().parent)
     return DatasetSpec(spec)
 
 
@@ -459,16 +451,11 @@ def _warn_loading(full: dict) -> dict:
 
 def _native_arguments(input: Any, conventions: list[str] | None, name: str | None, base_dir: str | Path | None, limits: Any) -> tuple[Any, dict[str, Any]]:
     """An input as the native reader takes it, with the arrays and DataFrames that it holds, and the limits."""
-    from ._inputs import take_tables, yaml_config
-    input, config_base, limits = yaml_config(input, limits)
+    from ._inputs import take_tables
     native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
-    if config_base is not None:
-        native_input = _native_to_spec(native_input, conventions, name, base_dir or config_base)
-        _absolutize_dataset_spec_refs(native_input, Path(base_dir) if base_dir is not None else config_base)
-    elif base_dir is not None and isinstance(native_input, str) and native_input.lower().endswith(".json") and os.path.isfile(native_input):
-        native_input = _native_to_spec(native_input, conventions, name)
-        _absolutize_dataset_spec_refs(native_input, Path(base_dir))
     options: dict[str, Any] = {} if limits is None else {"limits": limits}
+    if base_dir is not None and isinstance(native_input, str):
+        options["base_dir"] = base_dir
     if isinstance(native_input, dict):
         named, tables = take_tables(native_input)
         if tables:
@@ -477,20 +464,18 @@ def _native_arguments(input: Any, conventions: list[str] | None, name: str | Non
     return native_input, options
 
 
-def _request(input: Any, rows: Mapping[str, Any] | None, name: str | None, base_dir: str | Path | None, limits: Any, **fields: Any) -> tuple[dict[str, Any], dict[str, Any], Any]:
-    """A request of the Rust function `read_dataset`, the arrays and DataFrames of its input by name, and the limits."""
-    from ._inputs import name_tables, named_arrays, yaml_config
+def _request(input: Any, rows: Mapping[str, Any] | None, name: str | None, base_dir: str | Path | None, **fields: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A request of the Rust function `read_dataset`, and the arrays and DataFrames of its input by name."""
+    from ._inputs import name_tables, named_arrays
     input, own = named_arrays(input)
     rows = {**own, **(rows or {})}
     if isinstance(input, (str, os.PathLike)) and base_dir is not None:
         input = os.path.abspath(input)  # `base_dir` is the folder of the paths in this file.
-    input, config_base, limits = yaml_config(input, limits)
     adapted = callable(getattr(input, "to_io_spec", None))
     input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir if adapted else None))
     named, tables = name_tables(input) if isinstance(input, dict) else (input, {})
     declared = {key: value for key, value in {**rows, "name": name or rows.get("name")}.items() if value is not None}
-    folder = base_dir or config_base
-    return {"input": named, "base_dir": None if folder is None else os.fspath(folder), "rows": declared, **fields}, tables, limits
+    return {"input": named, "base_dir": None if base_dir is None else os.fspath(base_dir), "rows": declared, **fields}, tables
 
 
 def load_rows(
@@ -536,8 +521,8 @@ def load_rows(
     from ._inputs import _table, array_payload
     memory = None if isinstance(input, Mapping) else array_payload(input, name, limits)
     arrays = memory[1] if memory else []
-    request, named, limits = _request(
-        memory[0] if memory else input, rows, name, base_dir, limits, target=target, metadata=metadata, conventions=conventions, signal_type=signal_type,
+    request, named = _request(
+        memory[0] if memory else input, rows, name, base_dir, target=target, metadata=metadata, conventions=conventions, signal_type=signal_type,
     )
     tables = arrays + [_table(value, key) for key, value in named.items()]
     read, values, messages = _native_load_rows(request, limits=limits, tables=tables)
@@ -564,7 +549,7 @@ def describe_rows(
     from ._inputs import array_x, restore_tables
     if not isinstance(input, Mapping) and array_x(input) is not None:
         return {"input": input, "signal_type": signal_type, "rows": {"name": name or "array_dataset", **(rows or {})}}
-    request, tables, _ = _request(input, rows, name, base_dir, None, conventions=conventions, signal_type=signal_type)
+    request, tables = _request(input, rows, name, base_dir, conventions=conventions, signal_type=signal_type)
     spec, declared, messages = _native_describe_rows(request, list(tables))
     for message in messages:
         warnings.warn(message, UserWarning, stacklevel=2)

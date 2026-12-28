@@ -5,92 +5,14 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from ._native import canonical_keys, resolved_load_limits
+from ._native import resolved_load_limits
 from .multimodal import metadata_cells
 from .targets import exact_array
-
-
-def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
-    """Decode YAML 1.1 using PyYAML, then hand its neutral mapping to Rust.
-
-    Defaults: 2 MiB config, depth 64 and 100k expanded nodes. Explicit host
-    max_file_bytes may raise the config byte admission; assembly budgets still
-    include the bytes/file consumed here. Aliases are bounded, never expanded
-    unchecked by a dict conversion. No nirs4all import occurs.
-    """
-    if not isinstance(inp, (str, Path)) or Path(inp).suffix.lower() not in {".yml", ".yaml"}:
-        return inp, None, limits
-    import yaml
-
-    path = Path(inp)
-    if not path.is_file():
-        raise ValueError("YAML config must be a regular file")
-    policy = resolved_load_limits(limits)
-    cap = min(policy["max_file_bytes"], policy["max_total_bytes"], policy["max_decoded_file_bytes"], policy["max_decoded_total_bytes"])
-    if limits is None or isinstance(limits, dict) and "max_file_bytes" not in limits:
-        cap = min(cap, 2 * 1024 * 1024)
-    with path.open("rb") as stream:
-        raw = stream.read(min(cap, path.stat().st_size) + 1)
-    if len(raw) > cap:
-        raise ValueError("YAML config exceeds file byte budget")
-    depth = nodes = 0
-    for event in yaml.parse(raw):
-        nodes += 1
-        if isinstance(event, (yaml.events.MappingStartEvent, yaml.events.SequenceStartEvent)):
-            depth += 1
-        elif isinstance(event, (yaml.events.MappingEndEvent, yaml.events.SequenceEndEvent)):
-            depth -= 1
-        if depth > 64 or nodes > 100_000:
-            raise ValueError("YAML config exceeds depth/node budget")
-    value = yaml.safe_load(raw)
-    if not isinstance(value, dict):
-        raise ValueError("YAML dataset config must be a mapping")
-    visited = expanded_bytes = 0
-
-    def plain(value: Any, ancestors: frozenset[int] = frozenset(), depth: int = 0) -> Any:
-        nonlocal visited, expanded_bytes
-        visited += 1
-        if visited > 100_000 or depth > 64:
-            raise ValueError("YAML config exceeds expanded node/depth budget")
-        if isinstance(value, (dict, list)):
-            if id(value) in ancestors:
-                raise ValueError("Cyclic YAML aliases are not dataset configs")
-            ancestors = ancestors | {id(value)}
-        if isinstance(value, dict):
-            for key in value:
-                if isinstance(key, bool):
-                    raise ValueError(f"Dataset config keys must be strings. YAML reads the words on, off, yes and no as true or false, here as {str(key).lower()}. Write the key in quotes, such as 'on'.")
-                if not isinstance(key, str):
-                    raise ValueError(f"Dataset config keys must be strings. Write the key {key} in quotes.")
-            return {key: plain(item, ancestors, depth + 1) for key, item in value.items()}
-        if isinstance(value, list):
-            return [plain(item, ancestors, depth + 1) for item in value]
-        if isinstance(value, str):
-            expanded_bytes += len(value.encode("utf-8"))
-            if expanded_bytes > cap:
-                raise ValueError("YAML aliases exceed expanded byte budget")
-            return value
-        if value is None or isinstance(value, (bool, int)):
-            return value
-        if isinstance(value, float) and math.isfinite(value):
-            return value
-        raise ValueError("YAML config must contain finite JSON-compatible values")
-
-    value = plain(value)
-    for key in ("max_total_bytes", "max_decoded_total_bytes"):
-        policy[key] -= len(raw)
-    policy["max_files"] -= 1
-    if min(policy.values()) <= 0:
-        raise ValueError("YAML config exhausted aggregate input budget")
-    if not any(key == "name" and value[own] for own, key in zip(value, canonical_keys(list(value)), strict=True)):
-        value["name"] = path.stem
-    return value, path.resolve().parent, policy
 
 
 def as_matrix(value: Any) -> Any:

@@ -97,7 +97,9 @@ nio.validate(spec)
 
 `load` materializes data. The Python wheel accepts paths, file lists,
 configuration mappings, a resolved `DatasetPlan` and supported in-memory
-arrays. JSON and YAML configurations can carry an explicit DatasetSpec.
+arrays. Pass a JSON or YAML configuration file directly to IO, for example
+`nio.load("data/wheat.yaml")`. IO looks for the files it names beside the
+configuration. Use `base_dir` to choose another folder.
 
 ```python
 # default target: the assembled structural summary (no nirs4all needed)

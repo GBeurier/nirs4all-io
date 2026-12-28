@@ -334,14 +334,14 @@ delegating numeric label conversion to the modelling library. Raw text labels
 and their meaning therefore survive partition-local category ordering; invalid
 codes are rejected, not silently reinterpreted as numeric regression targets.
 
-YAML configuration files in the Python binding use PyYAML's safe YAML 1.1
-loader, then the same native normalizer, validator and assembler as JSON. Paths
-are relative to the config file unless `base_dir` overrides it. Config reads
-count toward the host's aggregate input budget. Default YAML config admission
-is 2 MiB, depth 64 and 100,000 expanded nodes; explicit host `max_file_bytes` can
-raise the byte cap. Cyclic aliases, excessive alias expansion, unsafe tags and
-non-JSON values are rejected before native conversion. This Python-owned YAML
-shim does **not** imply YAML-file support in the Rust CLI or C ABI.
+IO reads JSON and YAML configurations and fold files in every binding. Relative
+paths start in the folder of the configuration file unless `base_dir` overrides
+it. The file stem gives the default dataset name. The configuration counts
+toward the file and byte limits of a load.
+
+In YAML, `name: 001` keeps its leading zeros. Missing value markers such as
+`12:30`, `2024-01-02` and `no` stay text: `repetition: no` names a column, and
+`false` switches a setting off. A repeated key is an error. The YAML reader limits nesting and alias expansion.
 
 `DatasetPlan` retains its JSON mapping surface and exposes historical decision
 attributes (`plan.structure.value`, `plan.task_type.score`), `calibration`,

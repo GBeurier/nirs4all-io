@@ -281,6 +281,11 @@ impl FormatParams {
                 values.entry(name).or_insert_with(|| value.clone());
             }
         }
+        if let Some(rows) = values.get_mut("skiprows") {
+            if let Some(count) = rows.as_str().and_then(|s| s.parse::<u64>().ok()) {
+                *rows = count.into();
+            }
+        }
         let header = params.get("header").or_else(|| values.get("header"));
         let above = header.and_then(Value::as_u64).filter(|row| *row > 0);
         let skipped = values.get("skiprows").filter(|rows| !rows.is_null());

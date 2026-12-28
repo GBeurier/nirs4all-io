@@ -57,7 +57,7 @@ class _RecordingDataset:
         self.add_samples_calls = []
         self.targets = 0
 
-    def add_samples(self, x, meta, headers=None, header_unit=None):
+    def add_samples(self, x, meta, wavelengths=None, unit=None):
         self.add_samples_calls.append(meta)
 
     def add_targets(self, y):

@@ -107,9 +107,12 @@ impl PyDatasetView {
 
 /// Convert a Python argument into a facade [`Input`]: `str` → path, a sequence of
 /// `str` → file list, a `dict`/mapping → spec.
-fn to_input(obj: &Bound<'_, PyAny>) -> PyResult<Input> {
+fn to_input(obj: &Bound<'_, PyAny>, base: Option<PathBuf>) -> PyResult<Input> {
     if let Ok(s) = obj.extract::<String>() {
-        return Ok(Input::Path(s));
+        return Ok(match base {
+            Some(base) => Input::PathBeside(s, base),
+            None => Input::Path(s),
+        });
     }
     if let Ok(paths) = obj.extract::<Vec<String>>() {
         return Ok(Input::Paths(paths));
@@ -153,7 +156,7 @@ fn fold_file_format(path: PathBuf) -> Option<&'static str> {
     materialize::fold_file_format(&path)
 }
 
-/// Read the `(train, validation)` row numbers of a CSV, JSON or TXT fold file.
+/// Read the `(train, validation)` row numbers of a CSV, JSON, YAML or TXT fold file.
 #[pyfunction]
 fn parse_fold_file(path: PathBuf, format: &str) -> PyResult<Vec<materialize::Fold>> {
     if !path.exists() {
@@ -165,11 +168,12 @@ fn parse_fold_file(path: PathBuf, format: &str) -> PyResult<Vec<materialize::Fol
     materialize::parse_fold_file(&path, format).map_err(|e| PyValueError::new_err(e.message))
 }
 
-/// Read the `(train, validation)` row numbers of a fold document.
+/// Read a JSON or YAML dataset without changing the outer envelope.
 #[pyfunction]
-fn parse_fold_str(text: &str, format: &str) -> PyResult<Vec<materialize::Fold>> {
-    nirs4all_io_facade::core::materialize::parse_fold_str(text, format)
-        .map_err(|e| PyValueError::new_err(e.message))
+fn dataset_document(py: Python<'_>, source: &str, is_path: bool) -> PyResult<Py<PyAny>> {
+    let value = read_dataset::dataset_document(source, is_path)
+        .map_err(|error| PyValueError::new_err(error.message))?;
+    to_py(py, &value)
 }
 
 /// Validate a declared float cell through the numeric owner before host casting.
@@ -239,8 +243,8 @@ fn infer(
             None => Default::default(),
         },
     };
-    let plan = match to_input(input)? {
-        Input::Path(p) => infer_path(&p, &options),
+    let plan = match to_input(input, None)? {
+        Input::Path(p) | Input::PathBeside(p, _) => infer_path(&p, &options),
         Input::Paths(ps) => infer_paths(&ps, &options),
         Input::Spec(_) => {
             return Err(PyValueError::new_err(
@@ -263,7 +267,7 @@ fn to_spec(
     base_dir: Option<std::path::PathBuf>,
 ) -> PyResult<Py<PyAny>> {
     let (conventions, name) = (conventions.as_deref(), name.as_deref());
-    let spec = match (to_input(input)?, base_dir) {
+    let spec = match (to_input(input, None)?, base_dir) {
         (Input::Spec(config), Some(base)) => to_spec_beside(&config, &base, conventions, name),
         (input, _) => facade_to_spec(&input, conventions, name).map(|(spec, _)| spec),
     };
@@ -302,16 +306,17 @@ fn validate(spec: &Bound<'_, PyAny>) -> PyResult<()> {
 /// Materialize an input and return the rounded structural summary dict
 /// (target="assembled").
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None, *, limits=None))]
+#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, base_dir=None))]
 fn load_summary(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
     conventions: Option<Vec<String>>,
     name: Option<String>,
     limits: Option<&Bound<'_, PyAny>>,
+    base_dir: Option<PathBuf>,
 ) -> PyResult<Py<PyAny>> {
     let assembled = load_assembled_with_limits(
-        &to_input(input)?,
+        &to_input(input, base_dir)?,
         conventions.as_deref(),
         name.as_deref(),
         parse_load_limits(limits)?,
@@ -323,7 +328,7 @@ fn load_summary(
 /// Materialize an input and return the full-precision arrays dict consumed by the
 /// Python SpectroDataset adapter (X/y/processing matrices, metadata, weights, folds).
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, storage=None, tables=None))]
+#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, storage=None, tables=None, base_dir=None))]
 fn assembled_full(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
@@ -332,6 +337,7 @@ fn assembled_full(
     limits: Option<&Bound<'_, PyAny>>,
     storage: Option<&Bound<'_, PyAny>>,
     tables: Option<&Bound<'_, PyAny>>,
+    base_dir: Option<PathBuf>,
 ) -> PyResult<Py<PyAny>> {
     let options = parse_numeric_storage(storage)?;
     let limits = parse_load_limits(limits)?;
@@ -340,7 +346,7 @@ fn assembled_full(
         None => vec![],
     };
     let package = load_package_with_tables(
-        &to_input(input)?,
+        &to_input(input, base_dir)?,
         conventions.as_deref(),
         name.as_deref(),
         limits,
@@ -510,7 +516,8 @@ fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
 /// Names supplied by the caller and the estimator, in prediction order.
 #[pyfunction]
 fn prediction_names(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    let request: Value = depythonize(request).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let request: Value =
+        depythonize(request).map_err(|error| PyValueError::new_err(error.to_string()))?;
     let result = nirs4all_io_facade::core::dataset_rows::prediction_names(&request);
     to_py(py, &result.map_err(PyValueError::new_err)?["sample_ids"])
 }
@@ -754,7 +761,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_target_task, m)?)?;
     m.add_function(wrap_pyfunction!(fold_file_format, m)?)?;
     m.add_function(wrap_pyfunction!(parse_fold_file, m)?)?;
-    m.add_function(wrap_pyfunction!(parse_fold_str, m)?)?;
+    m.add_function(wrap_pyfunction!(dataset_document, m)?)?;
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;

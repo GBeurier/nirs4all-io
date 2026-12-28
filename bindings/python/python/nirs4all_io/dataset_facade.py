@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
 from .multimodal import MultimodalDataset, TensorSource
 from .public_content import canonical_source_schema, metadata_number
@@ -57,31 +56,14 @@ def load_dataset_document(definition: Any) -> Any:
         return definition
     if not isinstance(definition, (str, Path)):
         raise TypeError("dataset definition must be a MultimodalDataset, mapping, JSON/YAML text or path")
-    source = str(definition)
-    path = Path(source)
-    is_path = isinstance(definition, Path)
-    if not is_path and len(source) < 4096 and "\n" not in source and not source.lstrip().startswith(("{", "[")):
-        try:
-            is_path = path.is_file()
-        except OSError:
-            is_path = False
-    if is_path:
-        text = path.read_text(encoding="utf-8")
-    else:
-        text = source
-    try:
-        document = json.loads(text) if text.lstrip().startswith(("{", "[")) else yaml.safe_load(text)
-    except (json.JSONDecodeError, yaml.YAMLError) as error:
-        raise ValueError("dataset definition must contain valid JSON or safe YAML") from error
-    if not isinstance(document, Mapping):
-        raise ValueError("dataset definition must contain an object")
-    return document
+    from . import _native
+    return _native.dataset_document(str(definition), isinstance(definition, Path))
 
 
 def load_multimodal_definition(definition: Mapping[str, Any] | str | Path | MultimodalDataset) -> MultimodalDataset:
     """Load the same closed IO dataset declaration from a dict, JSON or YAML.
 
-    A path is read as UTF-8; text is parsed directly. YAML uses ``safe_load``.
+    IO reads a path as UTF-8 and parses text directly.
     The existing ``MultimodalDataset`` constructor owns all shape, identity and
     alignment checks. It never reads an original training workspace.
     """

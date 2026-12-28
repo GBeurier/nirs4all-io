@@ -3,7 +3,8 @@
 
 A thin pyo3 wrapper over the single `nirs4all-io` Rust core (the facade crate) —
 all RESOLVE → INFER → CONFIGURE → MATERIALIZE logic lives in Rust; Python only
-adapts the results.
+adapts the results. Pass the path of a JSON or YAML configuration to `load`.
+IO reads the configuration and its fold files without a Python YAML dependency.
 
 ## Layout (mixed maturin)
 

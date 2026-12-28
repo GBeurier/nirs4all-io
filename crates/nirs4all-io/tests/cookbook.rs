@@ -602,7 +602,7 @@ fn validation_file_bad_rows_reuse_facade_index_checks() {
 }
 
 #[test]
-fn validation_file_is_relative_to_json_configuration_base() {
+fn validation_file_is_relative_to_configuration_base() {
     use nirs4all_io::api::{load_assembled, to_spec, Input};
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("source");
@@ -634,10 +634,8 @@ fn validation_file_is_relative_to_json_configuration_base() {
     )
     .unwrap();
     let yaml = Input::Path(base.join("spec.yaml").to_string_lossy().into_owned());
-    assert_eq!(
-        to_spec(&yaml, None, None).unwrap_err().message,
-        "YAML config support lands with the PyYAML-1.1 shim; use JSON for now"
-    );
+    let other = load_assembled(&yaml, None, None).unwrap();
+    assert_eq!(other.to_summary_value(), data.to_summary_value());
 }
 
 #[test]

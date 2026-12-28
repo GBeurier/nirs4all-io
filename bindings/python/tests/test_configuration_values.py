@@ -9,7 +9,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import yaml
 
 import nirs4all_io as nio
 
@@ -181,7 +180,7 @@ def test_every_setting_of_the_dataset_is_kept(tmp_path, files, form, exclude_out
     }
     if form != "dict":
         path = tmp_path / f"other.{form}"
-        path.write_text(json.dumps(config) if form == "json" else yaml.safe_dump(config))
+        path.write_text(json.dumps(config))
         config = str(path)
 
     data = _load(config)
@@ -276,7 +275,7 @@ def test_a_split_beside_training_files_is_refused(tmp_path, files, split, key, a
     config = {"train_x": files["x"], "train_y": files["y"], key: split}
     if as_yaml:
         path = tmp_path / "dataset.yaml"
-        path.write_text(yaml.safe_dump(config))
+        path.write_text(json.dumps(config))
         config = str(path)
 
     with pytest.raises(ValueError, match="partition"):
@@ -316,8 +315,9 @@ def test_a_single_file_is_a_training_table(files):
 def test_missing_paths_and_empty_folders_are_named(tmp_path):
     (tmp_path / "empty").mkdir()
     for config, message in (
-        (str(tmp_path / "absent"), "does not exist.*absent"),
-        (str(tmp_path / "absent.json"), "does not exist.*absent.json"),
+        (str(tmp_path / "absent"), "there is no file .*absent"),
+        (str(tmp_path / "absent.json"), "there is no file .*absent.json"),
+        (str(tmp_path / "absent.yaml"), "there is no file .*absent.yaml"),
         ({"train_x": str(tmp_path / "absent.csv")}, "not found.*absent.csv"),
         ({"test_x": str(tmp_path / "absent.csv")}, "not found.*absent.csv"),
         (str(tmp_path / "empty"), "no dataset files"),
@@ -352,8 +352,6 @@ def test_words_for_missing_values_can_be_metadata_categories(tmp_path, files):
         ("null.yaml", "~", "must be a mapping"),
         ("list.yaml", "- a\n- b\n", "must be a mapping"),
         ("syntax.yaml", "k: v\n  bad: true", "line 2"),
-        ("on.yaml", "join: {to: x, on: id}", "here as true. Write the key in quotes, such as 'on'"),
-        ("number.yaml", "1: X.csv", "Write the key 1 in quotes"),
     ],
 )
 def test_a_configuration_file_that_is_no_mapping_is_refused(tmp_path, name, text, message):
@@ -404,3 +402,38 @@ def test_the_water_band_is_found_on_an_axis_in_wavenumbers(tmp_path):
 
     # Water lowers a reflectance and raises an absorbance.
     assert scores["dip"] > scores["flat"] > scores["peak"]
+
+
+def test_yaml_rows_and_settings_match_native_reader(tmp_path, files):
+    path = tmp_path / "wheat.yaml"
+    path.write_text("name: 001\ntrain_x: x.csv\nglobal_params: {na_values: [12:30, 2024-01-02, no, -99]}\n")
+    expected, values, _ = nio._native.load_rows({"input": str(path)})
+    rows, matrices = nio.load_rows(path)
+    assert rows == expected
+    assert matrices[0].tobytes() == values[0]
+
+
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_config_base_and_limits_apply_together(tmp_path, suffix):
+    base = tmp_path / "data"
+    base.mkdir()
+    x = base / "x.csv"
+    x.write_text("1000;1100\n1;2\n3;4\n")
+    path = tmp_path / f"wheat.{suffix}"
+    path.write_text('{"train_x": "x.csv"}')
+    total = path.stat().st_size + x.stat().st_size
+    for load in (nio.load, nio.load_rows):
+        load(path, base_dir=base, limits={"max_total_bytes": total})
+        with pytest.raises(ValueError, match="limit"):
+            load(path, base_dir=base, limits={"max_total_bytes": total - 1})
+
+
+def test_dataset_documents_keep_the_same_envelope_in_text_and_files(tmp_path):
+    from nirs4all_io.dataset_facade import load_dataset_document
+
+    expected = {"dataset": {"name": "001", "on": "no"}}
+    for suffix, text in [("json", json.dumps(expected)), ("yaml", "dataset: {name: 001, on: no}")]:
+        path = tmp_path / f"document.{suffix}"
+        path.write_text(text)
+        for source in (text, path, str(path)):
+            assert load_dataset_document(source) == expected
