@@ -475,6 +475,11 @@ fn each_copy_has_its_own_marks_and_the_values_of_its_original() {
     let mut d = wheat();
     let ids=d.change("augment_samples",json!({"shapes":[[3,3]],"selector":{"sample":[0,1]},"augmentation":"noise","count":[1,2]})).unwrap();
     assert_eq!(ids["sample"], json!([6, 7, 8]));
+    let copy = json!({"selector":{"sample":[7]}});
+    assert_eq!(d.indices("x", &copy).unwrap(), [7]);
+    assert_eq!(d.indices("y", &copy).unwrap(), [1]);
+    let both = json!({"selector":{"sample":[0,6,7]}});
+    assert_eq!(d.indices("x", &both).unwrap(), [0, 6, 7]);
     d.change(
         "set_tag",
         json!({"name":"marked","sample":[7],"values":true}),
