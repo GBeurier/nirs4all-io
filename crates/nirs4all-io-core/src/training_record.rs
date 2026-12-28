@@ -117,10 +117,38 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
 
 /// Match a complete permutation of the numbers displayed for unnamed columns.
 pub(crate) fn displayed_columns(names: &[String], prefix: &str) -> Option<Vec<usize>> {
+    counted_columns(names, prefix, 0)
+}
+
+fn counted_columns(names: &[String], prefix: &str, first: usize) -> Option<Vec<usize>> {
     let places = names.iter().zip(0..).collect::<BTreeMap<_, _>>();
-    (0..names.len())
+    (first..first + names.len())
         .map(|i| places.get(&format!("{prefix}{i}")).copied())
         .collect()
+}
+
+/// Whether the columns `given` of a table can be read in the order of `trained` when they have no
+/// name. The names of a table can be the numbers of its columns, in another order: `1, 0`, `y1, y0`
+/// or the `V2, V1` of R. New columns without a name then follow this order, or their own numbers. A
+/// file without a row of names has no numbers.
+///
+/// # Errors
+/// When the names of the training count its columns in another order.
+pub fn check_order_of_unnamed(trained: &[String], given: &[String]) -> DatasetResult<()> {
+    if !given.is_empty() {
+        return Ok(());
+    }
+    let counted = displayed_columns(trained, "")
+        .or_else(|| displayed_columns(trained, "y"))
+        .or_else(|| counted_columns(trained, "V", 1));
+    if counted.is_none_or(|order| order.into_iter().eq(0..trained.len())) {
+        return Ok(());
+    }
+    let trained = trained.iter().map(String::as_str).collect::<Vec<_>>();
+    Err(format!(
+        "the first columns are named {}, and the new ones have no name, or only their number: give them the same names in the same order",
+        crate::bands::listed(&trained)
+    ))
 }
 
 /// The column of each training target in the new rows. An empty slice means nobody
@@ -168,10 +196,11 @@ pub fn target_labels(data: &Value) -> (Vec<String>, usize) {
 /// Put the measured values and their mask in training order.
 ///
 /// # Errors
-/// A target required by the training is absent.
+/// A target required by the training is absent, or nothing says which column is the one of a target.
 pub fn take_training_targets(data: &mut Value, trained: &Value) -> DatasetResult<()> {
     let (wanted, width) = target_labels(trained);
     let (given, count) = target_labels(data);
+    check_order_of_unnamed(&wanted, &given)?;
     let order = target_columns(&wanted, width, &given, count)?;
     let vector = width <= 1 && trained["y"]["shape"][1].is_null();
     data["target_names"] = trained["target_names"].clone();
@@ -725,6 +754,7 @@ pub fn cut_targets(
             .enumerate()
             .collect()
     } else {
+        check_order_of_unnamed(learned, &names)?;
         let columns = target_columns(learned, points.len(), &names, width)?;
         columns.into_iter().zip(points.iter().cycle()).collect()
     };
@@ -893,6 +923,15 @@ mod tests {
             assert_eq!(actual.ok().as_deref(), expected, "{train:?}, {new:?}");
         }
         assert!(target_columns(&[], 2, &[], 1).is_err());
+        for counted in [["1", "0"], ["y1", "y0"], ["V2", "V1"]] {
+            let mut trained = counted.map(str::to_owned);
+            let error = check_order_of_unnamed(&trained, &[]).unwrap_err();
+            assert!(error.contains(&trained.join(", ")), "{error}");
+            check_order_of_unnamed(&trained, &trained).unwrap();
+            trained.reverse();
+            check_order_of_unnamed(&trained, &[]).unwrap();
+        }
+        check_order_of_unnamed(&["b", "a"].map(str::to_owned), &[]).unwrap();
     }
 
     #[test]
@@ -903,7 +942,7 @@ mod tests {
             r["dataset"]["target_names"] = names;
             normalize_dataset(&r).unwrap()
         };
-        let mut d = row("train", json!(["y1", "y0"]));
+        let mut d = row("train", json!(["b", "a"]));
         append_rows(
             &mut d,
             &row("test", Value::Null),
@@ -913,6 +952,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d["dataset"]["y"]["values"][1], json!([1.25, 101.25]));
+        // The names of this training are the numbers of its columns, in another order.
+        let mut d = row("train", json!(["y1", "y0"]));
+        let test = row("test", Value::Null);
+        let error = append_rows(&mut d, &test, "test", "test_data", &mut vec![]).unwrap_err();
+        assert!(error.contains("y1, y0"), "{error}");
         append_rows(
             &mut d,
             &row("named", json!(["y0", "y1"])),
@@ -921,7 +965,7 @@ mod tests {
             &mut vec![],
         )
         .unwrap();
-        assert_eq!(d["dataset"]["y"]["values"][2], json!([101.25, 1.25]));
+        assert_eq!(d["dataset"]["y"]["values"][1], json!([101.25, 1.25]));
     }
 
     #[test]

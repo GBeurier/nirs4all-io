@@ -81,6 +81,11 @@ fn share_a_band((new, old): &(Vec<String>, Vec<String>)) -> bool {
     old.iter().any(|label| new.contains(&key(label)))
 }
 
+/// Whether two files name at least one column in the same way: `1000`, `1000.0` and `X1000` are one.
+pub(crate) fn share_names(new: &[String], old: &[String]) -> bool {
+    !new.is_empty() && !old.is_empty() && share_a_band(&in_one_form(new, old))
+}
+
 /// The places whose numbers lie half a step of the trained axis or more apart.
 fn half_a_step_apart(given: &[f64], trained: &[f64]) -> Vec<usize> {
     let step = |a: usize| match (trained.get(a), trained.get(a + 1)) {
@@ -96,7 +101,7 @@ fn half_a_step_apart(given: &[f64], trained: &[f64]) -> Vec<usize> {
     (0..trained.len()).filter(apart).collect()
 }
 
-fn listed(bands: &[&str]) -> String {
+pub(crate) fn listed(bands: &[&str]) -> String {
     let more = if bands.len() > 5 { " and more" } else { "" };
     let shown = &bands[..bands.len().min(5)];
     format!("{}{more}", shown.join(", "))
@@ -125,11 +130,27 @@ pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
 ///
 /// # Errors
 /// When a band of the training is missing, when a column of numbers lies half a band step or
-/// more from its band, and when the two sides declare other units.
+/// more from its band, when the two sides declare other units, and when the new columns have no
+/// name while those of the training count its columns in another order.
 pub fn training_columns(
     given: &Value,
     trained: &Value,
 ) -> DatasetResult<(Vec<usize>, Vec<String>)> {
+    let named = |of: &Value| {
+        let labels = band_axis(of).and_then(|axis| texts(&of["axis_coordinates"][axis]));
+        labels.or_else(|| texts(&of["feature_names"]))
+    };
+    if let (None, Some(trained)) = (named(given), texts(&trained["feature_names"])) {
+        let source = given["name"].as_str().unwrap_or_default();
+        crate::training_record::check_order_of_unnamed(&trained, &[])
+            .map_err(|error| format!("the source `{source}`: {error}"))?;
+    }
+    paired_columns(given, trained)
+}
+
+/// [`training_columns`], also for files, where columns without a name are in the order of the
+/// training.
+fn paired_columns(given: &Value, trained: &Value) -> DatasetResult<(Vec<usize>, Vec<String>)> {
     let columns = (0..width(given)).collect::<Vec<_>>();
     let (Some(axis), Some(trained_axis)) = (band_axis(given), band_axis(trained)) else {
         return Ok((columns, Vec::new()));
@@ -327,7 +348,7 @@ pub fn partition_columns(
     let kept = trained.kept();
     let same_width = trained.names.len() == given.names.len();
     let compared = if same_width { &every } else { &kept };
-    let (mut columns, warnings) = training_columns(
+    let (mut columns, warnings) = paired_columns(
         &given.schema(source, &every),
         &trained.schema(source, compared),
     )?;

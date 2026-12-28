@@ -498,3 +498,30 @@ fn glob_match_basics() {
     assert!(glob_match("f[0-9].csv", "f3.csv"));
     assert!(!glob_match("f[0-9].csv", "fa.csv"));
 }
+
+/// The columns of a variation are those of its parent, however their numbers are written.
+#[test]
+fn a_variation_follows_the_numbers_of_its_parent() {
+    let spec = json!({"task_type": "regression", "params": {"delimiter": ";"}, "sources": [
+        {"id": "x", "role": "features", "input": "x.csv", "variations": [{"name": "other", "input": "v.csv"}]},
+    ]});
+    let read = |header: &str| {
+        let files = [
+            ("x.csv", "1000;1100\n1;2\n3;4\n".to_string()),
+            ("v.csv", format!("{header}\n20;10\n40;30\n")),
+        ];
+        let files = files.map(|(name, text)| InMemorySource {
+            name: name.into(),
+            payload: SourcePayload::Bytes(text.into_bytes()),
+        });
+        let spec = DatasetSpec::from_value(&spec).unwrap();
+        let read = assemble_in_memory(&spec, &files, &Default::default(), None).unwrap();
+        let block = read.blocks.values().next().unwrap();
+        block.processings[0][0].1.data.clone()
+    };
+    for header in ["1100;1000", "1100.0;1000.0", "X1100;X1000"] {
+        assert_eq!(read(header), [10., 20., 30., 40.], "{header}");
+    }
+    // Names of its own are read by position.
+    assert_eq!(read("b;a"), [20., 10., 40., 30.]);
+}

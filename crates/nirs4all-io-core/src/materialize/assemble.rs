@@ -1629,7 +1629,7 @@ fn load_variations(
         let names = if trained.named
             && given.named
             && trained.names.len() == given.names.len()
-            && !trained.names.iter().any(|name| vdf.has_column(name))
+            && !crate::bands::share_names(&given.names, &trained.names)
         {
             given.names
         } else {

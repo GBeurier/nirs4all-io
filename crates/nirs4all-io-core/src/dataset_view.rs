@@ -1197,6 +1197,7 @@ impl DatasetView {
                         rows.targets = columns;
                     } else {
                         let width = rows.target_names.len().max(rows.targets.len());
+                        crate::training_record::check_order_of_unnamed(&rows.target_names, &names)?;
                         let indices = crate::training_record::target_columns(
                             &rows.target_names,
                             width,

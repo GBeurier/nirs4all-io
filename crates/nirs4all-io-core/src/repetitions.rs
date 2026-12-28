@@ -503,6 +503,15 @@ impl Samples {
     }
 }
 
+/// The name that `step` gives to the first of `count` scans of the only source of a dataset. With
+/// several sources, the name of the source and `_` come before it.
+///
+/// # Errors
+/// When the options do not belong to the step.
+pub fn first_scan_name(step: &str, options: &Value, count: usize) -> DatasetResult<String> {
+    scan_name(step, &read(step, options)?, None, 0, count)
+}
+
 fn scan_name(
     step: &str,
     options: &Options,

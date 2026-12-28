@@ -3,7 +3,8 @@
 ## [0.8.0] - Unreleased
 
 - Stacked files take column names from the first file with a header. IO warns which files it reads by position. Joining columns beside named ones gives each unnamed column a name such as `column_1`.
-- RESULT-CHANGES A header or explicit label names a column, even a digit. Readers leave headerless columns and default pandas indexes unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows.
+- RESULT-CHANGES A header or explicit label names a column, even a digit. Readers leave headerless columns and default pandas indexes unnamed. When both tables have names, IO looks up each training name and reports missing ones. When only new rows have names, IO matches a complete set of numbers from 0 in any order (also `y`, or `y0`, `y1`, … for targets). Otherwise it reads by position and requires the same width, as it does for unnamed new rows. When the names of the training are the numbers of its columns in another order (`1, 0`, `y1, y0`, `V2, V1`), new columns without names are refused.
+- A variation file takes the bands of its parent when they are the same numbers written in another way: `1100.0` or `X1100` for `1100`.
 - A sample selector can read a copy by its own name, including its spectrum and the target and metadata of its original.
 - Python keeps missing group and sample labels, targets and metadata from masked arrays and pandas. A configuration refuses misplaced array settings such as `wavelengths`.
 - Dataset records keep measured numbers beside class labels and store booleans as 0 or 1. Numeric table headings give wavelengths in nm. Creation and append check names and exact sample IDs.
