@@ -110,3 +110,21 @@ shape, mask convention or identity requires an explicit compatibility decision.
 See the [declared file import](MULTIMODAL_IMPORT.md), [ragged series](RAGGED_SERIES.md)
 and [binding qualification](IO_XLG_QUALIFICATION.md) for the corresponding
 operations and limits.
+
+## Editing rows in memory
+
+Added spectra and copies follow the source and band order of the first rows.
+When both batches name their sources or columns, IO returns the order to use
+and refuses a missing or ambiguous match. Without labels on one side, only
+the positions are available, so supply the same order.
+
+A unique metadata ID can name a row. If an edit makes that ID repeat, it
+can identify a specimen with several scans. Explicit row names take precedence.
+When a later batch supplies explicit names, the existing names become part of
+that list because the record has one name for every row.
+Tags belong to the view and do not enter the training record.
+
+Targets and metadata can arrive in batches. A run requires one value per
+original row in each supplied partition. A whole trailing partition may lack
+targets or metadata, for example when adding spectra for prediction.
+Copies take their original's target and metadata.

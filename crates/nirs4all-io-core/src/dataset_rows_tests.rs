@@ -656,3 +656,24 @@ fn the_same_sample_id_in_two_partitions_warns_like_a_declared_identity() {
         .iter()
         .any(|message| message.starts_with("1 name(s) of 'sample_id'")));
 }
+
+#[test]
+fn dataset_rows_refuse_unpaired_values_before_selecting_or_encoding_them() {
+    for values in [json!([1, 2]), json!([1, 2, 3, 4])] {
+        for options in [
+            json!({"targets":[values]}),
+            json!({"metadata":{"lot":values}}),
+            json!({"metadata":{"__sample_weight__":values}}),
+            json!({"groups":values}),
+            json!({"sample_ids":values}),
+            json!({"targets":[[1,2,3],values]}),
+        ] {
+            for parts in [json!(["train"]), json!({"train":[2,1,0]})] {
+                let mut rows = options.clone();
+                rows["sources"] = json!([{"shape":[3,1]}]);
+                rows["partitions"] = parts;
+                assert!(read(rows.clone()).is_err(), "{rows}");
+            }
+        }
+    }
+}

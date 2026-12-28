@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+use nirs4all_io_core::dataset_item::rows_of_shapes;
 use nirs4all_io_core::dataset_view::DatasetView;
 use serde_json::json;
 
@@ -28,7 +29,7 @@ fn wheat() -> DatasetView {
     let mut d = DatasetView::default();
     d.change(
         "add_samples",
-        json!({"shapes":[[4,3]],"headers":[["1000","1010","1020"]],"units":["nm"]}),
+        json!({"shapes":[[4,3]],"sources":[{"headers":["1000","1010","1020"],"unit":"nm"}]}),
     )
     .unwrap();
     d.change("add_samples", json!({"shapes":[[2,3]],"partition":"test"}))
@@ -164,9 +165,9 @@ fn refused_rows_do_not_change_any_source() {
         json!({"shapes":[[1,3],[1,2]]}),
         json!({"shapes":[[1,3]],"sample":[0]}),
         json!({"shapes":[[2,3]],"partition":["train"]}),
-        json!({"shapes":[[1,3]],"headers":[["1","2"]]}),
-        json!({"shapes":[[1,3]],"headers":[["1020","1010","1000"]]}),
-        json!({"shapes":[[1,3]],"units":["inch"]}),
+        json!({"shapes":[[1,3]],"sources":[{"headers":["1","2"]}]}),
+        json!({"shapes":[[1,3]],"sources":[{"headers":["1020","1010","999"]}]}),
+        json!({"shapes":[[1,3]],"sources":[{"unit":"inch"}]}),
     ] {
         assert!(d.change("add_samples", options).is_err());
         assert_eq!(json!(d), before);
@@ -186,7 +187,7 @@ fn the_bands_and_signal_belong_to_one_source() {
     let mut d = DatasetView::default();
     d.change(
         "add_samples",
-        json!({"shapes":[[1,2],[1,2]],"headers":[["1000","2000"],["fat","ash"]]}),
+        json!({"shapes":[[1,2],[1,2]],"sources":[{"headers":["1000","2000"]},{"headers":["fat","ash"]}]}),
     )
     .unwrap();
     assert_eq!(d.ask("bands", &json!({})).unwrap(), json!([1000., 2000.]));
@@ -471,7 +472,7 @@ fn a_change_to_one_aggregate_setting_keeps_the_others() {
 fn each_copy_has_its_own_marks_and_the_values_of_its_original() {
     let mut d = wheat();
     let ids=d.change("augment_samples",json!({"shapes":[[3,3]],"selector":{"sample":[0,1]},"augmentation":"noise","count":[1,2]})).unwrap();
-    assert_eq!(ids, json!([6, 7, 8]));
+    assert_eq!(ids["sample"], json!([6, 7, 8]));
     d.change(
         "set_tag",
         json!({"name":"marked","sample":[7],"values":true}),
@@ -503,5 +504,275 @@ fn each_copy_has_its_own_marks_and_the_values_of_its_original() {
     assert_eq!(
         record["dataset"]["dataset"]["y"]["values"],
         json!([1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 1.5, 2.5, 2.5])
+    );
+}
+
+#[test]
+fn dataset_view_inferred_and_aggregate_groups_count_scans() {
+    for name in ["sample_id", "leaf"] {
+        let mut d = DatasetView::default();
+        d.change("add_samples", json!({"shapes":[[4,1]]})).unwrap();
+        d.change(
+            "add_metadata",
+            json!({"columns":{(name):["a","a","b","b"]}}),
+        )
+        .unwrap();
+        if name == "leaf" {
+            d.change("declare", json!({"aggregate":{"column":"leaf"}}))
+                .unwrap();
+        }
+        assert_eq!(d.ask("summary", &json!({})).unwrap()["repetition"], name);
+        let rep = d.ask("repetitions", &json!({})).unwrap();
+        assert_eq!(rep["stats"]["n_groups"], 2);
+        assert_eq!(rep["groups"], json!([["a", [0, 1]], ["b", [2, 3]]]));
+    }
+}
+
+#[test]
+fn dataset_view_only_inferred_ids_follow_edits() {
+    for ids in [json!(null), json!(["one", "two"])] {
+        let rows = rows_of_shapes(
+            json!({"metadata":{"sample_id":["one","two"]},"sample_ids":ids})
+                .as_object()
+                .unwrap()
+                .clone(),
+            &[(2, 1)],
+        )
+        .unwrap();
+        let mut d = DatasetView::new(rows).unwrap().0;
+        d.change(
+            "update_metadata",
+            json!({"column":"sample_id","values":["a","a"]}),
+        )
+        .unwrap();
+        let expected = if ids.is_null() {
+            json!(["s0", "s1"])
+        } else {
+            ids
+        };
+        assert_eq!(d.ask("rows", &json!({})).unwrap()["sample"], expected);
+        assert_eq!(
+            d.declared().clone().record().unwrap().item["dataset"]["dataset"]["sample_ids"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn dataset_view_aligns_sources_and_bands_for_rows_and_copies() {
+    let rows = rows_of_shapes(
+        json!({"sources":[{"name":"A","headers":[1000,1010]},{"name":"B"}]})
+            .as_object()
+            .unwrap()
+            .clone(),
+        &[(2, 2), (2, 1)],
+    )
+    .unwrap();
+    let mut d = DatasetView::new(rows).unwrap().0;
+    for action in ["add_samples", "augment_samples"] {
+        let answer = d
+            .change(
+                action,
+                json!({
+                    "shapes":[[1,1],[1,2]],
+                    "sources":[{"name":"B"},{"name":"A","headers":[1010,1000]}],
+                    "selector":{"sample":"s0"}
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            answer["order"],
+            json!([{"source":1,"columns":[1,0]},{"source":0,"columns":null}])
+        );
+    }
+}
+
+#[test]
+fn dataset_view_records_match_a_single_declaration() {
+    use proptest::prelude::RngCore;
+    use proptest::test_runner::{RngAlgorithm, TestRng};
+    use serde_json::Value;
+
+    let sources =
+        json!([{"name":"A","headers":[1000,1010],"unit":"nm"},{"name":"B","headers":["fat"]}]);
+    for seed in 0..384u32 {
+        let mut rng = TestRng::from_seed(RngAlgorithm::ChaCha, &seed.to_le_bytes().repeat(8));
+        let mut pick = |limit: usize| rng.next_u32() as usize % limit;
+        let n = 5 + pick(9);
+        let train = 3 + pick(n - 2);
+        let kind = pick(3);
+        let copies = (0..pick(4)).map(|_| pick(train)).collect::<Vec<_>>();
+        let ids = (0..n + copies.len())
+            .map(|i| match kind {
+                0 => json!(format!("s{i}")),
+                1 => json!(format!("row{i}")),
+                _ => json!(9007199254740993u64 + i as u64),
+            })
+            .collect::<Vec<_>>();
+        let mut parts = vec!["train"; train];
+        parts.resize(n, ["val", "test", "predict"][pick(3)]);
+        parts.resize(n + copies.len(), "train");
+        let labels = (0..n).map(|i| format!("leaf{}", i / 2)).collect::<Vec<_>>();
+        let mut y = (0..n)
+            .map(|i| {
+                if i > 0 && pick(4) == 0 {
+                    Value::Null
+                } else {
+                    json!(i as f64 + 0.25)
+                }
+            })
+            .collect::<Vec<_>>();
+        let target_rows = if pick(3) == 0 { train } else { n };
+        y.truncate(target_rows);
+        let first = json!({
+            "sources":sources, "partitions":["train"], "sample_ids":(kind!=0).then_some(&ids[..2])
+        });
+        let first = rows_of_shapes(first.as_object().unwrap().clone(), &[(2, 2), (2, 1)]).unwrap();
+        let mut d = DatasetView::new(first).unwrap().0;
+        let mut start = 0;
+        while start < n {
+            let end = if start == 0 {
+                2
+            } else {
+                start + 1 + pick(n - start)
+            };
+            if start > 0 {
+                let k = end - start;
+                let flip = pick(2) == 0;
+                let mut more = json!({
+                    "shapes":[[k,2],[k,1]], "sources":sources, "partition":parts[start..end],
+                    "sample":(kind!=0).then_some(&ids[start..end])
+                });
+                if flip {
+                    more["sources"][0]["headers"] = json!([1010, 1000]);
+                }
+                let swap = pick(2) == 0;
+                if swap {
+                    more["shapes"].as_array_mut().unwrap().reverse();
+                    more["sources"].as_array_mut().unwrap().reverse();
+                }
+                let answer = d.change("add_samples", more).unwrap();
+                assert_eq!(answer["order"][0]["source"], usize::from(swap));
+                if flip {
+                    assert_eq!(answer["order"][0]["columns"], json!([1, 0]));
+                }
+            }
+            let metadata =
+                json!({"columns":{"sample_id":labels[start..end],"lot":vec![1;end-start]}});
+            let targets = json!({"columns":[y[start.min(target_rows)..end.min(target_rows)]]});
+            let mut steps = [("add_targets", targets), ("add_metadata", metadata)];
+            if pick(2) == 0 {
+                steps.reverse();
+            }
+            for (step, options) in steps {
+                if step != "add_targets" || start < target_rows {
+                    d.change(step, options).unwrap();
+                }
+            }
+            start = end;
+        }
+        let plot = (0..n).map(|_| pick(3)).collect::<Vec<_>>();
+        d.change(
+            "add_metadata_column",
+            json!({"column":"plot","values":plot}),
+        )
+        .unwrap();
+        let at = pick(train);
+        d.change(
+            "set_tag",
+            json!({"name":"marked","sample":[ids[at]],"values":true}),
+        )
+        .unwrap();
+        let mut lot = vec![1; n];
+        if pick(2) == 0 {
+            d.change(
+                "update_metadata",
+                json!({"column":"lot","selector":{"marked":true},"values":["pending"]}),
+            )
+            .unwrap();
+        }
+        for _ in 0..1 + pick(4) {
+            lot[at] = 2 + pick(3);
+            d.change(
+                "update_metadata",
+                json!({"column":"lot","selector":{"marked":true},"values":[lot[at]]}),
+            )
+            .unwrap();
+        }
+        if pick(2) == 0 {
+            let scans = (0..n).map(|i| format!("scan{i}")).collect::<Vec<_>>();
+            d.change(
+                "update_metadata",
+                json!({"column":"sample_id","values":scans}),
+            )
+            .unwrap();
+            d.change(
+                "update_metadata",
+                json!({"column":"sample_id","values":labels}),
+            )
+            .unwrap();
+        }
+        let mut fields =
+            json!({"independent_unit_ids":"plot","groups":"lot","task_type":"regression"});
+        match pick(3) {
+            0 => fields["repetition"] = json!("sample_id"),
+            1 => fields["aggregate"] = json!({"column":"sample_id","method":"median"}),
+            _ => (),
+        }
+        d.change("declare", fields.clone()).unwrap();
+        let folds = json!([[ids[..2], ids[2..train]]]);
+        d.change("set_folds", json!({"folds":folds})).unwrap();
+        for &origin in &copies {
+            d.change(
+                "augment_samples",
+                json!({
+                    "shapes":[[1,2],[1,1]],"selector":{"sample":ids[origin]},"augmentation":"noise"
+                }),
+            )
+            .unwrap();
+        }
+        let invalid = pick(6);
+        match invalid {
+            0 => {
+                y.resize(n + 1, json!(1.5));
+                d.change("add_targets", json!({"columns":[y[target_rows..]]}))
+                    .unwrap();
+            }
+            1 => {
+                fields["groups"] = json!(vec![1; n + 1]);
+                d.change("declare", json!({"groups":fields["groups"]}))
+                    .unwrap();
+            }
+            _ => (),
+        }
+        let count = ids.len();
+        let mut final_rows = json!({"name":"array_dataset","sources":sources,"partitions":parts,
+            "sample_ids":(kind!=0).then_some(ids),"targets":[y],"metadata":{"sample_id":labels,"lot":lot,"plot":plot},
+            "folds":folds,"copies":copies});
+        final_rows
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let once = rows_of_shapes(
+            final_rows.as_object().unwrap().clone(),
+            &[(count, 2), (count, 1)],
+        )
+        .unwrap();
+        let expected = once.record();
+        assert_eq!(expected.is_err(), invalid < 2, "seed {seed}: {expected:?}");
+        assert_eq!(d.declared().clone().record(), expected, "seed {seed}");
+    }
+}
+
+#[test]
+fn dataset_view_appending_named_rows_keeps_the_names_of_the_first_rows() {
+    let first = json!({"metadata":{"sample_id":["oak","ash"]}});
+    let rows = rows_of_shapes(first.as_object().unwrap().clone(), &[(2, 1)]).unwrap();
+    let mut d = DatasetView::new(rows).unwrap().0;
+    d.change("add_samples", json!({"shapes":[[1,1]],"sample":["elm"]}))
+        .unwrap();
+    assert_eq!(
+        d.ask("rows", &json!({})).unwrap()["sample"],
+        json!(["oak", "ash", "elm"])
     );
 }

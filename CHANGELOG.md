@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Added rows and copies follow the original sources and bands. Metadata edits preserve cell types and update inferred sample names and repetition counts. Unequal target columns are refused.
 - `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
 
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.

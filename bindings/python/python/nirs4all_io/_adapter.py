@@ -96,12 +96,18 @@ def _target_table(columns: Sequence[Sequence[Any]]) -> np.ndarray:
 
 def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) -> Any:
     """Give the rows of a dataset to an empty ``SpectroDataset``. Each row has its partition in ``rows``."""
-    sources, start = rows["sources"], 0
-    headers, units = [source["headers"] for source in sources], [source["unit"] for source in sources]
-    for part, names in groupby(rows["partitions"]):
-        stop = start + len(list(names))
-        dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), {"partition": part}, headers=_one_or_list(headers), header_unit=_one_or_list(units))
-        start = stop
+    sources = rows["sources"]
+    headers = _one_or_list([source["headers"] for source in sources])
+    units = _one_or_list([source["unit"] for source in sources])
+    if rows["sample_ids"] is not None:
+        indexes = {"partition": rows["partitions"], "sample": rows["sample_ids"]}
+        dataset.add_samples(_one_or_list(list(matrices)), indexes, headers=headers, header_unit=units)
+    else:
+        start = 0
+        for part, names in groupby(rows["partitions"]):
+            stop = start + len(list(names))
+            dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), {"partition": part}, headers=headers, header_unit=units)
+            start = stop
     for number, source in enumerate(sources):
         if source["signal"]:
             dataset.set_signal_type(source["signal"], src=number, forced=False)

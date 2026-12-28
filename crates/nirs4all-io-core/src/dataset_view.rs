@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Read and edit the rows of a dataset while the host keeps the matrices.
-use crate::bands::{band_positions, bands_in};
+use crate::bands::{band_positions, bands_in, partition_columns, FileBands};
+use crate::dataset_item::rows_of_shapes;
 use crate::dataset_rows::{
-    check_paired, metadata_column, target_column, DatasetRows, Groups, Partitions, RowSource,
+    check_paired, metadata_column, DatasetRows, Groups, Partitions, RowSource,
 };
 use crate::pyfmt::{nanmean, nanstd, py_repr, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::spec::enums::{HeaderUnit, SignalType};
-use crate::targets::{read_targets, ReadTargets};
+use crate::targets::ReadTargets;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -24,6 +25,9 @@ pub struct DatasetView {
     augmentations: Vec<String>,
     forced: Vec<bool>,
     detected: Option<String>,
+    inferred: Option<Vec<String>>,
+    // A temporary text cell can turn the whole column into text. Keep the original cells for later edits.
+    original_cells: HashMap<String, Vec<Value>>,
 }
 
 fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
@@ -93,19 +97,13 @@ impl DatasetView {
         for src in &mut view.rows.sources {
             src.shape.0 = n;
         }
-        let (names, _) = view
-            .rows
-            .names(&mut view.rows.metadata.clone(), view.originals())?;
-        if view.rows.sample_ids.is_none() {
-            view.rows.sample_ids = names.map(|names| names.into_iter().map(Value::from).collect());
+        for (name, value) in std::mem::take(&mut view.rows.metadata) {
+            let Value::Array(cells) = value else {
+                return Err("A metadata column is a list of cells".into());
+            };
+            view.set_column(name, cells);
         }
-        for cells in view.rows.metadata.values_mut() {
-            *cells = Value::Array(metadata_column(
-                cells
-                    .as_array()
-                    .ok_or("A metadata column is a list of cells")?,
-            ));
-        }
+        view.infer_names()?;
         if let Some(found) = view.targets()? {
             view.detected = Some(found.task.into());
         }
@@ -135,11 +133,23 @@ impl DatasetView {
         }
     }
 
+    // Keep names taken from metadata out of the user's declarations.
+    fn infer_names(&mut self) -> Result<()> {
+        let (names, _) = self
+            .rows
+            .names(&mut self.rows.metadata.clone(), self.originals())?;
+        self.inferred = names.filter(|_| self.rows.sample_ids.is_none());
+        Ok(())
+    }
+
     fn id(&self, row: usize) -> Value {
-        self.rows
-            .sample_ids
-            .as_ref()
-            .map_or_else(|| json!(format!("s{row}")), |ids| ids[row].clone())
+        if let Some(ids) = &self.rows.sample_ids {
+            return ids[row].clone();
+        }
+        if let Some(name) = self.inferred.as_ref().and_then(|names| names.get(row)) {
+            return json!(name);
+        }
+        json!(format!("s{row}"))
     }
 
     fn places(&self, ids: &Value) -> Result<Vec<usize>> {
@@ -149,6 +159,10 @@ impl DatasetView {
             .map(|id| {
                 known
                     .get(id)
+                    .or_else(|| {
+                        id.as_number()
+                            .and_then(|n| known.get(&json!(n.to_string())))
+                    })
                     .copied()
                     .ok_or_else(|| format!("The dataset has no sample {}", py_repr(id)))
             })
@@ -288,34 +302,7 @@ impl DatasetView {
     }
 
     fn targets(&self) -> Result<Option<ReadTargets>> {
-        let Some(first) = self.rows.targets.first() else {
-            return Ok(None);
-        };
-        if self
-            .rows
-            .targets
-            .iter()
-            .any(|cells| cells.len() != first.len())
-        {
-            return Err("Targets need the same number of rows".into());
-        }
-        let trained = (0..self.originals().min(first.len()))
-            .filter(|&i| self.parts()[i] == "train")
-            .collect::<Vec<_>>();
-        let columns = self
-            .rows
-            .targets
-            .iter()
-            .map(|v| target_column(v))
-            .collect::<Vec<_>>();
-        let task = match self.rows.task_type.as_deref() {
-            None => None,
-            Some("regression") => Some("regression"),
-            Some("binary") => Some("binary"),
-            Some("multiclass" | "classification") => Some("multiclass"),
-            Some(other) => return Err(format!("Unknown task_type '{other}'")),
-        };
-        read_targets(&columns, &trained, task, self.rows.refuse_missing).map(Some)
+        self.rows.read_targets(&self.parts()[..self.originals()])
     }
 
     fn summary(&self) -> Result<Value> {
@@ -370,7 +357,7 @@ impl DatasetView {
 
     fn repetitions(&self) -> Result<Value> {
         let mut groups = IndexMap::<Value, Vec<usize>>::new();
-        if let Some(column) = self.rows.repetition.as_ref().and_then(Declared::given) {
+        if let Some(column) = self.rows.sample_column() {
             for (i, key) in self
                 .column(column)?
                 .iter()
@@ -560,7 +547,87 @@ impl DatasetView {
         let shapes: Vec<(usize, usize)> = read(options["shapes"].clone())?;
         let count = shapes.first().ok_or("Give at least one source")?.0;
         let start = self.parts().len();
+        if shapes.iter().any(|s| s.0 != count) {
+            return Err(format!(
+                "All feature sources must have the same sample count, got {:?}",
+                shapes.iter().map(|s| s.0).collect::<Vec<_>>()
+            ));
+        }
+        let fields = Map::from_iter([("sources".into(), options["sources"].clone())]);
+        let incoming = rows_of_shapes(fields, &shapes)?.sources;
         let mut sources = self.rows.sources.clone();
+        // A host can supply the names of its matrices separately, as Python's source_name does.
+        if let Some(names) = options["current_names"].as_array() {
+            for (s, name) in sources.iter_mut().zip(names) {
+                s.name = read(name.clone())?;
+            }
+        }
+        if sources.is_empty() && !copies {
+            sources.clone_from(&incoming);
+        }
+        if sources.len() != incoming.len() {
+            return Err(format!(
+                "Expected {} sources, got {}",
+                sources.len(),
+                incoming.len()
+            ));
+        }
+        let mut order = Vec::new();
+        let named = sources.iter().chain(&incoming).all(|s| s.name.is_some());
+        let mut places: HashMap<_, _> = incoming
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (&s.name, i))
+            .collect();
+        for (i, source) in sources.iter_mut().enumerate() {
+            let at = if named {
+                places.remove(&source.name).ok_or_else(|| {
+                    format!(
+                        "Give source {} once",
+                        source.name.as_deref().unwrap_or_default()
+                    )
+                })?
+            } else {
+                i
+            };
+            let new = &incoming[at];
+            if source.shape.1 != new.shape.1 {
+                return Err(format!(
+                    "Feature dimension mismatch while adding samples: source {i} has {} columns",
+                    source.shape.1
+                ));
+            }
+            let mut columns = None;
+            if let Some(headers) = &new.headers {
+                if let Some(old) = &source.headers {
+                    if headers != old || new.unit != source.unit {
+                        let bands = |s: &RowSource| FileBands {
+                            names: s.headers.clone().unwrap_or_default(),
+                            named: true,
+                            unit: s.unit.clone(),
+                            ..Default::default()
+                        };
+                        let (indices, warnings) = partition_columns(
+                            &bands(source),
+                            &bands(new),
+                            source.name.as_deref().unwrap_or("spectra"),
+                        )?;
+                        if !warnings.is_empty() {
+                            return Err(format!(
+                                "The new rows of source {i} have other headers than the first ones"
+                            ));
+                        }
+                        columns = Some(indices);
+                    }
+                } else {
+                    source.headers = Some(headers.clone());
+                }
+            }
+            if let Some(unit) = &new.unit {
+                set_unit(source, unit)?;
+            }
+            order.push(json!({"source":at,"columns":columns}));
+        }
         let mut origins = vec![];
         let (parts, ids) = if copies {
             let selected = self.positions(&options["selector"], false, false)?;
@@ -579,13 +646,7 @@ impl DatasetView {
                 .iter()
                 .try_fold(0usize, |sum, n| sum.checked_add(*n))
                 .ok_or("Too many copies")?;
-            if total != count
-                || shapes.len() != sources.len()
-                || shapes
-                    .iter()
-                    .zip(&sources)
-                    .any(|(&(n, w), s)| n != count || w != s.shape.1)
-            {
+            if total != count {
                 let expected = sources
                     .iter()
                     .map(|s| (total, s.shape.1))
@@ -605,67 +666,6 @@ impl DatasetView {
         } else {
             if !self.rows.copies.is_empty() {
                 return Err("Add all the samples before `augment_samples`".into());
-            }
-            if shapes.iter().any(|s| s.0 != count) {
-                return Err(format!(
-                    "All feature sources must have the same sample count, got {:?}",
-                    shapes.iter().map(|s| s.0).collect::<Vec<_>>()
-                ));
-            }
-            if sources.is_empty() {
-                sources = shapes
-                    .iter()
-                    .map(|&shape| RowSource {
-                        shape,
-                        ..Default::default()
-                    })
-                    .collect();
-            }
-            if sources.len() != shapes.len() {
-                return Err(format!(
-                    "Expected {} sources, got {}",
-                    sources.len(),
-                    shapes.len()
-                ));
-            }
-            let headers: Vec<Option<Vec<String>>> = if options["headers"].is_null() {
-                vec![None; sources.len()]
-            } else {
-                read(options["headers"].clone())?
-            };
-            let units: Vec<Option<String>> = if options["units"].is_null() {
-                vec![None; sources.len()]
-            } else {
-                read(options["units"].clone())?
-            };
-            if headers.len() != sources.len() || units.len() != sources.len() {
-                return Err(format!(
-                    "{} sources need one list of headers and one header unit each",
-                    sources.len()
-                ));
-            }
-            for (i, s) in sources.iter_mut().enumerate() {
-                if s.shape.1 != shapes[i].1 {
-                    return Err(format!("Feature dimension mismatch while adding samples: source {i} has {} columns",s.shape.1));
-                }
-                if let Some(new) = &headers[i] {
-                    if new.len() != s.shape.1 {
-                        return Err(format!(
-                            "Source {i} has {} columns and {} feature headers",
-                            s.shape.1,
-                            new.len()
-                        ));
-                    }
-                    if s.headers.as_ref().is_some_and(|old| old != new) {
-                        return Err(format!(
-                            "The new rows of source {i} have other headers than the first ones"
-                        ));
-                    }
-                    s.headers = Some(new.clone());
-                }
-                if let Some(unit) = &units[i] {
-                    set_unit(s, unit)?;
-                }
             }
             let parts = match &options["partition"] {
                 Value::String(name) => vec![name.clone(); count],
@@ -705,22 +705,20 @@ impl DatasetView {
         for s in &mut sources {
             s.shape.0 = start + count;
         }
+        if !implicit {
+            let mut ids = self
+                .rows
+                .sample_ids
+                .take()
+                .unwrap_or_else(|| (0..start).map(|i| self.id(i)).collect());
+            ids.extend_from_slice(&new);
+            self.rows.sample_ids = Some(ids);
+        }
         self.forced.resize(sources.len(), false);
         self.rows.sources = sources;
         match &mut self.rows.partitions {
             Partitions::Named(names) => names.extend(parts),
             _ => self.rows.partitions = Partitions::Named(parts),
-        }
-        if !implicit {
-            self.rows
-                .sample_ids
-                .get_or_insert_with(|| {
-                    crate::public_dataset::row_numbers(start)
-                        .into_iter()
-                        .map(Value::from)
-                        .collect()
-                })
-                .extend_from_slice(&new);
         }
         for tag in self.tags.values_mut() {
             tag.resize(start + count, Value::Null);
@@ -731,10 +729,13 @@ impl DatasetView {
                 self.rows.copies.len(),
                 options["augmentation"].as_str().unwrap_or_default().into(),
             );
-            Ok(new.into())
-        } else {
-            Ok(Value::Null)
         }
+        if implicit {
+            self.infer_names()?;
+        } else {
+            self.inferred = None;
+        }
+        Ok(json!({"order":order,"sample":new}))
     }
 
     fn metadata_len(&self) -> usize {
@@ -757,6 +758,16 @@ impl DatasetView {
         })
     }
 
+    fn set_column(&mut self, name: String, cells: Vec<Value>) {
+        let column = metadata_column(&cells);
+        if column != cells {
+            self.original_cells.insert(name.clone(), cells);
+        } else {
+            self.original_cells.remove(&name);
+        }
+        self.rows.metadata.insert(name, column.into());
+    }
+
     fn metadata(&mut self, operation: &str, options: Value) -> Result<Value> {
         let before = self.metadata_len();
         let name = options["column"].as_str().unwrap_or_default();
@@ -772,15 +783,16 @@ impl DatasetView {
                     .entry(key)
                     .or_insert_with(|| Value::Array(vec![Value::Null; before]));
             }
-            for (key, col) in &mut self.rows.metadata {
-                let Value::Array(mut cells) = col.take() else {
+            for (key, col) in std::mem::take(&mut self.rows.metadata) {
+                let Value::Array(cells) = col else {
                     unreachable!("metadata columns are arrays")
                 };
-                if let Some(more) = columns.shift_remove(key) {
+                let mut cells = self.original_cells.remove(&key).unwrap_or(cells);
+                if let Some(more) = columns.shift_remove(&key) {
                     cells.extend(more);
                 }
                 cells.resize(before + n, Value::Null);
-                *col = metadata_column(&cells).into();
+                self.set_column(key, cells);
             }
             return Ok(
                 json!({"columns":self.rows.metadata,"warning":self.earlier("metadata",before,before+n)}),
@@ -803,7 +815,11 @@ impl DatasetView {
             }
             values
         } else {
-            let mut cells = self.column(name)?.to_vec();
+            let mut cells = self
+                .original_cells
+                .get(name)
+                .map_or(self.column(name)?, Vec::as_slice)
+                .to_vec();
             positions = self.indices("metadata", &options)?;
             if values.len() != positions.len() {
                 return Err(format!(
@@ -817,9 +833,8 @@ impl DatasetView {
             }
             cells
         };
-        let column = metadata_column(&cells);
-        self.rows.metadata.insert(name.into(), json!(column));
-        Ok(json!({"column":column,"position":positions}))
+        self.set_column(name.into(), cells);
+        Ok(json!({"column":self.rows.metadata[name],"position":positions}))
     }
 
     fn declare(&mut self, mut options: Value) -> Result<()> {
@@ -828,6 +843,8 @@ impl DatasetView {
         let confidence = options["confidence"].as_f64().unwrap_or(1.0);
         for (key, value) in options.as_object_mut().ok_or("Give declarations by name")? {
             match key.as_str() {
+                "name" => self.rows.name = read(value.take())?,
+                "folds" => self.rows.folds = read(value.take())?,
                 "src" | "forced" | "threshold" | "confidence" => (),
                 "identity" => {
                     for (role, col) in value.as_object().into_iter().flatten() {
@@ -907,7 +924,9 @@ impl DatasetView {
                     self.source(src)?;
                     let label = value.as_str().ok_or("Give the name as text")?;
                     if key == "header_unit" {
-                        set_unit(&mut self.rows.sources[src], label)?;
+                        let unit =
+                            HeaderUnit::coerce_str(label, "header_unit").map_err(|e| e.message)?;
+                        set_unit(&mut self.rows.sources[src], unit.value())?;
                     } else {
                         let signal =
                             SignalType::coerce_str(known_signal(label, confidence), "signal_type")
@@ -942,7 +961,11 @@ impl DatasetView {
                 self.add_samples(&options, operation == "augment_samples")
             }
             "add_metadata" | "add_metadata_column" | "update_metadata" => {
-                self.metadata(operation, options)
+                let result = self.metadata(operation, options)?;
+                if self.rows.sample_ids.is_none() {
+                    self.infer_names()?;
+                }
+                Ok(result)
             }
             "set_tag" => {
                 let name = options["name"].as_str().ok_or("Give the name of the tag")?;
@@ -980,6 +1003,9 @@ impl DatasetView {
                 let mut next = self.clone();
                 if operation == "declare" {
                     next.declare(options.clone())?;
+                    if options.get("identity").is_some() && self.rows.sample_ids.is_none() {
+                        next.infer_names()?;
+                    }
                     let missing = options["repetition"].as_str().filter(|c| {
                         next.metadata_len() > 0 && !next.rows.metadata.contains_key(*c)
                     });
@@ -1050,12 +1076,7 @@ fn set_unit(src: &mut RowSource, unit: &str) -> Result<()> {
     if src.headers.is_none() {
         return Err(format!("The header unit '{unit}' needs headers"));
     }
-    src.unit = Some(
-        HeaderUnit::coerce_str(unit, "header_unit")
-            .map_err(|e| e.message)?
-            .value()
-            .into(),
-    );
+    src.unit = Some(unit.into());
     Ok(())
 }
 
@@ -1068,6 +1089,9 @@ pub fn dataset_view(mut request: Value) -> Result<Value> {
     if let Some(change) = request["change"].as_str() {
         let result = view.change(change, options)?;
         let mut answer = json!({"view":json!(view).to_string(),"warning":result["warning"],"earlier":result["earlier"]});
+        if let Some(order) = result.get("order") {
+            answer["order"] = order.clone();
+        }
         // A host with synchronous record access needs the template before it returns.
         // A partial edit (such as rows awaiting their targets) can still be completed.
         if request["record"] == true {
