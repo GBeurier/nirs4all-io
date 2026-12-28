@@ -16,6 +16,7 @@ pub mod canonical_json;
 pub mod conventions;
 pub mod dataset_item;
 pub mod dataset_rows;
+pub mod dataset_view;
 pub mod file_rows;
 pub mod fold_rows;
 pub mod infer;

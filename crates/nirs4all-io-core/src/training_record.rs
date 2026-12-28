@@ -570,21 +570,23 @@ fn is_observed((number, text): &TargetCell) -> bool {
     !number.is_nan() || text.is_some()
 }
 
+/// A measured target may be a number or the text of one.
+pub fn measured_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::String(text) => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+        _ => value.as_f64(),
+    }
+}
+
 fn cell(value: &Value, observed: Option<&Value>) -> TargetCell {
     if observed == Some(&json!(false)) {
         return (f64::NAN, None);
     }
-    match value {
-        Value::Number(number) => (number.as_f64().unwrap_or(f64::NAN), None),
-        Value::String(text) => match text.trim() {
-            "" => (f64::NAN, None),
-            trimmed => match trimmed.parse::<f64>().ok().filter(|n| n.is_finite()) {
-                Some(number) => (number, Some(text.clone())),
-                None => (f64::NAN, Some(text.clone())),
-            },
-        },
-        _ => (f64::NAN, None),
-    }
+    let text = value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    (measured_value(value).unwrap_or(f64::NAN), text)
 }
 
 /// Cut the measured target of a record into classes. The class of a value is the number of

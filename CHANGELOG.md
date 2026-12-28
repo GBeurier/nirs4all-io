@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
+
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.
 - Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
 - Targets keep `float32` from Python mappings and `.npy` files. Only datasets with `float32` targets in every labelled
