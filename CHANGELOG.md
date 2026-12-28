@@ -6,6 +6,7 @@
 - Score and calibration rows accept numeric text for measured targets. Dataset views return the original row names of a selection without its copies.
 
 - Python keeps the declared sample ids when filling each partition of a `SpectroDataset`.
+- Added rows and copies follow the original sources and bands. Metadata edits preserve cell types and update inferred sample names and repetition counts. Unequal target columns are refused.
 - `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
 
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.

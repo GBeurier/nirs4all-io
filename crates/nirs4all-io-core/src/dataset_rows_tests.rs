@@ -715,3 +715,24 @@ fn the_held_out_rows_can_name_their_columns() {
     assert_eq!(selected["numbered_rows"], false);
     assert_eq!(selected["original_ids"], json!(["s1", "s2"]));
 }
+
+#[test]
+fn dataset_rows_refuse_unpaired_values_before_selecting_or_encoding_them() {
+    for values in [json!([1, 2]), json!([1, 2, 3, 4])] {
+        for options in [
+            json!({"targets":[values]}),
+            json!({"metadata":{"lot":values}}),
+            json!({"metadata":{"__sample_weight__":values}}),
+            json!({"groups":values}),
+            json!({"sample_ids":values}),
+            json!({"targets":[[1,2,3],values]}),
+        ] {
+            for parts in [json!(["train"]), json!({"train":[2,1,0]})] {
+                let mut rows = options.clone();
+                rows["sources"] = json!([{"shape":[3,1]}]);
+                rows["partitions"] = parts;
+                assert!(read(rows.clone()).is_err(), "{rows}");
+            }
+        }
+    }
+}

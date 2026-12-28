@@ -716,35 +716,45 @@ impl DatasetRows {
         })
     }
 
-    /// Write the targets in `data`. Returns the task that they show and a warning, or None without targets.
-    fn write_targets(
-        &mut self,
-        data: &mut Value,
-        partitions: &[String],
-    ) -> Result<Option<ReadTargets>> {
-        let (task, classes) = self.task()?;
-        data["task_type"] = match classes {
-            None => Value::Null,
-            Some(true) => json!("classification"),
-            Some(false) => json!("regression"),
-        };
-        self.targets.retain(|cells| !cells.is_empty());
-        if self.targets.is_empty() {
+    pub(crate) fn read_targets(&self, partitions: &[String]) -> Result<Option<ReadTargets>> {
+        let given = self.targets.first().map_or(0, Vec::len);
+        if self.targets.iter().any(|cells| cells.len() != given) {
+            return Err("Targets need the same number of rows".into());
+        }
+        if given == 0 {
             return Ok(None);
         }
-        let given = self.targets[0].len();
         let columns = self
             .targets
             .iter()
             .map(|cells| target_column(cells))
             .collect::<Vec<_>>();
         let trained = (0..given.min(partitions.len())).filter(|row| partitions[*row] == "train");
-        let read = read_targets(
+        read_targets(
             &columns,
             &trained.collect::<Vec<_>>(),
-            task,
+            self.task()?.0,
             self.refuse_missing,
-        )?;
+        )
+        .map(Some)
+    }
+
+    /// Write the targets in `data`. Returns the task that they show and a warning, or None without targets.
+    fn write_targets(
+        &mut self,
+        data: &mut Value,
+        partitions: &[String],
+    ) -> Result<Option<ReadTargets>> {
+        let (_, classes) = self.task()?;
+        data["task_type"] = match classes {
+            None => Value::Null,
+            Some(true) => json!("classification"),
+            Some(false) => json!("regression"),
+        };
+        let Some(read) = self.read_targets(partitions)? else {
+            self.targets.clear();
+            return Ok(None);
+        };
         if classes == Some(false) {
             self.targets = read
                 .columns
