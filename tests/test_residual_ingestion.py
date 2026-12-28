@@ -131,6 +131,7 @@ def test_key_restoration_keeps_ordinary_concat_numeric_promotion(tmp_path: Path,
 def _strict_equal(actual: Any, expected: Any) -> None:
     assert type(actual) is type(expected), (actual, expected)
     if isinstance(expected, dict):
+        expected = {key: value for key, value in expected.items() if key != "numbered"}  # Only the Rust reader records that a file gave its targets no names.
         assert actual.keys() == expected.keys()
         for key in expected:
             _strict_equal(actual[key], expected[key])

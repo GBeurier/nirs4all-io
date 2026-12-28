@@ -96,6 +96,7 @@ def same_json(expected: Any, actual: Any, where: str = "$") -> None:
         for index, (e, a) in enumerate(zip(expected, actual, strict=True)):
             same_json(e, a, f"{where}[{index}]")
     elif type(expected) is dict:
+        expected = {key: value for key, value in expected.items() if key != "numbered"}  # Only the Rust reader records that a file gave its targets no names.
         assert type(actual) is dict and set(actual) == set(expected), f"{where}: expected keys {sorted(expected)}, got {sorted(actual) if type(actual) is dict else actual!r}"
         for key in expected:
             same_json(expected[key], actual[key], f"{where}.{key}")
