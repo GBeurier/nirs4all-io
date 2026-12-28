@@ -101,12 +101,12 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
     units = _one_or_list([source["unit"] for source in sources])
     if rows["sample_ids"] is not None:
         indexes = {"partition": rows["partitions"], "sample": rows["sample_ids"]}
-        dataset.add_samples(_one_or_list(list(matrices)), indexes, headers=headers, header_unit=units)
+        dataset.add_samples(_one_or_list(list(matrices)), indexes, wavelengths=headers, unit=units)
     else:
         start = 0
         for part, names in groupby(rows["partitions"]):
             stop = start + len(list(names))
-            dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), {"partition": part}, headers=headers, header_unit=units)
+            dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), {"partition": part}, wavelengths=headers, unit=units)
             start = stop
     for number, source in enumerate(sources):
         if source["signal"]:

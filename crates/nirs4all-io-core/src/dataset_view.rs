@@ -84,8 +84,8 @@ fn equal(a: &Value, b: &Value) -> bool {
             && a.as_f64() == b.as_f64())
 }
 
-/// Select measured rows in the order of a normalized public dataset record.
-pub fn measured_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
+/// Select rows, copies included, in the order of a normalized public dataset record.
+pub fn row_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
     if !selector.is_object() {
         return Err("give a selector with partition, sample or metadata columns".into());
     }
@@ -102,7 +102,7 @@ pub fn measured_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
     };
     let mut keep = vec![false; view.originals()];
     for row in view.positions(selector, false, false)? {
-        keep[row] = record["copy_of"][row].is_null();
+        keep[row] = true;
     }
     Ok(keep)
 }

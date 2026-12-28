@@ -193,7 +193,7 @@ def test_real_sdk_four_partitions_matches_direct_constructor():
     order = {"train": 0, "val": 2, "test": 1, "predict": 3}
     for part, index in order.items():
         offset = index * 10
-        direct.add_samples(np.array([[offset + 1, -0.0], [offset + 3, np.nan]]), {"partition": part}, headers=["a", "b"])
+        direct.add_samples(np.array([[offset + 1, -0.0], [offset + 3, np.nan]]), {"partition": part}, feature_names=["a", "b"])
         direct.add_targets(np.array([[offset + .25], [np.nan]]))
         direct.add_metadata(pd.DataFrame({"sid": [part + "0", part + "1"], "__sample_weight__": [1. + index, 2. + index]}))
     assert projected.num_samples == direct.num_samples == 8

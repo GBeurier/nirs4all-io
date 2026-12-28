@@ -738,8 +738,8 @@ fn dataset_rows_refuse_unpaired_values_before_selecting_or_encoding_them() {
 }
 
 #[test]
-fn measured_mask_combines_the_conditions_in_row_order() {
-    use crate::dataset_view::measured_mask;
+fn row_mask_combines_the_conditions_in_row_order() {
+    use crate::dataset_view::row_mask;
     let mut record = item(
         json!({"sample_ids":["a","b","c","d"], "metadata":{"site":[1,2,2,2]},
                                 "partitions":["train","train","test","test"]}),
@@ -748,8 +748,8 @@ fn measured_mask_combines_the_conditions_in_row_order() {
     record["copy_of"] = json!([null, null, null, "c"]);
     let selected = json!({"sample":["d","c","b"],"site":2,"partition":"test"});
     assert_eq!(
-        measured_mask(&record, &selected).unwrap(),
-        [false, false, true, false]
+        row_mask(&record, &selected).unwrap(),
+        [false, false, true, true]
     );
-    assert!(measured_mask(&record, &json!({"absent":1})).is_err());
+    assert!(row_mask(&record, &json!({"absent":1})).is_err());
 }
