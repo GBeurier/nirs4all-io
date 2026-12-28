@@ -907,18 +907,19 @@ fn file_columns_of_an_unnamed_training_partition() {
 #[test]
 fn header_unit_none_keeps_the_first_sample_and_class() {
     let dir = tempfile::tempdir().unwrap();
-    let x = "0.91;0.42;0.12;0.08\n0.61;0.52;0.39;0.24\n0.73;0.32;0.23;0.11\n";
+    let x = "0.91;0.42;0.12;0.08\n0.61;0.52;0.39;0.24\n0.73;0.32;0.23;0.11\n0.82;0.44;0.31;0.16\n";
     let values = json!([
         [0.91, 0.42, 0.12, 0.08],
         [0.61, 0.52, 0.39, 0.24],
-        [0.73, 0.32, 0.23, 0.11]
+        [0.73, 0.32, 0.23, 0.11],
+        [0.82, 0.44, 0.31, 0.16]
     ]);
     write(
         dir.path(),
         &[
             ("x.csv", x),
-            ("y.csv", "0.5\n1.5\n2.5\n"),
-            ("classes.csv", "high\nlow\nhigh\n"),
+            ("y.csv", "0.5\n1.5\n2.5\n3.5\n"),
+            ("classes.csv", "high\nlow\nhigh\nhigh\n"),
         ],
     );
     let read = |input: &Value| read(json!({"input":input,"base_dir":dir.path()})).unwrap();
@@ -929,7 +930,7 @@ fn header_unit_none_keeps_the_first_sample_and_class() {
     assert_eq!(data(&classes)["sources"][0]["array"]["values"], values);
     assert_eq!(
         data(&classes)["y"]["values"],
-        json!(["high", "low", "high"])
+        json!(["high", "low", "high", "high"])
     );
     let request = serde_json::from_value(json!({"input": input, "base_dir": dir.path()})).unwrap();
     let rows = read_rows(request, vec![], LoadLimits::default()).unwrap();
@@ -937,11 +938,11 @@ fn header_unit_none_keeps_the_first_sample_and_class() {
         .unwrap()
         .0;
     let codes = view.ask("y", &json!({})).unwrap();
-    assert_eq!(codes, json!([[0.], [1.], [0.]]));
+    assert_eq!(codes, json!([[0.], [1.], [0.], [0.]]));
     input["train_y"] = json!("y.csv");
     let measured = read(&input);
     assert_eq!(data(&measured)["sources"][0]["array"]["values"], values);
-    assert_eq!(data(&measured)["y"]["values"], json!([0.5, 1.5, 2.5]));
+    assert_eq!(data(&measured)["y"]["values"], json!([0.5, 1.5, 2.5, 3.5]));
     input["global_params"]["has_header"] = json!(true);
     assert_eq!(
         data(&read(&input))["sources"][0]["array"]["values"],
@@ -951,7 +952,7 @@ fn header_unit_none_keeps_the_first_sample_and_class() {
         dir.path(),
         &[
             ("x.csv", &format!("1000;1010;1020;1030\n{x}")),
-            ("y.csv", "protein\n0.5\n1.5\n2.5\n"),
+            ("y.csv", "protein\n0.5\n1.5\n2.5\n3.5\n"),
         ],
     );
     assert_eq!(data(&read(&input))["sources"][0]["array"]["values"], values);

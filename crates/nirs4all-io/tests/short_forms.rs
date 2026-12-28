@@ -97,16 +97,17 @@ fn a_target_column_is_a_target_and_never_a_feature() {
     );
     std::fs::write(
         dir.path().join("labels.csv"),
-        "1000;protein;1010\n1;high;2\n3;low;4\n5;high;6\n",
+        "1000;protein;1010\n1;high;2\n3;low;4\n5;high;6\n7;high;8\n",
     )
     .unwrap();
     let labelled = json!({"train_x":"@labels.csv","global_params":{"target_column":"protein"}});
     let classes = load(dir.path(), &labelled).unwrap();
-    assert_eq!(spectra(&classes, "train"), [[1., 2., 3., 4., 5., 6.]]);
-    let codes = targets(&classes, "train");
-    assert_eq!(codes.len(), 3);
-    assert_eq!(codes[0], codes[2]);
-    assert_ne!(codes[0], codes[1]);
+    assert_eq!(
+        spectra(&classes, "train"),
+        [[1., 2., 3., 4., 5., 6., 7., 8.]]
+    );
+    // In file order, high = 0 and low = 1. Reversing the labels moves the low class to third.
+    assert_eq!(targets(&classes, "train"), [0., 1., 0., 0.]);
 
     let missing = json!({"train_x":"@labels.csv","global_params":{"target_column":"fat"}});
     let error = load(dir.path(), &missing).unwrap_err();

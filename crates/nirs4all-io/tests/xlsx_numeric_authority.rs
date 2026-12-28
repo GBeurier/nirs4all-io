@@ -471,4 +471,11 @@ fn one_sheet_supplies_both_features_and_targets() {
     let y = &train.y.as_ref().unwrap().data;
     assert_eq!([y[0], y[2]], [12.5, 3.]);
     assert!(y[1].is_nan());
+
+    // On the spectra sheet each row has three consecutive tenths, starting at 0.1.
+    let config = json!({"train_x":path,"train_x_filter":[1,2],"train_y":path,"train_y_filter":[0],"sheet_name":"spectra"});
+    let data = load_assembled(&Input::Spec(config), None, None).unwrap();
+    let train = &data.blocks["train"];
+    assert_eq!(train.x[0].data, [0.2, 0.3, 0.5, 0.6, 0.8, 0.9]);
+    assert_eq!(train.y.as_ref().unwrap().data, [0.1, 0.4, 0.7]);
 }
