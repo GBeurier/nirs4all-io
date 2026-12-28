@@ -29,6 +29,7 @@ import numpy as np
 
 from ._adapter import fill, fill_new, put_settings, to_spectrodataset
 from ._assembled import require_assembled_dataset
+from ._inputs import as_matrix
 from ._native import __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json, normalize_signal_type
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import declare_settings as _native_declare_settings
@@ -74,6 +75,7 @@ from .rows import (
 from .targets import read_targets, target_cells
 
 __all__ = [
+    "as_matrix",
     "canonical_keys",
     "detect_target_task",
     "detect_task_type",
@@ -558,8 +560,8 @@ def describe_rows(
         The arguments of :func:`load_rows` that read the same dataset from any folder: `input`, a specification with absolute paths,
         and `rows`, with the name of the dataset and its settings `task_type`, `repetition` and `aggregate`.
     """
-    from ._inputs import is_arrays, restore_tables
-    if is_arrays(input) and not isinstance(input, Mapping):
+    from ._inputs import array_x, restore_tables
+    if not isinstance(input, Mapping) and array_x(input) is not None:
         return {"input": input, "signal_type": signal_type, "rows": {"name": name or "array_dataset", **(rows or {})}}
     request, tables, _ = _request(input, rows, name, base_dir, None, conventions=conventions, signal_type=signal_type)
     spec, declared, messages = _native_describe_rows(request, list(tables))

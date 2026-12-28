@@ -189,3 +189,24 @@ def test_a_signal_has_one_name_in_a_specification():
     assert [nio.normalize_signal_type(name) for name in names] == ["absorbance", "reflectance%", "kubelka-munk", "log(1/T)", "log(1/R)", "preprocessed"]
     with pytest.raises(ValueError, match="'volts' is not valid; expected one of 'auto', 'absorbance'"):
         nio.normalize_signal_type("volts")
+
+
+@pytest.mark.parametrize("form", ["tuple", "mapping", "file"])
+def test_text_targets_keep_leading_zeros(form, tmp_path):
+    labels = np.array(["01", "02", "01"])
+    path = tmp_path / "labels.npy"
+    np.save(path, labels)
+    data = {"tuple": (X, labels), "mapping": {"X": X, "y": labels}, "file": {"train_x": X, "train_y": str(path)}}[form]
+    rows, _ = nio.load_rows(data)
+    assert rows["targets"] == [labels.tolist()]
+
+
+@pytest.mark.parametrize("data", [
+    X.tolist(), (X.tolist(), [1, 2, 3]), {"X": X.tolist(), "y": [1, 2, 3]},
+    {"train_x": X.tolist(), "train_y": [1, 2, 3]},
+])
+def test_numeric_lists_are_one_matrix(data):
+    rows, matrices = nio.load_rows(data)
+    if not isinstance(data, list):
+        assert rows["targets"] == [[1, 2, 3]]
+    np.testing.assert_equal(matrices, [X])

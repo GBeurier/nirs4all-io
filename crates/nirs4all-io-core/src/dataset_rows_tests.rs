@@ -626,3 +626,33 @@ fn decimal_class_labels_become_whole_numbers_or_text() {
     write_class_labels(&mut other).unwrap();
     assert_eq!(other, known);
 }
+
+#[test]
+fn repeated_sample_id_names_the_specimen_unless_the_user_gave_names() {
+    let mut rows = json!({"partitions": ["train", "train", "test"], "metadata": {"sample_id": ["L2", "L2", "L3"]}});
+    let record = item(rows.clone());
+    assert_eq!(record["repetition"], "sample_id");
+    assert_eq!(record["dataset"]["origin_ids"], json!(["L2", "L2", "L3"]));
+    rows["sample_ids"] = json!(["x", "y", "z"]);
+    let explicit = read(rows).unwrap();
+    assert!(explicit.item["repetition"].is_null());
+    assert_eq!(
+        explicit.item["dataset"]["origin_ids"],
+        json!(["x", "y", "z"])
+    );
+    assert!(explicit
+        .warnings
+        .iter()
+        .any(|message| message.contains("sample_id")));
+}
+
+#[test]
+fn the_same_sample_id_in_two_partitions_warns_like_a_declared_identity() {
+    let rows = json!({"partitions": ["train", "train", "test"], "metadata": {"sample_id": ["L2", "L1", "L2"]}});
+    let shared = read(rows).unwrap();
+    assert!(shared.item["repetition"].is_null());
+    assert!(shared
+        .warnings
+        .iter()
+        .any(|message| message.starts_with("1 name(s) of 'sample_id'")));
+}

@@ -332,9 +332,8 @@ pub(super) fn assemble_block(
                 .expect("target source exists");
             let params = effective_params(&spec.params, &source.params);
             let target_mode = params.categorical.map(|mode| mode.value()).unwrap_or(&mode);
-            let cells: Vec<String> = combined
-                .column(c)
-                .unwrap()
+            let column = combined.column(c).unwrap();
+            let cells: Vec<String> = column
                 .values
                 .iter()
                 .filter(|cell| {
@@ -347,6 +346,7 @@ pub(super) fn assemble_block(
                     .unwrap()
             });
             if target_mode == "auto"
+                && column.source_dtype.as_deref() != Some("object")
                 && params
                     .decimal_separator
                     .as_deref()
@@ -359,7 +359,7 @@ pub(super) fn assemble_block(
                 return Err(SpecError::new(format!("source '{}': file {} target column '{}' contains numeric comma data; declare params.decimal_separator",source.id,source.input,c)));
             }
             let (enc, mapping) = encode_categorical_with_storage(
-                combined.column(c).unwrap(),
+                column,
                 target_mode,
                 &precision,
                 matches!(
@@ -463,9 +463,6 @@ pub(super) fn assemble_block(
     Ok((block, combined))
 }
 
-/// `encode_categorical`: factorize an object target when `auto` + more NaNs under
-/// numeric coercion; else numeric coercion (f64). The mapping (when categorical)
-/// is `{"categories": [...]}`, matching the Python IR.
 #[cfg(test)]
 pub(super) fn encode_categorical(
     col: &Column,
@@ -480,21 +477,14 @@ fn encode_categorical_with_storage(
     classification: bool,
     decimal: impl Fn(usize) -> char,
 ) -> Result<(Vec<f64>, Option<Value>), SpecError> {
-    let numeric: Vec<f64> = col
-        .values
-        .iter()
-        .enumerate()
-        .map(|(row, cell)| cell.to_numeric_view(decimal(row)))
-        .collect();
-    let is_objectish = !col.is_numeric_dtype();
-    let numeric_na = numeric.iter().filter(|v| v.is_nan()).count();
-    let series_na = col
-        .values
-        .iter()
-        .filter(|c| matches!(c, Cell::Na) || matches!(c, Cell::Float(f) if f.is_nan()))
-        .count();
-    let treat_categorical = mode == "auto" && is_objectish && numeric_na > series_na;
-    if treat_categorical {
+    // Only untyped columns need inference. A text array can name classes "01" and "1".
+    let text = || {
+        col.source_dtype.as_deref() == Some("object")
+            || col.values.iter().enumerate().any(|(row, cell)| {
+                matches!(cell, Cell::Str(_)) && cell.to_numeric_view(decimal(row)).is_nan()
+            })
+    };
+    if mode == "auto" && !col.is_numeric_dtype() && text() {
         if precision.requested_dtype.is_some() {
             return Err(SpecError::new(
                 "Numeric precision request for string targets is unsupported",
