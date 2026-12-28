@@ -100,7 +100,10 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
     headers, units = [source["headers"] for source in sources], [source["unit"] for source in sources]
     for part, names in groupby(rows["partitions"]):
         stop = start + len(list(names))
-        dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), {"partition": part}, headers=_one_or_list(headers), header_unit=_one_or_list(units))
+        indexes = {"partition": part}
+        if rows["sample_ids"] is not None:
+            indexes["sample"] = rows["sample_ids"][start:stop]
+        dataset.add_samples(_one_or_list([matrix[start:stop] for matrix in matrices]), indexes, headers=_one_or_list(headers), header_unit=_one_or_list(units))
         start = stop
     for number, source in enumerate(sources):
         if source["signal"]:

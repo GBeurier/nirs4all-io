@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Python keeps the declared sample ids when filling each partition of a `SpectroDataset`.
 - `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
 
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.
