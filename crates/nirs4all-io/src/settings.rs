@@ -4,7 +4,7 @@
 //!
 //! [`DatasetRows::settle`](nirs4all_io_core::dataset_rows::DatasetRows::settle) says how the last two
 //! go together.
-use nirs4all_io_core::pyfmt::py_truthy;
+use nirs4all_io_core::pyfmt::switch;
 use nirs4all_io_core::row_settings::declare_settings;
 use nirs4all_io_core::spec::enums::TaskType;
 use nirs4all_io_core::spec::{DatasetSpec, SpecError};
@@ -41,7 +41,8 @@ pub(crate) fn take_settings(
         how.insert("method".into(), method.clone());
     }
     if let Some(exclude) = written("aggregate_exclude_outliers") {
-        how.insert("exclude_outliers".into(), json!(py_truthy(exclude)));
+        let exclude = switch("aggregate_exclude_outliers", exclude).map_err(SpecError::new)?;
+        how.insert("exclude_outliers".into(), json!(exclude));
     }
     let column = written("aggregate").filter(|by| !by.is_object());
     let how = (!how.is_empty()).then(|| Value::from(how));
@@ -58,6 +59,9 @@ pub(crate) fn take_settings(
             *scan = None;
         }
         settings.insert("repetition".into(), repetition);
+    }
+    if let Some(units) = written("independent_unit_ids") {
+        settings.insert("independent_unit_ids".into(), units.clone());
     }
     Ok(settings)
 }

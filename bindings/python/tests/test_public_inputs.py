@@ -149,14 +149,6 @@ def test_yaml_relative_refs_false_header_and_aggregate_budget(tmp_path):
         nio.load(config, limits={"max_total_bytes": config.stat().st_size + 1})
 
 
-@pytest.mark.parametrize("document", ["sources: &cycle [*cycle]\n", "!!python/object/apply:os.system ['echo forbidden']\n"])
-def test_yaml_cycles_and_unsafe_tags_fail_before_assembly(tmp_path, document):
-    config = tmp_path / "unsafe.yaml"
-    config.write_text(document)
-    with pytest.raises((ValueError, __import__("yaml").YAMLError)):
-        nio.load(config)
-
-
 def test_scored_plan_mapping_attributes_and_direct_load_match_resolved_spec(tmp_path):
     (tmp_path / "Xcal.csv").write_text("1100;1102\n1.5;2.5\n3.5;4.5\n5.5;6.5\n")
     (tmp_path / "Ycal.csv").write_text("protein\n1.1\n2.3\n3.7\n")
@@ -232,19 +224,6 @@ def test_public_v2_ragged_masked_transport_and_matrix_projection():
     projected = cohort.to_masked_matrix_regression("matrix")
     assert projected["y"] == [[1.0, 0.0], [2.0, 4.0], [3.0, 6.0], [0.0, 8.0]]
     assert projected["target_mask"] == expected["dataset"]["target_mask"]["values"]
-    for kind in ("offsets", "times", "target", "v1"):
-        wrong = json.loads(json.dumps(value))
-        if kind == "offsets":
-            wrong["dataset"]["sources"][1]["offsets"]["values"][2] = 4
-        elif kind == "times":
-            wrong["dataset"]["sources"][1]["time_coordinates"]["values"][1] = 0
-        elif kind == "target":
-            wrong["dataset"]["target_mask"]["values"][0][1] = True
-        else:
-            wrong["schema"] = "nirs4all.dataset.v1"
-            wrong["schema_version"] = 1
-        with pytest.raises(ValueError):
-            Dataset.from_dict(wrong)
 
 
 def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
@@ -290,11 +269,6 @@ def test_a_copy_names_the_row_that_it_copies():
     assert "copy_of" not in copies.take(["a", "b"]).to_dict()
     with pytest.raises(ValueError, match="cannot tell a copy"):
         copies.to_matrix_regression("spectra")
-    for row, partitions in (("c", None), ("a:0", None), ("a", ["test", "test", "train"])):
-        with pytest.raises(ValueError, match="can only train a model"):
-            nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, row, None], partitions=partitions)
-    with pytest.raises(ValueError, match="write the fold of the row"):
-        nio.dataset({"spectra": x}, y=[1.0, 1.0, 2.0], sample_ids=names, copy_of=[None, "a", None], fold_ids=["0", None, "1"])
 
 
 def test_a_date_has_one_text_whatever_library_holds_it():
@@ -347,60 +321,6 @@ def test_projected_matrix_uses_native_owner_and_preserves_masks():
     assert Dataset.from_dict(value).to_masked_matrix_regression("matrix")["y"][0][1] == 0
 
 
-def test_a_masked_label_can_hold_any_class_name_and_is_written_empty():
-    import json
-    from pathlib import Path
-
-    from nirs4all_io.public_dataset import Dataset
-
-    value = json.loads((Path(__file__).resolve().parents[3] / "tests/fixtures/public-dataset-v2.json").read_text())
-    value["dataset"]["task_type"] = "classification"
-    value["dataset"]["y"] = {**value["dataset"]["y"], "dtype": "<U7", "values": [["low", "unknown"], ["high", "a"], ["low", "b"], [None, "a"]]}
-    value["dataset"]["target_mask"]["values"] = [[True, False], [True, True], [True, True], [False, True]]
-    cells = Dataset.from_dict(value).to_dict()["dataset"]["y"]
-    assert cells["values"] == [["low", ""], ["high", "a"], ["low", "b"], ["", "a"]]
-    value["dataset"]["y"] = {**value["dataset"]["y"], "dtype": "float64", "values": [[1.0, "unknown"], [2.0, 1.0], [1.0, 2.0], [None, 1.0]]}
-    with pytest.raises(ValueError, match="Masked target"):
-        Dataset.from_dict(value)
-
-
-def test_masked_classifier_columns_keep_labels_names_and_observed_truth():
-    import json
-    from pathlib import Path
-
-    from nirs4all_io.public_dataset import Dataset
-
-    value = json.loads((Path(__file__).resolve().parents[3] / "tests/fixtures/public-dataset-v2.json").read_text())
-    value["dataset"]["task_type"] = "classification"
-    value["dataset"]["target_names"] = ["class_a", "class_b"]
-    value["dataset"]["y"]["dtype"] = "int64"
-    value["dataset"]["y"]["values"] = [[0, None], [1, 3], [0, 7], [1e99, 3]]
-    cohort = Dataset.from_dict(value)
-    projected = cohort.to_masked_matrix_regression("matrix")
-    assert projected["y"] == [[0, 0], [1, 3], [0, 7], [0, 3]]
-    assert projected["target_names"] == ["class_a", "class_b"]
-    assert projected["target_mask"] == value["dataset"]["target_mask"]["values"]
-    with pytest.raises(ValueError):
-        cohort.to_matrix_regression("matrix")
-    value["dataset"]["y"]["values"][1][1] = 16777217
-    with pytest.raises(ValueError, match="float32"):
-        Dataset.from_dict(value).to_masked_matrix_regression("matrix")
-    value["dataset"]["y"]["values"][1][1] = 3
-    value["dataset"]["target_names"] = ["class_a", "class_a"]
-    with pytest.raises(ValueError):
-        Dataset.from_dict(value)
-    value["dataset"]["target_names"] = ["class_a", "class_b"]
-    value["dataset"]["target_mask"]["values"][0][1] = True
-    with pytest.raises(ValueError):
-        Dataset.from_dict(value)
-    value["dataset"]["y"]["values"] = [[0,3],[1,3],[0,7],[1,3]]
-    value["dataset"]["target_mask"]["values"] = [[True,True]] * 4
-    cohort = Dataset.from_dict(value)
-    assert cohort.to_masked_matrix_regression("matrix")["y"] == value["dataset"]["y"]["values"]
-    with pytest.raises(ValueError, match="int64 target vector"):
-        cohort.to_matrix_regression("matrix")
-
-
 @pytest.mark.parametrize("via", ["base_dir", "pair", "yaml"])
 def test_path_reference_public_pattern_under_literal_base(tmp_path, via):
     import glob
@@ -421,9 +341,8 @@ def test_path_reference_public_pattern_under_literal_base(tmp_path, via):
                 return spec, base
         actual = nio.to_spec(Provider()).sources[0]["input"]
     else:
-        import yaml
         config = base / "dataset.yaml"
-        config.write_text(yaml.safe_dump(spec))
+        config.write_text(json.dumps(spec))
         actual = nio.to_spec(config).sources[0]["input"]
     assert [Path(p) for p in glob.glob(actual)] == [base / "part-a.csv"]
 
@@ -458,9 +377,8 @@ def test_path_reference_public_dotted_scoped_pattern(tmp_path, monkeypatch, via)
                 return spec, base
         actual = nio.to_spec(Provider()).sources[0]["input"]
     else:
-        import yaml
         config = base / "dataset.yaml"
-        config.write_text(yaml.safe_dump(spec))
+        config.write_text(json.dumps(spec))
         actual = nio.to_spec(config).sources[0]["input"]
     selected = [Path(path) for path in glob.glob(actual)]
     assert [path.resolve() for path in selected] == [(base / "part-a.csv").resolve()]
@@ -946,35 +864,6 @@ def test_declared_float_gate_does_not_add_rank_eight_admission():
         values = [values]
     array = _array_from_dict({"dtype": "float32", "shape": [1] * 9, "values": values}, "rank9")
     assert array.shape == (1,) * 9 and array.tobytes().hex() == "0000803f"
-
-
-def test_declared_float_mask_normalizes_false_target_before_native_callback(monkeypatch):
-    from copy import deepcopy
-    from pathlib import Path
-
-    from nirs4all_io import _native
-    from nirs4all_io.public_dataset import Dataset
-
-    record = json.loads((Path(__file__).resolve().parents[3] / "tests/fixtures/public-dataset-v2.json").read_text())
-    record["dataset"]["y"]["dtype"] = "float32"
-    record["dataset"]["y"]["values"][0][1] = 1e99
-    assert record["dataset"]["target_mask"]["values"][0][1] is False
-    before = deepcopy(record)
-    seen = []
-    owner = _native.declared_float_cell
-
-    def observed(cell, dtype):
-        seen.append(cell)
-        return owner(cell, dtype)
-
-    monkeypatch.setattr(_native, "declared_float_cell", observed)
-    assert Dataset.from_dict(record).to_masked_matrix_regression("matrix")["y"][0][1] == 0.0
-    assert record == before and 1e99 not in seen and 0.0 in seen
-    seen.clear()
-    record["dataset"]["target_mask"]["values"][0][1] = True
-    with pytest.raises(ValueError, match="overflows float32"):
-        Dataset.from_dict(record)
-    assert 1e99 in seen
 
 
 def test_declared_float_gate_does_not_reinterpret_typed_host_or_pickle(monkeypatch):

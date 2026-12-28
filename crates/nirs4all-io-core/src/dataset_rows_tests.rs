@@ -322,7 +322,7 @@ fn a_column_that_names_each_row_gives_the_names() {
     );
     assert_eq!(
         names(json!({"partitions": parts, "sample_ids": [0, 1, 2]})),
-        json!(["s0", "s1", "s2"])
+        json!(["0", "1", "2"])
     );
 }
 

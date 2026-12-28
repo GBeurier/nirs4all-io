@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ._native import check_infinite, domain_names
 from ._native import check_paired, class_labels, dataset_record, header_unit, metadata_column, parent_of_rows, place_rows, prediction_names, row_names, sample_column, source_bands
 from .multimodal import metadata_cells
 from .targets import target_cells
@@ -59,8 +60,7 @@ def dataset_item(rows: Mapping[str, Any], matrices: Sequence[np.ndarray], *, tar
         matrices: One matrix for each source. The record holds them as they are, so they never become text.
         targets_read: The user already knows which cells of the targets are no numbers.
     """
-    if infinite := sum(int(np.isinf(matrix).sum()) for matrix in matrices):
-        raise ValueError(f"A source of the dataset has {infinite} infinite value(s). NaN is a missing value; replace the infinite ones")
+    check_infinite(sum(int(np.isinf(matrix).sum()) for matrix in matrices))
     made = dataset_record(rows)
     for message in made["warnings"] if targets_read or made["target_warning"] is None else [made["target_warning"], *made["warnings"]]:
         warnings.warn(message, UserWarning, stacklevel=3)
@@ -70,5 +70,5 @@ def dataset_item(rows: Mapping[str, Any], matrices: Sequence[np.ndarray], *, tar
     if made["apart"]:
         spectra = matrices[0] if len(matrices) == 1 else np.concatenate(matrices, axis=1)
         for part, places in made["apart"].items():
-            item["operands"]["domains"][part]["rows"] = {f"{part}:{number}": cells for number, cells in enumerate(spectra[places].tolist())}
+            item["operands"]["domains"][part]["rows"] = dict(zip(domain_names(part, len(places)), spectra[places].tolist(), strict=True))
     return item

@@ -182,6 +182,21 @@ pub fn py_truthy(value: &serde_json::Value) -> bool {
     }
 }
 
+/// A setting that is on or off. YAML 1.2 reads `no` and `off` as texts, so their text counts.
+///
+/// # Errors
+/// When the text is not one of these words.
+pub fn switch(key: &str, value: &serde_json::Value) -> Result<bool, String> {
+    let Some(text) = value.as_str() else {
+        return Ok(py_truthy(value));
+    };
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "on" => Ok(true),
+        "" | "false" | "no" | "off" => Ok(false),
+        _ => Err(format!("{key} is true or false, got {}", py_repr_str(text))),
+    }
+}
+
 /// numpy `nanmin` over the finite values (NaN skipped). Returns `None` if all NaN.
 pub fn nanmin(xs: &[f64]) -> Option<f64> {
     xs.iter().copied().filter(|v| !v.is_nan()).reduce(f64::min)

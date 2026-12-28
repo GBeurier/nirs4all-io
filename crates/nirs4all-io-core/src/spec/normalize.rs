@@ -674,10 +674,7 @@ fn aggregate_block(config: &Map<String, Value>) -> Map<String, Value> {
         .get("aggregate_exclude_outliers")
         .filter(|v| !v.is_null())
     {
-        out.insert(
-            "exclude_outliers".into(),
-            Value::Bool(crate::pyfmt::py_truthy(v)),
-        );
+        out.insert("exclude_outliers".into(), v.clone());
     }
     out
 }
@@ -1062,6 +1059,7 @@ pub fn canonical_key(key: &str) -> Option<&str> {
         "params",
         "validation",
         "schema_version",
+        "independent_unit_ids",
     ];
     if key == TARGET {
         return Some(TARGET_COLUMN);

@@ -215,6 +215,10 @@ fn arrays_without_a_name_get_one() {
 fn a_request_has_files_or_arrays() {
     for (request, expected) in [
         (json!({}), "needs `input`"),
+        (
+            json!({"input": "missing.yaml"}),
+            "there is no file `missing.yaml`",
+        ),
         (json!({"input": "none.csv"}), "there is no file `none.csv`"),
         (
             json!({"input": {"task_type": "regression"}}),
@@ -373,6 +377,43 @@ fn of_arrays(settings: Map<String, Value>) -> Result<(DatasetItem, Value), Strin
         how["exclude_outliers"]
     ]);
     Ok((made, how))
+}
+
+/// YAML 1.2 reads `no` and `off` as texts.
+#[test]
+fn a_word_switches_a_setting_on_or_off() {
+    for (word, on) in [
+        ("no", false),
+        ("Off", false),
+        ("false", false),
+        ("yes", true),
+        ("ON", true),
+    ] {
+        for config in [
+            json!({"aggregate": "sample", "aggregate_exclude_outliers": word}),
+            json!({"aggregate": {"by": "sample", "exclude_outliers": word}}),
+        ] {
+            let (_, how) = settings(config.clone(), json!({})).unwrap();
+            assert_eq!(how[3].as_bool().unwrap_or(false), on, "{config}");
+        }
+    }
+    let config = json!({"aggregate": "sample", "aggregate_exclude_outliers": "never"});
+    let error = settings(config, json!({})).unwrap_err();
+    assert!(error.contains("is true or false, got 'never'"), "{error}");
+}
+
+/// The column of the independent units has the same name as beside arrays.
+#[test]
+fn a_configuration_names_its_independent_units() {
+    let config = json!({"independent_unit_ids": "sample"});
+    let (made, _) = settings(config, json!({})).unwrap();
+    let units = &made.item["dataset"]["dataset"]["independent_unit_ids"];
+    assert_eq!(*units, json!(["a", "a", "b", "b"]));
+    assert!(
+        made.warnings.iter().all(|told| !told.contains("no effect")),
+        "{:?}",
+        made.warnings
+    );
 }
 
 /// Whether the rows of a request can have these settings of a configuration.
@@ -745,4 +786,84 @@ fn an_unknown_signal_is_refused_with_the_list() {
     }
     let request = json!({"input": config("km"), "base_dir": folder});
     assert_eq!(signals_of(request).unwrap(), [Some("kubelka-munk".into())]);
+}
+
+#[test]
+fn yaml_keeps_text_and_reads_flags_and_row_counts_in_their_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), &FILES);
+    let path = dir.path().join("corn.yaml");
+    let request = || DatasetRequest {
+        input: Some(json!(path)),
+        ..Default::default()
+    };
+    for (word, header) in [("yes", true), ("no", false), ("off", false)] {
+        std::fs::write(&path, format!("name: 001\ntrain_x: Xcal.csv\nglobal_params: {{has_header: {word}, skiprows: 01, na_values: [12:30, 2024-01-02, no, -99]}}\n")).unwrap();
+        let (found, _) = describe(request(), &[]).unwrap();
+        assert_eq!(found.rows["name"], "001");
+        let params = &found.input.unwrap()["params"];
+        assert_eq!(
+            params["na_values"],
+            json!(["12:30", "2024-01-02", "no", "-99"])
+        );
+        assert_eq!(params["has_header"], header);
+        assert_eq!(params["format"]["skiprows"], 1);
+    }
+    // `no` can be the column of the sample numbers. Without that column, the message names it.
+    for word in ["No", "off"] {
+        for setting in ["aggregate", "repetition"] {
+            std::fs::write(&path, format!("train_x: Xcal.csv\n{setting}: {word}\n")).unwrap();
+            let absent = read_rows(request(), vec![], LoadLimits::default()).unwrap();
+            let absent = absent.rows.record().err().unwrap();
+            let named = format!("no metadata column `{word}`");
+            assert!(absent.contains(&named), "{absent}");
+        }
+        let config = format!("train_x: Xcal.csv\nrepetition: {word}\n");
+        std::fs::write(dir.path().join("groups.csv"), format!("{word}\na\na\nb\n")).unwrap();
+        std::fs::write(&path, format!("{config}train_group: groups.csv\n")).unwrap();
+        let present = read_rows(request(), vec![], LoadLimits::default());
+        assert_eq!(json!(present.unwrap().rows.repetition), word);
+    }
+    std::fs::write(&path, "train_x: a.csv\ntrain_x: Xcal.csv\n").unwrap();
+    assert!(describe(request(), &[])
+        .unwrap_err()
+        .message
+        .contains("duplicate"));
+}
+
+#[test]
+fn yaml_limits_nesting_and_alias_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("corn.yml");
+    let mut aliases = "a: &a [ha]\n".to_string();
+    for (prev, next) in ('a'..='i').zip('b'..='j') {
+        aliases.push_str(&format!(
+            "{next}: &{next} [{}]\n",
+            format!("*{prev},").repeat(10)
+        ));
+    }
+    let deep = format!("a: {}0{}", "[".repeat(150), "]".repeat(150));
+    for (text, cause) in [
+        (aliases, "repetition"),
+        (deep, "recursion"),
+        ("sources: &cycle [*cycle]".into(), "recursion"),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        let error = read(json!({"input":path})).unwrap_err();
+        assert!(error.contains(cause), "{error}");
+    }
+}
+
+#[test]
+fn yaml_keys_and_tags() {
+    use nirs4all_io::read_dataset::dataset_document;
+    let config = dataset_document("join: {to: x, on: id}", false).unwrap();
+    assert_eq!(config["join"]["on"], "id");
+    for invalid in [
+        "1: X.csv",
+        "!!python/object/apply:os.system ['echo forbidden']",
+        "join: {on: a, on: b}",
+    ] {
+        assert!(dataset_document(invalid, false).is_err(), "{invalid}");
+    }
 }

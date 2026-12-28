@@ -36,48 +36,19 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
+import pandas as pd
 
+from . import _native
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 
-# Frozen representation vocabulary from dag-ml-data. These are the fixed-size
-# array representations supported by this in-memory assembly surface.
-_AXES: dict[str, tuple[str, ...]] = {
-    "signal_1d": ("sample", "wavelength"),
-    "tabular_numeric": ("sample", "feature"),
-    "tabular_mixed": ("sample", "column"),
-    "sample_metadata": ("sample", "field"),
-    "gray_image": ("sample", "height", "width"),
-    "rgb_image": ("sample", "height", "width", "channel"),
-    "mc_image": ("sample", "height", "width", "channel"),
-    "multispectral_image": ("sample", "height", "width", "band"),
-    "series_mv": ("sample", "time", "variable"),
-}
-_MIXED = {"tabular_mixed", "sample_metadata"}
-_SOURCE_TYPES = {
-    "signal_1d": ("dense_signal", "nirs"),
-    "tabular_numeric": ("table", "tabular"),
-    "tabular_mixed": ("table", "tabular"),
-    "sample_metadata": ("metadata", "metadata"),
-    "gray_image": ("gray_image", "image"),
-    "rgb_image": ("image_rgb", "image"),
-    "mc_image": ("multichannel_image", "image"),
-    "multispectral_image": ("multichannel_image", "image"),
-    "series_mv": ("time_series", "time_series"),
-}
-_AXIS_KINDS = {"column": "feature", "field": "feature", "variable": "feature", "band": "channel"}
-_JSON_SCHEMA = "nirs4all.multimodal-dataset"
-_JSON_SCHEMA_VERSION = 1
+_MIXED = frozenset(_native.MIXED_TABLES)
+_JSON_SCHEMA, _JSON_SCHEMA_VERSION = _native.MULTIMODAL_TYPE
 
 
 def _identities(values: Sequence[str], label: str, *, unique: bool = True) -> tuple[str, ...]:
     if isinstance(values, (str, bytes, Mapping)):
         raise ValueError(f"{label} must be a sequence of sample IDs, not a string")
-    ids = tuple(values)
-    if any(not isinstance(value, str) or not value.strip() for value in ids):
-        raise ValueError(f"{label} must contain non-empty string IDs")
-    if unique and len(set(ids)) != len(ids):
-        raise ValueError(f"{label} contains duplicate sample IDs")
-    return ids
+    return tuple(_native.identities(list(values), label, unique))
 
 
 def _readonly(values: Any) -> np.ndarray:
@@ -150,12 +121,6 @@ def _experimental_labels(values: Any, size: int, label: str) -> tuple[str, ...] 
     return labels
 
 
-# Names that IO writes itself in the relation of a row, beside each ``io.*``.
-_RESERVED_METADATA = frozenset({
-    "origin_id", "input_origin_id", "group_id", "independent_unit_id", "repetition_id", "partition", "fold_id",
-})
-
-
 def metadata_cells(cells: Sequence[Any]) -> list[str | float | bool | None]:
     """The cells of a metadata column as a record holds them: text, numbers, booleans or None.
 
@@ -169,7 +134,7 @@ def metadata_cells(cells: Sequence[Any]) -> list[str | float | bool | None]:
 def _metadata_cell(cell: Any) -> str | float | bool | None:
     if isinstance(cell, np.generic) and not isinstance(cell, np.datetime64):
         cell = cell.item()
-    if cell is None or cell != cell or isinstance(cell, str) and not cell.strip():
+    if cell is None or cell is pd.NA or cell is np.ma.masked or cell != cell or isinstance(cell, str) and not cell.strip():
         return None
     if isinstance(cell, (str, bool, int, float)):
         return cell
@@ -185,20 +150,15 @@ def _metadata_columns(values: Any, size: int) -> Mapping[str, tuple[str | float 
     """Copy the metadata columns of a cohort: one text, number, boolean or None for each sample."""
     if values is None:
         return None
-    if not isinstance(values, Mapping) or not values:
+    if not isinstance(values, Mapping):
         raise ValueError("metadata must be an object with at least one named column")
     columns: dict[str, tuple[str | float | bool | None, ...]] = {}
     for name, cells in values.items():
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("metadata column names must be non-empty")
-        if name.startswith("io.") or name in _RESERVED_METADATA:
-            raise ValueError(f"metadata column {name!r} has a reserved name; rename the column")
-        if isinstance(cells, (str, bytes, Mapping)) or len(cells) != size:
+        if isinstance(cells, (str, bytes, Mapping)):
             raise ValueError(f"metadata column {name!r} needs one value for each of the {size} samples")
         copied = [cell.item() if isinstance(cell, np.generic) else cell for cell in cells]
-        if any(isinstance(cell, str) and not cell.strip() or not isinstance(cell, (str, bool, int, float, type(None)))
-               or isinstance(cell, float) and not isfinite(cell) for cell in copied):
-            raise ValueError(f"metadata column {name!r} accepts text, numbers, booleans or null; an empty text is null")
+        if any(isinstance(cell, float) and not isfinite(cell) for cell in copied):
+            raise ValueError(f"metadata column {name!r} requires finite numbers")
         columns[name] = tuple(copied)
     return MappingProxyType(columns)
 
@@ -314,59 +274,16 @@ def _array_from_dict(value: Any, label: str) -> np.ndarray:
     return array
 
 
-def _axis_metadata(
-    axes: tuple[str, ...],
-    shape: tuple[int, ...],
-    axis_units: Mapping[str, str | None] | None,
-    axis_coordinates: Mapping[str, Sequence[Any] | np.ndarray] | None,
-) -> tuple[Mapping[str, str | None], Mapping[str, tuple[str | int | float, ...]]]:
-    """Validate declared axis information without sorting or unit conversion."""
-    sizes = dict(zip(axes[1:], shape[1:], strict=True))
-    units: dict[str, str | None] = dict.fromkeys(sizes)
-    coordinates: dict[str, tuple[str | int | float, ...]] = {}
-    for label, mapping in (("axis_units", axis_units), ("axis_coordinates", axis_coordinates)):
-        if mapping is not None:
-            if not isinstance(mapping, Mapping):
-                raise ValueError(f"{label} must be a mapping keyed by non-sample axis names")
-            if any(axis not in sizes for axis in mapping):
-                raise ValueError(f"{label} keys must be non-sample axes from {tuple(sizes)}")
-    for axis, unit in (axis_units or {}).items():
-        if unit is not None and (not isinstance(unit, str) or not unit.strip()):
-            raise ValueError(f"Unit for axis {axis!r} must be a non-empty string or None")
-        units[axis] = unit
-    for axis, raw_values in (axis_coordinates or {}).items():
-        if isinstance(raw_values, (str, bytes)) or not isinstance(raw_values, (Sequence, np.ndarray)):
-            raise ValueError(f"Coordinates for axis {axis!r} must be a one-dimensional sequence")
-        if isinstance(raw_values, np.ndarray) and raw_values.ndim != 1:
-            raise ValueError(f"Coordinates for axis {axis!r} must be a one-dimensional sequence")
-        if len(raw_values) != sizes[axis]:
-            raise ValueError(f"Axis {axis!r} has size {sizes[axis]} but {len(raw_values)} coordinates")
-        scalars: list[str | int | float] = []
-        for value in raw_values:
-            value = value.item() if isinstance(value, np.generic) else value
-            if type(value) not in (str, int, float):
-                raise ValueError(f"Coordinates for axis {axis!r} must be real numbers or non-empty strings")
-            if (isinstance(value, str) and not value.strip()) or (isinstance(value, float) and not isfinite(value)):
-                raise ValueError(f"Coordinates for axis {axis!r} must be finite numbers or non-empty strings")
-            scalars.append(value)
-        numeric = all(not isinstance(value, str) for value in scalars)
-        if not numeric and any(not isinstance(value, str) for value in scalars):
-            raise ValueError(f"Coordinates for axis {axis!r} cannot mix numeric and string labels")
-        if len(set(scalars)) != len(scalars):
-            raise ValueError(f"Coordinates for axis {axis!r} must be unique")
-        if axis in ("wavelength", "time"):
-            if not numeric:
-                raise ValueError(f"Coordinates for axis {axis!r} must be numeric")
-            numbers = [value for value in scalars if not isinstance(value, str)]
-            increasing = all(left < right for left, right in zip(numbers, numbers[1:], strict=False))
-            decreasing = all(left > right for left, right in zip(numbers, numbers[1:], strict=False))
-            if axis == "time" and not increasing:
-                raise ValueError("Coordinates for axis 'time' must be strictly increasing")
-            if axis == "wavelength" and not (increasing or decreasing):
-                raise ValueError("Coordinates for axis 'wavelength' must be strictly monotonic")
-        coordinates[axis] = tuple(scalars)
-    ordered_coordinates = {axis: coordinates[axis] for axis in sizes if axis in coordinates}
-    return MappingProxyType(units), MappingProxyType(ordered_coordinates)
+def _descriptor(source: Any, source_id: str, schema: bool) -> dict[str, Any]:
+    declaration = {
+        "name": source_id, "representation_id": source.representation_id,
+        "array": {"shape": list(source.values.shape), "dtype": str(source.values.dtype)},
+        "feature_names": source.feature_names, "axis_units": dict(source.axis_units),
+        "axis_coordinates": dict(source.axis_coordinates),
+    }
+    if isinstance(source, RaggedSeriesSource):
+        declaration["time_coordinates"] = None if source.time_coordinates is None else str(source.time_coordinates.dtype)
+    return _native.tensor_descriptor(declaration, schema)
 
 
 @dataclass(frozen=True)
@@ -414,9 +331,6 @@ class TensorSource:
     def __post_init__(self, _borrow_values: bool) -> None:
         ids = _identities(self.sample_ids, "source sample_ids", unique=False)
         repetitions = _experimental_labels(self.repetition_ids, len(ids), "source repetition_ids")
-        if self.representation_id not in _AXES:
-            raise ValueError(f"Unsupported in-memory representation_id: {self.representation_id!r}")
-        expected_axes = _AXES[self.representation_id]
         raw_values = self.values
         if np.ma.isMaskedArray(raw_values):
             raise ValueError("Source values must be a plain array with explicit presence_mask, not a NumPy masked array")
@@ -428,10 +342,6 @@ class TensorSource:
             values = _borrow_readonly_signal(_borrowable_signal(raw_values, self.representation_id))
         else:
             values = _readonly(raw_values)
-        if values.ndim != len(expected_axes):
-            raise ValueError(f"{self.representation_id} requires rank {len(expected_axes)} ({expected_axes}), got shape {values.shape}")
-        if values.shape[0] != len(ids):
-            raise ValueError(f"Source has {values.shape[0]} rows but {len(ids)} sample IDs")
         if np.ma.isMaskedArray(self.presence_mask):
             raise ValueError("presence_mask must be an explicit boolean array, not a NumPy masked array")
         presence = _readonly(np.ones(len(ids), dtype=bool) if self.presence_mask is None else self.presence_mask)
@@ -439,13 +349,6 @@ class TensorSource:
             raise ValueError("presence_mask must have boolean dtype and exactly one dimension matching source sample_ids")
         if _borrow_values:
             _require_borrowed_presence(presence, len(ids))
-        if any(size == 0 for size in values.shape[1:]):
-            raise ValueError("Source feature, spatial, time and channel axes must be non-empty")
-        axes = expected_axes if self.axes is None else tuple(self.axes)
-        if axes != expected_axes:
-            raise ValueError(f"{self.representation_id} requires axes {expected_axes}, got {axes}")
-        if self.representation_id == "rgb_image" and values.shape[-1] != 3:
-            raise ValueError("rgb_image requires exactly three channels on the final axis")
         if self.representation_id in _MIXED:
             if values.dtype.kind not in "biufUSO":
                 raise ValueError("Mixed table cells must contain numeric, string, boolean or null scalars")
@@ -456,9 +359,21 @@ class TensorSource:
         elif values.dtype.kind not in "biuf":
             raise ValueError(f"{self.representation_id} requires a real numeric tensor, got dtype {values.dtype}")
         names = None if self.feature_names is None else _identities(self.feature_names, "feature_names")
-        if names is not None and (values.ndim != 2 or len(names) != values.shape[1]):
-            raise ValueError("feature_names must match the columns of a rank-2 source")
-        units, coordinates = _axis_metadata(axes, values.shape, self.axis_units, self.axis_coordinates)
+        for mapping in (self.axis_units, self.axis_coordinates):
+            if mapping is not None and not isinstance(mapping, Mapping):
+                raise ValueError("Axis units and coordinates must be mappings")
+        coordinates = {}
+        for axis, cells in (self.axis_coordinates or {}).items():
+            if isinstance(cells, (str, bytes)) or not isinstance(cells, (Sequence, np.ndarray)) or np.ndim(cells) != 1:
+                raise ValueError(f"Coordinates for axis {axis!r} must be a one-dimensional sequence")
+            coordinates[axis] = tuple(cell.item() if isinstance(cell, np.generic) else cell for cell in cells)
+        axes = tuple(_native.tensor_layout({
+            "rows": len(ids), "representation_id": self.representation_id, "axes": self.axes,
+            "array": {"shape": list(values.shape), "dtype": str(values.dtype)}, "feature_names": names,
+            "axis_units": dict(self.axis_units or {}), "axis_coordinates": coordinates,
+        }))
+        units = MappingProxyType({axis: (self.axis_units or {}).get(axis) for axis in axes[1:]})
+        coordinates = MappingProxyType({axis: coordinates[axis] for axis in axes if axis in coordinates})
         object.__setattr__(self, "values", values)
         object.__setattr__(self, "sample_ids", ids)
         object.__setattr__(self, "axes", axes)
@@ -471,16 +386,25 @@ class TensorSource:
     def take(self, sample_ids: Sequence[str]) -> TensorSource:
         """Select and reorder rows by ID, preserving every non-sample axis."""
         ids = _identities(sample_ids, "selection sample_ids")
-        lookup = {sample_id: index for index, sample_id in enumerate(_identities(self.sample_ids, "source sample_ids"))}
-        missing = set(ids) - lookup.keys()
-        if missing:
-            raise ValueError(f"Unknown sample IDs in source selection: {sorted(missing)}")
-        positions = np.asarray([lookup[sample_id] for sample_id in ids], dtype=np.intp)
+        return self._project(ids, _native.selected_rows(self.sample_ids, ids))
+
+    def _project(self, ids: Sequence[str], rows: Sequence[int | None]) -> TensorSource:
+        if None in rows:
+            fill = _native.missing_cell(str(self.values.dtype), False)
+            values = np.full((len(ids), *self.values.shape[1:]), fill, dtype=self.values.dtype)
+            present = np.zeros(len(ids), dtype=bool)
+            dest = [i for i, row in enumerate(rows) if row is not None]
+            positions = [row for row in rows if row is not None]
+            values[dest] = self.values[positions]
+            present[dest] = np.asarray(self.presence_mask)[positions]
+        else:
+            positions = np.asarray(rows, dtype=np.intp)
+            values, present = self.values[positions], np.asarray(self.presence_mask)[positions]
         return TensorSource(
-            self.values[positions], ids, representation_id=self.representation_id,
+            values, ids, representation_id=self.representation_id,
             axes=self.axes, feature_names=self.feature_names,
             axis_units=self.axis_units, axis_coordinates=self.axis_coordinates,
-            presence_mask=np.asarray(self.presence_mask)[positions],
+            presence_mask=present,
         )
 
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:
@@ -505,53 +429,11 @@ class TensorSource:
 
     def descriptor(self, source_id: str) -> dict[str, Any]:
         """Describe a source without feature values or variable presence flags."""
-        type_id, modality = _SOURCE_TYPES[self.representation_id]
-        return {
-            "source_id": source_id,
-            "representation_id": self.representation_id,
-            "type_id": type_id,
-            "modality": modality,
-            "axes": list(self.axes or ()),
-            "shape": list(self.values.shape),
-            "dtype": str(self.values.dtype),
-            "feature_names": None if self.feature_names is None else list(self.feature_names),
-            "axis_units": dict(self.axis_units or {}),
-            "axis_coordinates": {axis: list(coordinates) for axis, coordinates in (self.axis_coordinates or {}).items()},
-            "native_representation": {
-                "id": self.representation_id,
-                "type_id": type_id,
-                "rank": self.values.ndim,
-                "axes": [
-                    {
-                        "name": axis,
-                        "kind": _AXIS_KINDS.get(axis, axis),
-                        "unit": (self.axis_units or {}).get(axis),
-                        "size": size,
-                        "variable": False,
-                    }
-                    for axis, size in zip(self.axes or (), self.values.shape, strict=True)
-                ],
-                "container": "ndarray",
-                "dtype": None if self.values.dtype.kind in "OUS" else str(self.values.dtype),
-                "sparse": False,
-                "ragged": False,
-            },
-        }
+        return _descriptor(self, source_id, False)
 
     def schema_descriptor(self, source_id: str) -> dict[str, Any]:
-        """Describe the replay input contract independently of cohort length.
-
-        Values and sample identities are absent. Only the sample-axis size is
-        replaced with ``None``; representation, raw dtype, all other dimensions,
-        semantic axes, declared units, coordinates and feature names stay exact.
-        A runtime can persist this JSON-compatible record at fit time and compare
-        it with a new source before replay. No unit conversion or coordinate
-        interpolation is implied by equality of tensor shapes.
-        """
-        descriptor = self.descriptor(source_id)
-        descriptor["shape"][0] = None
-        descriptor["native_representation"]["axes"][0]["size"] = None
-        return descriptor
+        """Only sample count may change on replay."""
+        return _descriptor(self, source_id, True)
 
 
 class MultimodalDataset:
@@ -644,43 +526,11 @@ class MultimodalDataset:
             )
             vars(self).update(vars(_joined(samples, sources, repetitions)))
             return
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("Dataset name must be a non-empty string")
-        if task_type is not None and (not isinstance(task_type, str) or task_type not in ("regression", "classification")):
-            raise ValueError("task_type must be 'regression', 'classification' or None")
-        if not isinstance(source_alignment, str) or source_alignment not in ("strict", "left"):
-            raise ValueError("source_alignment must be 'strict' or 'left'")
-        expected = set(ids)
-        cohort_positions = {sample_id: index for index, sample_id in enumerate(ids)}
-        aligned: dict[str, TensorSource | RaggedSeriesSource] = {}
         for source_id, source in sources.items():
-            if not isinstance(source_id, str) or not source_id.strip():
+            if not isinstance(source_id, str):
                 raise ValueError("Source names must be non-empty strings")
             if not isinstance(source, (TensorSource, RaggedSeriesSource)):
                 raise TypeError(f"Source {source_id!r} must be a TensorSource or RaggedSeriesSource with explicit sample_ids")
-            if len(set(source.sample_ids)) != len(source.sample_ids):
-                raise ValueError(f"Source {source_id!r} contains duplicate sample IDs: say how its scans are joined, for example repetitions={{'join': 'mean'}}")
-            actual = set(source.sample_ids)
-            if actual - expected or (source_alignment == "strict" and actual != expected):
-                raise ValueError(f"Source {source_id!r} sample IDs do not match the cohort: missing={sorted(expected - actual)}, extra={sorted(actual - expected)}")
-            if actual == expected:
-                aligned[source_id] = source if tuple(source.sample_ids) == ids else source.take(ids)
-            elif isinstance(source, RaggedSeriesSource):
-                aligned[source_id] = source._aligned(ids, allow_missing=True)
-            else:
-                values = np.zeros((len(ids), *source.values.shape[1:]), dtype=source.values.dtype)
-                if values.dtype.kind == "O":
-                    values.fill(None)
-                presence = np.zeros(len(ids), dtype=bool)
-                positions = np.asarray([cohort_positions[sample_id] for sample_id in source.sample_ids], dtype=np.intp)
-                values[positions] = source.values
-                presence[positions] = np.asarray(source.presence_mask)
-                aligned[source_id] = TensorSource(
-                    values, ids, representation_id=source.representation_id,
-                    axes=source.axes, feature_names=source.feature_names,
-                    axis_units=source.axis_units, axis_coordinates=source.axis_coordinates,
-                    presence_mask=presence,
-                )
         if np.ma.isMaskedArray(y) or np.ma.isMaskedArray(target_mask):
             raise ValueError("Use plain y values and an explicit target_mask instead of NumPy masked arrays")
         target = None if y is None else _readonly(y)
@@ -690,87 +540,57 @@ class MultimodalDataset:
                 # Preserve numeric/missing cells beside categorical strings;
                 # otherwise np.asarray(["A", np.nan]) erases missingness.
                 target = _readonly(original_cells)
-        if target is not None and (target.ndim not in (1, 2) or target.shape[0] != len(ids)):
-            raise ValueError("y must be a rank-1 or rank-2 array aligned to dataset sample_ids")
-        target_count = 0 if target is None else 1 if target.ndim == 1 else target.shape[1]
-        if target is not None and target_count == 0:
-            raise ValueError("y must contain at least one target column")
-        if target_names is None:
-            names = ("y",) if target_count == 1 else tuple(f"y{index}" for index in range(target_count))
-        else:
-            if isinstance(target_names, (str, bytes)):
-                raise ValueError("target_names must be a sequence of non-empty unique strings")
-            names = tuple(target_names)
-            if any(not isinstance(value, str) or not value.strip() for value in names) or len(set(names)) != len(names):
-                raise ValueError("target_names must contain non-empty unique strings")
-        if target is not None and len(names) != target_count:
-            raise ValueError(f"target_names has {len(names)} entries but y has {target_count} targets")
-        mask = None
-        if target is None:
-            if target_mask is not None:
-                raise ValueError("target_mask must be None when y is absent")
-        else:
+        mask = None if target_mask is None else _readonly(target_mask)
+        missing = []
+        if target is not None:
             if target.dtype.kind not in "biufUO":
                 raise ValueError("y must contain real numeric, boolean or string labels, with None permitted for missing labels")
-            missing = np.zeros(target.shape, dtype=bool)
+            absent = np.zeros(target.shape, dtype=bool)
             if target.dtype.kind == "f":
-                missing = ~np.isfinite(target)
+                absent = ~np.isfinite(target)
             elif target.dtype.kind == "O":
                 for position, raw_value in np.ndenumerate(target):
                     value = raw_value.item() if isinstance(raw_value, np.generic) else raw_value
                     if value is not None and type(value) not in (bool, int, float, str):
                         raise ValueError("y cells must be scalar numbers, booleans, strings or None")
-                    missing[position] = value is None or (type(value) is float and not isfinite(value))
-            if target_mask is None:
-                if missing.any():
-                    raise ValueError("An explicit target_mask is required when y contains None or non-finite labels")
-                mask = _readonly(np.ones(target.shape, dtype=bool))
-            else:
-                mask = _readonly(target_mask)
-                if mask.dtype.kind != "b" or mask.shape != target.shape:
-                    raise ValueError("target_mask must have boolean dtype and exactly y.shape; broadcasting is not allowed")
-                if np.any(mask & missing):
-                    raise ValueError("target_mask marks a missing or non-finite label as observed (True)")
-        partition_values = _readonly(["train"] * len(ids) if partitions is None else partitions)
-        if partition_values.ndim != 1 or len(partition_values) != len(ids):
-            raise ValueError("partitions must have one label per dataset sample ID")
-        if any(value not in ("train", "test", "val", "predict") for value in partition_values):
-            raise ValueError("partitions may contain only 'train', 'test', 'val' or 'predict'")
+                    absent[position] = value is None or (type(value) is float and not isfinite(value))
+            missing = np.flatnonzero(absent).tolist()
         group_values = None if groups is None else _readonly(groups)
-        if group_values is not None:
-            if group_values.ndim != 1 or len(group_values) != len(ids):
-                raise ValueError("groups must have one group ID per dataset sample ID")
-            for group in group_values:
-                if not isinstance(group, (str, int, float, np.integer, np.floating)) or isinstance(group, (bool, np.bool_)):
-                    raise ValueError("Group IDs must be non-empty strings or finite numbers")
-                if (isinstance(group, str) and not group.strip()) or (not isinstance(group, str) and not np.isfinite(group)):
-                    raise ValueError("Group IDs must be non-empty strings or finite numbers")
-        units = _experimental_labels(independent_unit_ids, len(ids), "independent_unit_ids")
-        repetitions = _experimental_labels(repetition_ids, len(ids), "repetition_ids")
-        if repetitions is not None and units is None:
-            raise ValueError("repetition_ids require explicit independent_unit_ids")
-        if units is not None:
-            if repetitions is None and len(set(units)) != len(units):
-                raise ValueError("Repeated independent_unit_ids require explicit repetition_ids")
-            if repetitions is not None and len(set(zip(units, repetitions, strict=True))) != len(ids):
-                raise ValueError("Each independent unit/repetition pair must be unique")
-            unit_partitions: dict[str, str] = {}
-            for unit, partition in zip(units, partition_values, strict=True):
-                side = "train" if partition == "val" else str(partition)
-                if unit_partitions.setdefault(unit, side) != side:
-                    raise ValueError(f"Independent unit {unit!r} crosses partitions")
+        columns = _metadata_columns(metadata, len(ids))
+        annotations = {}
+        for key, labels in (("independent_unit_ids", independent_unit_ids), ("repetition_ids", repetition_ids)):
+            if labels is not None:
+                if isinstance(labels, (str, bytes, Mapping)):
+                    raise ValueError(f"{key} must be an aligned sequence of strings")
+                annotations[key] = tuple(labels)
+        layout = _native.cohort_layout({
+            "name": name, "sample_ids": ids, "source_alignment": source_alignment,
+            "sources": {key: source.sample_ids for key, source in sources.items()},
+            "y": None if target is None else {"shape": list(target.shape)},
+            "task_type": task_type, "target_names": None if target_names is None else np.asarray(target_names, dtype=object).tolist(),
+            "target_mask": None if mask is None else _array_to_dict(mask), "missing": missing,
+            "groups": None if group_values is None else _array_to_dict(group_values),
+            "partitions": None if partitions is None else np.asarray(partitions).tolist(),
+            **annotations, **({} if columns is None else {"metadata": dict(columns)}),
+        })
+        if target is not None and mask is None:
+            mask = _readonly(np.ones(target.shape, dtype=bool))
+        aligned = dict(sources)
+        for key, rows in layout["rows"].items():
+            source = sources[key]
+            aligned[key] = source._project(ids, rows)
         self.sources: Mapping[str, TensorSource | RaggedSeriesSource] = MappingProxyType(aligned)
         self.sample_ids = ids
         self.y = target
-        self.target_names = names
+        self.target_names = tuple(layout["target_names"])
         self.target_mask = mask
         self.task_type = task_type
         self.source_alignment = source_alignment
         self.groups = group_values
-        self._independent_unit_ids = units
-        self._repetition_ids = repetitions
-        self._metadata = _metadata_columns(metadata, len(ids))
-        self.partitions = partition_values
+        self._independent_unit_ids = annotations.get("independent_unit_ids")
+        self._repetition_ids = annotations.get("repetition_ids")
+        self._metadata = columns
+        self.partitions = _readonly(layout["partitions"] if partitions is None else partitions)
         self.name = name
 
     def __len__(self) -> int:
@@ -815,16 +635,11 @@ class MultimodalDataset:
         if source_names is None:
             names = tuple(self.sources)
         else:
-            if isinstance(source_names, (str, bytes)):
-                raise ValueError("source_names must be a sequence of names, not a string")
-            names = tuple(source_names)
-            if any(not isinstance(name, str) or not name.strip() for name in names):
-                raise ValueError("source_names must contain non-empty strings")
-            if len(set(names)) != len(names):
-                raise ValueError("source_names contains duplicate names")
-            unknown = set(names) - self.sources.keys()
-            if unknown:
-                raise ValueError(f"Unknown source names: {sorted(unknown)}")
+            names = _identities(source_names, "source_names")
+            try:
+                _native.selected_rows(list(self.sources), names)
+            except ValueError as error:
+                raise ValueError(f"Unknown source in {names}") from error
         if row_indices is None:
             return [self.sources[name].values for name in names]
         indices = _row_positions(row_indices, len(self))
@@ -857,13 +672,12 @@ class MultimodalDataset:
     def take(self, sample_ids: Sequence[str]) -> MultimodalDataset:
         """Build a cohort subset by IDs without fitting or changing raw values."""
         ids = _identities(sample_ids, "selection sample_ids")
-        lookup = {sample_id: index for index, sample_id in enumerate(self.sample_ids)}
-        missing = set(ids) - lookup.keys()
-        if missing:
-            raise ValueError(f"Unknown sample IDs in dataset selection: {sorted(missing)}")
-        positions = np.asarray([lookup[sample_id] for sample_id in ids], dtype=np.intp)
+        return self._project(ids, _native.selected_rows(self.sample_ids, ids))
+
+    def _project(self, ids: Sequence[str], rows: list[int]) -> MultimodalDataset:
+        positions = np.asarray(rows, dtype=np.intp)
         return MultimodalDataset(
-            {name: source.take(ids) for name, source in self.sources.items()},
+            {name: source._project(ids, rows) for name, source in self.sources.items()},
             sample_ids=ids,
             y=None if self.y is None else self.y[positions],
             target_names=self.target_names,
@@ -1000,8 +814,7 @@ class MultimodalDataset:
         if isinstance(payload, Mapping) and payload.get("repetitions") is not None:
             payload = joined_scans(payload)
         record = _closed_fields(
-            payload, {"schema", "schema_version", "name", "sample_ids", "sources", "y", "groups", "partitions"},
-            "multimodal dataset", optional=frozenset({"target_names", "target_mask", "task_type", "source_alignment", "independent_unit_ids", "repetition_ids", "metadata"}),
+            payload, set(_native.MULTIMODAL_FIELDS), "multimodal dataset", optional=frozenset(_native.MULTIMODAL_OPTIONAL),
         )
         if record["schema"] != _JSON_SCHEMA or type(record["schema_version"]) is not int or record["schema_version"] != _JSON_SCHEMA_VERSION:
             raise ValueError("Unsupported multimodal dataset schema or schema_version; expected nirs4all.multimodal-dataset version 1")
@@ -1016,7 +829,7 @@ class MultimodalDataset:
             raise ValueError("multimodal dataset.sources must be a non-empty array")
         borrowed = {} if borrowed_sources is None else dict(borrowed_sources)
         sources: dict[str, TensorSource | RaggedSeriesSource] = {}
-        fields = {"name", "sample_ids", "representation_id", "axes", "feature_names", "axis_units", "axis_coordinates", "array"}
+        fields = set(_native.DENSE_SOURCE_FIELDS)
         for index, raw_source in enumerate(source_records):
             if isinstance(raw_source, Mapping) and raw_source.get("source_kind") == "ragged_series":
                 ragged = RaggedSeriesSource._from_record(raw_source)

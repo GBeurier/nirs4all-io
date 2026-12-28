@@ -19,10 +19,17 @@ def _refuse_rounding(cells: Iterable[Any]) -> None:
         raise ValueError("The targets have integers above 2**53, which a number of 64 bits rounds. Write names of classes as text, and declare the classification.")
 
 
+def unmasked(values: Any) -> Any:
+    """Expose missing cells before conversion. A float would round large integers beside a missing cell."""
+    if not np.ma.is_masked(values):
+        return values
+    return values.filled(np.nan) if values.dtype.kind == "f" else np.array(values.tolist(), dtype=object)
+
+
 def exact_array(values: Any) -> Any:
     """A list as an array, and any other table unchanged. NumPy rounds a large whole number beside a decimal number."""
     if not isinstance(values, (list, tuple)):
-        return values
+        return unmasked(values)
     table = np.asarray(values)
     if table.dtype.kind == "f":
         _refuse_rounding(np.asarray(values, dtype=object).flat)
@@ -68,9 +75,6 @@ def read_targets(values: Any, *, trained: Sequence[int] = (), task: str | None =
     Returns:
         The numbers with NaN for a missing value, the task, and a warning when a regression has cells that are no number.
     """
-    columns = []
-    for cells in target_cells(values).T:
-        named = cells.dtype == object and any(isinstance(cell, str) for cell in cells)
-        columns.append((None, [None if cell is None or cell != cell else str(cell) for cell in cells]) if named else (np.array(cells, dtype=float).tolist(), []))
+    columns = target_cells(values).T.tolist()
     found, numbers, warning = _read_targets(columns, [int(row) for row in trained], task, refuse_missing)
     return np.array(numbers, dtype=float).T.reshape(-1, len(columns)), found, warning

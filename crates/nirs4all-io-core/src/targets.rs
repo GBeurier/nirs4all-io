@@ -17,6 +17,11 @@ pub struct TargetColumn {
 }
 
 impl TargetColumn {
+    /// A column of mixed numbers, text and missing cells as read from rows.
+    pub fn from_cells(cells: &[serde_json::Value]) -> Self {
+        crate::dataset_rows::target_column(cells)
+    }
+
     pub fn of_numbers(numbers: Vec<f64>) -> Self {
         let texts = None;
         Self { numbers, texts }
@@ -137,11 +142,24 @@ fn list_unread(cells: &[(usize, usize, &str)], several: bool) -> String {
 pub fn read_targets(
     columns: &[TargetColumn],
     trained: &[usize],
-    task: Option<&'static str>,
+    task: Option<&str>,
     refuse_missing: bool,
 ) -> Result<ReadTargets, String> {
+    let task = match task {
+        None => None,
+        Some("regression") => Some("regression"),
+        Some("binary") => Some("binary"),
+        Some("multiclass") => Some("multiclass"),
+        Some(task) => return Err(format!("unknown task {task:?}")),
+    };
+    let rows = columns.first().map_or(0, |column| column.numbers.len());
+    if columns.iter().any(|column| column.numbers.len() != rows)
+        || trained.iter().any(|i| *i >= rows)
+    {
+        return Err("Training rows and target columns must be aligned".into());
+    }
     let valued = |row: &usize| columns.iter().any(|column| class(column, *row).is_some());
-    let every_row = 0..columns.first().map_or(0, |column| column.numbers.len());
+    let every_row = 0..rows;
     let rows: Vec<usize> = match trained.iter().any(valued) {
         true => trained.to_vec(),
         false => every_row.collect(),
@@ -214,6 +232,16 @@ pub fn read_targets(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_cells_use_the_training_classes_and_require_aligned_rows() {
+        let column = TargetColumn::from_cells(&[serde_json::json!("b"), serde_json::json!("a")]);
+        let columns = [column];
+        let labels = read_targets(&columns, &[1, 0], Some("binary"), false).unwrap();
+        assert_eq!(labels.columns, [vec![1., 0.]]);
+        assert!(read_targets(&columns, &[2], None, false).is_err());
+        assert!(read_targets(&columns, &[], Some("classes"), false).is_err());
+    }
 
     fn text(cells: &[&str]) -> TargetColumn {
         TargetColumn::of_texts(cells.iter().map(|cell| Some(cell.to_string())).collect())

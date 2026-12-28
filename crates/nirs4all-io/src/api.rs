@@ -2,7 +2,7 @@
 //! Public API: `to_spec` (ports `api.py`'s `to_spec`).
 //!
 //! `to_spec` normalizes any non-in-memory input into a `(DatasetSpec, base_dir)`
-//! pair: a spec dict (alias-normalized), a JSON config file, a directory
+//! pair: a spec dict (alias-normalized), a JSON or YAML config file, a directory
 //! (convention-matched), a single file, or a file list (absolute inputs).
 //! `load` (materialize → SpectroDataset) lands with the materialize path.
 
@@ -24,7 +24,7 @@ use nirs4all_io_core::materialize::{
     TabularReadLimits,
 };
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
-use nirs4all_io_core::spec::normalize::{apply_key_aliases, complete_folder_spec};
+use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key, complete_folder_spec};
 use nirs4all_io_core::spec::{
     normalize_to_spec_dict, role_tagged_config_to_spec, validate_spec, DatasetSpec, SpecError,
 };
@@ -35,9 +35,9 @@ use crate::materialize::assemble::assemble_with_budget;
 use crate::materialize::limits::ReadBudget;
 pub use crate::materialize::LoadLimits;
 use crate::materialize::{fold_file_format, AssembledDataset};
+use crate::read_dataset::{absolute, configuration, configuration_suffix};
 use crate::resolve::resolve_path;
 
-const CONFIG_SUFFIXES: &[&str] = &["json", "yaml", "yml"];
 const DEFAULT_CONVENTIONS: &[&str] = &["nirs4all-classic"];
 
 /// Per-file and aggregate byte budgets for the product-facing role adapter.
@@ -175,6 +175,8 @@ pub enum Input {
     Spec(Value),
     /// A path: directory, single file, or `.json`/`.yaml` config file.
     Path(String),
+    /// A file whose relative references use the supplied folder.
+    PathBeside(String, PathBuf),
     /// A file list / globs (resolved to absolute inputs).
     Paths(Vec<String>),
 }
@@ -250,7 +252,7 @@ fn folder_spec(
             folder.display()
         )));
     }
-    let (spec, folder) = to_spec_path(&folder.to_string_lossy(), conventions, name, budget)?;
+    let (spec, folder) = to_spec_path(&folder.to_string_lossy(), None, conventions, name, budget)?;
     let mut spec = spec.to_value();
     let inside = |file: &str| Value::from(folder.join(file).to_string_lossy());
     for source in spec["sources"].as_array_mut().into_iter().flatten() {
@@ -289,7 +291,8 @@ fn to_spec_with_budget(
             }
             Ok((spec, PathBuf::from(".")))
         }
-        Input::Path(p) => to_spec_path(p, conventions, name, budget),
+        Input::Path(p) => to_spec_path(p, None, conventions, name, budget),
+        Input::PathBeside(p, base) => to_spec_path(p, Some(base), conventions, name, budget),
         Input::Paths(ps) => to_spec_paths(ps, conventions, name, budget.limits),
     }
 }
@@ -413,10 +416,7 @@ pub fn load_rows(
 ) -> Result<nirs4all_io_core::file_rows::FileRows, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
     let (spec, base) = checked_spec(input, conventions, name, &mut budget)?;
-    match &spec.repetitions {
-        Some(how) => crate::scans::load_scans(&spec, how, &base, &mut budget, tables),
-        None => read_rows(&spec, &base, &mut budget, tables),
-    }
+    read_rows(&spec, &base, &mut budget, tables)
 }
 
 /// The rows of a specification: see [`load_rows`].
@@ -429,6 +429,9 @@ pub(crate) fn read_rows(
     use nirs4all_io_core::spec::dataset_spec::SourceSpec;
     use nirs4all_io_core::spec::enums::{NaPolicy, Role};
 
+    if let Some(how) = &spec.repetitions {
+        return crate::scans::load_scans(spec, how, base, budget, tables);
+    }
     // Every value of a record is a number of 64 bits.
     let options = nirs4all_io_core::materialize::NumericStorageOptions {
         features: Some(nirs4all_io_core::NumericStorage::Float64),
@@ -725,6 +728,7 @@ pub fn load_role_tagged_assembled_with_limits(
 
 fn to_spec_path(
     p: &str,
+    base: Option<&Path>,
     conventions: Option<&[String]>,
     name: Option<&str>,
     budget: &mut ReadBudget,
@@ -734,39 +738,26 @@ fn to_spec_path(
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_lowercase);
-    if suffix
-        .as_deref()
-        .is_some_and(|s| CONFIG_SUFFIXES.contains(&s.to_ascii_lowercase().as_str()))
-        && path.is_file()
-    {
-        let text = String::from_utf8(budget.read(path)?)
-            .map_err(|e| SpecError::new(format!("cannot read config {p}: {e}")))?;
-        let raw: Value = if suffix.as_deref() == Some("json") {
-            nirs4all_io_core::canonical_json::parse_json_value(&text)
-                .map_err(|e| SpecError::new(format!("invalid JSON config {p}: {e}")))?
+    if let Some(raw) = configuration(path, budget)? {
+        let base = base.or_else(|| path.parent()).unwrap_or(Path::new("."));
+        let (mut spec, folder) = if folder_of(&raw).is_some() {
+            folder_spec(&raw, &absolute(base)?, conventions, name, budget)?
         } else {
-            return Err(SpecError::new(
-                "YAML config support lands with the PyYAML-1.1 shim; use JSON for now",
-            ));
+            (
+                DatasetSpec::from_value(&normalize_to_spec_dict(&raw)?)?,
+                base.to_owned(),
+            )
         };
-        let base = path.parent().unwrap_or(Path::new("."));
-        if folder_of(&raw).is_some() {
-            return folder_spec(&raw, base, conventions, name, budget);
-        }
-        let mut spec = DatasetSpec::from_value(&normalize_to_spec_dict(&raw)?)?;
-        let stem = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let named = raw
+            .as_object()
+            .unwrap()
+            .keys()
+            .any(|key| canonical_key(key) == Some("name"));
         spec.name = name
             .map(String::from)
-            .or_else(|| spec.name.clone().filter(|s| !s.is_empty()))
-            .or(Some(stem));
-        let base = path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        return Ok((spec, base));
+            .or_else(|| spec.name.take().filter(|s| !s.is_empty() && named))
+            .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()));
+        return Ok((spec, folder));
     }
     if path.is_dir() {
         let dir_name = name.map(String::from).unwrap_or_else(|| {
@@ -813,7 +804,7 @@ fn to_spec_path(
             .unwrap_or_else(|| PathBuf::from("."));
         return Ok((spec, base));
     }
-    Err(SpecError::new(format!("path does not exist: {p}")))
+    Err(SpecError::new(format!("there is no file `{p}`")))
 }
 
 /// Refuse a NumPy or MATLAB file that is the whole dataset and gives one dimension: its numbers
@@ -1105,11 +1096,8 @@ fn check_generated_identity(
 ) -> Result<(), SpecError> {
     match input {
         Input::Spec(config) if folder_of(config).is_none() => return Ok(()),
-        Input::Path(path)
-            if Path::new(path)
-                .extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| CONFIG_SUFFIXES.contains(&s.to_ascii_lowercase().as_str())) =>
+        Input::Path(path) | Input::PathBeside(path, _)
+            if configuration_suffix(Path::new(path)).is_some() =>
         {
             return Ok(())
         }
@@ -1172,18 +1160,15 @@ fn check_discovery_tables(
 fn admit_automatic_input(input: &Input, limits: LoadLimits) -> Result<(), SpecError> {
     let raw: Vec<String> = match input {
         Input::Spec(_) => return Ok(()),
-        Input::Path(path)
-            if Path::new(path)
-                .extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| CONFIG_SUFFIXES.contains(&s.to_ascii_lowercase().as_str())) =>
+        Input::Path(path) | Input::PathBeside(path, _)
+            if configuration_suffix(Path::new(path)).is_some() =>
         {
             return Ok(())
         }
-        Input::Path(path) if Path::new(path).is_dir() => {
+        Input::Path(path) | Input::PathBeside(path, _) if Path::new(path).is_dir() => {
             vec![format!("{}/*", glob::Pattern::escape(path))]
         }
-        Input::Path(path) => vec![path.clone()],
+        Input::Path(path) | Input::PathBeside(path, _) => vec![path.clone()],
         Input::Paths(paths) => paths.clone(),
     };
     let mut total = 0u64;

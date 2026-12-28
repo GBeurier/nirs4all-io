@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::dataset_rows::unlabelled_rows;
 use crate::public_dataset::{declare_groups, DatasetResult};
-use crate::training_record::{leave_out_partition, partitions};
+use crate::training_record::{leave_out_partition, measured_value, partitions};
 
 /// Keep the groups of a dataset only as a metadata column, which a recipe can name.
 pub fn groups_to_metadata(record: &mut Value) {
@@ -117,7 +117,7 @@ pub fn target_values(
         let mut values = Vec::new();
         for row in taught {
             let known = cell(&masks[*row]) != Value::Bool(false);
-            let value = cell(&rows[*row]).as_f64().filter(|_| known);
+            let value = measured_value(&cell(&rows[*row])).filter(|_| known);
             let Some(value) = value else { continue };
             let unit = units.and_then(|units| units[*row].as_str());
             match unit.and_then(|unit| given.insert(unit, value)) {

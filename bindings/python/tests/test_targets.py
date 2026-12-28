@@ -86,3 +86,9 @@ def test_bands_in_another_unit():
     assert nio.band_positions(["fat"]) is None
     with pytest.raises(ValueError, match="declare `header_unit`"):
         nio.bands_in(["1000"], "text", "nm")
+
+
+def test_numeric_columns_keep_infinity_distinct_from_nan():
+    values = np.array([np.inf, np.nan, 1.0])
+    numbers, _, _ = nio.read_targets(values, task="regression")
+    np.testing.assert_equal(numbers.ravel(), values)

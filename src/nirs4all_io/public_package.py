@@ -212,8 +212,8 @@ def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, o
     assembled = AssembledDataset(name=mm.name, task_type=mm.task_type or "regression", signal_type="unknown", n_sources=1)
     assembled.identity = {
         "source_ids": [source_id],
-        "sample_id": "sample_id",
-        "observation_id": "sample_id",
+        "sample_id": "io.sample_id",
+        "observation_id": "io.sample_id",
         "repetition_id": "repetition_id" if mm.repetition_ids is not None else None,
         "group_id": group_key,
     }
@@ -264,7 +264,7 @@ def _assemble(ds: Dataset, source_id: str, *, allow_masked: bool, dense: bool, o
         rows = [i for i, p in enumerate(partitions) if p == partition]
         if not rows:
             continue
-        frame: dict[str, list[str | None]] = {"sample_id": [samples[i] for i in rows], "origin_id": [origins[i] for i in rows]}
+        frame: dict[str, list[str | None]] = {"io.sample_id": [samples[i] for i in rows], "origin_id": [origins[i] for i in rows]}
         if mm.groups is not None:
             frame["group_id"] = [_render_identity(mm.groups[i]) for i in rows]
         if mm.independent_unit_ids is not None:

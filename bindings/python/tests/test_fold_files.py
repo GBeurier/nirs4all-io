@@ -59,3 +59,10 @@ def test_class_names_and_numbers(values, task):
 @pytest.mark.parametrize("values", [[], [np.nan, np.nan], np.array([None, ""], dtype=object)])
 def test_targets_without_a_value_have_no_confidence(values):
     assert nio.detect_target_task(values) == ("regression", 0.0)
+
+
+def test_yaml_folds_refuse_a_repeated_side(tmp_path):
+    path = tmp_path / "folds.yaml"
+    path.write_text("- train: [0]\n  train: [2]\n  val: [1]\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        nio.parse_fold_file(path)

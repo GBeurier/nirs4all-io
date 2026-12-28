@@ -303,7 +303,9 @@ pub unsafe extern "C" fn n4io_infer(
         }
     };
     let plan = match input_from_json(input_json) {
-        Ok(Input::Path(p)) => nirs4all_io::infer::infer_path(&p, &options),
+        Ok(Input::Path(p) | Input::PathBeside(p, _)) => {
+            nirs4all_io::infer::infer_path(&p, &options)
+        }
         Ok(Input::Paths(ps)) => nirs4all_io::infer::infer_paths(&ps, &options),
         Ok(Input::Spec(_)) => {
             set_error(

@@ -84,11 +84,10 @@ fn column_name(v: Option<&Value>, key: &str) -> Result<Option<String>, SpecError
     }
 }
 
-fn bool_default(d: &Map<String, Value>, key: &str, default: bool) -> bool {
-    match d.get(key) {
-        Some(v) => py_truthy(v),
-        None => default,
-    }
+fn bool_default(d: &Map<String, Value>, key: &str, default: bool) -> Result<bool, SpecError> {
+    d.get(key).map_or(Ok(default), |v| {
+        crate::pyfmt::switch(key, v).map_err(SpecError::new)
+    })
 }
 
 fn coerce_opt<T, F>(d: &Map<String, Value>, key: &str, f: F) -> Result<Option<T>, SpecError>
@@ -179,10 +178,7 @@ impl NaConfig {
             policy,
             fill_method,
             fill_value: fill.get("fill_value").cloned().unwrap_or(Value::Null),
-            fill_per_column: match fill.get("per_column") {
-                Some(v) => py_truthy(v),
-                None => true,
-            },
+            fill_per_column: bool_default(&fill, "per_column", true)?,
         })
     }
 
@@ -279,6 +275,11 @@ impl FormatParams {
         for name in TABLE_KEYS.split(' ') {
             if let Some(value) = params.get(name).filter(|v| !v.is_null()) {
                 values.entry(name).or_insert_with(|| value.clone());
+            }
+        }
+        if let Some(rows) = values.get_mut("skiprows") {
+            if let Some(count) = rows.as_str().and_then(|s| s.parse::<u64>().ok()) {
+                *rows = count.into();
             }
         }
         let header = params.get("header").or_else(|| values.get("header"));
@@ -691,8 +692,8 @@ impl SourceSpec {
             partition: coerce_opt(m, "partition", |v| Partition::coerce(v, "partition"))?,
             key: m.get("key").cloned().unwrap_or(Value::Null),
             columns,
-            strict_columns: bool_default(m, "strict_columns", true),
-            text_is_metadata: bool_default(m, "text_is_metadata", false),
+            strict_columns: bool_default(m, "strict_columns", true)?,
+            text_is_metadata: bool_default(m, "text_is_metadata", false)?,
             columns_from_map: from_map,
             join,
             params: LoadingParams::from_value(m.get("params"))?,
@@ -1098,7 +1099,7 @@ impl AggregateSpec {
                 Some(v) => AggregateMethod::coerce(v, "aggregate.method")?,
                 None => AggregateMethod::Mean,
             },
-            exclude_outliers: bool_default(m, "exclude_outliers", false),
+            exclude_outliers: bool_default(m, "exclude_outliers", false)?,
             outlier_threshold: match m.get("outlier_threshold") {
                 None => 0.95,
                 Some(value) => value.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
@@ -1147,9 +1148,9 @@ impl ValidationSpec {
             return Ok(Self::default());
         }
         Ok(Self {
-            check_file_existence: bool_default(m, "check_file_existence", true),
-            allow_train_only: bool_default(m, "allow_train_only", true),
-            allow_test_only: bool_default(m, "allow_test_only", true),
+            check_file_existence: bool_default(m, "check_file_existence", true)?,
+            allow_train_only: bool_default(m, "allow_train_only", true)?,
+            allow_test_only: bool_default(m, "allow_test_only", true)?,
         })
     }
 

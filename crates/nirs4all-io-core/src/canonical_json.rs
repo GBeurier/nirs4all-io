@@ -161,6 +161,13 @@ impl<F: Formatter> Formatter for CanonicalFormatter<F> {
     }
 }
 
+/// Decode YAML into the same values as JSON. YAML mappings reject duplicate keys.
+pub fn parse_yaml_value(text: &str) -> Result<serde_json::Value, yaml_serde::Error> {
+    let mut value: yaml_serde::Value = yaml_serde::from_str(text)?;
+    value.apply_merge()?;
+    yaml_serde::from_value(value)
+}
+
 /// Decode JSON text without silently converting an out-of-range integer token
 /// to F64. Integer tokens must fit i64 or u64; float tokens retain serde's bits,
 /// including negative zero. Already-decoded `Value` inputs cannot recover lost

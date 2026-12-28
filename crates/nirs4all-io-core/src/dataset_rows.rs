@@ -31,7 +31,7 @@ pub struct DatasetRows {
     pub name: String,
     pub sources: Vec<RowSource>,
     pub partitions: Partitions,
-    /// The name of each row, copies included. Their own numbers count as no names.
+    /// The name of each row, copies included.
     pub sample_ids: Option<Vec<Value>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
@@ -355,11 +355,11 @@ fn fold_partition(partition: &str) -> &str {
 
 /// An array of text of the record.
 fn text_array(texts: &[String]) -> Value {
-    json!({"dtype": text_type(texts), "shape": [texts.len()], "values": texts})
+    json!({"dtype": text_type(texts.iter().map(String::as_str)), "shape": [texts.len()], "values": texts})
 }
 
-fn text_type(texts: &[String]) -> String {
-    let width = texts.iter().map(|text| text.chars().count()).max();
+fn text_type<'a>(texts: impl Iterator<Item = &'a str>) -> String {
+    let width = texts.map(|text| text.chars().count()).max();
     format!("<U{}", width.unwrap_or_default().max(1))
 }
 
@@ -430,53 +430,51 @@ fn number(cell: &Value) -> f64 {
 /// The `y` of a record and its mask, from the cells of each target. Class labels are whole numbers
 /// or text. Without a task, numbers are measured values. A masked cell holds 0 or an empty text.
 fn target_values(columns: &[Vec<Value>], classes: bool) -> Result<(Value, Value, bool)> {
-    let cells = || columns.iter().flatten().filter(|cell| !cell.is_null());
-    let several = columns.len() > 1;
-    let numbers = cells().all(|cell| !cell.is_string());
-    let whole = numbers && cells().all(|cell| number(cell).fract() == 0.0);
-    let too_large = |cell: &Value| match cell.as_i64() {
-        Some(cell) => cell.unsigned_abs() > EXACT as u64,
-        None => number(cell).abs() > EXACT,
-    };
-    if numbers
-        && (cells().any(|cell| !cell.is_f64() && too_large(cell))
-            || classes && whole && cells().any(too_large))
-    {
-        return Err("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.".into());
-    }
-    let (dtype, write): (String, fn(&Value) -> Value) = match (numbers, classes) {
-        (true, false) => ("float64".into(), |cell| match cell {
-            Value::Null => json!(0.0),
-            cell => json!(number(cell)),
-        }),
-        (true, true) if whole => ("int64".into(), |cell| match cell {
-            Value::Null => json!(0),
-            cell => json!(number(cell) as i64),
-        }),
-        _ => {
-            let texts = cells().map(py_str_scalar).collect::<Vec<_>>();
-            (text_type(&texts), |cell| match cell {
-                Value::Null => json!(""),
-                cell => json!(py_str_scalar(cell)),
-            })
-        }
-    };
     let rows = columns[0].len();
-    let shape = if several {
-        vec![rows, columns.len()]
-    } else {
+    let shape = if columns.len() == 1 {
         vec![rows]
+    } else {
+        vec![rows, columns.len()]
     };
-    let written = |write: &dyn Fn(&Value) -> Value| {
-        let columns = columns
-            .iter()
-            .map(|cells| cells.iter().map(write).collect());
-        by_row(&columns.collect::<Vec<Vec<Value>>>())
+    let mut values: Vec<Vec<Value>> = Vec::new();
+    let mut masks = Vec::new();
+    let mut text = false;
+    let mut numeric = false;
+    let mut known = true;
+    for column in columns {
+        let cells = || column.iter().filter(|cell| !cell.is_null());
+        let numbers = !cells().any(Value::is_string);
+        let whole = numbers && cells().all(|cell| number(cell).fract() == 0.0);
+        let too_large = |cell: &Value| match cell.as_i64() {
+            Some(cell) => cell.unsigned_abs() > EXACT as u64,
+            None => number(cell).abs() > EXACT,
+        };
+        if numbers && cells().any(|cell| (!cell.is_f64() || classes && whole) && too_large(cell)) {
+            return Err("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.".into());
+        }
+        let labels = !numbers || classes && !whole;
+        text |= labels;
+        numeric |= !labels;
+        let write = |cell: &Value| match (labels, classes, cell.is_null()) {
+            (true, _, true) => json!(""),
+            (true, _, false) => json!(py_str_scalar(cell)),
+            (false, true, _) => json!(number(cell) as i64),
+            (false, false, true) => json!(0.0),
+            (false, false, false) => json!(number(cell)),
+        };
+        values.push(column.iter().map(write).collect());
+        masks.push(column.iter().map(|cell| json!(!cell.is_null())).collect());
+        known &= column.iter().all(|cell| !cell.is_null());
+    }
+    let dtype = match (text, numeric, classes) {
+        (true, true, _) => "object".into(),
+        (true, false, _) => text_type(values.iter().flatten().filter_map(Value::as_str)),
+        (_, _, true) => "int64".into(),
+        _ => "float64".into(),
     };
-    let known = columns.iter().flatten().all(|cell| !cell.is_null());
     Ok((
-        json!({"dtype": dtype, "shape": shape, "values": written(&write)}),
-        json!({"dtype": "bool", "shape": shape, "values": written(&|cell| json!(!cell.is_null()))}),
+        json!({"dtype":dtype,"shape":shape,"values":by_row(&values)}),
+        json!({"dtype":"bool","shape":shape,"values":by_row(&masks)}),
         known,
     ))
 }
@@ -514,6 +512,43 @@ pub fn write_class_labels(record: &mut Value) -> Result<()> {
     }
     data["y"] = target_values(&columns, true)?.0;
     Ok(())
+}
+
+pub(crate) fn check_target_names(names: &[String], count: usize) -> Result<()> {
+    if count > 0
+        && !names.is_empty()
+        && (names.len() != count || names.iter().collect::<BTreeSet<_>>().len() != count)
+    {
+        return Err(format!(
+            "{count} targets need one name each, got {}",
+            json!(names)
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn sample_name(id: &Value) -> Result<String> {
+    match id {
+        Value::String(name) => Ok(name.clone()),
+        Value::Number(n) if !n.is_f64() => Ok(n.to_string()),
+        _ => match id.as_f64() {
+            Some(x) if x.abs() >= EXACT => {
+                Err("sample_ids at or above 2^53 need exact integers or text".into())
+            }
+            Some(x) if x.fract() == 0.0 => Ok((x as i64).to_string()),
+            _ => Err("sample_ids must be text or whole numbers".into()),
+        },
+    }
+}
+
+pub(crate) fn task_name(task: &str) -> Result<&'static str> {
+    match task.to_ascii_lowercase().as_str() {
+        "regression" | "reg" => Ok("regression"),
+        "binary" | "binary_classification" => Ok("binary"),
+        "multiclass" | "multiclass_classification" => Ok("multiclass"),
+        "classification" | "clf" => Ok("classification"),
+        _ => Err(format!("Unknown task_type '{task}': write 'regression', 'binary', 'multiclass' or 'classification'")),
+    }
 }
 
 /// Names for a prediction, also when the estimator returns them in its metadata.
@@ -561,7 +596,7 @@ impl DatasetRows {
     fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
             let (name, _) = self.metadata.get_key_value("sample_id")?;
-            self.given_names().is_none().then_some(name)
+            self.sample_ids.is_none().then_some(name)
         })
     }
 
@@ -602,14 +637,12 @@ impl DatasetRows {
         let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
         let (names, reserved) = name_samples(metadata, &identity, measured);
         let count = measured + self.copies.len();
-        if let Some(names) = &self.sample_ids {
-            if names.len() != count {
-                return Err(unnamed_rows(count, names.len()));
-            }
-        }
-        let Some(own) = self.given_names() else {
+        let Some(own) = &self.sample_ids else {
             return Ok((names, reserved));
         };
+        if own.len() != count {
+            return Err(unnamed_rows(count, own.len()));
+        }
         let empty = |name: &Value| py_str_scalar(name).trim().is_empty() || name.is_null();
         let own = &own[..measured];
         let unnamed = own.iter().filter(|name| empty(name)).count();
@@ -617,7 +650,7 @@ impl DatasetRows {
             let of = own.len();
             return Err(format!("{unnamed} of {of} rows have no sample id: give one to each row, or leave `sample_ids` out"));
         }
-        let names = own.iter().map(py_str_scalar).collect::<Vec<_>>();
+        let names = own.iter().map(sample_name).collect::<Result<Vec<_>>>()?;
         let mut seen = BTreeSet::new();
         if let Some(name) = names.iter().find(|name| !seen.insert(*name)) {
             return Err(format!("the sample id {} is on several rows: each row needs its own. For several scans of one sample, name the metadata column of the samples in `repetition`", py_repr_str(name)));
@@ -707,12 +740,10 @@ impl DatasetRows {
 
     /// The task that the user declared, as a name of [`read_targets`].
     fn task(&self) -> Result<(Option<&'static str>, Option<bool>)> {
-        Ok(match self.task_type.as_deref() {
-            None => (None, None),
-            Some("regression") => (Some("regression"), Some(false)),
-            Some("binary") => (Some("binary"), Some(true)),
-            Some("multiclass" | "classification") => (Some("multiclass"), Some(true)),
-            Some(other) => return Err(format!("Unknown task_type '{other}': write 'regression', 'binary', 'multiclass' or 'classification'")),
+        let task = self.task_type.as_deref().map(task_name).transpose()?;
+        Ok(match task {
+            Some("classification") => (Some("multiclass"), Some(true)),
+            other => (other, other.map(|task| task != "regression")),
         })
     }
 
@@ -879,7 +910,7 @@ impl DatasetRows {
                 .get("sample_ids")
                 .and_then(Value::as_array)
                 .map(Vec::as_slice),
-            _ => self.given_names(),
+            _ => self.sample_ids.as_deref(),
         };
         let column = self.metadata.get("sample_id").and_then(Value::as_array);
         if let (Some(names), Some(cells)) = (explicit, column) {
@@ -945,7 +976,7 @@ impl DatasetRows {
             if *row >= measured {
                 return Err(format!("The copy {number} copies the row {row}, and the last row that is no copy is {}", measured.saturating_sub(1)));
             }
-            let name = format!("{}:copy{number}", ids[*row]);
+            let name = crate::dataset_view::copy_name(&ids[*row], number);
             if known.contains(&name) {
                 return Err(format!(
                     "The sample name {} is the one that a copy of a row gets: write another one.",
@@ -1015,17 +1046,11 @@ impl DatasetRows {
                 y["dtype"] = json!("float32");
             }
             version = if known { 1 } else { 2 };
-            let names = self.target_names.iter().collect::<BTreeSet<_>>();
+            check_target_names(&self.target_names, self.targets.len())?;
             data["target_names"] = match (self.target_names.len(), self.targets.len()) {
                 (0, 1) => json!(["y"]),
                 (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
-                (given, count) if given == count && names.len() == count => {
-                    json!(self.target_names)
-                }
-                (_, count) => {
-                    let names = json!(self.target_names);
-                    return Err(format!("{count} targets need one name each, got {names}"));
-                }
+                _ => json!(self.target_names),
             };
             (data["y"], data["target_mask"]) = (y, mask);
         }
@@ -1049,7 +1074,7 @@ impl DatasetRows {
             own.map(|(name, row)| row.as_str().unwrap_or(name).to_string())
                 .collect()
         });
-        let folds = self.write_folds(&rows, &ids)?;
+        let folds = self.write_folds(&rows, &ids, numbered)?;
         data["sample_ids"] = json!(ids);
         let mut record = json!({
             "schema": format!("nirs4all.dataset.v{version}"), "schema_version": version, "dataset": data,
@@ -1095,26 +1120,12 @@ impl DatasetRows {
         })
     }
 
-    /// The names that the user gave to the rows, copies included, or None when they only count the rows.
-    fn given_names(&self) -> Option<&[Value]> {
-        let names = self.sample_ids.as_deref()?;
-        let measured = names.len().saturating_sub(self.copies.len());
-        let counted = names[..measured]
-            .iter()
-            .enumerate()
-            .all(|(row, name)| name.as_u64() == Some(row as u64));
-        (!counted).then_some(names)
-    }
-
     /// The declared folds with the names of the record. A fold without validation rows is left out.
-    fn write_folds(&self, rows: &[usize], ids: &[String]) -> Result<Vec<Value>> {
-        let given = self.sample_ids.as_deref();
-        let given =
-            |row: &usize| given.map_or_else(|| row.to_string(), |names| names[*row].to_string());
-        let own = ids.iter().map(|name| (json!(name).to_string(), name));
-        // What the user wrote goes before the name that the record has.
-        let names = own.chain(rows.iter().map(given).zip(ids));
-        let names = names.collect::<HashMap<_, _>>();
+    fn write_folds(&self, rows: &[usize], ids: &[String], numbered: bool) -> Result<Vec<Value>> {
+        let mut names = ids.iter().cloned().zip(ids).collect::<HashMap<_, _>>();
+        if numbered {
+            names.extend(rows.iter().map(usize::to_string).zip(ids));
+        }
         let folds = self
             .folds
             .iter()
@@ -1122,7 +1133,7 @@ impl DatasetRows {
             .enumerate();
         let folds = folds.map(|(number, fold)| {
             let (train, held) = fold.sides();
-            let known = |row: &Value| names.get(&row.to_string());
+            let known = |row: &Value| names.get(&py_str_scalar(row));
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
             if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
                 let count = lost.map(Value::to_string).collect::<BTreeSet<_>>().len();

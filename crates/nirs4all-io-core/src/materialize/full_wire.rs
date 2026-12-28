@@ -4,7 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{json, Value};
 
 use super::assemble::{
-    AssembledDataset, IdentityProvenance, PartitionBlock, ASSEMBLED_DATASET_VERSION,
+    AssembledDataset, FoldProvenance, IdentityProvenance, PartitionBlock, ASSEMBLED_DATASET_VERSION,
 };
 use super::frame::{Cell, Column, Frame, Matrix};
 use super::numeric::decode_hex;
@@ -90,7 +90,7 @@ fn read_targets(value: &Value, block: &mut PartitionBlock) -> Result<()> {
                 matrix.validity = codes.iter().map(Option::is_some).collect();
                 block.y_categorical.insert(
                     name.clone(),
-                    json!({"categories": known, "source_dtype": null}),
+                    json!({"categories": known, "source_dtype": column["block"]["precision"]["source_dtype"]}),
                 );
                 matrix
             }
@@ -109,6 +109,13 @@ fn read_targets(value: &Value, block: &mut PartitionBlock) -> Result<()> {
     };
     let data = places().map(|(row, column)| column.data[row]).collect();
     let mut matrix = Matrix::new(data, block.n_samples, read.len());
+    if let Some((_, numeric)) = columns
+        .iter()
+        .zip(&read)
+        .find(|(column, _)| column["kind"] != "classification_string")
+    {
+        matrix.precision = numeric.precision.clone();
+    }
     matrix.validity = places().map(|(row, column)| column.validity[row]).collect();
     block.y = Some(matrix);
     Ok(())
@@ -144,7 +151,7 @@ fn read_metadata(value: &Value) -> Result<Frame> {
             .iter()
             .map(|cell| cell.is_u64() && !cell.is_i64())
             .collect();
-        let cells = cells.iter().map(|cell| match cell {
+        let values = cells.iter().map(|cell| match cell {
             Value::Null => Cell::Na,
             Value::Bool(cell) => Cell::Bool(*cell),
             Value::String(cell) => Cell::Str(cell.clone()),
@@ -155,7 +162,21 @@ fn read_metadata(value: &Value) -> Result<Frame> {
             },
         });
         let mut column =
-            Column::from_cells(&text(&column["name"]).unwrap_or_default(), cells.collect());
+            Column::from_cells(&text(&column["name"]).unwrap_or_default(), values.collect());
+        use crate::infer::table::{ColDtype, NumericKind};
+        if cells.iter().all(Value::is_null) {
+            column.dtype = ColDtype::String;
+            column.numeric_kind = NumericKind::NonNumeric;
+        } else if column.dtype == ColDtype::String
+            && cells.iter().all(|v| v.is_null() || v.is_number())
+        {
+            column.dtype = ColDtype::Numeric;
+            column.numeric_kind = if cells.iter().any(Value::is_f64) {
+                NumericKind::Float
+            } else {
+                NumericKind::NonFloatNumeric
+            };
+        }
         column.numeric_text = large;
         columns.push(column);
     }
@@ -240,7 +261,13 @@ impl DatasetPackage {
             n_sources: full["n_sources"].as_u64().unwrap_or_default() as usize,
             blocks,
             folds: folds.collect::<Result<_>>()?,
-            fold_provenance: vec![],
+            fold_provenance: list(&full["fold_provenance"])
+                .iter()
+                .map(|fold| FoldProvenance {
+                    train_observation_ids: texts(&fold["train_observation_ids"]),
+                    validation_observation_ids: texts(&fold["validation_observation_ids"]),
+                })
+                .collect(),
             repetition: text(&full["repetition"]),
             identity: IdentityProvenance {
                 source_ids: texts(&identity["source_ids"]),
@@ -257,5 +284,68 @@ impl DatasetPackage {
                 .map(|(name, found)| (name.clone(), found.clone()))
                 .collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_wire_metadata_keeps_the_cells_and_their_type() {
+        for (values, label) in [
+            (json!([9007199254740993_i64, null]), "numeric"),
+            (json!([9007199254740993_i64, 1.5]), "numeric"),
+            (json!([u64::MAX, null]), "numeric"),
+            (json!([true, false]), "bool"),
+            (json!([true, null]), "string"),
+            (json!(["a", null]), "string"),
+            (json!([1.5, null]), "numeric"),
+            (json!([null, null]), "string"),
+            (json!([9007199254740993_i64, "x"]), "string"),
+            (json!([9007199254740993_i64, 2]), "numeric"),
+        ] {
+            let frame =
+                read_metadata(&json!({"n_rows":2,"columns":[{"name":"m","values":values}]}))
+                    .unwrap();
+            let column = &frame.columns[0];
+            let cells: Value = column
+                .values
+                .iter()
+                .enumerate()
+                .map(|(i, cell)| super::super::frame::metadata_cell_value(column, i, cell))
+                .collect();
+            assert_eq!(cells, values);
+            assert_eq!(column.dtype.label(), label, "{values}");
+        }
+    }
+
+    #[test]
+    fn full_wire_keeps_fold_provenance() {
+        let full = json!({"assembled_schema_version":3,"folds":[[[0],[1]]],"fold_provenance":[{"train_observation_ids":["O1"],"validation_observation_ids":["O2"]}]});
+        let package = DatasetPackage::from_full_value(&full).unwrap();
+        assert_eq!(
+            package.to_summary_value()["fold_provenance"],
+            full["fold_provenance"]
+        );
+    }
+
+    #[test]
+    fn full_wire_carries_the_source_dtype_of_each_target() {
+        let mut numbers = Matrix::new(vec![1.0], 1, 1);
+        numbers.precision =
+            super::super::numeric::PrecisionRecord::select(Some("float32"), None).unwrap();
+        let data = json!({"y_headers":["class","mass"],"y":{"columns":[
+            {"name":"class","kind":"classification_string","block":{"data_bytes_hex":"010000000000000061","dtype":"string-label",
+                "n_rows":1,"n_cols":1,"validity":[true],"precision":{"source_dtype":"object"}}},
+            {"name":"mass","kind":"numeric","block":numbers.full_value()}
+        ]}});
+        let mut block = PartitionBlock {
+            n_samples: 1,
+            ..Default::default()
+        };
+        read_targets(&data, &mut block).unwrap();
+        assert_eq!(block.y_categorical["class"]["source_dtype"], "object");
+        assert_eq!(block.y.unwrap().precision, numbers.precision);
     }
 }

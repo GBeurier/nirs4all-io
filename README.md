@@ -37,7 +37,9 @@ operations and limits. [Contributing](CONTRIBUTING.md) covers development. See [
 
 `nirs4all_io.public_dataset.dataset` accepts named host arrays or a versioned
 `nirs4all.dataset.v1` record, preserving sample IDs, observation origins,
-partitions and fixed folds. JSON/YAML input and portable numeric storage use the
+partitions and fixed folds. IO reads JSON and YAML in every binding. In a YAML
+configuration, `name: 001` keeps the leading zeros and a repeated key is refused.
+JSON/YAML input and portable numeric storage use the
 same validation and content-byte contract as Rust and JavaScript.
 
 ```python

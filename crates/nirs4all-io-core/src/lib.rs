@@ -22,6 +22,7 @@ pub mod fold_rows;
 pub mod infer;
 pub mod materialize;
 pub mod multimodal_import;
+pub mod provider;
 pub mod public_dataset;
 pub mod pyfmt;
 pub mod rectangular_projection;

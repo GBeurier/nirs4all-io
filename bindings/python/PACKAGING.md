@@ -12,12 +12,8 @@ import is `nirs4all_io` and the binding crate is `nirs4all-io-py`. The developme
 oracle is the `nirs4all-io-oracle` distribution and uses the same Python import,
 so install the two distributions in separate environments.
 
-Maintain `multimodal.py`, `multimodal_runtime.py`, `provider.py`,
-`provider_adapters.py` and `ragged.py` under `src/nirs4all_io/`. Regenerate the
-wheel snapshots with `python scripts/sync_python_host_modules.py --write`
-from the repository root and commit the updated files. The check without
-`--write` verifies exact bytes. Both source archives ship regular files in their
-own package trees, so imports and builds start from a self-contained checkout.
+The modules of the binding call the Rust library. The modules under `src/nirs4all_io/` are the oracle,
+which only the parity tests use.
 
 The SpectroDataset adapter imports the `nirs4all` SDK when called with
 `load(..., target="spectrodataset")`. Importing `nirs4all_io` loads neither the

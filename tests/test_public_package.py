@@ -467,7 +467,7 @@ def test_public_object_cap_coordinate_cap_and_class_cap_stay_while_typed_integer
     assert [float(v) for v in _feature(generic).matrix.values.ravel()] == [float(2**53), float(2**54)]
     package = nio.matrix_dataset_package(typed, "nir")
     assert _feature(package).matrix.values[0, 0] == float(2**53) and _feature(package).matrix.precision.source_dtype == "int64"
-    with pytest.raises(NumericContractError, match="portable integer"):
+    with pytest.raises(NumericContractError, match="not exact in every language"):
         nio.matrix_dataset_package(_dataset(y=np.array([2**53, 0, 0, 1], dtype=np.int64), task_type="classification"), "nir")
 
 

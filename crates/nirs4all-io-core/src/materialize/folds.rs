@@ -28,7 +28,8 @@ pub fn parse_fold_str(text: &str, fmt: &str) -> Result<Vec<Fold>, SpecError> {
                 .map_err(|e| SpecError::new(format!("fold JSON: {e}")))?,
         ),
         "yaml" | "yml" => parse_json(
-            &yaml_serde::from_str(text).map_err(|e| SpecError::new(format!("fold YAML: {e}")))?,
+            &crate::canonical_json::parse_yaml_value(text)
+                .map_err(|e| SpecError::new(format!("fold YAML: {e}")))?,
         ),
         "txt" => parse_txt(text),
         other => Err(SpecError::new(format!(

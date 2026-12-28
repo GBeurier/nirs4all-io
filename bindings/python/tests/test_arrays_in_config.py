@@ -58,8 +58,8 @@ class _Dataset:
     def __init__(self, name):
         self.samples, self.targets = [], []
 
-    def add_samples(self, x, selector, headers=None, header_unit=None):
-        self.samples.append((selector["partition"], x.tolist(), headers))
+    def add_samples(self, x, selector, wavelengths=None, unit=None):
+        self.samples.append((selector["partition"], x.tolist(), wavelengths))
 
     def add_targets(self, y):
         self.targets.append(y.ravel().tolist())
