@@ -991,3 +991,17 @@ fn a_view_accepts_the_short_and_long_task_names() {
         assert_eq!(d.ask("summary", &json!({})).unwrap()["task_type"], name);
     }
 }
+
+#[test]
+fn signal_request_keeps_the_requested_confidence() {
+    use nirs4all_io_core::dataset_view::signal_request;
+    for (info, threshold) in [
+        (json!({}), 0.7),
+        (json!({"confidence_threshold":0.35}), 0.35),
+    ] {
+        assert_eq!(
+            signal_request(&info)["operation"]["params"]["confidence_threshold"],
+            threshold
+        );
+    }
+}

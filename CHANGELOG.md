@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Signal detection accepts a confidence threshold for a matrix and keeps the default of 0.7 for datasets.
 - Stacked files take column names from the first file with a header. IO warns which files it reads by position. Joining columns beside named ones gives each unnamed column a name such as `column_1`.
 - RESULT-CHANGES IO matches bands and targets by name, including explicit digits. Default pandas and R columns match training labels such as `1, 0`, `y1, y0` or `V2, V1` by number. If training columns had no names, these labels on new rows also match by number. Bare arrays and headerless files keep their positions.
 - A variation file takes the bands of its parent when they are the same numbers written in another way: `1100.0` or `X1100` for `1100`.

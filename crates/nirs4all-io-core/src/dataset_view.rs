@@ -583,7 +583,6 @@ impl DatasetView {
                     .collect())
             }
             "source" => Ok(json!(self.source(src)?)),
-            "signal_types" => Ok(json!(SIGNALS)),
             "signal" => {
                 let source = self.source(src)?;
                 let forced = self.forced[src];
@@ -597,9 +596,7 @@ impl DatasetView {
                 }
                 let position = self.positions(&json!({"partition":"train"}), true, false)?;
                 if position.is_empty() || source.shape.1 == 0 {
-                    return Ok(
-                        json!({"signal":"unknown","detect":false,"confidence":0.0,"reason":"Empty data"}),
-                    );
+                    return Ok(empty_signal());
                 }
                 let bands =
                     band_positions(source.headers.as_deref().unwrap_or_default()).filter(|v| {
@@ -1302,6 +1299,10 @@ pub fn dataset_view(mut request: Value) -> Result<Value> {
     }
 }
 
+fn empty_signal() -> Value {
+    json!({"signal":"unknown","detect":false,"confidence":0.0,"reason":"Empty data"})
+}
+
 /// Arguments of the Methods procedure for the selected training spectra.
 pub fn signal_request(info: &Value) -> Value {
     let ids = info["position"]
@@ -1310,11 +1311,15 @@ pub fn signal_request(info: &Value) -> Value {
         .flatten()
         .map(|i| i.to_string())
         .collect::<Vec<_>>();
+    if info["cols"] == 0 || info["rows"] == 0 {
+        return empty_signal();
+    }
+    let threshold = info["confidence_threshold"].as_f64().unwrap_or(0.7);
     json!({
         "sample_ids": ids, "cols": info["cols"], "axis": info["bands"],
         "operation": {
             "method_id": "utilities.signal_type_detector",
-            "params": {"include_reason": true, "confidence_threshold": 0.7, "wavelength_unit": info["unit"]}
+            "params": {"include_reason": true, "confidence_threshold": threshold, "wavelength_unit": info["unit"]}
         }
     })
 }
@@ -1344,6 +1349,6 @@ pub fn signal_result(outputs: &Value) -> Result<Value> {
     let confidence = field("confidence")?["value"]
         .as_f64()
         .ok_or("Expected a numeric confidence")?;
-    let signal = known_signal(SIGNALS.get(code).ok_or("Unknown signal type")?, confidence);
+    let signal = SIGNALS.get(code).ok_or("Unknown signal type")?;
     Ok(json!({"signal":signal,"confidence":confidence,"reason":field("reason")?["values"][0]}))
 }
