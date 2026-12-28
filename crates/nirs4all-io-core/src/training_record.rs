@@ -137,10 +137,15 @@ pub(crate) fn column_order(
     Err(format!("The {what} {given:?} do not match {known:?}"))
 }
 
-/// Whether nobody named these targets: IO numbers those of an array.
-fn numbered_targets(names: &[String]) -> bool {
-    let mut each = names.iter().enumerate();
-    names == ["y"] || each.all(|(at, name)| *name == format!("y{at}"))
+/// IO counts array targets as y0, y1, ... and pandas counts them from 0.
+pub(crate) fn numbered_targets(names: &[String]) -> bool {
+    let counts = |prefix: &str| {
+        names
+            .iter()
+            .enumerate()
+            .all(|(at, name)| *name == format!("{prefix}{at}"))
+    };
+    names == ["y"] || counts("y") || counts("")
 }
 
 /// The column of a dataset for each of the `wanted` targets. The names say it. Beside targets that

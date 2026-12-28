@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- IO keeps band and target names such as `0` and `1` when reading files and pandas tables. A table without headers keeps its column order.
 - A sample selector can read a copy by its own name, including its spectrum and the target and metadata of its original.
 - Python keeps missing group and sample labels, targets and metadata from masked arrays and pandas. A configuration refuses misplaced array settings such as `wavelengths`.
 - Dataset records keep measured numbers beside class labels and store booleans as 0 or 1. Numeric table headings give wavelengths in nm. Creation and append check names and exact sample IDs.

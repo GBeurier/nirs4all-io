@@ -145,11 +145,16 @@ pub(crate) fn tables(
     let mut total_cells = 0_u64;
     for frame in frames.try_iter()? {
         let frame = frame?;
+        let numbered = frame.contains("named")? && !frame.get_item("named")?.extract::<bool>()?;
+        let table = |columns| Frame {
+            numbered,
+            ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
+        };
         if let Ok(data) = frame.get_item("float64") {
             let name: String = frame.get_item("name")?.extract()?;
             let names: Vec<String> = frame.get_item("columns")?.extract()?;
             let dtype = frame.get_item("source_dtype")?.extract()?;
-            let table = number_table(data.extract()?, &names, dtype, limits)?;
+            let table = table(number_columns(data.extract()?, &names, dtype, limits)?);
             sources.push(InMemorySource {
                 name,
                 payload: SourcePayload::Frame(table),
@@ -209,19 +214,19 @@ pub(crate) fn tables(
         }
         sources.push(InMemorySource {
             name: name.into(),
-            payload: SourcePayload::Frame(Frame::from_columns(columns, "index")),
+            payload: SourcePayload::Frame(table(columns)),
         });
     }
     Ok(sources)
 }
 
 /// A table from little-endian numbers, row by row. NaN is a missing cell.
-fn number_table(
+fn number_columns(
     data: &[u8],
     names: &[String],
     dtype: String,
     limits: &LoadLimits,
-) -> PyResult<Frame> {
+) -> PyResult<Vec<Column>> {
     let width = names.len();
     if width == 0 || !data.len().is_multiple_of(8 * width) {
         return Err(PyValueError::new_err("memory frame is not rectangular"));
@@ -242,13 +247,12 @@ fn number_table(
             value => Ok(Cell::Float(value)),
         }
     };
-    let columns: PyResult<Vec<Column>> = names
+    names
         .iter()
         .enumerate()
         .map(|(column, name)| {
             let cells: PyResult<Vec<Cell>> = (0..rows).map(|row| cell(row, column)).collect();
             Ok(Column::from_cells(name, cells?).with_source_dtype(Some(dtype.clone())))
         })
-        .collect();
-    Ok(Frame::from_columns(columns?, "index"))
+        .collect()
 }

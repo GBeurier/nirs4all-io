@@ -68,6 +68,7 @@ fn read_targets(value: &Value, block: &mut PartitionBlock) -> Result<()> {
         .filter_map(|column| text(&column["name"]))
         .collect::<Vec<_>>();
     block.y_headers = texts(&value["y_headers"]);
+    block.numbered_targets = value["y"]["numbered"] == true;
     if names != block.y_headers {
         return Err("SpectroDataset target shape differs from its header/row layout".into());
     }

@@ -1224,7 +1224,7 @@ impl DatasetView {
                             "targets",
                             &next.rows.target_names,
                             &names,
-                            |_| false,
+                            crate::training_record::numbered_targets,
                         )?;
                     }
                     if let Some(order) = &order {
