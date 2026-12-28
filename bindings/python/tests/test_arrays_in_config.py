@@ -267,3 +267,33 @@ def test_named_arrays_give_the_same_record_as_declared_buffers():
     expected = nio.dataset_item(*nio.load_rows(matrices=[X], rows=rows))
     for data in ({"X": X, "y": y}, {"train_x": X, "train_y": y}):
         np.testing.assert_equal(nio.dataset_item(*nio.load_rows(data)), expected)
+
+
+def test_numeric_titles_of_every_frame_are_wavelengths():
+    pytest.importorskip("nirs4all.data")
+    first, second = (pd.DataFrame(np.arange(8.0).reshape(4, 2), columns=names) for names in ([1100, 1120], [1300, 1310]))
+    y = np.arange(4.0)
+    for config in (
+        {"X": first, "y": y}, {"X": [first, second], "y": y}, {"train_x": first, "train_y": y}, {"train_x": [first, second], "train_y": y},
+        {"X": first, "y": y, "global_params": {"na_policy": "remove_sample"}},
+    ):
+        dataset = nio.load(config, target="spectrodataset")
+        assert [dataset.bands("nm", src=source).tolist() for source in range(dataset.n_sources)] == [[1100, 1120], [1300, 1310]][:dataset.n_sources]
+    declared = nio.load({"X": first, "y": y, "global_params": {"header_unit": "cm-1"}}, target="spectrodataset")
+    assert declared.header_unit(0) == "cm-1"
+    dated = nio.load({"X": first.to_numpy(), "y": y, "metadata": pd.DataFrame({"2024": y})}, target="spectrodataset")
+    assert dated.header_unit(0) is None
+
+
+def test_sources_as_lists_of_rows():
+    x, z = np.arange(8.0).reshape(4, 2), np.arange(12.0).reshape(4, 3)
+    for lists, arrays in (({"X": [x.tolist(), z.tolist()]}, {"X": [x, z]}), ({"train_x": [x.tolist(), z.tolist()]}, {"train_x": [x, z]})):
+        found, expected = (_blocks({**config, "y" if "X" in config else "train_y": x[:, 0]})["train"].X for config in (lists, arrays))
+        for one, other in zip(found, expected, strict=True):
+            np.testing.assert_array_equal(one, other)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64", "int64"])
+def test_whole_targets_keep_their_type(dtype):
+    y = np.arange(4, dtype=dtype)
+    assert nio.to_dataset_package((np.arange(8.0).reshape(4, 2), y)).to_assembled().blocks["train"].y.dtype == dtype

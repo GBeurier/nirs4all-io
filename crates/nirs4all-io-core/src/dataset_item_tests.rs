@@ -314,17 +314,9 @@ fn array_tables_follow_the_split_in_row_order() {
 }
 
 #[test]
-fn array_tables_keep_configured_units_and_check_metadata_lengths() {
-    let mut input = json!({"shape":[2,2],"named":true,"keys":[], "headers":["1100","1200"], "metadata":{"leaf":2}});
-    assert_eq!(
-        array_config(&input).unwrap()["train_x_params"]["header_unit"],
-        "nm"
-    );
-    input["keys"] = json!(["global_params"]);
-    assert!(array_config(&input)
-        .unwrap()
-        .get("train_x_params")
-        .is_none());
+fn array_tables_check_metadata_lengths() {
+    let mut input = json!({"shape":[2,2],"named":true,"keys":[],"metadata":{"leaf":2}});
+    assert!(array_config(&input).is_ok());
     input["metadata"]["leaf"] = json!(1);
     assert!(array_config(&input).unwrap_err().contains("leaf"));
 }

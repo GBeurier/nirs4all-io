@@ -3,6 +3,7 @@
 //! configuration, or the arrays of the host.
 use std::path::{Component, Path, PathBuf};
 
+use nirs4all_io_core::bands::undeclared_positions;
 use nirs4all_io_core::canonical_json::{parse_json_value, parse_yaml_value};
 use nirs4all_io_core::dataset_item::{
     dataset_item, declare_over, declared_rows, DatasetItem, Matrix, ARRAY_NAME,
@@ -124,10 +125,17 @@ fn table_source(
     numbered: bool,
     counted: bool,
 ) -> InMemorySource {
+    let names = columns.iter().map(|column| column.name.clone());
+    let unit = match numbered {
+        true => "index",
+        // The numeric titles of a table in memory are wavelengths.
+        false if undeclared_positions(&names.collect::<Vec<_>>()).is_some() => "nm",
+        false => "text",
+    };
     let table = Frame {
         numbered,
         counted,
-        ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
+        ..Frame::from_columns(columns, unit)
     };
     InMemorySource {
         name,

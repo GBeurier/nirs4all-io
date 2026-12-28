@@ -59,13 +59,6 @@ pub fn array_config(input: &Value) -> Result<Value> {
     if !metadata.is_null() {
         config["train_group"] = json!("<train_group>");
     }
-    if !has("train_x_params") && !has("global_params") && !input["headers"].is_null() {
-        let names = serde_json::from_value::<Vec<String>>(input["headers"].clone())
-            .map_err(|e| e.to_string())?;
-        if crate::bands::undeclared_positions(&names).is_some() {
-            config["train_x_params"] = json!({"header_unit":"nm"});
-        }
-    }
     if !bare {
         return Ok(config);
     }

@@ -948,7 +948,8 @@ fn load_source_frame_mem(
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
-        });
+        })
+        .or_else(|| super::loaders::is_wavelength(&header_unit).then(|| header_unit.clone()));
     let signal = params.signal_type.map(|s| s.value().to_string());
     let names: Vec<String> = matched
         .iter()

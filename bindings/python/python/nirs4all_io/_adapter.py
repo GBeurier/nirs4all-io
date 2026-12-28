@@ -54,8 +54,9 @@ def _decode_targets(y: dict[str, Any]) -> np.ndarray:
             result[:, index] = column[:, 0]
         return result
     table = np.concatenate(columns, axis=1)
-    # Class numbers stay whole numbers: a model then predicts 7, not 7.0.
-    whole = bool(np.all(np.isfinite(table) & (np.trunc(table) == table) & (np.abs(table) <= 2**53)))
+    # Class numbers stay whole numbers: a model then predicts 7, not 7.0. Numbers given as floats stay floats.
+    floats = any(str(column["block"]["precision"]["source_dtype"]).startswith("float") for column in y["columns"])
+    whole = not floats and bool(np.all(np.isfinite(table) & (np.trunc(table) == table) & (np.abs(table) <= 2**53)))
     return table.astype(np.int64) if whole else table
 
 

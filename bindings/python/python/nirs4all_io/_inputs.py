@@ -58,8 +58,8 @@ def named_arrays(value: Any, *, package: bool = False) -> tuple[Any, dict[str, A
         if "X" not in value and not isinstance(x, np.ndarray):
             return value, {}
         config = {{"Y": "y", "meta": "metadata"}.get(key, key): item for key, item in value.items() if key not in {"X", "x"}}
-        if isinstance(x, tuple):
-            x = list(x)
+        if isinstance(x, (list, tuple)):
+            x = [as_matrix(source) for source in x]
     else:
         items = value if isinstance(value, tuple) else (value,)
         if not items or not isinstance(x := as_matrix(items[0]), np.ndarray):
@@ -92,7 +92,7 @@ def named_arrays(value: Any, *, package: bool = False) -> tuple[Any, dict[str, A
     first = x[0] if isinstance(x, list) and x else x
     declared = array_config({
         "named": isinstance(value, Mapping), "package": package, "matrix": isinstance(x, np.ndarray),
-        "keys": list(config), "shape": np.shape(first), "headers": column_names(x),
+        "keys": list(config), "shape": np.shape(first),
         "targets": None if y is None else np.shape(y), "target_headers": column_names(y),
         "split": None if split is None else np.asarray(split).tolist(),
         "metadata": {key: len(cells) for key, cells in table.items()} or None, "conflicting_groups": conflict,
@@ -127,7 +127,8 @@ def name_tables(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
     tables: dict[str, Any] = {}
 
     def named(value: Any, place: str) -> Any:
-        if place.endswith(("_x", "_y", ".input")):
+        # `train_x.1` is the second source of `train_x`.
+        if place.rstrip(".0123456789").endswith(("_x", "_y", ".input")):
             value = as_matrix(value)
         if place.endswith("_y") and isinstance(value, list) and value and isinstance(value[0], (bool, float, int)):
             value = exact_array(value)
