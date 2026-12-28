@@ -290,14 +290,22 @@ pub(super) fn assemble_block(
         .cloned()
         .collect();
     if !target_cols.is_empty() {
+        let numbered = |col: &String| tables[&role_cols[col].1].df.numbered;
+        block.numbered_targets = target_cols.iter().all(numbered);
+        let unnamed = |col| !block.numbered_targets && numbered(col);
         let mut counts = HashMap::new();
         for col in &target_cols {
-            *counts.entry(&native_cols[col]).or_insert(0usize) += 1;
+            if !unnamed(col) {
+                *counts.entry(&native_cols[col]).or_insert(0usize) += 1;
+            }
         }
         let target_headers: Vec<String> = target_cols
             .iter()
-            .map(|col| {
-                if counts[&native_cols[col]] == 1 {
+            .enumerate()
+            .map(|(place, col)| {
+                if unnamed(col) {
+                    format!("column_{place}")
+                } else if counts[&native_cols[col]] == 1 {
                     native_cols[col].clone()
                 } else {
                     col.clone()
@@ -378,9 +386,6 @@ pub(super) fn assemble_block(
         let mut matrix = column_stack(&y_cols);
         matrix.precision = precision;
         block.y = Some(matrix);
-        block.numbered_targets = target_cols
-            .iter()
-            .all(|c| tables[&role_cols[c].1].df.numbered);
         block.y_headers = target_headers;
         block.y_categorical = cats;
     }

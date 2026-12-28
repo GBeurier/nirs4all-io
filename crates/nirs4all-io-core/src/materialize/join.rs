@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::bands::{partition_columns, FileBands};
 use crate::spec::enums::{Cardinality, Coverage, Role};
 use crate::spec::SpecError;
 
@@ -43,21 +44,29 @@ fn require_columns(frame: &Frame, cols: &[String], where_: &str) -> Result<(), S
     Ok(())
 }
 
-/// Use the first table's labels for the join. A column number assigned by a reader
-/// must never take precedence over a column's position.
-pub(super) fn align_samples(frames: &mut [Frame], role: Role) -> Result<Vec<String>, SpecError> {
-    use crate::bands::{partition_columns, FileBands};
-
-    let (first, rest) = frames.split_first_mut().unwrap();
-    let mut warnings = Vec::new();
-    let bands = |table: &Frame| FileBands {
+pub(super) fn file_bands(table: &Frame) -> FileBands {
+    FileBands {
         names: table.column_names(),
         named: !table.numbered,
         ..Default::default()
-    };
-    let trained = bands(first);
-    for frame in rest {
-        let given = bands(frame);
+    }
+}
+
+/// Stack in input order, using the first file with a header to name the columns.
+pub(super) fn align_samples(
+    frames: &mut [Frame],
+    role: Role,
+    files: &[&super::assemble::InMemorySource],
+) -> Result<Vec<String>, SpecError> {
+    let first = frames.iter().position(|f| !f.numbered).unwrap_or(0);
+    let mut warnings = Vec::new();
+    let mut unnamed = Vec::new();
+    let trained = file_bands(&frames[first]);
+    for (i, frame) in frames.iter_mut().enumerate() {
+        if i == first {
+            continue;
+        }
+        let given = file_bands(frame);
         let order = match role {
             Role::Targets => crate::training_record::target_columns(
                 trained.labels(),
@@ -69,11 +78,16 @@ pub(super) fn align_samples(frames: &mut [Frame], role: Role) -> Result<Vec<Stri
             Role::Features => {
                 let (columns, told) = partition_columns(&trained, &given, "concat_samples")
                     .map_err(SpecError::new)?;
-                warnings.extend(told);
+                if given.named {
+                    warnings.extend(told);
+                }
                 columns
             }
             _ => continue, // Mixed tables use the schema union below.
         };
+        if trained.named && !given.named {
+            unnamed.push(files[i].name.as_str());
+        }
         let mut columns = frame.columns.drain(..).map(Some).collect::<Vec<_>>();
         frame.columns = order
             .into_iter()
@@ -84,6 +98,13 @@ pub(super) fn align_samples(frames: &mut [Frame], role: Role) -> Result<Vec<Stri
                 column
             })
             .collect();
+    }
+    if !unnamed.is_empty() {
+        warnings.push(format!(
+            "{}: columns have no names and are read by position in the order of {}",
+            unnamed.join(", "),
+            files[first].name
+        ));
     }
     Ok(warnings)
 }
@@ -168,7 +189,7 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
     }
     (
         Frame {
-            numbered: frames[0].numbered,
+            numbered: frames.iter().all(|f| f.numbered),
             ..Frame::from_columns(columns, &frames[0].header_unit)
         },
         origins,

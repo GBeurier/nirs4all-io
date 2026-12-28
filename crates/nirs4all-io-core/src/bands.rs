@@ -443,10 +443,15 @@ fn take_columns(values: &mut Value, axes_before: usize, columns: &[usize]) {
 /// [`training_columns`].
 ///
 /// A spectrum and a table of numbers are the same matrix, and take the form of the training.
+/// For display, keep the labels of the new rows when the training had none.
 ///
 /// # Errors
 /// Those of [`training_columns`]. The source is then unchanged.
-pub fn take_training_bands(source: &mut Value, schema: &Value) -> DatasetResult<Vec<String>> {
+pub fn take_training_bands(
+    source: &mut Value,
+    schema: &Value,
+    display: bool,
+) -> DatasetResult<Vec<String>> {
     let rank = |of: &Value| of["axes"].as_array().map_or(0, Vec::len);
     if source["source_kind"] == "ragged_series" || rank(source) != rank(schema) {
         return Ok(Vec::new());
@@ -459,7 +464,7 @@ pub fn take_training_bands(source: &mut Value, schema: &Value) -> DatasetResult<
     let axis = band_axis(source).unwrap_or(trained_axis).to_owned();
     let same_places = columns.iter().copied().eq(0..width(source));
     // When the training has no labels, an explanation still knows the axis of these rows.
-    if same_places && coordinates.is_null() && schema["feature_names"].is_null() {
+    if display && same_places && coordinates.is_null() && schema["feature_names"].is_null() {
         return Ok(warnings);
     }
     if !same_places {

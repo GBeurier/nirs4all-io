@@ -753,6 +753,7 @@ impl DatasetView {
             ));
         }
         let mut order = Vec::new();
+        let mut warnings = Vec::new();
         let named = sources.iter().chain(&incoming).all(|s| s.name.is_some());
         let mut places: HashMap<_, _> = incoming
             .iter()
@@ -771,18 +772,9 @@ impl DatasetView {
                 i
             };
             let new = &incoming[at];
-            let (indices, warnings) =
+            let (indices, told) =
                 training_columns(&given[at], trained.get(i).unwrap_or(&given[at]))?;
-            if new.headers.is_some()
-                && source.headers.is_some()
-                && !warnings.is_empty()
-                && indices.len() == new.shape.1
-            {
-                return Err(format!(
-                    "The new rows of source {i} have other headers {:?} than the first ones {:?}",
-                    new.headers, source.headers
-                ));
-            }
+            warnings.extend(told);
             let columns = (!indices.iter().copied().eq(0..new.shape.1)).then_some(indices);
             order.push(json!({"source":at,"columns":columns}));
         }
@@ -907,7 +899,8 @@ impl DatasetView {
         } else {
             self.inferred = None;
         }
-        Ok(json!({"order":order,"sample":new}))
+        let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
+        Ok(json!({"order":order,"sample":new,"warning":warning}))
     }
 
     fn metadata_len(&self) -> usize {

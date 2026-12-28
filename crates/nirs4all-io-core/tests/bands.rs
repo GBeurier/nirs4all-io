@@ -49,11 +49,9 @@ fn at(coordinates: &[f64], unit: Value, bands: &[usize]) -> Value {
 fn read(new: &Value, trained: &Value) -> Result<(Value, Vec<String>), String> {
     let schema = public_source_schema(trained, "nir").unwrap();
     let mut new = new.clone();
-    let warnings = take_training_bands(&mut new["dataset"]["sources"][0], &schema)?;
+    let warnings = take_training_bands(&mut new["dataset"]["sources"][0], &schema, false)?;
     let new = normalize_dataset(&new).unwrap();
-    if !schema["feature_names"].is_null() || schema["axis_coordinates"]["feature"].is_array() {
-        assert_eq!(public_source_schema(&new, "nir").unwrap(), schema);
-    }
+    assert_eq!(public_source_schema(&new, "nir").unwrap(), schema);
     let row = new["dataset"]["sources"][0]["array"]["values"][0].clone();
     Ok((row, warnings))
 }
@@ -215,7 +213,7 @@ fn columns_without_a_label_are_read_by_position() {
     let mut scans = at(&[1000.0, 1100.0], json!("nm"), &[0, 1])["dataset"]["sources"][0].take();
     let before = scans.clone();
     let training = public_source_schema(&bare(&[0, 1]), "nir").unwrap();
-    take_training_bands(&mut scans, &training).unwrap();
+    take_training_bands(&mut scans, &training, true).unwrap();
     assert_eq!(scans, before);
     let named_columns = named(&["x0", "x1", "x2", "x3", "x4"], &ALL);
     let schema = |record: &Value| public_source_schema(record, "nir").unwrap();
@@ -300,6 +298,12 @@ fn a_test_file_gives_the_bands_of_the_training_file() {
         (file(&NM, &[3]), file(&NM, &[]), vec![0, 1, 2, 4], false),
         (file(&NM, &[3]), file(&turned, &[]), vec![4, 3, 2, 0], false),
         (file(&NM, &[3]), file(&short, &[]), vec![0, 1, 2, 3], false),
+        (
+            unnamed(&[]),
+            file(&["1", "0", "2", "3", "4"], &[]),
+            vec![1, 0, 2, 3, 4],
+            false,
+        ),
         (unnamed(&[3]), unnamed(&[]), vec![0, 1, 2, 4], false),
         (unnamed(&[3]), unnamed(&[3]), vec![0, 1, 2, 3], false),
         (file(&NM, &[3]), file(&texts, &[3]), vec![0, 1, 2, 3], false),

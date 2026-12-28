@@ -34,6 +34,7 @@ use records::{records_to_frame, rows_to_frame};
 
 use std::collections::{HashMap, HashSet};
 
+use crate::bands::{partition_columns, FileBands};
 use crate::conventions::engine::get_stem;
 use crate::spec::dataset_spec::{
     AggregateSpec, ColumnRole, DatasetSpec, JoinSpec, LoadingParams, SourceSpec, VariationSpec,
@@ -199,6 +200,7 @@ fn input_decimal(source: &InMemorySource, params: &LoadingParams) -> char {
 
 /// Actual loaded geometry stays internal until selected feature columns are known.
 struct LoadedSource {
+    warnings: Vec<String>,
     frame: Frame,
     numeric_scope: NumericScope,
     header_unit: String,
@@ -467,6 +469,7 @@ pub const METADATA_KEYS: &str =
     "in 'metadata_columns' of the configuration or in 'metadata' beside 'target'";
 
 struct SourceTable {
+    warnings: Vec<String>,
     source_id: String,
     df: Frame,
     numeric_scope: NumericScope,
@@ -910,11 +913,30 @@ fn load_source_frame_mem(
             raw_axis = Some(axis);
         }
     }
+    let keys = key_list(&source.key).unwrap_or_default();
+    let header = frames.iter().find(|frame| !frame.numbered);
+    let counted = header.is_none();
+    let header_unit = header.unwrap_or(&frames[0]).header_unit.clone();
     let mut warnings = Vec::new();
     if source.merge == MergeMode::ConcatSamples {
-        warnings = super::join::align_samples(&mut frames, source.role)?;
+        warnings = super::join::align_samples(&mut frames, source.role, &matched)?;
+    } else if !counted && matches!(source.merge, MergeMode::ConcatFeatures | MergeMode::ByKey) {
+        // Name the joined columns before resolving collisions and decimal separators.
+        // A shared key appears once and keeps its name for each successive join.
+        let mut place = 0;
+        for (i, frame) in frames.iter_mut().enumerate() {
+            for column in &mut frame.columns {
+                if keys.contains(&column.name) {
+                    if i > 0 {
+                        continue;
+                    }
+                } else if frame.numbered {
+                    column.name = format!("column_{place}");
+                }
+                place += 1;
+            }
+        }
     }
-    let counted = frames[0].numbered;
     let raw_unit = params
         .header_unit
         .map(|unit| unit.value().to_owned())
@@ -925,7 +947,6 @@ fn load_source_frame_mem(
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         });
-    let header_unit = frames[0].header_unit.clone();
     let signal = params.signal_type.map(|s| s.value().to_string());
     let names: Vec<String> = matched
         .iter()
@@ -939,7 +960,7 @@ fn load_source_frame_mem(
             .collect::<Vec<_>>(),
         source.merge,
         &names,
-        &key_list(&source.key).unwrap_or_default(),
+        &keys,
     );
     let (df, origins): (Frame, Option<Vec<String>>) = if frames.len() == 1 {
         (frames[0].clone(), None)
@@ -947,31 +968,30 @@ fn load_source_frame_mem(
         match source.merge {
             MergeMode::ConcatSamples => {
                 let (df, origins, a) = concat_samples_with_limits(&frames, &names, tabular_limits)?;
-                warnings.extend(a.warnings);
-                audits.push(serde_json::json!({"source": source.id, "merge": a.operation, "warnings": warnings}));
+                audits.push(serde_json::json!({"source": source.id, "merge": a.operation, "warnings": a.warnings}));
                 (df, Some(origins))
             }
             MergeMode::ConcatFeatures => {
                 let (df, a) = concat_features_with_limits(
                     &frames,
                     &names,
-                    key_list(&source.key).as_deref(),
+                    (!keys.is_empty()).then_some(keys.as_slice()),
                     tabular_limits,
                 )?;
                 audits.push(serde_json::json!({"source": source.id, "merge": a.operation, "warnings": a.warnings}));
                 (df, None)
             }
             MergeMode::ByKey => {
-                let key = key_list(&source.key).ok_or_else(|| {
-                    SpecError::new(format!(
+                if keys.is_empty() {
+                    return Err(SpecError::new(format!(
                         "source '{}': merge='by_key' requires a 'key'",
                         source.id
-                    ))
-                })?;
+                    )));
+                }
                 let (df, a) = merge_by_key_with_limits(
                     &frames,
                     &names,
-                    &key,
+                    &keys,
                     Coverage::Complete,
                     tabular_limits,
                 )?;
@@ -990,7 +1010,6 @@ fn load_source_frame_mem(
     let raw_coordinates = if let Some(axis) = raw_axis {
         let coordinates = &axis["values"];
         let horizontal = matches!(source.merge, MergeMode::ConcatFeatures | MergeMode::ByKey);
-        let keys = key_list(&source.key).unwrap_or_default();
         let mut selected = Vec::new();
         for (index, frame) in frames.iter().enumerate() {
             if index > 0 && !horizontal {
@@ -1021,6 +1040,7 @@ fn load_source_frame_mem(
         None
     };
     Ok(LoadedSource {
+        warnings,
         frame: df,
         numeric_scope,
         header_unit,
@@ -1205,6 +1225,7 @@ fn build_source_table(
     options: &NumericStorageOptions,
 ) -> Result<SourceTable, SpecError> {
     let LoadedSource {
+        mut warnings,
         frame: mut df,
         numeric_scope,
         header_unit,
@@ -1347,6 +1368,7 @@ fn build_source_table(
 
     let key = key_list(&source.key);
     let variations = load_variations(
+        &mut warnings,
         source,
         spec,
         sources,
@@ -1362,6 +1384,7 @@ fn build_source_table(
         None
     };
     Ok(SourceTable {
+        warnings,
         source_id: source.id.clone(),
         df,
         numeric_scope,
@@ -1491,6 +1514,7 @@ fn read_variation_frame_mem(
     source: &SourceSpec,
     sources: &[InMemorySource],
     tabular_limits: Option<TabularReadLimits>,
+    warnings: &mut Vec<String>,
 ) -> Result<(Frame, NumericScope), SpecError> {
     let mut params = effective_params(&spec.params, &source.params);
     if !variation.params.is_empty_value() {
@@ -1509,7 +1533,11 @@ fn read_variation_frame_mem(
         .iter()
         .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
-    super::join::align_samples(&mut frames, source.role)?;
+    warnings.extend(super::join::align_samples(
+        &mut frames,
+        source.role,
+        &matched,
+    )?);
     let names: Vec<String> = (0..frames.len()).map(|i| i.to_string()).collect();
     let scope = NumericScope::inputs(
         &frames,
@@ -1533,6 +1561,7 @@ fn read_variation_frame_mem(
 
 #[allow(clippy::too_many_arguments)]
 fn load_variations(
+    warnings: &mut Vec<String>,
     source: &SourceSpec,
     spec: &DatasetSpec,
     sources: &[InMemorySource],
@@ -1562,6 +1591,11 @@ fn load_variations(
             source.id
         )));
     }
+    let trained = FileBands {
+        names: feature_cols,
+        named: !parent_df.numbered,
+        ..Default::default()
+    };
     let parent_n = parent_df.n_rows;
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -1573,7 +1607,7 @@ fn load_variations(
             )));
         }
         let (vdf, scope) =
-            read_variation_frame_mem(variation, spec, source, sources, tabular_limits)?;
+            read_variation_frame_mem(variation, spec, source, sources, tabular_limits, warnings)?;
         if vdf.n_rows != parent_n {
             return Err(SpecError::new(format!(
                 "source '{}': variation '{}' has {} rows, expected {parent_n} (must row-align with the parent source)",
@@ -1590,23 +1624,31 @@ fn load_variations(
                 *remove |= missing;
             }
         }
-        let named = feature_cols.iter().filter(|c| vdf.has_column(c)).count();
-        let arr = if named == feature_cols.len() {
-            vdf.coerce_numeric_with_decimal(&feature_cols, options.features, |column, row| {
-                scope.decimal(column, row)
-            })
-            .map_err(SpecError::new)?
-        } else if named == 0 && vdf.columns.len() == feature_cols.len() {
-            vdf.coerce_numeric_with_decimal(&vdf.column_names(), options.features, |column, row| {
-                scope.decimal(column, row)
-            })
-            .map_err(SpecError::new)?
+        let given = super::join::file_bands(&vdf);
+        // A processing can have its own, entirely different set of headers.
+        let names = if trained.named
+            && given.named
+            && trained.names.len() == given.names.len()
+            && !trained.names.iter().any(|name| vdf.has_column(name))
+        {
+            given.names
         } else {
-            return Err(SpecError::new(format!(
-                "source '{}': variation '{}' is ambiguous: {named}/{} parent feature columns matched by name and the frame has {} columns",
-                source.id, variation.name, feature_cols.len(), vdf.columns.len()
-            )));
+            let (order, told) =
+                partition_columns(&trained, &given, &variation.name).map_err(SpecError::new)?;
+            // A variation file can also hold the parent's targets and metadata.
+            if order.len() == given.names.len() {
+                warnings.extend(told);
+            }
+            order
+                .into_iter()
+                .map(|at| given.names[at].clone())
+                .collect()
         };
+        let arr = vdf
+            .coerce_numeric_with_decimal(&names, options.features, |column, row| {
+                scope.decimal(column, row)
+            })
+            .map_err(SpecError::new)?;
         out.push((variation.name.clone(), arr));
     }
     Ok(out)
@@ -1729,7 +1771,10 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         repetition,
         identity,
         aggregate: spec.aggregate.clone(),
-        warnings: vec![],
+        warnings: tables
+            .values_mut()
+            .flat_map(|t| std::mem::take(&mut t.warnings))
+            .collect(),
         audits: vec![],
         findings: IndexMap::new(),
     };

@@ -10,6 +10,7 @@ fn collected_native_columns_drive_decimal_and_explicit_axis_coordinates() {
             vec![Cell::Int(0), Cell::Int(1)],
         ));
         SourceTable {
+            warnings: vec![],
             source_id: id.into(),
             df: Frame::from_columns(columns, "text"),
             numeric_scope: NumericScope::Uniform('.'),
@@ -82,4 +83,72 @@ fn collected_native_columns_drive_decimal_and_explicit_axis_coordinates() {
         json!([900.25, 1000.5])
     );
     assert_eq!(block.feature_axes[1][0]["unit"], "nm");
+}
+
+fn file(name: &str, labels: &[&str], numbered: bool) -> InMemorySource {
+    let columns = labels
+        .iter()
+        .zip([10, 20])
+        .map(|(label, value)| {
+            Column::from_cells(label, vec![Cell::Int(value), Cell::Int(value + 1)])
+        })
+        .collect();
+    let mut frame = Frame::from_columns(columns, "text");
+    frame.numbered = numbered;
+    InMemorySource {
+        name: name.into(),
+        payload: SourcePayload::Frame(frame),
+    }
+}
+
+#[test]
+fn shared_keys_count_once_in_a_mixed_table() {
+    let files = [
+        file("first", &["0", "1"], true),
+        file("named", &["0", "1100"], false),
+        file("last", &["0", "1"], true),
+    ];
+    for merge in ["by_key", "concat_features"] {
+        let spec = DatasetSpec::from_value(&json!({"sources": [
+            {"id":"nir", "input":["first","named","last"], "role":"features", "key":"0", "merge":merge}
+        ]})).unwrap();
+        let data = assemble_in_memory(&spec, &files, &HashMap::new(), None).unwrap();
+        assert_eq!(
+            data.blocks["train"].feature_headers[0],
+            ["column_1", "1100", "column_3"]
+        );
+    }
+}
+
+#[test]
+fn separate_target_sources_share_one_set_of_names() {
+    let files = [
+        file("x", &["1100"], false),
+        file("named", &["1"], false),
+        file("bare", &["0"], true),
+    ];
+    let spec = DatasetSpec::from_value(&json!({"sources": [
+        {"id":"x", "input":"x", "role":"features"},
+        {"id":"a", "input":"named", "role":"targets", "join":{"to":"x","how":"1:1"}},
+        {"id":"b", "input":"bare", "role":"targets", "join":{"to":"x","how":"1:1"}}
+    ]}))
+    .unwrap();
+    let data = assemble_in_memory(&spec, &files, &HashMap::new(), None).unwrap();
+    assert_eq!(data.blocks["train"].y_headers, ["1", "column_1"]);
+}
+
+#[test]
+fn a_numbered_variation_follows_parent_positions() {
+    let files = [
+        file("parent", &["1", "0"], false),
+        file("child", &["0", "1"], true),
+    ];
+    let spec = DatasetSpec::from_value(&json!({"sources": [
+        {"id":"x", "input":"parent", "role":"features","variations":[{"name":"copy","input":"child"}]}
+    ]})).unwrap();
+    let data = assemble_in_memory(&spec, &files, &HashMap::new(), None).unwrap();
+    assert_eq!(
+        data.blocks["train"].processings[0][0].1.data,
+        [10., 20., 11., 21.]
+    );
 }

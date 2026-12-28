@@ -325,7 +325,7 @@ pub fn append_rows(
     }
     for (i, (own, (name, schema))) in sources.iter_mut().zip(schemas).enumerate() {
         let new = &mut given[order.as_ref().map_or(i, |order| order[i])];
-        let told = take_training_bands(new, &schema);
+        let told = take_training_bands(new, &schema, false);
         warnings.extend(told.map_err(|error| format!("`{label}`: {error}"))?);
         let form = |source: &Value| {
             let shape = source["array"]["shape"].as_array().cloned();
@@ -876,6 +876,9 @@ mod tests {
             (&["y0", "y1"], &["y1", "other"], None),
             (&[], &["1", "0"], Some(&[1, 0])),
             (&[], &["y1", "y0"], Some(&[1, 0])),
+            (&[], &["01", "00"], Some(&[0, 1])),
+            (&[], &["y1", "column_1"], Some(&[0, 1])),
+            (&[], &["1", "column_1"], Some(&[0, 1])),
             (&[], &["2", "1"], Some(&[0, 1])),
             (&[], &["a", "b"], Some(&[0, 1])),
             (&[], &["1", "0", "2"], None),

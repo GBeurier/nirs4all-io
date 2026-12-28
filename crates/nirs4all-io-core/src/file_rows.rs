@@ -10,6 +10,7 @@ use crate::bands::{partition_columns, FileBands};
 use crate::dataset_rows::{
     DatasetRows, IdentityColumns, Partitions, RowAggregate, RowFold, RowSource,
 };
+use crate::materialize::loaders::is_wavelength;
 use crate::materialize::package::{
     DatasetPackage, FeatureMatrix, MetadataTable, PackagePartition, PayloadBlock, TargetTable,
     WeightsVector,
@@ -83,18 +84,16 @@ impl<'a> Part<'a> {
             None => left.next().cloned(),
         });
         let mut names = names.collect::<Vec<_>>();
-        let mut declared = false;
-        for axis in &matrix.axes {
-            declared |= !axis["unit"].is_null();
-            // The positions on the axis say more than the names.
-            if let Some(values) = axis["coordinates"]
-                .as_array()
-                .filter(|_| removed.is_empty())
-            {
-                let position = |v: &Value| v.as_f64().map(py_float_repr);
-                if let Some(labels) = values.iter().map(position).collect() {
-                    names = labels;
-                }
+        // A declared wavelength takes precedence. Otherwise keep the original labels,
+        // including digits and leading zeros.
+        let axis = matrix.axes.iter().find(|axis| !axis["unit"].is_null());
+        let positions = axis
+            .filter(|axis| removed.is_empty() && axis["unit"].as_str().is_some_and(is_wavelength))
+            .and_then(|axis| axis["coordinates"].as_array());
+        if let Some(values) = positions {
+            let position = |v: &Value| v.as_f64().map(py_float_repr);
+            if let Some(labels) = values.iter().map(position).collect() {
+                names = labels;
             }
         }
         // A first row that looks like a sample names no bands, unless the user declares that it does.
@@ -104,7 +103,7 @@ impl<'a> Part<'a> {
         FileBands {
             names,
             named,
-            unit: (declared && named).then(|| matrix.header_unit.clone()),
+            unit: (axis.is_some() && named).then(|| matrix.header_unit.clone()),
             removed: removed.into_keys().collect(),
         }
     }
