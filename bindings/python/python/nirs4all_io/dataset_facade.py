@@ -7,7 +7,6 @@ prediction and archive verification belong to Methods, DAG-ML and Core.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from math import isfinite
 from pathlib import Path
