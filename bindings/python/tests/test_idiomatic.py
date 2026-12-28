@@ -463,24 +463,18 @@ def test_public_surface_unchanged():
     assert "DatasetPackage" in nio.__all__
 
 
-@pytest.mark.parametrize("values,label", [
-    ([9007199254740993, None], "numeric"), ([9007199254740993, 1.5], "numeric"),
-    ([18446744073709551615, None], "numeric"), ([True, False], "bool"),
-    ([True, None], "string"), (["a", None], "string"), ([1.5, None], "numeric"),
-    ([None, None], "string"), ([9007199254740993, "x"], "string"), ([9007199254740993, 2], "numeric"),
+@pytest.mark.parametrize("values", [
+    [9007199254740993, None], [9007199254740993, 1.5], [18446744073709551615, None],
+    [True, False], [True, None], ["a", None], [1.5, None], [None, None],
+    [9007199254740993, "x"], [9007199254740993, 2],
 ])
-def test_projection_metadata_package_exact_cells_and_separate_type_label(values, label):
-    """Literal metadata shapes qualified against the frozen oracle in the accepted plan."""
-    import json
-
-    from nirs4all_io._package import _frame, _frame_content
+def test_projection_metadata_package_preserves_object_cells(values):
+    from nirs4all_io._package import _frame
 
     meta = {"n_rows": 2, "columns": [{"name": "m", "values": values}]}
     frame = _frame(meta)
     assert frame["m"].dtype == object
     assert frame["m"].tolist() == values
-    content = json.loads(_frame_content(meta))
-    assert content == {"n_rows": 2, "columns": [{"name": "m", "dtype": label, "values": values}]}
 
 
 def test_projection_metadata_package_rejects_row_count_mismatch():

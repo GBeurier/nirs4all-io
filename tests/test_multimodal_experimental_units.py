@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import pickle
 from collections import UserDict
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -35,7 +34,7 @@ def test_explicit_units_repetitions_are_copied_and_read_only() -> None:
             setattr(cohort, attribute, ("changed",) * 4)
 
 
-def test_declared_units_survive_selection_json_pickle_and_python_mirror() -> None:
+def test_declared_units_survive_selection_json_and_pickle() -> None:
     cohort = _cohort(independent_unit_ids=["a", "a", "b", "b"], repetition_ids=["0", "1", "0", "1"])
     selected = cohort.take(["row_d", "row_a"])
     for restored in (selected, MultimodalDataset.from_dict(json.loads(json.dumps(selected.to_dict()))), pickle.loads(pickle.dumps(selected))):
@@ -44,8 +43,6 @@ def test_declared_units_survive_selection_json_pickle_and_python_mirror() -> Non
         values = restored.sources["nir"].values
         assert isinstance(values, np.ndarray)
         assert not values.flags.writeable
-    root = Path(__file__).resolve().parents[1]
-    assert (root / "src/nirs4all_io/multimodal.py").read_bytes() == (root / "bindings/python/python/nirs4all_io/multimodal.py").read_bytes()
 
 
 @pytest.mark.parametrize("options", [

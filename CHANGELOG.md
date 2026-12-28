@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- Python providers keep specimen IDs, repetition IDs and metadata in row order. Python checks copies against their original targets and can fingerprint packed series. A left join keeps missing measurements distinct from absent rows in JSON.
+
 - A dataset record can select measured rows by partition, sample name and metadata with the same conditions as a view.
 
 - Predictions check that the names supplied by a caller and an estimator agree in row order.

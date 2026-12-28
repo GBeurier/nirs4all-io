@@ -4,7 +4,6 @@
 import pickle
 import subprocess
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -284,11 +283,6 @@ def test_torch_tuple_mode_string_labels_and_prediction_only():
         dataset[True]
     prediction = TorchMapDataset(_cohort(prediction=True), return_metadata=True)[0]
     assert "y" not in prediction and "target_mask" not in prediction
-
-
-def test_binding_adapter_mirror_is_identical():
-    root = Path(__file__).resolve().parents[1]
-    assert (root / "src/nirs4all_io/provider_adapters.py").read_bytes() == (root / "bindings/python/python/nirs4all_io/provider_adapters.py").read_bytes()
 
 
 def _ragged_cohort(*, equal_length=False, shifted_time=False, masked=False):

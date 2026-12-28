@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
+from . import _native
 from .multimodal import MultimodalDataset, _identities
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 
@@ -107,14 +108,13 @@ def _cohort(data: Any, sample_ids: Sequence[str] | None = None) -> MultimodalDat
 
 
 def _require_complete(cohort: MultimodalDataset, sources: Sequence[str], positions: np.ndarray | None = None) -> None:
-    for name in sources:
-        source_mask = np.asarray(cohort.sources[name].presence_mask)
-        if not np.all(source_mask if positions is None else source_mask[positions]):
-            raise ValueError("Missing sources require return_metadata=True to preserve source masks")
-    if cohort.target_mask is not None:
-        target_mask = np.asarray(cohort.target_mask)
-        if not np.all(target_mask if positions is None else target_mask[positions]):
-            raise ValueError("Missing targets require return_metadata=True to preserve target_mask")
+    def complete(mask: np.ndarray) -> bool:
+        return bool(np.all(mask if positions is None else mask[positions]))
+
+    _native.check_unmasked(
+        all(complete(np.asarray(cohort.sources[name].presence_mask)) for name in sources),
+        cohort.target_mask is None or complete(cohort.target_mask),
+    )
 
 
 class SklearnProviderAdapter:
@@ -144,11 +144,7 @@ class SklearnProviderAdapter:
         if sample_ids is None:
             return self.cohort.sample_ids, np.arange(len(self.cohort), dtype=np.intp)
         ids = _identities(sample_ids, "selection sample_ids")
-        lookup = {sample_id: index for index, sample_id in enumerate(self.cohort.sample_ids)}
-        missing = set(ids) - lookup.keys()
-        if missing:
-            raise ValueError(f"Unknown sample IDs in dataset selection: {sorted(missing)}")
-        return ids, np.asarray([lookup[sample_id] for sample_id in ids], dtype=np.intp)
+        return ids, np.asarray(_native.selected_rows(self.cohort.sample_ids, ids), dtype=np.intp)
 
     def _arrays(self, ids: tuple[str, ...], positions: np.ndarray, *, return_metadata: bool) -> Any:
         cohort = self.cohort
