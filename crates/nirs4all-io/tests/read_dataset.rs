@@ -650,6 +650,11 @@ fn the_declared_samples_stay_together_beside_another_aggregation() {
             made.item["dataset"]["origin_ids"],
             json!(["a", "a", "b", "b"])
         );
+        let refused = settings["repetition"] == false;
+        let told = made.warnings.iter().any(|text| {
+            text.starts_with("`repetition` is false, but several rows have the same `leaf`")
+        });
+        assert_eq!(told, refused, "{:?}", made.warnings);
     }
     let (made, _) = rows(json!({"aggregate": {"method": "median"}}));
     assert!(made.item["aggregate"].is_null());

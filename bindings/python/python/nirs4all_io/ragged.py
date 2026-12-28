@@ -212,11 +212,19 @@ class RaggedSeriesSource:
         return {
             "source_kind": "ragged_series", "name": source_id, "sample_ids": list(self.sample_ids),
             "representation_id": self.representation_id, "axes": list(self.axes),
-            "array": _array_to_dict(self.values.values), "offsets": _array_to_dict(self.offsets),
+            "array": _array_to_dict(self.stored_values()), "offsets": _array_to_dict(self.offsets),
             "time_coordinates": None if self.time_coordinates is None else _array_to_dict(self.time_coordinates),
             "channel_names": None if self.channel_names is None else list(self.channel_names),
             "time_unit": self.time_unit, "presence_mask": _array_to_dict(self.presence_mask),
         }
+
+    def stored_values(self) -> np.ndarray:
+        """The measurements of a record, with 0 for those of absent samples that are not finite."""
+        values = self.values.values
+        if self.presence_mask.all():
+            return values
+        hidden = np.repeat(~self.presence_mask, np.diff(self.offsets))[:, None]
+        return np.where(hidden & ~np.isfinite(values), values.dtype.type(0), values)
 
     @classmethod
     def _from_record(cls, record: Any) -> RaggedSeriesSource:

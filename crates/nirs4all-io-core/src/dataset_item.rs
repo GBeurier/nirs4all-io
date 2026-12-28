@@ -152,7 +152,7 @@ pub fn rows_of_shapes(
     if wavelengths.is_some() && names.is_some() {
         return Err("Give `wavelengths` or `feature_names`.".into());
     }
-    let unit = rows.remove("unit").unwrap_or(json!("nm"));
+    let unit = rows.remove("unit").unwrap_or_default();
     let headers = wavelengths.as_ref().or(names.as_ref());
     let per_source = |values: &Value| {
         if values
@@ -191,11 +191,12 @@ pub fn rows_of_shapes(
         let source = source.ok_or("a source is an object with its `name` and its `headers`")?;
         let columns = source.remove("columns").filter(|v| !v.is_null());
         let given = headers.map(|values| if nested { &values[number] } else { values });
+        let declared = unit.get(number).unwrap_or(&unit).clone();
         if let Some(labels) = given.filter(|v| !v.is_null()) {
             source.insert("headers".into(), labels.clone());
-            if wavelengths.is_some() {
-                source.insert("unit".into(), unit.get(number).unwrap_or(&unit).clone());
-            }
+            // In a list of units, null marks a source whose columns have names.
+            let usual = unit.is_null() && wavelengths.is_some();
+            source.insert("unit".into(), if usual { json!("nm") } else { declared });
         } else if let Some(columns) = columns {
             let labels: Vec<String> = columns
                 .as_array()
@@ -203,9 +204,11 @@ pub fn rows_of_shapes(
                 .iter()
                 .map(crate::pyfmt::py_str_scalar)
                 .collect();
-            if crate::bands::undeclared_positions(&labels).is_some() {
-                source.insert("unit".into(), json!("nm"));
-            }
+            let unit = match declared {
+                Value::Null => json!(crate::bands::titles_unit(&labels)),
+                unit => unit,
+            };
+            source.insert("unit".into(), unit);
             source.insert("headers".into(), json!(labels));
         }
         let headers = source.get("headers").and_then(Value::as_array);
@@ -263,7 +266,7 @@ pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result
     if declared.is_empty() {
         return Ok(());
     }
-    if ["sources", "wavelengths", "feature_names"]
+    if ["sources", "wavelengths", "feature_names", "unit"]
         .iter()
         .any(|key| declared.contains_key(*key))
     {

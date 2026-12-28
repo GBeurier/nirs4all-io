@@ -86,7 +86,7 @@ class Dataset:
         self.multimodal = definition if isinstance(definition, MultimodalDataset) else MultimodalDataset.from_dict(definition)
         for source in self.multimodal.sources.values():
             if isinstance(source, RaggedSeriesSource):
-                _portable_storage(source.values.values, "ragged source")
+                _portable_storage(source.stored_values(), "ragged source")
                 if source.time_coordinates is not None:
                     _portable_storage(source.time_coordinates, "ragged time coordinates")
                 continue

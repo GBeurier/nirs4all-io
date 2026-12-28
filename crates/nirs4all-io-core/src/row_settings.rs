@@ -100,6 +100,13 @@ impl DatasetRows {
             .or(joined.filter(|column| !column.is_empty()))
     }
 
+    /// What a user reads who wrote `repetition: false` beside names that several rows share.
+    pub(crate) fn refused_repetition(&self) -> Option<String> {
+        let refused = matches!(self.repetition, Some(Declared::Refused));
+        let column = self.specimen_column().filter(|_| refused)?;
+        Some(format!("`repetition` is false, but several rows have the same `{column}`: they are scans of one sample and stay in one part of each fold. If `{column}` does not name the samples, rename the column."))
+    }
+
     /// Complete `repetition` and `aggregate`. A dataset whose `sample_id` names specimens keeps them
     /// together whatever `aggregate` is. The partitions have the name of each row.
     ///

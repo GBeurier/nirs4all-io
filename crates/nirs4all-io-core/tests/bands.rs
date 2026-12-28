@@ -1,8 +1,8 @@
 //! New rows take the bands of a training: by coordinate, by name, or by position. Every cell of a
 //! column holds the number of its band in `NM`, so the values show which columns were read.
 use nirs4all_io_core::bands::{
-    band_positions, bands_in, in_unit, partition_columns, take_training_bands, training_columns,
-    unchecked_bands, undeclared_positions, FileBands,
+    band_positions, bands_in, in_unit, partition_columns, take_training_bands, titles_unit,
+    training_columns, unchecked_bands, undeclared_positions, FileBands,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
@@ -161,6 +161,21 @@ fn units_must_agree() {
     assert!(
         error.contains("are in cm-1, and those of the training data in nm"),
         "{error}"
+    );
+}
+
+#[test]
+fn the_numbers_of_the_training_are_read_in_its_unit() {
+    let axis = [5000.0, 4000.0];
+    let trained = at(&axis, json!("cm-1"), &[0, 1]);
+    let new = at(&axis, json!("nm"), &[1, 0]);
+    let schema = public_source_schema(&trained, "nir").unwrap();
+    let given = public_source_schema(&new, "nir").unwrap();
+    let (columns, warnings) = training_columns(&given, &schema).unwrap();
+    assert_eq!(columns, [1, 0]);
+    assert!(
+        warnings[0].contains("they are read in cm-1, and not in nm"),
+        "{warnings:?}"
     );
 }
 
@@ -373,13 +388,32 @@ fn bands_are_given_in_a_declared_unit() {
     );
     assert_eq!(band_positions(&["feature_852_nm".to_string()]), None);
     // Counted from 0 or 1, in any order and with the gap that a target leaves.
-    for labels in [&["0", "1", "2"][..], &["2", "1"], &["0", "1", "3"], &["0"]] {
+    // One column in four counts them too.
+    for labels in [
+        &["0", "1", "2"][..],
+        &["2", "1"],
+        &["0", "1", "3"],
+        &["0"],
+        &["1", "5", "9"],
+        &["10", "6", "2"],
+    ] {
         let labels = labels.iter().map(|l| l.to_string()).collect::<Vec<_>>();
         assert_eq!(undeclared_positions(&labels), None, "{labels:?}");
         assert!(band_positions(&labels).is_some());
     }
     let waves = ["1000", "1002"].map(String::from);
     assert_eq!(undeclared_positions(&waves), Some(vec![1000.0, 1002.0]));
+    for (labels, unit) in [
+        (["1000", "1002"], Some("nm")),
+        (["5000 cm-1", "4000 cm⁻¹"], Some("cm-1")),
+        (["1 nm", "2_nm"], Some("nm")),
+        (["1.1 µm", "1.2 um"], None),
+        (["1000 nm", "1002"], None),
+        (["1", "2"], None),
+        (["1000", "ash"], None),
+    ] {
+        assert_eq!(titles_unit(&labels.map(String::from)), unit, "{labels:?}");
+    }
     for (labels, unit, message) in [
         (["1000", "1100"], "text", "declare `header_unit`"),
         (["1000", "0"], "cm-1", "above zero"),

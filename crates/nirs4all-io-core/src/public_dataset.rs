@@ -1860,8 +1860,13 @@ fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
         if source["representation_id"] == "tabular_mixed" {
             source["array"]["dtype"] = json!("object");
             if u07 {
-                for row in source["array"]["values"].as_array_mut().unwrap() {
-                    row[0] = json!(metadata_number(&row[0])?);
+                let present = source["presence_mask"]["values"].clone();
+                let rows = source["array"]["values"].as_array_mut().unwrap();
+                for (at, row) in rows.iter_mut().enumerate() {
+                    // The empty cells of a sample without the table are no numbers.
+                    if present[at] != false {
+                        row[0] = json!(metadata_number(&row[0])?);
+                    }
                 }
             }
         }

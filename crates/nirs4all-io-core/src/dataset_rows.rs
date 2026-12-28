@@ -892,6 +892,7 @@ impl DatasetRows {
             ));
         }
         let settled = self.settle();
+        let refused = self.refused_repetition();
         let repetition = self.sample_column().cloned();
         let Partitions::Named(mut partitions) = std::mem::take(&mut self.partitions) else {
             return Err("One partition for each row required".into());
@@ -917,7 +918,11 @@ impl DatasetRows {
         let ids = given.unwrap_or_else(|| row_numbers(measured));
         let reserved = reserved.iter();
         let reserved = reserved.map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
-        let mut warnings = settled.into_iter().chain(reserved).collect::<Vec<_>>();
+        let mut warnings = settled
+            .into_iter()
+            .chain(refused)
+            .chain(reserved)
+            .collect::<Vec<_>>();
 
         // A binding can give the names as a column so they follow the rows through filtering.
         let explicit = match self.identity.sample_id.as_deref() {

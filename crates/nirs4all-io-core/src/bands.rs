@@ -81,6 +81,13 @@ fn share_a_band((new, old): &(Vec<String>, Vec<String>)) -> bool {
     old.iter().any(|label| new.contains(&key(label)))
 }
 
+/// Whether `new` has all the bands of `old`.
+fn same_bands(new: &[String], old: &[String]) -> bool {
+    let (new, old) = in_one_form(new, old);
+    let new = new.iter().map(|label| key(label)).collect::<BTreeSet<_>>();
+    old.iter().all(|label| new.contains(&key(label)))
+}
+
 /// Whether two files name at least one column in the same way: `1000`, `1000.0` and `X1000` are one.
 pub(crate) fn share_names(new: &[String], old: &[String]) -> bool {
     !new.is_empty() && !old.is_empty() && share_a_band(&in_one_form(new, old))
@@ -130,7 +137,7 @@ pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
 ///
 /// # Errors
 /// When a band of the training is missing, when a column of numbers lies half a band step or
-/// more from its band, or when the two sides declare other units.
+/// more from its band, or when the two sides have other units and other numbers.
 pub fn training_columns(
     given: &Value,
     trained: &Value,
@@ -148,17 +155,29 @@ pub fn training_columns(
         texts(&given["axis_coordinates"][axis]),
         texts(&trained["axis_coordinates"][trained_axis]),
     ];
+    let names = [
+        texts(&given["feature_names"]),
+        texts(&trained["feature_names"]),
+    ];
     if let [Value::String(new), Value::String(old)] = units {
         if new != old {
+            // Titles without a unit were read in nanometres.
+            let labels = |side: usize| positions[side].as_ref().or(names[side].as_ref());
+            let same = labels(0).zip(labels(1));
+            if new == "nm" && same.is_some_and(|(here, there)| same_bands(here, there)) {
+                let mut read = given.clone();
+                read["axis_units"][axis] = json!(old);
+                let (columns, mut warnings) = training_columns(&read, trained)?;
+                warnings.insert(0, format!(
+                    "the bands of the source `{source}` have the numbers of the training data, which are in {old}: they are read in {old}, and not in {new}"
+                ));
+                return Ok((columns, warnings));
+            }
             return Err(format!(
                 "the bands of the source `{source}` are in {new}, and those of the training data in {old}: give them in {old}"
             ));
         }
     }
-    let names = [
-        texts(&given["feature_names"]),
-        texts(&trained["feature_names"]),
-    ];
     let same_width = columns.len() == width(trained);
     let [here, there] = positions.each_ref().map(Option::as_deref);
     let [given_names, trained_names] = names.each_ref().map(Option::as_deref);
@@ -376,31 +395,60 @@ pub fn partition_columns(
 
 /// The numbers of labels such as `1000`, `852.78_nm` or `4000 cm-1`, or `None` when one is no number.
 pub fn band_positions(labels: &[String]) -> Option<Vec<f64>> {
-    let position = |label: &String| {
-        let text = label.trim().to_lowercase();
-        let units = ["nm", "µm", "μm", "um", "cm-1", "cm1", "cm⁻¹"];
-        let text = units
-            .iter()
-            .find_map(|unit| text.strip_suffix(unit))
-            .unwrap_or(&text);
-        let text = text.trim_end();
-        number(text.strip_suffix(['_', '-']).unwrap_or(text))
+    let position = |label: &String| Some(written_band(label)?.0);
+    let found = labels.iter().map(position).collect::<Option<Vec<_>>>();
+    found.filter(|found| !found.is_empty())
+}
+
+/// The number of a label and the unit written after it.
+fn written_band(label: &str) -> Option<(f64, Option<&'static str>)> {
+    const UNITS: [(&str, &str); 7] = [
+        ("nm", "nm"),
+        ("µm", "um"),
+        ("μm", "um"),
+        ("um", "um"),
+        ("cm-1", "cm-1"),
+        ("cm1", "cm-1"),
+        ("cm⁻¹", "cm-1"),
+    ];
+    let text = label.trim().to_lowercase();
+    let written = |(suffix, unit): &(&str, &'static str)| Some((text.strip_suffix(suffix)?, *unit));
+    let (text, unit) = match UNITS.iter().find_map(written) {
+        Some((text, unit)) => (text, Some(unit)),
+        None => (text.as_str(), None),
     };
-    labels
-        .iter()
-        .map(position)
-        .collect::<Option<Vec<_>>>()
-        .filter(|found| !found.is_empty())
+    let text = text.trim_end();
+    let position = number(text.strip_suffix(['_', '-']).unwrap_or(text))?;
+    Some((position, unit))
+}
+
+/// The unit of the titles of a table in memory, when nobody declared one: the unit that they all
+/// write, or nanometres for bare numbers. `None` for names, for column numbers and for other units.
+pub fn titles_unit(labels: &[String]) -> Option<&'static str> {
+    let found = labels.iter().map(|label| written_band(label));
+    let units = found.collect::<Option<Vec<_>>>()?;
+    let unit = units.first()?.1;
+    if units.iter().any(|(_, other)| *other != unit) {
+        return None;
+    }
+    match unit {
+        None => undeclared_positions(labels).map(|_| "nm"),
+        Some(unit) => (unit != "um").then_some(unit),
+    }
 }
 
 /// The positions in the names of columns whose unit nobody declared. Whole numbers from 0 or 1 count
 /// the columns, as in a table that pandas wrote, with a gap where a target was: they are only names.
+/// So are those of one column in four, such as 1, 5, 9.
 pub fn undeclared_positions(labels: &[String]) -> Option<Vec<f64>> {
     let found = band_positions(labels)?;
-    let least = found.iter().copied().fold(f64::INFINITY, f64::min);
-    let most = found.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let counts = (least == 0.0 || least == 1.0)
-        && most < 2.0 * found.len() as f64
+    let mut sorted = found.clone();
+    sorted.sort_by(f64::total_cmp);
+    let (least, most) = (sorted[0], sorted[sorted.len() - 1]);
+    let mut steps = sorted.windows(2).map(|pair| pair[1] - pair[0]);
+    let step = steps.next().unwrap_or_default();
+    let thinned = (0.0..step.min(100.0)).contains(&least) && steps.all(|other| other == step);
+    let counts = ((least == 0.0 || least == 1.0) && most < 2.0 * found.len() as f64 || thinned)
         && found.iter().all(|position| position.fract() == 0.0);
     (!counts).then_some(found)
 }

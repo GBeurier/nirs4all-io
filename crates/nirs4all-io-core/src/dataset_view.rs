@@ -1111,7 +1111,7 @@ impl DatasetView {
                     self.rows.task_type = Some(task.into());
                     self.detected = Some(task.into());
                 }
-                "target" | "targets" | "target_dtype" | "sample_ids" | "metadata" | "partitions" | "wavelengths" | "feature_names" => return Err("This dataset already holds its target, its names, its partitions and its metadata".into()),
+                "target" | "targets" | "target_dtype" | "sample_ids" | "metadata" | "partitions" | "wavelengths" | "feature_names" | "unit" => return Err("This dataset already holds its target, its names, its partitions and its metadata".into()),
                 _ => return Err(format!("Unknown dataset declaration '{key}'")),
             }
         }

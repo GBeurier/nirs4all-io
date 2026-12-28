@@ -1552,3 +1552,18 @@ fn ragged_series_require_finite_points_only_when_present() {
     assert!(check(&[2]).is_ok());
     assert!(check(&[1, 2]).unwrap_err().contains("finite"));
 }
+
+/// A sample without the table has no number in it, and the record keeps its identity.
+#[test]
+fn a_table_beside_images_and_series_can_lack_a_sample() {
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/runtime-u07-groups.json"
+    ))
+    .unwrap();
+    let whole = dataset_content_bytes(&value).unwrap();
+    let table = &mut value["dataset"]["sources"][3];
+    assert_eq!(table["name"], "metadata");
+    table["array"]["values"][1] = json!([null, null]);
+    table["presence_mask"]["values"][1] = json!(false);
+    assert_ne!(dataset_content_bytes(&value).unwrap(), whole);
+}

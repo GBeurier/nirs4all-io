@@ -76,7 +76,7 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
     sources = rows["sources"]
     matrices = [pd.DataFrame(matrix) if source["counted"] else matrix for source, matrix in zip(sources, matrices, strict=True)]
     headers = _one_or_list([source["headers"] for source in sources])
-    units = _one_or_list([source["unit"] for source in sources])
+    units = [source["unit"] for source in sources]
     if rows["sample_ids"] is not None:
         indexes = {"partition": rows["partitions"], "sample": rows["sample_ids"]}
         dataset.add_samples(_one_or_list(list(matrices)), indexes, wavelengths=headers, unit=units)

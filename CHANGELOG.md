@@ -2,6 +2,10 @@
 
 ## [0.8.0] - Unreleased
 
+- `repetition: false` warns when several rows have the same `sample_id`: they stay in one part of each fold.
+- Images, series and a mixed table in one dataset can lack samples. The empty cells of the table and the hidden measurements of an
+  absent series were refused.
+- Band titles such as `5000 cm-1` give their unit, and a declared `unit` applies to DataFrame columns too. Whole numbers in equal steps from a small start, such as `1, 5, 9`, stay names. When the training is in cm-1, rows in nm with the same numbers are read in cm-1, with a warning.
 - The numeric titles of every DataFrame in a configuration are wavelengths in nm, with several sources and with other settings beside them too. A source can be a list of rows. Whole targets given as floats stay floats in a package.
 - Python reads tuples and configured arrays with the same IO tables. Float32 targets retain their precision. Packages respect metadata columns and missing-value settings, and memory limits count all tables. For a configuration with arrays, `load` returns the assembled summary like a file. Use `to_dataset_package(...).to_assembled()` for the arrays.
 - Python now exports package types directly from `nirs4all_io`. Read representation IDs from `package.manifest().entries`. Use `to_spec` for configuration keys, `load_rows` and `dataset_item` for sample names, metadata and source columns, and `Dataset.take(...).to_dict()` for parent rows.

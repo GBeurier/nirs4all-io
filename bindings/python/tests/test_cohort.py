@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 """The rows of a generated source keep the base cohort's annotations."""
 
-from nirs4all_io import DataProvider, Dataset, TensorSource
+from nirs4all_io import DataProvider, Dataset, MultimodalDataset, TensorSource
 
 
 def test_generated_source_keeps_specimens_repetitions_and_metadata():
@@ -69,3 +69,7 @@ def test_ragged_missing_point_in_an_absent_series():
     assert np.isnan(source.values[1][0, 0])
     with pytest.raises(ValueError, match="finite"):
         RaggedSeriesSource(data, [0, 1, 2], ["a", "b"])
+    # The record of the dataset holds numbers only.
+    assert source.stored_values().tolist() == [[1.0], [0.0]]
+    cohort = MultimodalDataset({"series": source}, sample_ids=["a", "b"], y=[1.0, 2.0])
+    assert Dataset(cohort).multimodal.sources["series"].presence_mask.tolist() == [True, False]
