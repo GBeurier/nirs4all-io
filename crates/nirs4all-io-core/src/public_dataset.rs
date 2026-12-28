@@ -87,9 +87,9 @@ pub fn strings(value: &Value, unique: bool) -> DatasetResult<Vec<String>> {
             let s = v
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .ok_or("expected non-empty strings")?;
+                .ok_or_else(|| format!("Nonempty string identities required, got {v}"))?;
             if unique && !seen.insert(s.to_owned()) {
-                return fail("duplicate identities");
+                return Err(format!("Duplicate identities: '{s}'"));
             }
             Ok(s.to_owned())
         })

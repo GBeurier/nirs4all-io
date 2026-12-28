@@ -658,7 +658,7 @@ pub fn cut_targets(record: &mut Value, points: &[Vec<f64>]) -> DatasetResult<()>
         };
         for (column, cell) in cells.iter_mut().enumerate() {
             let points = points.get(column).unwrap_or(every);
-            if let Some(value) = cell.as_f64() {
+            if let Some(value) = measured_value(cell) {
                 *cell = points.partition_point(|point| *point <= value).into();
             }
         }
