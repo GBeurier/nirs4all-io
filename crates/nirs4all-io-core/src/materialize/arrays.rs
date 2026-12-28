@@ -61,7 +61,15 @@ pub fn array_table(
     }
     let column = |index: usize| {
         let cells = (0..rows).map(|row| cell(values, row * columns + index));
-        Column::from_cells(&index.to_string(), cells.collect())
+        let mut column = Column::from_array(&index.to_string(), cells.collect());
+        if let ArrayValues::Numbers(numbers) = values {
+            column.source_dtype = match (file.format, numbers.kind, numbers.item_size) {
+                (ArrayFormat::Npy, NumberKind::Float, Some(4)) => Some("float32".into()),
+                (ArrayFormat::Npy, NumberKind::Float, Some(8)) => Some("float64".into()),
+                _ => None,
+            };
+        }
+        column
     };
     let mut table = Frame::from_columns((0..columns).map(column).collect(), "index");
     table.n_rows = rows;

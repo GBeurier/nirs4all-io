@@ -32,25 +32,39 @@ pub fn rename_partition(record: &mut Value, from: &str, to: &str) {
 pub fn leave_out_partition(record: &mut Value, partition: &str) {
     let kept = partitions(record).map(|part| part != partition);
     let kept = kept.collect::<Vec<_>>();
+    keep_rows(record, &kept);
+}
+
+/// Keep the indicated rows of a normalized record, including their rows in each source.
+pub fn keep_rows(record: &mut Value, kept: &[bool]) {
     let ids = record["dataset"]["sample_ids"].as_array();
     let ids = ids.into_iter().flatten().filter_map(Value::as_str);
-    let left = ids.zip(&kept).filter(|(_, kept)| !**kept);
+    let left = ids.zip(kept).filter(|(_, kept)| !**kept);
     let left = left
         .map(|(id, _)| id.to_owned())
         .collect::<HashSet<String>>();
+    keep(
+        record
+            .get_mut(PARENT)
+            .and_then(|parent| parent.get_mut("rows")),
+        kept,
+    );
+    if let Some(numbers) = record.get_mut(NUMBERED).and_then(Value::as_array_mut) {
+        numbers.retain(|name| name.as_str().is_none_or(|name| !left.contains(name)));
+    }
     for key in ["origin_ids", "fold_ids", "copy_of"] {
-        keep(record.get_mut(key), &kept);
+        keep(record.get_mut(key), kept);
     }
     let raw = &mut record["dataset"];
     for key in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
-        keep(raw.get_mut(key), &kept);
+        keep(raw.get_mut(key), kept);
     }
     for key in ["y", "target_mask", "groups", "partitions"] {
-        keep_array(raw.get_mut(key), &kept);
+        keep_array(raw.get_mut(key), kept);
     }
     let columns = raw.get_mut("metadata").and_then(Value::as_object_mut);
     for column in columns.into_iter().flat_map(|columns| columns.values_mut()) {
-        keep(Some(column), &kept);
+        keep(Some(column), kept);
     }
     for source in raw["sources"].as_array_mut().into_iter().flatten() {
         // A source can have fewer samples than the dataset, in another order.
@@ -175,6 +189,23 @@ pub fn append_rows(
         );
     }
 
+    // A held-out measurement can come from a text column. Never number its labels
+    // independently of the training rows.
+    if matches!(
+        whole["dataset"]["y"]["dtype"].as_str(),
+        Some("float32" | "float64")
+    ) && text(&rows["dataset"]["y"])
+    {
+        let target = UndeclaredTarget::read(&rows)?;
+        if target
+            .columns
+            .iter()
+            .flatten()
+            .all(|cell| !is_observed(cell) || cell.0.is_finite())
+        {
+            target.write(&mut rows, "float64", |(value, _)| json!(value));
+        }
+    }
     let (data, more) = (&mut whole["dataset"], &mut rows["dataset"]);
     let sources = data["sources"].as_array().map_or(0, Vec::len);
     let given = more["sources"].as_array_mut().ok_or("no source")?;
@@ -556,21 +587,23 @@ fn is_observed((number, text): &TargetCell) -> bool {
     !number.is_nan() || text.is_some()
 }
 
+/// A measured target may be a number or the text of one.
+pub fn measured_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::String(text) => text.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
+        _ => value.as_f64(),
+    }
+}
+
 fn cell(value: &Value, observed: Option<&Value>) -> TargetCell {
     if observed == Some(&json!(false)) {
         return (f64::NAN, None);
     }
-    match value {
-        Value::Number(number) => (number.as_f64().unwrap_or(f64::NAN), None),
-        Value::String(text) => match text.trim() {
-            "" => (f64::NAN, None),
-            trimmed => match trimmed.parse::<f64>().ok().filter(|n| n.is_finite()) {
-                Some(number) => (number, Some(text.clone())),
-                None => (f64::NAN, Some(text.clone())),
-            },
-        },
-        _ => (f64::NAN, None),
-    }
+    let text = value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    (measured_value(value).unwrap_or(f64::NAN), text)
 }
 
 /// Cut the measured target of a record into classes. The class of a value is the number of
@@ -687,6 +720,20 @@ mod tests {
     }
 
     #[test]
+    fn score_rows_can_give_measured_targets_as_text() {
+        let row = |name, dtype, y: Value| {
+            let y = json!({"dtype": dtype, "shape": [1], "values": [y]});
+            cohort(&[name], [1000.0, 1100.0], json!([[1.0, 2.0]]), y)
+        };
+        let mut data = row("train", "float64", json!(1.25));
+        let more = row("held", "object", json!(" 2.75 "));
+        append_rows(&mut data, &more, "train", "score", &mut vec![]).unwrap();
+        assert_eq!(data["dataset"]["y"]["values"], json!([1.25, 2.75]));
+        let word = row("other", "object", json!("wheat"));
+        assert!(append_rows(&mut data, &word, "train", "score", &mut vec![]).is_err());
+    }
+
+    #[test]
     fn rows_of_another_record_take_the_bands_and_the_columns_of_the_dataset() {
         let y = json!({"dtype": "float64", "shape": [2], "values": [1.0, 2.0]});
         let x = json!([[1.0, 2.0], [3.0, 4.0]]);
@@ -772,6 +819,7 @@ mod tests {
     fn the_rows_of_a_partition_leave_the_record() {
         let mut data = json!({
             "origin_ids": ["a", "b", "c"], "fold_ids": [null, "f", null],
+            "parent": {"dataset":"source", "rows":[2,1,0]}, "numbered_rows": ["b", "c"],
             "dataset": {
                 "sample_ids": ["a", "b", "c"],
                 "y": {"shape": [3], "values": [1, 2, 3]},
@@ -790,6 +838,7 @@ mod tests {
             data,
             json!({
                 "origin_ids": ["a", "c"], "fold_ids": [null, null],
+                "parent": {"dataset":"source", "rows":[2,0]}, "numbered_rows": ["c"],
                 "dataset": {
                     "sample_ids": ["a", "c"],
                     "y": {"shape": [2], "values": [1, 3]},

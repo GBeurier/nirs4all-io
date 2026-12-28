@@ -516,11 +516,59 @@ pub fn write_class_labels(record: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Names for a prediction, also when the estimator returns them in its metadata.
+/// A repeated `sample_id` identifies specimens, not individual rows.
+///
+/// # Errors
+/// A missing name or two different names for one row.
+pub fn prediction_names(request: &Value) -> Result<Value> {
+    let count = request["rows"].as_u64().ok_or("give the number of rows")? as usize;
+    let metadata = &request["metadata"];
+    let mut names = None;
+    for given in [&request["sample_ids"], &metadata["sample_ids"]] {
+        if given.is_null() {
+            continue;
+        }
+        let ids = Vec::<String>::deserialize(given).map_err(|e| format!("sample_ids: {e}"))?;
+        if ids.len() != count {
+            return Err(format!(
+                "sample_ids has {} names for {count} rows",
+                ids.len()
+            ));
+        }
+        if ids.iter().any(|id| id.trim().is_empty()) {
+            return Err("sample_ids has an empty name".into());
+        }
+        if names.as_ref().is_some_and(|known| known != &ids) {
+            return Err(
+                "sample_ids and metadata['sample_ids'] give other names to the same rows".into(),
+            );
+        }
+        names = Some(ids);
+    }
+    if let Some(column) = metadata.get("sample_id") {
+        let mut columns = Map::from_iter([("sample_id".into(), column.clone())]);
+        let (column, _) = name_samples(&mut columns, &["sample_id".into()], count);
+        if matches!((&names, &column), (Some(ids), Some(known)) if ids != known) {
+            return Err("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones".into());
+        }
+        names = names.or(column);
+    }
+    Ok(json!({"sample_ids":names}))
+}
+
 impl DatasetRows {
-    /// The declared `sample_id` column when it names specimens, which can have several scans, and not
+    fn sample_name_column(&self) -> Option<&String> {
+        self.identity.sample_id.as_ref().or_else(|| {
+            let (name, _) = self.metadata.get_key_value("sample_id")?;
+            self.given_names().is_none().then_some(name)
+        })
+    }
+
+    /// The `sample_id` column when it names specimens, which can have several scans, and not
     /// rows. The rows without metadata say nothing.
     pub fn specimen_column(&self) -> Option<&String> {
-        let column = self.identity.sample_id.as_ref()?;
+        let column = self.sample_name_column()?;
         if self.identity.observation_id.as_ref() == Some(column) {
             return None;
         }
@@ -534,7 +582,8 @@ impl DatasetRows {
             .as_array()?
             .iter()
             .zip(partitions);
-        let repeated = cells.any(|(cell, part)| !seen.insert((part, cell.to_string())));
+        let repeated =
+            cells.any(|(cell, part)| !cell.is_null() && !seen.insert((part, cell.to_string())));
         (self.identity.observation_id.is_some() || repeated).then_some(column)
     }
 
@@ -552,7 +601,13 @@ impl DatasetRows {
         let identity = identity.into_iter().flatten().cloned();
         let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
         let (names, reserved) = name_samples(metadata, &identity, measured);
-        let Some(own) = self.own_names(measured)? else {
+        let count = measured + self.copies.len();
+        if let Some(names) = &self.sample_ids {
+            if names.len() != count {
+                return Err(unnamed_rows(count, names.len()));
+            }
+        }
+        let Some(own) = self.given_names() else {
             return Ok((names, reserved));
         };
         let empty = |name: &Value| py_str_scalar(name).trim().is_empty() || name.is_null();
@@ -661,35 +716,45 @@ impl DatasetRows {
         })
     }
 
-    /// Write the targets in `data`. Returns the task that they show and a warning, or None without targets.
-    fn write_targets(
-        &mut self,
-        data: &mut Value,
-        partitions: &[String],
-    ) -> Result<Option<ReadTargets>> {
-        let (task, classes) = self.task()?;
-        data["task_type"] = match classes {
-            None => Value::Null,
-            Some(true) => json!("classification"),
-            Some(false) => json!("regression"),
-        };
-        self.targets.retain(|cells| !cells.is_empty());
-        if self.targets.is_empty() {
+    pub(crate) fn read_targets(&self, partitions: &[String]) -> Result<Option<ReadTargets>> {
+        let given = self.targets.first().map_or(0, Vec::len);
+        if self.targets.iter().any(|cells| cells.len() != given) {
+            return Err("Targets need the same number of rows".into());
+        }
+        if given == 0 {
             return Ok(None);
         }
-        let given = self.targets[0].len();
         let columns = self
             .targets
             .iter()
             .map(|cells| target_column(cells))
             .collect::<Vec<_>>();
         let trained = (0..given.min(partitions.len())).filter(|row| partitions[*row] == "train");
-        let read = read_targets(
+        read_targets(
             &columns,
             &trained.collect::<Vec<_>>(),
-            task,
+            self.task()?.0,
             self.refuse_missing,
-        )?;
+        )
+        .map(Some)
+    }
+
+    /// Write the targets in `data`. Returns the task that they show and a warning, or None without targets.
+    fn write_targets(
+        &mut self,
+        data: &mut Value,
+        partitions: &[String],
+    ) -> Result<Option<ReadTargets>> {
+        let (_, classes) = self.task()?;
+        data["task_type"] = match classes {
+            None => Value::Null,
+            Some(true) => json!("classification"),
+            Some(false) => json!("regression"),
+        };
+        let Some(read) = self.read_targets(partitions)? else {
+            self.targets.clear();
+            return Ok(None);
+        };
         if classes == Some(false) {
             self.targets = read
                 .columns
@@ -807,6 +872,23 @@ impl DatasetRows {
         let reserved = reserved.map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
         let mut warnings = settled.into_iter().chain(reserved).collect::<Vec<_>>();
 
+        // A binding can give the names as a column so they follow the rows through filtering.
+        let explicit = match self.identity.sample_id.as_deref() {
+            Some("sample_ids") => self
+                .metadata
+                .get("sample_ids")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice),
+            _ => self.given_names(),
+        };
+        let column = self.metadata.get("sample_id").and_then(Value::as_array);
+        if let (Some(names), Some(cells)) = (explicit, column) {
+            let names = names.iter().take(measured).map(py_str_scalar);
+            if names.ne(cells.iter().map(py_str_scalar)) {
+                warnings.push("The names in `sample_ids` take precedence over the metadata column `sample_id`.".into());
+            }
+        }
+
         let column = |name: &String| {
             let cells = self.metadata.get(name).and_then(Value::as_array);
             cells.ok_or_else(|| {
@@ -823,7 +905,7 @@ impl DatasetRows {
             None => None,
             Some(name) => Some(block_labels(column(name)?, name, &parts, Some(&ids)).0),
         };
-        if let (None, Some(name)) = (&repetition, &self.identity.sample_id) {
+        if let (None, Some(name)) = (&repetition, self.sample_name_column()) {
             warnings.extend(shared_names(column(name)?, name, &partitions));
         }
         let mut labels = |cells: &[Value], name: &str, alone: Option<&[String]>| {
@@ -877,7 +959,7 @@ impl DatasetRows {
         // The sample of each row apart: a transfer method refuses those that the run has too. A
         // declared sample id names the sample of a single scan too, and the run can have it under
         // the number of its row.
-        let samples = match (&origins, &self.identity.sample_id) {
+        let samples = match (&origins, self.sample_name_column()) {
             (None, Some(name)) if !apart.is_empty() => column(name)?.clone(),
             _ => Vec::new(),
         };
@@ -1014,19 +1096,14 @@ impl DatasetRows {
     }
 
     /// The names that the user gave to the rows, copies included, or None when they only count the rows.
-    fn own_names(&self, measured: usize) -> Result<Option<Vec<Value>>> {
-        let Some(names) = &self.sample_ids else {
-            return Ok(None);
-        };
-        let count = measured + self.copies.len();
-        if names.len() != count {
-            return Err(unnamed_rows(count, names.len()));
-        }
+    fn given_names(&self) -> Option<&[Value]> {
+        let names = self.sample_ids.as_deref()?;
+        let measured = names.len().saturating_sub(self.copies.len());
         let counted = names[..measured]
             .iter()
             .enumerate()
             .all(|(row, name)| name.as_u64() == Some(row as u64));
-        Ok((!counted).then(|| names.clone()))
+        (!counted).then_some(names)
     }
 
     /// The declared folds with the names of the record. A fold without validation rows is left out.

@@ -93,10 +93,26 @@ def yaml_config(inp: Any, limits: Any = None) -> tuple[Any, Path | None, Any]:
     return value, path.resolve().parent, policy
 
 
-def is_arrays(inp: Any) -> bool:
-    """Whether an input is arrays: X, (X, y), (X, y, split) or {"X": X, "y": y}."""
-    return (isinstance(inp, np.ndarray) or isinstance(inp, tuple) and bool(inp) and isinstance(inp[0], np.ndarray)
-            or isinstance(inp, dict) and any(isinstance(inp.get(key), np.ndarray) for key in ("X", "x")))
+def as_matrix(value: Any) -> Any:
+    """A rectangular list of numeric rows is one matrix. Leave lists of sources alone."""
+    if isinstance(value, list) and value and isinstance(value[0], list):
+        try:
+            table = np.asarray(value)
+        except ValueError:
+            return value
+        if table.ndim == 2 and table.dtype.kind in "biuf":
+            return table
+    return value
+
+
+def array_x(inp: Any) -> np.ndarray | None:
+    """The matrix in X, (X, y), (X, y, split) or {"X": X, "y": y}."""
+    if isinstance(inp, tuple) and inp:
+        inp = inp[0]
+    elif isinstance(inp, Mapping):
+        inp = inp.get("X", inp.get("x"))
+    x = as_matrix(inp)
+    return x if isinstance(x, np.ndarray) else None
 
 
 def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
@@ -104,12 +120,13 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
 
     The metadata, the groups and the names are one table, so that they stay beside their rows when the reading removes some.
     """
-    if not isinstance(config, Mapping) or not ("X" in config or isinstance(config.get("x"), np.ndarray)):
+    if not isinstance(config, Mapping) or not ("X" in config or isinstance(as_matrix(config.get("x")), np.ndarray)):
         return config, {}
     config = {{"x": "X", "Y": "y", "meta": "metadata"}.get(key, key): value for key, value in config.items()}
     if "train_x" in config or "y" in config and "train_y" in config:
         raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
     given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids", "target_names")}
+    given["y"] = exact_array(given["y"])
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
     columns = {} if given["metadata"] is None else given["metadata"]
     columns = columns if isinstance(columns, (Mapping, pd.DataFrame)) else pd.DataFrame(columns)
@@ -137,20 +154,17 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
 
 def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[dict]] | None:
     """Transport supported NumPy inputs as typed frames, without partitioning."""
-    if not is_arrays(inp):
+    x = array_x(inp)
+    if x is None:
         return None
-    x = y = split = metadata = None
-    if isinstance(inp, np.ndarray):
-        x = inp
-    elif isinstance(inp, tuple):
+    y = split = metadata = None
+    if isinstance(inp, tuple):
         if len(inp) not in {1, 2, 3}:
             raise ValueError("Array tuple must be (X,), (X, y), or (X, y, split)")
-        x = inp[0]
         y = inp[1] if len(inp) > 1 else None
         split = inp[2] if len(inp) > 2 else None
-    else:
-        x, y, metadata = inp.get("X", inp.get("x")), inp.get("y", inp.get("Y")), inp.get("metadata", inp.get("meta"))
-    x = np.asarray(x)
+    elif isinstance(inp, Mapping):
+        y, metadata = inp.get("y", inp.get("Y")), inp.get("metadata", inp.get("meta"))
     if x.ndim != 2 or not all(x.shape):
         raise ValueError("X must be a non-empty 2D array")
     policy = resolved_load_limits(limits)
@@ -235,7 +249,8 @@ def _table(value: Any, name: str) -> dict[str, Any]:
     frame = pd.DataFrame(value)
     table = {"name": name, "columns": [str(column) for column in frame.columns]}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
-        return {**table, "float64": frame.to_numpy(dtype="<f8").tobytes()}
+        dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"
+        return {**table, "source_dtype": dtype, "float64": frame.to_numpy(dtype="<f8").tobytes()}
     return {**table, "rows": [list(row) for row in zip(*([_cell(cell) for cell in frame.iloc[:, index]] for index in range(frame.shape[1])), strict=True)]}
 
 
@@ -250,6 +265,10 @@ def name_tables(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
     tables: dict[str, Any] = {}
 
     def named(value: Any, place: str) -> Any:
+        if place.endswith(("_x", "_y", ".input")):
+            value = as_matrix(value)
+        if place.endswith("_y") and isinstance(value, list) and value and isinstance(value[0], (bool, float, int)):
+            value = exact_array(value)
         if isinstance(value, (np.ndarray, pd.DataFrame, pd.Series)):
             tables[f"<{place}>"] = value
             return f"<{place}>"

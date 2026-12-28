@@ -197,6 +197,16 @@ pub fn dataset_item(read: FileRows) -> Result<DatasetItem> {
     Ok(DatasetItem { item, warnings })
 }
 
+/// Return the editable declarations beside the training record when the host asks for them.
+pub fn editable_dataset(read: FileRows) -> Result<DatasetItem> {
+    let rows = read.rows.clone();
+    let mut made = dataset_item(read)?;
+    let (view, order) = crate::dataset_view::DatasetView::new(rows)?;
+    made.item["view"] = Value::String(json!(view).to_string());
+    made.item["order"] = json!(order);
+    Ok(made)
+}
+
 #[cfg(test)]
 #[path = "dataset_item_tests.rs"]
 mod tests;

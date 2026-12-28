@@ -825,8 +825,13 @@ pub fn read_table_with_limits(
     }
     if is_array_path(&path) {
         let file = decode_arrays(&path, &bytes, &mut budget)?;
-        let name = path.to_string_lossy();
-        let table = array_table(&file, &name, params, false, Some(limits.tabular()))?;
+        let table = array_table(
+            &file,
+            &path.to_string_lossy(),
+            params,
+            false,
+            Some(limits.tabular()),
+        )?;
         return frame_with_params(&table, params);
     }
     read_table_bytes_with_limits(&bytes, params, limits.tabular())

@@ -626,3 +626,130 @@ fn decimal_class_labels_become_whole_numbers_or_text() {
     write_class_labels(&mut other).unwrap();
     assert_eq!(other, known);
 }
+
+#[test]
+fn repeated_sample_id_names_the_specimen_unless_the_user_gave_names() {
+    let mut rows = json!({"partitions": ["train", "train", "test"], "metadata": {"sample_id": ["L2", "L2", "L3"]}});
+    let record = item(rows.clone());
+    assert_eq!(record["repetition"], "sample_id");
+    assert_eq!(record["dataset"]["origin_ids"], json!(["L2", "L2", "L3"]));
+    rows["sample_ids"] = json!(["x", "y", "z"]);
+    let explicit = read(rows).unwrap();
+    assert!(explicit.item["repetition"].is_null());
+    assert_eq!(
+        explicit.item["dataset"]["origin_ids"],
+        json!(["x", "y", "z"])
+    );
+    assert!(explicit
+        .warnings
+        .iter()
+        .any(|message| message.contains("sample_id")));
+}
+
+#[test]
+fn the_same_sample_id_in_two_partitions_warns_like_a_declared_identity() {
+    let rows = json!({"partitions": ["train", "train", "test"], "metadata": {"sample_id": ["L2", "L1", "L2"]}});
+    let shared = read(rows).unwrap();
+    assert!(shared.item["repetition"].is_null());
+    assert!(shared
+        .warnings
+        .iter()
+        .any(|message| message.starts_with("1 name(s) of 'sample_id'")));
+}
+
+#[test]
+fn measured_rows_have_the_names_of_the_record_without_copies() {
+    let rows = json!({"partitions":["train","val","val","train"],"copies":[1],
+        "sample_ids":["one","two","three","copy"],"sources":[{"shape":[4,2]}]});
+    let (view, _) =
+        crate::dataset_view::DatasetView::new(serde_json::from_value(rows).unwrap()).unwrap();
+    let selected = view
+        .ask("measured_rows", &json!({"selector":{"partition":"val"}}))
+        .unwrap();
+    assert_eq!(
+        selected,
+        json!({"position":[1,2],"sample_ids":["two","three"],"numbered_rows":false})
+    );
+}
+
+#[test]
+fn a_prediction_keeps_the_names_and_order_of_its_rows() {
+    let names = |ids: Value, metadata: Value| {
+        prediction_names(&json!({"rows":2,"sample_ids":ids,"metadata":metadata}))
+    };
+    assert!(names(json!(["a"]), Value::Null)
+        .unwrap_err()
+        .contains("1 names for 2 rows"));
+    assert!(names(json!(["a", " "]), Value::Null)
+        .unwrap_err()
+        .contains("empty name"));
+    let ids = json!(["a", "b"]);
+    assert_eq!(
+        names(Value::Null, json!({"sample_ids":ids})).unwrap()["sample_ids"],
+        ids
+    );
+    assert!(names(ids.clone(), json!({"sample_ids":["b","a"]})).is_err());
+    assert!(names(ids.clone(), json!({"sample_id":["b","a"]})).is_err());
+    assert_eq!(
+        names(ids.clone(), json!({"sample_id":["c","c"]})).unwrap()["sample_ids"],
+        ids
+    );
+}
+
+#[test]
+fn the_held_out_rows_can_name_their_columns() {
+    let rows = json!({"partitions":["train","val","val"],"sources":[{"shape":[3,2]}],
+        "metadata":{"leaf":["a","b","c"],"plant":[1,2,2],"day":[3,4,5]}});
+    let (view, _) =
+        crate::dataset_view::DatasetView::new(serde_json::from_value(rows).unwrap()).unwrap();
+    let selected = view
+        .ask(
+            "measured_rows",
+            &json!({"selector":{"partition":"val"},
+        "sample_id_column":"leaf","group_column":"plant","metadata_columns":["day"]}),
+        )
+        .unwrap();
+    assert_eq!(selected["sample_ids"], json!(["b", "c"]));
+    assert_eq!(selected["groups"], json!([2, 2]));
+    assert_eq!(selected["metadata"], json!({"day":[4,5]}));
+    assert_eq!(selected["numbered_rows"], false);
+    assert_eq!(selected["original_ids"], json!(["s1", "s2"]));
+}
+
+#[test]
+fn dataset_rows_refuse_unpaired_values_before_selecting_or_encoding_them() {
+    for values in [json!([1, 2]), json!([1, 2, 3, 4])] {
+        for options in [
+            json!({"targets":[values]}),
+            json!({"metadata":{"lot":values}}),
+            json!({"metadata":{"__sample_weight__":values}}),
+            json!({"groups":values}),
+            json!({"sample_ids":values}),
+            json!({"targets":[[1,2,3],values]}),
+        ] {
+            for parts in [json!(["train"]), json!({"train":[2,1,0]})] {
+                let mut rows = options.clone();
+                rows["sources"] = json!([{"shape":[3,1]}]);
+                rows["partitions"] = parts;
+                assert!(read(rows.clone()).is_err(), "{rows}");
+            }
+        }
+    }
+}
+
+#[test]
+fn row_mask_combines_the_conditions_in_row_order() {
+    use crate::dataset_view::row_mask;
+    let mut record = item(
+        json!({"sample_ids":["a","b","c","d"], "metadata":{"site":[1,2,2,2]},
+                                "partitions":["train","train","test","test"]}),
+    )["dataset"]
+        .take();
+    record["copy_of"] = json!([null, null, null, "c"]);
+    let selected = json!({"sample":["d","c","b"],"site":2,"partition":"test"});
+    assert_eq!(
+        row_mask(&record, &selected).unwrap(),
+        [false, false, true, true]
+    );
+    assert!(row_mask(&record, &json!({"absent":1})).is_err());
+}

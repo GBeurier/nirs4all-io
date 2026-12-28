@@ -2,9 +2,22 @@
 
 ## [0.8.0] - Unreleased
 
+- A dataset record can select measured rows by partition, sample name and metadata with the same conditions as a view.
+
+- Predictions check that the names supplied by a caller and an estimator agree in row order.
+- Score and calibration rows accept numeric text for measured targets. Dataset views return the original row names of a selection without its copies.
+
+- Python keeps the declared sample ids when filling each partition of a `SpectroDataset`.
+- Added rows and copies follow the original sources and bands. Metadata edits preserve cell types and update inferred sample names and repetition counts. Unequal target columns are refused.
+- `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
+
+- Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.
+- Repeated `sample_id` values in metadata keep scans of the same specimen together in folds, scores and calibration. Explicit `sample_ids` take precedence.
+- Text targets such as `"01"` stay text in arrays and NumPy files. In Python a rectangular list of numeric rows is a single matrix.
+
 - Dataset files must use `repetitions` to join scans. Settings from nirs4all 1.10 are refused.
-- The record of a dataset keeps `float32` as the type of targets that the user or a file gave in float32 (`target_dtype` of the
-  rows). It always said `float64`. The values stay 64-bit numbers.
+- Targets keep `float32` from Python mappings and `.npy` files. Only datasets with `float32` targets in every labelled
+  partition use that type, so a `float32` training file no longer rounds the `float64` test targets of a Parquet file.
 - **`s0`, `s1` that you declare stay the names of your samples.** They were read as row numbers, so new rows that hold
   training samples under these names became other samples. A record says in `numbered_rows` that nobody named its rows, or
   which names nobody gave when only some rows have one. `Dataset` of Python and of JavaScript keep this mark.

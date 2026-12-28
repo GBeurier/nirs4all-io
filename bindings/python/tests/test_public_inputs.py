@@ -619,7 +619,7 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
     for part in ["train", "test", "predict"]:
         rows = split == part
         # The direct SDK receives the same independent original arrays.
-        direct.add_samples(x[rows], {"partition": part}, headers=["0", "1"])
+        direct.add_samples(x[rows], {"partition": part}, feature_names=["0", "1"])
         direct.add_targets(y[rows].reshape(-1, 1))
     direct.set_task_type("regression", forced=True)
     for part in ["train", "test", "predict"]:

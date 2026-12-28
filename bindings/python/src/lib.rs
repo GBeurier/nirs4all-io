@@ -31,6 +31,80 @@ use std::path::PathBuf;
 
 mod memory;
 
+/// A view stays in Rust between reads. Only selected positions cross into NumPy.
+#[pyclass(
+    skip_from_py_object,
+    module = "nirs4all_io._native",
+    name = "DatasetView"
+)]
+#[derive(Clone, Default)]
+struct PyDatasetView(nirs4all_io_facade::core::dataset_view::DatasetView);
+
+fn arguments(value: &Bound<'_, PyAny>) -> PyResult<Value> {
+    depythonize(value).map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+#[pymethods]
+impl PyDatasetView {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn __deepcopy__(&self, _memo: &Bound<'_, PyAny>) -> Self {
+        self.clone()
+    }
+
+    fn __getstate__(&self) -> PyResult<String> {
+        serde_json::to_string(&self.0).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    fn __setstate__(&mut self, state: &str) -> PyResult<()> {
+        self.0 = serde_json::from_str(state).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(())
+    }
+
+    fn declared(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(pythonize(py, self.0.declared())
+            .map_err(|e| PyValueError::new_err(e.to_string()))?
+            .unbind())
+    }
+
+    fn ask(&self, operation: &str, options: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let answer = self
+            .0
+            .ask(operation, &arguments(options)?)
+            .map_err(PyValueError::new_err)?;
+        to_py(options.py(), &answer)
+    }
+
+    fn change(&mut self, operation: &str, options: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let answer = self
+            .0
+            .change(operation, arguments(options)?)
+            .map_err(PyValueError::new_err)?;
+        to_py(options.py(), &answer)
+    }
+
+    fn indices<'py>(
+        &self,
+        kind: &str,
+        options: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let rows = self
+            .0
+            .indices(kind, &arguments(options)?)
+            .map_err(PyValueError::new_err)?;
+        let width = std::mem::size_of::<usize>();
+        PyBytes::new_with(options.py(), rows.len() * width, |bytes| {
+            for (dest, row) in bytes.chunks_exact_mut(width).zip(rows) {
+                dest.copy_from_slice(&row.to_ne_bytes());
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Convert a Python argument into a facade [`Input`]: `str` → path, a sequence of
 /// `str` → file list, a `dict`/mapping → spec.
 fn to_input(obj: &Bound<'_, PyAny>) -> PyResult<Input> {
@@ -433,6 +507,14 @@ fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
     Ok((names.unwrap_or_else(numbers), given))
 }
 
+/// Names supplied by the caller and the estimator, in prediction order.
+#[pyfunction]
+fn prediction_names(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let request: Value = depythonize(request).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let result = nirs4all_io_facade::core::dataset_rows::prediction_names(&request);
+    to_py(py, &result.map_err(PyValueError::new_err)?["sample_ids"])
+}
+
 /// The member `parent` of a record with the rows of this one that have these names.
 #[pyfunction]
 fn parent_of_rows(
@@ -662,6 +744,7 @@ fn normalize_masked_ragged_dataset_json(text: &str) -> PyResult<String> {
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyDatasetView>()?;
     // The local Python candidate uses Cargo's X.Y.Z-dev.N and PEP 440's X.Y.Z.devN.
     m.add(
         "__version__",
@@ -697,6 +780,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
     m.add_function(wrap_pyfunction!(place_rows, m)?)?;
     m.add_function(wrap_pyfunction!(row_names, m)?)?;
+    m.add_function(wrap_pyfunction!(prediction_names, m)?)?;
     m.add_function(wrap_pyfunction!(parent_of_rows, m)?)?;
     m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;

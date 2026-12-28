@@ -50,6 +50,8 @@ pub struct DatasetRequest {
     pub rows: Map<String, Value>,
     /// One matrix for each source: its rows, where null is a missing value.
     pub matrices: Vec<Matrix>,
+    /// Also return the declarations for edits in memory.
+    pub editable: bool,
 }
 
 /// The dataset of a run from a request.
@@ -74,8 +76,13 @@ pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
         return Ok(DatasetItem { item, warnings });
     }
     // The user names these files, so no budget stops a large one.
+    let make = if request.editable {
+        nirs4all_io_core::dataset_item::editable_dataset
+    } else {
+        dataset_item
+    };
     let read = read_rows(request, vec![], LoadLimits::unlimited())?;
-    dataset_item(read).map_err(error)
+    make(read).map_err(error)
 }
 
 /// What the rows of a request declare, and the matrix of each source. An input with the name of one

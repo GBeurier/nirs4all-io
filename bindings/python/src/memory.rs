@@ -148,7 +148,8 @@ pub(crate) fn tables(
         if let Ok(data) = frame.get_item("float64") {
             let name: String = frame.get_item("name")?.extract()?;
             let names: Vec<String> = frame.get_item("columns")?.extract()?;
-            let table = number_table(data.extract()?, &names, limits)?;
+            let dtype = frame.get_item("source_dtype")?.extract()?;
+            let table = number_table(data.extract()?, &names, dtype, limits)?;
             sources.push(InMemorySource {
                 name,
                 payload: SourcePayload::Frame(table),
@@ -204,7 +205,7 @@ pub(crate) fn tables(
                     _ => Err(PyValueError::new_err("array cells must be scalar")),
                 })
                 .collect();
-            columns.push(Column::from_cells(column, cells?));
+            columns.push(Column::from_array(column, cells?));
         }
         sources.push(InMemorySource {
             name: name.into(),
@@ -215,7 +216,12 @@ pub(crate) fn tables(
 }
 
 /// A table from little-endian numbers, row by row. NaN is a missing cell.
-fn number_table(data: &[u8], names: &[String], limits: &LoadLimits) -> PyResult<Frame> {
+fn number_table(
+    data: &[u8],
+    names: &[String],
+    dtype: String,
+    limits: &LoadLimits,
+) -> PyResult<Frame> {
     let width = names.len();
     if width == 0 || !data.len().is_multiple_of(8 * width) {
         return Err(PyValueError::new_err("memory frame is not rectangular"));
@@ -241,7 +247,7 @@ fn number_table(data: &[u8], names: &[String], limits: &LoadLimits) -> PyResult<
         .enumerate()
         .map(|(column, name)| {
             let cells: PyResult<Vec<Cell>> = (0..rows).map(|row| cell(row, column)).collect();
-            Ok(Column::from_cells(name, cells?))
+            Ok(Column::from_cells(name, cells?).with_source_dtype(Some(dtype.clone())))
         })
         .collect();
     Ok(Frame::from_columns(columns?, "index"))
