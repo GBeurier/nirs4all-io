@@ -26,6 +26,8 @@ pub struct DatasetView {
     forced: Vec<bool>,
     detected: Option<String>,
     inferred: Option<Vec<String>>,
+    // A view filled by add_samples uses row numbers until the rows have names.
+    positions_as_ids: bool,
     // A temporary text cell can turn the whole column into text. Keep the original cells for later edits.
     original_cells: HashMap<String, Vec<Value>>,
 }
@@ -172,20 +174,22 @@ impl DatasetView {
         if let Some(name) = self.inferred.as_ref().and_then(|names| names.get(row)) {
             return json!(name);
         }
-        json!(format!("s{row}"))
+        if self.positions_as_ids {
+            json!(row)
+        } else {
+            json!(format!("s{row}"))
+        }
     }
 
     fn places(&self, ids: &Value) -> Result<Vec<usize>> {
-        let known: HashMap<_, _> = (0..self.parts().len()).map(|i| (self.id(i), i)).collect();
+        let known: HashMap<_, _> = (0..self.parts().len())
+            .map(|i| (py_str_scalar(&self.id(i)), i))
+            .collect();
         list(ids)
             .iter()
             .map(|id| {
                 known
-                    .get(id)
-                    .or_else(|| {
-                        id.as_number()
-                            .and_then(|n| known.get(&json!(n.to_string())))
-                    })
+                    .get(&py_str_scalar(id))
                     .copied()
                     .ok_or_else(|| format!("The dataset has no sample {}", py_repr(id)))
             })
@@ -226,7 +230,6 @@ impl DatasetView {
         for (key, wanted) in selector.as_object().into_iter().flatten() {
             let values = list(wanted);
             match key.as_str() {
-                "y" => continue,
                 "sample" => {
                     let selected: HashSet<_> = self.places(wanted)?.into_iter().collect();
                     rows.retain(|i| selected.contains(i));
@@ -284,6 +287,14 @@ impl DatasetView {
             return self.places(&options["sample"]);
         }
         let selector = &options["selector"];
+        let mut filters;
+        let selector = if kind == "y" && matches!(selector["y"].as_str(), Some("raw" | "numeric")) {
+            filters = selector.clone();
+            filters.as_object_mut().unwrap().remove("y");
+            &filters
+        } else {
+            selector
+        };
         let mut rows = self.positions(selector, options["include_augmented"] != false, false)?;
         if kind == "y" || kind == "metadata" {
             if !self.rows.copies.is_empty() {
@@ -292,13 +303,10 @@ impl DatasetView {
                 }
             }
             if kind == "y" {
-                if let Some(name) = selector.get("y").filter(|v| *v != "raw" && *v != "numeric") {
-                    return Err(format!(
-                        "Unknown targets {}: give 'numeric' or 'raw'",
-                        py_repr(name)
-                    ));
-                }
                 let count = self.rows.targets.first().map_or(0, Vec::len);
+                if count > self.originals() {
+                    check_paired(count, "targets", &self.parts()[..self.originals()])?;
+                }
                 rows.retain(|&i| i < count);
             }
         }
@@ -363,7 +371,7 @@ impl DatasetView {
             json!(widths)
         };
         Ok(json!({
-            "name": r.name, "num_samples": self.parts().len(), "partitions": parts,
+            "name": r.name, "target_names": r.target_names, "num_samples": self.parts().len(), "partitions": parts,
             "copies": r.copies.len(), "n_sources": r.sources.len(),
             "num_features": features, "sources": r.sources, "num_targets": r.targets.len(),
             "task_type": r.task_type.as_ref().or(self.detected.as_ref()),
@@ -459,6 +467,40 @@ impl DatasetView {
         match operation {
             "places" => Ok(json!(self.indices(operation, options)?)),
             "measured_rows" => self.measured_rows(options),
+            "selected_record" => {
+                let selected = self.measured_rows(options)?;
+                let mut record = options["record"].clone();
+                record["parent"] = crate::public_dataset::row_parent(&record)?;
+                let original = selected
+                    .get("original_ids")
+                    .unwrap_or(&selected["sample_ids"]);
+                let known: Vec<String> = read(original.clone())?;
+                let keep = row_mask(&record, &json!({"sample":known}))?;
+                crate::training_record::keep_rows(&mut record, &keep);
+                record.as_object_mut().unwrap().remove("copy_of");
+                if selected.get("original_ids").is_some() {
+                    let names: Vec<Value> = read(selected["sample_ids"].clone())?;
+                    if names.len() != known.len() {
+                        return Err(format!("{} rows need one sample id each", known.len()));
+                    }
+                    let names = names.iter().map(py_str_scalar);
+                    crate::training_record::rename_rows(
+                        &mut record,
+                        &known.iter().cloned().zip(names).collect(),
+                    );
+                    record.as_object_mut().unwrap().remove("numbered_rows");
+                }
+                let data = &mut record["dataset"];
+                if let Some(groups) = options.get("groups").or_else(|| selected.get("groups")) {
+                    data["groups"] =
+                        json!({"dtype":"object","shape":[known.len()],"values":groups});
+                }
+                if let Some(columns) = options.get("metadata").or_else(|| selected.get("metadata"))
+                {
+                    data["metadata"] = columns.clone();
+                }
+                Ok(record)
+            }
             "rows" => {
                 let rows = self.indices("x", options)?;
                 let mut table = json!({"position":rows});
@@ -631,11 +673,19 @@ impl DatasetView {
         if sources.is_empty() && !copies {
             sources.clone_from(&incoming);
         }
+        let names = |sources: &[RowSource]| {
+            sources
+                .iter()
+                .filter_map(|s| s.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let original = names(&sources);
         if sources.len() != incoming.len() {
             return Err(format!(
-                "Expected {} sources, got {}",
+                "Expected {} sources {original:?}, got {} {:?}",
                 sources.len(),
-                incoming.len()
+                incoming.len(),
+                names(&incoming)
             ));
         }
         let mut order = Vec::new();
@@ -649,8 +699,8 @@ impl DatasetView {
             let at = if named {
                 places.remove(&source.name).ok_or_else(|| {
                     format!(
-                        "Give source {} once",
-                        source.name.as_deref().unwrap_or_default()
+                        "The sources {:?} do not match {original:?}",
+                        names(&incoming)
                     )
                 })?
             } else {
@@ -680,7 +730,7 @@ impl DatasetView {
                         )?;
                         if !warnings.is_empty() {
                             return Err(format!(
-                                "The new rows of source {i} have other headers than the first ones"
+                                "The new rows of source {i} have other headers {headers:?} than the first ones {old:?}"
                             ));
                         }
                         columns = Some(indices);
@@ -743,11 +793,13 @@ impl DatasetView {
                 read::<Option<Vec<Value>>>(options["sample"].clone())?,
             )
         };
-        let numbered = start > 0 && self.rows.sample_ids.is_none();
-        let implicit = numbered && ids.is_none();
+        let implicit = self.rows.sample_ids.is_none() && ids.is_none();
+        if start == 0 {
+            self.positions_as_ids = implicit;
+        }
         let mut new = ids.unwrap_or_else(|| {
             (start..start + count)
-                .map(|i| if numbered { self.id(i) } else { Value::from(i) })
+                .map(|i| if implicit { self.id(i) } else { Value::from(i) })
                 .collect()
         });
         if parts.len() != count || new.len() != count {
@@ -910,6 +962,7 @@ impl DatasetView {
         for (key, value) in options.as_object_mut().ok_or("Give declarations by name")? {
             match key.as_str() {
                 "name" => self.rows.name = read(value.take())?,
+                "target_names" => self.rows.target_names = read(value.take())?,
                 "folds" => self.rows.folds = read(value.take())?,
                 "src" | "forced" | "threshold" | "confidence" => (),
                 "identity" => {
@@ -1067,6 +1120,7 @@ impl DatasetView {
             "declare" | "add_targets" => {
                 let before = self.rows.targets.first().map_or(0, Vec::len);
                 let mut next = self.clone();
+                let mut order = None;
                 if operation == "declare" {
                     next.declare(options.clone())?;
                     if options.get("identity").is_some() && self.rows.sample_ids.is_none() {
@@ -1085,7 +1139,31 @@ impl DatasetView {
                         return Ok(json!({"warning":warning}));
                     }
                 } else {
-                    let columns: Vec<Vec<Value>> = read(options["columns"].take())?;
+                    let mut columns: Vec<Vec<Value>> = read(options["columns"].take())?;
+                    let names = read::<Option<Vec<String>>>(options["target_names"].take())?
+                        .unwrap_or_default();
+                    if !names.is_empty() && names.len() != columns.len() {
+                        return Err(format!(
+                            "{} targets need one name each, got {names:?}",
+                            columns.len()
+                        ));
+                    }
+                    if next.rows.target_names.is_empty() {
+                        next.rows.target_names = names;
+                    } else if !names.is_empty() {
+                        order = crate::training_record::column_order(
+                            "targets",
+                            &next.rows.target_names,
+                            &names,
+                            |_| false,
+                        )?;
+                    }
+                    if let Some(order) = &order {
+                        columns = order
+                            .iter()
+                            .map(|&at| std::mem::take(&mut columns[at]))
+                            .collect();
+                    }
                     if next.rows.targets.is_empty() {
                         next.rows.targets = columns;
                     } else {
@@ -1118,7 +1196,7 @@ impl DatasetView {
                     .filter(|_| operation == "add_targets");
                 *self = next;
                 Ok(
-                    json!({"values":targets.as_ref().map(|v|&v.columns),"warning":warning,"earlier":earlier}),
+                    json!({"order":order,"values":targets.as_ref().map(|v|&v.columns),"warning":warning,"earlier":earlier}),
                 )
             }
             _ => Err(format!("Unknown dataset change '{operation}'")),

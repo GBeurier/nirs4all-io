@@ -31,7 +31,7 @@ pub struct DatasetRows {
     pub name: String,
     pub sources: Vec<RowSource>,
     pub partitions: Partitions,
-    /// The name of each row, copies included. Their own numbers count as no names.
+    /// The name of each row, copies included.
     pub sample_ids: Option<Vec<Value>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
@@ -561,7 +561,7 @@ impl DatasetRows {
     fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
             let (name, _) = self.metadata.get_key_value("sample_id")?;
-            self.given_names().is_none().then_some(name)
+            self.sample_ids.is_none().then_some(name)
         })
     }
 
@@ -602,14 +602,12 @@ impl DatasetRows {
         let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
         let (names, reserved) = name_samples(metadata, &identity, measured);
         let count = measured + self.copies.len();
-        if let Some(names) = &self.sample_ids {
-            if names.len() != count {
-                return Err(unnamed_rows(count, names.len()));
-            }
-        }
-        let Some(own) = self.given_names() else {
+        let Some(own) = &self.sample_ids else {
             return Ok((names, reserved));
         };
+        if own.len() != count {
+            return Err(unnamed_rows(count, own.len()));
+        }
         let empty = |name: &Value| py_str_scalar(name).trim().is_empty() || name.is_null();
         let own = &own[..measured];
         let unnamed = own.iter().filter(|name| empty(name)).count();
@@ -879,7 +877,7 @@ impl DatasetRows {
                 .get("sample_ids")
                 .and_then(Value::as_array)
                 .map(Vec::as_slice),
-            _ => self.given_names(),
+            _ => self.sample_ids.as_deref(),
         };
         let column = self.metadata.get("sample_id").and_then(Value::as_array);
         if let (Some(names), Some(cells)) = (explicit, column) {
@@ -1049,7 +1047,7 @@ impl DatasetRows {
             own.map(|(name, row)| row.as_str().unwrap_or(name).to_string())
                 .collect()
         });
-        let folds = self.write_folds(&rows, &ids)?;
+        let folds = self.write_folds(&rows, &ids, numbered)?;
         data["sample_ids"] = json!(ids);
         let mut record = json!({
             "schema": format!("nirs4all.dataset.v{version}"), "schema_version": version, "dataset": data,
@@ -1095,26 +1093,12 @@ impl DatasetRows {
         })
     }
 
-    /// The names that the user gave to the rows, copies included, or None when they only count the rows.
-    fn given_names(&self) -> Option<&[Value]> {
-        let names = self.sample_ids.as_deref()?;
-        let measured = names.len().saturating_sub(self.copies.len());
-        let counted = names[..measured]
-            .iter()
-            .enumerate()
-            .all(|(row, name)| name.as_u64() == Some(row as u64));
-        (!counted).then_some(names)
-    }
-
     /// The declared folds with the names of the record. A fold without validation rows is left out.
-    fn write_folds(&self, rows: &[usize], ids: &[String]) -> Result<Vec<Value>> {
-        let given = self.sample_ids.as_deref();
-        let given =
-            |row: &usize| given.map_or_else(|| row.to_string(), |names| names[*row].to_string());
-        let own = ids.iter().map(|name| (json!(name).to_string(), name));
-        // What the user wrote goes before the name that the record has.
-        let names = own.chain(rows.iter().map(given).zip(ids));
-        let names = names.collect::<HashMap<_, _>>();
+    fn write_folds(&self, rows: &[usize], ids: &[String], numbered: bool) -> Result<Vec<Value>> {
+        let mut names = ids.iter().cloned().zip(ids).collect::<HashMap<_, _>>();
+        if numbered {
+            names.extend(rows.iter().map(usize::to_string).zip(ids));
+        }
         let folds = self
             .folds
             .iter()
@@ -1122,7 +1106,7 @@ impl DatasetRows {
             .enumerate();
         let folds = folds.map(|(number, fold)| {
             let (train, held) = fold.sides();
-            let known = |row: &Value| names.get(&row.to_string());
+            let known = |row: &Value| names.get(&py_str_scalar(row));
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
             if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
                 let count = lost.map(Value::to_string).collect::<BTreeSet<_>>().len();

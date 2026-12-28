@@ -122,6 +122,8 @@ def fill(dataset: Any, rows: Mapping[str, Any], matrices: Sequence[np.ndarray]) 
         dataset.add_metadata(pd.DataFrame({name: pd.Series(cells, dtype="float64" if name == "__sample_weight__" else object) for name, cells in rows["metadata"].items()}))
     if identity := {role: column for role, column in rows["identity"].items() if column is not None}:
         dataset.set_identity_columns(**identity)
+    if rows["independent_unit_ids"] is not None:
+        dataset.set_independent_unit_ids(rows["independent_unit_ids"])
     if rows["folds"]:
         dataset.set_folds([tuple(fold) for fold in rows["folds"]])
     put_settings(dataset, rows)

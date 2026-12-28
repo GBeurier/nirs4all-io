@@ -776,3 +776,151 @@ fn dataset_view_appending_named_rows_keeps_the_names_of_the_first_rows() {
         json!(["oak", "ash", "elm"])
     );
 }
+
+#[test]
+fn declaration_metadata_ids_replace_positions() {
+    let mut d = DatasetView::default();
+    d.change("add_samples", json!({"shapes":[[12,1]]})).unwrap();
+    d.change(
+        "add_metadata",
+        json!({"columns":{"sample_id":(0..12).rev().collect::<Vec<_>>()}}),
+    )
+    .unwrap();
+    assert_eq!(
+        d.positions(&json!({"sample":2}), false, false).unwrap(),
+        [9]
+    );
+}
+
+#[test]
+fn declaration_y_is_a_metadata_column() {
+    let mut d = wheat();
+    d.change(
+        "add_metadata_column",
+        json!({"column":"y","values":["A","B","A","B","A","B"]}),
+    )
+    .unwrap();
+    let options = json!({"selector":{"y":"A"}});
+    assert_eq!(d.indices("x", &options).unwrap(), [0, 2, 4]);
+    assert_eq!(d.indices("y", &options).unwrap(), [0, 2, 4]);
+}
+
+#[test]
+fn declaration_excess_targets_are_not_truncated() {
+    let mut d = wheat();
+    d.change("add_targets", json!({"columns":[[7.5]]})).unwrap();
+    assert!(d.indices("y", &json!({})).is_err());
+}
+
+#[test]
+fn declaration_named_targets_follow_the_first_table() {
+    let mut d = DatasetView::default();
+    d.change("add_samples", json!({"shapes":[[2,1]]})).unwrap();
+    for (names, columns) in [
+        (json!(["a", "b"]), json!([[1.25], [101.25]])),
+        (json!(["b", "a"]), json!([[102.25], [2.25]])),
+    ] {
+        d.change(
+            "add_targets",
+            json!({"target_names":names,"columns":columns}),
+        )
+        .unwrap();
+    }
+    assert_eq!(d.declared().targets[0], [json!(1.25), json!(2.25)]);
+    let error = d
+        .change(
+            "add_targets",
+            json!({"target_names":["b","c"],"columns":[[3],[4]]}),
+        )
+        .unwrap_err();
+    assert!(error.contains("a") && error.contains("c"), "{error}");
+}
+
+#[test]
+fn declaration_folds_use_the_same_metadata_ids_as_selectors() {
+    let rows = json!({"metadata":{"sample_id":[2,1,0]}, "folds":[[[0,1],[2]]]});
+    let d = rows_of_shapes(rows.as_object().unwrap().clone(), &[(3, 1)]).unwrap();
+    assert_eq!(
+        d.record().unwrap().item["folds"][0]["validation_sample_ids"],
+        json!(["2"])
+    );
+}
+
+#[test]
+fn declaration_selectors_on_y_do_not_consume_read_options() {
+    let mut d = wheat();
+    d.change(
+        "add_metadata_column",
+        json!({"column":"y","values":["raw","B","A","B","A","B"]}),
+    )
+    .unwrap();
+    assert_eq!(d.positions(&json!({"y":"raw"}), false, false).unwrap(), [0]);
+    assert_eq!(
+        d.indices("y", &json!({"selector":{"y":"raw"}}))
+            .unwrap()
+            .len(),
+        6
+    );
+}
+
+#[test]
+fn declaration_mismatched_names_list_both_tables() {
+    for (key, first, second) in [
+        ("name", json!("nir"), json!("mir")),
+        ("headers", json!(["low", "middle"]), json!(["low", "high"])),
+    ] {
+        let mut d = DatasetView::default();
+        let add = |value| json!({"shapes":[[1,2]],"sources":[{(key):value}]});
+        d.change("add_samples", add(&first)).unwrap();
+        let error = d.change("add_samples", add(&second)).unwrap_err();
+        assert!(
+            error.contains(if key == "name" { "mir" } else { "high" })
+                && error.contains(if key == "name" { "nir" } else { "middle" }),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn declaration_orders_the_first_targets_when_declared_beforehand() {
+    let mut view = DatasetView::default();
+    view.change("add_samples", json!({"shapes":[[1,2]]}))
+        .unwrap();
+    view.change("declare", json!({"target_names":["a","b"]}))
+        .unwrap();
+    view.change(
+        "add_targets",
+        json!({"columns":[[101.5],[1.5]],"target_names":["b","a"]}),
+    )
+    .unwrap();
+    assert_eq!(view.declared().targets[0], [json!(1.5)]);
+}
+
+#[test]
+fn declaration_folds_refuse_positions_when_the_rows_have_names() {
+    let rows = json!({"metadata":{"sample_id":[20,21,22]}, "folds":[[[20,21],[2]]]});
+    let view = rows_of_shapes(rows.as_object().unwrap().clone(), &[(3, 1)]).unwrap();
+    assert!(view.record().err().is_some_and(|e| e.contains("2")));
+}
+
+#[test]
+fn declaration_sources_match_even_when_their_names_are_numbered() {
+    use nirs4all_io_core::dataset_item::{dataset_item, declared_rows};
+    use nirs4all_io_core::training_record::append_rows;
+    let record = |id: &str, names: [&str; 2], values: [f64; 2]| {
+        let rows = json!({"sample_ids":[id], "sources":names.map(|name| json!({"name":name}))});
+        let read = declared_rows(
+            rows.as_object().unwrap().clone(),
+            values.map(|v| vec![vec![Some(v)]]).into(),
+        )
+        .unwrap();
+        dataset_item(read).unwrap().item["dataset"].take()
+    };
+    let mut train = record("a", ["source_0", "source_1"], [1., 2.]);
+    let test = record("b", ["source_1", "source_0"], [20., 10.]);
+    append_rows(&mut train, &test, "test", "test_data", &mut vec![]).unwrap();
+    assert_eq!(
+        train["dataset"]["sources"][0]["array"]["values"][1],
+        json!([10.])
+    );
+}
