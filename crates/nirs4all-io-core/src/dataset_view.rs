@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Read and edit the rows of a dataset while the host keeps the matrices.
-use crate::bands::{band_positions, bands_in, partition_columns, FileBands};
+use crate::bands::{band_positions, bands_in, training_columns};
 use crate::dataset_item::rows_of_shapes;
 use crate::dataset_rows::{
     check_paired, metadata_column, DatasetRows, Groups, Partitions, RowSource,
@@ -378,7 +378,7 @@ impl DatasetView {
             json!(widths)
         };
         Ok(json!({
-            "name": r.name, "target_names": r.target_names, "num_samples": self.parts().len(), "partitions": parts,
+            "name": r.name, "target_names": r.target_labels(), "num_samples": self.parts().len(), "partitions": parts,
             "copies": r.copies.len(), "n_sources": r.sources.len(),
             "num_features": features, "sources": r.sources, "num_targets": r.targets.len(),
             "task_type": r.task_type.as_ref().or(self.detected.as_ref()),
@@ -725,7 +725,9 @@ impl DatasetView {
             .into_iter()
             .filter_map(|key| options.get(key).map(|value| (key.into(), value.clone())))
             .collect();
-        let incoming = rows_of_shapes(fields, &shapes)?.sources;
+        let rows = rows_of_shapes(fields, &shapes)?;
+        let given = rows.source_bands();
+        let incoming = rows.sources;
         let mut sources = self.rows.sources.clone();
         // A host can supply the names of its matrices separately, as Python's source_name does.
         for (source, name) in sources.iter_mut().zip(self.current_names(options)?) {
@@ -741,6 +743,7 @@ impl DatasetView {
                 .collect::<Vec<_>>()
         };
         let original = names(&sources);
+        let trained = self.rows.source_bands();
         if sources.len() != incoming.len() {
             return Err(format!(
                 "Expected {} sources {original:?}, got {} {:?}",
@@ -756,7 +759,7 @@ impl DatasetView {
             .enumerate()
             .map(|(i, s)| (&s.name, i))
             .collect();
-        for (i, source) in sources.iter_mut().enumerate() {
+        for (i, source) in sources.iter().enumerate() {
             let at = if named {
                 places.remove(&source.name).ok_or_else(|| {
                     format!(
@@ -768,41 +771,19 @@ impl DatasetView {
                 i
             };
             let new = &incoming[at];
-            if source.shape.1 != new.shape.1 {
+            let (indices, warnings) =
+                training_columns(&given[at], trained.get(i).unwrap_or(&given[at]))?;
+            if new.headers.is_some()
+                && source.headers.is_some()
+                && !warnings.is_empty()
+                && indices.len() == new.shape.1
+            {
                 return Err(format!(
-                    "Feature dimension mismatch while adding samples: source {i} has {} columns",
-                    source.shape.1
+                    "The new rows of source {i} have other headers {:?} than the first ones {:?}",
+                    new.headers, source.headers
                 ));
             }
-            let mut columns = None;
-            if let Some(headers) = &new.headers {
-                if let Some(old) = &source.headers {
-                    if headers != old || new.unit != source.unit {
-                        let bands = |s: &RowSource| FileBands {
-                            names: s.headers.clone().unwrap_or_default(),
-                            named: true,
-                            unit: s.unit.clone(),
-                            ..Default::default()
-                        };
-                        let (indices, warnings) = partition_columns(
-                            &bands(source),
-                            &bands(new),
-                            source.name.as_deref().unwrap_or("spectra"),
-                        )?;
-                        if !warnings.is_empty() {
-                            return Err(format!(
-                                "The new rows of source {i} have other headers {headers:?} than the first ones {old:?}"
-                            ));
-                        }
-                        columns = Some(indices);
-                    }
-                } else {
-                    source.headers = Some(headers.clone());
-                }
-            }
-            if let Some(unit) = &new.unit {
-                set_unit(source, unit)?;
-            }
+            let columns = (!indices.iter().copied().eq(0..new.shape.1)).then_some(indices);
             order.push(json!({"source":at,"columns":columns}));
         }
         let mut origins = vec![];
@@ -1217,35 +1198,23 @@ impl DatasetView {
                     let names = read::<Option<Vec<String>>>(options["target_names"].take())?
                         .unwrap_or_default();
                     crate::dataset_rows::check_target_names(&names, columns.len())?;
-                    if next.rows.target_names.is_empty() {
-                        next.rows.target_names = names;
-                    } else if !names.is_empty() {
-                        order = crate::training_record::column_order(
-                            "targets",
-                            &next.rows.target_names,
-                            &names,
-                            crate::training_record::numbered_targets,
-                        )?;
-                    }
-                    if let Some(order) = &order {
-                        columns = order
-                            .iter()
-                            .map(|&at| std::mem::take(&mut columns[at]))
-                            .collect();
-                    }
-                    if next.rows.targets.is_empty() {
-                        next.rows.targets = columns;
+                    let rows = &mut next.rows;
+                    if rows.targets.is_empty() && rows.target_names.is_empty() {
+                        rows.target_names = names;
+                        rows.targets = columns;
                     } else {
-                        if columns.len() != next.rows.targets.len() {
-                            return Err(format!(
-                                "The new targets have {} columns, and the first ones have {}",
-                                columns.len(),
-                                next.rows.targets.len()
-                            ));
+                        let width = rows.target_names.len().max(rows.targets.len());
+                        let indices = crate::training_record::target_columns(
+                            &rows.target_names,
+                            width,
+                            &names,
+                            columns.len(),
+                        )?;
+                        rows.targets.resize_with(width, Vec::new);
+                        for (old, &at) in rows.targets.iter_mut().zip(&indices) {
+                            old.append(&mut columns[at]);
                         }
-                        for (old, new) in next.rows.targets.iter_mut().zip(columns) {
-                            old.extend(new);
-                        }
+                        order = Some(indices);
                     }
                 }
                 let targets = next.targets()?;

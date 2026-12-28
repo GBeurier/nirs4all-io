@@ -16,8 +16,14 @@ from .targets import exact_array, unmasked
 
 
 def column_names(value: Any) -> list[str] | None:
-    """Keep the column numbers too. IO matches them before falling back to position."""
-    return list(map(str, value.columns)) if isinstance(value, pd.DataFrame) else None
+    """Names supplied by the user, including explicit integer labels."""
+    if isinstance(value, pd.Series) and value.name is not None:
+        return [str(value.name)]
+    if isinstance(value, pd.DataFrame):
+        columns = value.columns
+        if not isinstance(columns, pd.RangeIndex) or columns.start != 0 or columns.step != 1:
+            return list(map(str, columns))
+    return None
 
 
 def check_features(frame: pd.DataFrame) -> None:
@@ -64,7 +70,7 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
         given["X"] = list(given["X"])
     if isinstance(given["X"], pd.DataFrame):
         check_features(given["X"])
-        if not config.keys() & {"train_x_params", "global_params"} and undeclared_positions(column_names(given["X"])) is not None:
+        if not config.keys() & {"train_x_params", "global_params"} and undeclared_positions(column_names(given["X"]) or []) is not None:
             config["train_x_params"] = {"header_unit": "nm"}
     given["y"] = exact_array(given["y"])
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
@@ -189,7 +195,7 @@ def _table(value: Any, name: str) -> dict[str, Any]:
     if isinstance(value, np.ndarray) and value.ndim not in (1, 2):
         raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
     frame = pd.DataFrame(unmasked(value))
-    named = isinstance(value, pd.DataFrame) or isinstance(value, pd.Series) and value.name is not None
+    named = column_names(value) is not None
     table = {"name": name, "columns": list(map(str, frame.columns)), "named": named}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
         dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 //! Relational merge/join engine on [`Frame`] (ports `materialize/join.py`).
 //!
-//! io performs every join/broadcast itself. Role-agnostic — only rows are
-//! aligned here. `concat_samples` stacks rows (schema-union); `concat_features`
+//! `concat_samples` stacks rows after matching bands or targets. `concat_features`
 //! stacks column-blocks (by key or row order); `join_tables` is a single
 //! cross-source join honoring cardinality, duplicate rules, coverage, and a
 //! dropped-row audit; `merge_by_key` chains 1:1 joins on a shared key.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::spec::enums::{Cardinality, Coverage};
+use crate::spec::enums::{Cardinality, Coverage, Role};
 use crate::spec::SpecError;
 
 use super::frame::{Cell, Column, Frame, JoinKey};
@@ -44,6 +43,51 @@ fn require_columns(frame: &Frame, cols: &[String], where_: &str) -> Result<(), S
     Ok(())
 }
 
+/// Use the first table's labels for the join. A column number assigned by a reader
+/// must never take precedence over a column's position.
+pub(super) fn align_samples(frames: &mut [Frame], role: Role) -> Result<Vec<String>, SpecError> {
+    use crate::bands::{partition_columns, FileBands};
+
+    let (first, rest) = frames.split_first_mut().unwrap();
+    let mut warnings = Vec::new();
+    let bands = |table: &Frame| FileBands {
+        names: table.column_names(),
+        named: !table.numbered,
+        ..Default::default()
+    };
+    let trained = bands(first);
+    for frame in rest {
+        let given = bands(frame);
+        let order = match role {
+            Role::Targets => crate::training_record::target_columns(
+                trained.labels(),
+                trained.names.len(),
+                given.labels(),
+                given.names.len(),
+            )
+            .map_err(SpecError::new)?,
+            Role::Features => {
+                let (columns, told) = partition_columns(&trained, &given, "concat_samples")
+                    .map_err(SpecError::new)?;
+                warnings.extend(told);
+                columns
+            }
+            _ => continue, // Mixed tables use the schema union below.
+        };
+        let mut columns = frame.columns.drain(..).map(Some).collect::<Vec<_>>();
+        frame.columns = order
+            .into_iter()
+            .zip(&trained.names)
+            .map(|(index, name)| {
+                let mut column = columns[index].take().unwrap();
+                column.name.clone_from(name);
+                column
+            })
+            .collect();
+    }
+    Ok(warnings)
+}
+
 /// Vertically stack rows with a schema-union of columns; track per-row origin.
 pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>, JoinAudit) {
     if frames.is_empty() {
@@ -60,18 +104,14 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
     for (frame, name) in frames.iter().zip(names) {
         origins.extend(std::iter::repeat_n(name.clone(), frame.n_rows));
     }
-    // union columns: first-appearance order across frames
-    let mut union_order: Vec<String> = Vec::new();
-    for f in frames {
-        for c in f.column_names() {
-            if !union_order.contains(&c) {
-                union_order.push(c);
-            }
-        }
+    let mut union = indexmap::IndexMap::<&str, usize>::new();
+    for column in frames.iter().flat_map(|frame| &frame.columns) {
+        *union.entry(&column.name).or_default() += 1;
     }
     let total_rows: usize = frames.iter().map(|f| f.n_rows).sum();
-    let columns: Vec<Column> = union_order
-        .iter()
+    let columns: Vec<Column> = union
+        .keys()
+        .copied()
         .map(|name| {
             let mut cells = Vec::with_capacity(total_rows);
             let mut numeric_text = Vec::with_capacity(total_rows);
@@ -89,29 +129,15 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
                     }
                 }
             }
-            let dtypes = frames
-                .iter()
-                .filter_map(|f| f.column(name))
-                .map(|c| c.source_dtype.clone())
-                .collect::<HashSet<_>>();
-            let numeric = frames
-                .iter()
-                .filter_map(|f| f.column(name))
-                .all(|column| column.dtype == crate::infer::table::ColDtype::Numeric);
-            let mixed_bool = cells.iter().any(|cell| matches!(cell, Cell::Bool(_)))
-                && frames
-                    .iter()
-                    .filter_map(|frame| frame.column(name))
-                    .any(|column| column.dtype == crate::infer::table::ColDtype::Numeric);
+            let columns = || frames.iter().filter_map(|f| f.column(name));
+            let dtype = super::frame::common_dtype(columns());
+            let numeric = |c: &Column| c.dtype == crate::infer::table::ColDtype::Numeric;
+            let mixed_bool =
+                cells.iter().any(|cell| matches!(cell, Cell::Bool(_))) && columns().any(numeric);
             let mut column = if mixed_bool {
                 Column {
-                    source_dtype: None,
-                    name: name.clone(),
-                    dtype: crate::infer::table::ColDtype::String,
-                    numeric_kind: crate::infer::table::NumericKind::NonNumeric,
                     values: cells,
-                    numeric_text: vec![],
-                    names: vec![],
+                    ..Column::text(name, std::iter::empty())
                 }
             } else {
                 Column::from_cells(name, cells)
@@ -119,15 +145,11 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
             if numeric_text.iter().any(|numeric| *numeric) {
                 column.numeric_text = numeric_text;
             }
-            if numeric && !mixed_bool && !column.is_numeric_dtype() {
+            if columns().all(numeric) && !mixed_bool && !column.is_numeric_dtype() {
                 column.dtype = crate::infer::table::ColDtype::Numeric;
                 column.numeric_kind = crate::infer::table::NumericKind::Float;
             }
-            column.with_source_dtype(if dtypes.len() == 1 {
-                dtypes.into_iter().next().flatten()
-            } else {
-                Some("mixed".into())
-            })
+            column.with_source_dtype(dtype)
         })
         .collect();
     let mut audit = JoinAudit {
@@ -135,12 +157,10 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
         n_result: total_rows,
         ..Default::default()
     };
-    let common: HashSet<&String> = frames
-        .iter()
-        .map(|f| f.columns.iter().map(|c| &c.name).collect::<HashSet<_>>())
-        .reduce(|a, b| a.intersection(&b).copied().collect())
-        .unwrap_or_default();
-    let n_not_shared = union_order.iter().filter(|c| !common.contains(c)).count();
+    let n_not_shared = union
+        .values()
+        .filter(|&&count| count != frames.len())
+        .count();
     if n_not_shared > 0 {
         audit.warnings.push(format!(
             "concat_samples schema-union: {n_not_shared} column(s) not shared across files were null-filled"
@@ -148,7 +168,7 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
     }
     (
         Frame {
-            numbered: frames.iter().all(|frame| frame.numbered),
+            numbered: frames[0].numbered,
             ..Frame::from_columns(columns, &frames[0].header_unit)
         },
         origins,
