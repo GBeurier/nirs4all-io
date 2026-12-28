@@ -36,6 +36,11 @@ fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|error| error.to_string())
 }
 
+/// The name of a copy of a row, as in the record: `number` counts the copies of the dataset.
+pub(crate) fn copy_name(row: &str, number: usize) -> String {
+    format!("{row}:copy{number}")
+}
+
 fn list(value: &Value) -> &[Value] {
     value
         .as_array()
@@ -171,8 +176,14 @@ impl DatasetView {
         if let Some(ids) = &self.rows.sample_ids {
             return ids[row].clone();
         }
-        if let Some(name) = self.inferred.as_ref().and_then(|names| names.get(row)) {
-            return json!(name);
+        if let Some(names) = &self.inferred {
+            let copy = row.checked_sub(names.len());
+            let copied = copy.and_then(|copy| Some((copy, *self.rows.copies.get(copy)?)));
+            if let Some(name) = names.get(row) {
+                return json!(name);
+            } else if let Some((copy, origin)) = copied {
+                return copy_name(&names[origin], copy).into();
+            }
         }
         if self.positions_as_ids {
             json!(row)
@@ -860,6 +871,12 @@ impl DatasetView {
         }
         let mut known: HashSet<_> = (0..start).map(|i| py_str_scalar(&self.id(i))).collect();
         let mut new = ids.unwrap_or_else(|| {
+            // A copy of a named row has the name that the record gives it.
+            if copies && (!implicit || self.inferred.is_some()) {
+                let numbered = (self.rows.copies.len()..).zip(&origins);
+                let name = |(number, &row)| copy_name(&py_str_scalar(&self.id(row)), number);
+                return numbered.map(name).map(Value::from).collect();
+            }
             (start..start + count)
                 .map(|i| {
                     if implicit {
@@ -883,13 +900,6 @@ impl DatasetView {
             for id in &mut new {
                 *id = crate::dataset_rows::sample_name(id)?.into();
             }
-        }
-        if copies && new.iter().any(|id| known.contains(&py_str_scalar(id))) {
-            new = origins
-                .iter()
-                .enumerate()
-                .map(|(k, &i)| json!(format!("{}:copy{k}", py_str_scalar(&self.id(i)))))
-                .collect();
         }
         if !new.iter().all(|id| known.insert(py_str_scalar(id))) {
             return Err("A sample id stands on several rows. Give each row its own id, and name the repetitions with `set_repetition`.".into());

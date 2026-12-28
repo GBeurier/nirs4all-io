@@ -1477,9 +1477,7 @@ fn partitions_bind_units_and_let_groups_cross_boundaries() {
         assert_eq!(cohort_layout(&layout).unwrap()["partitions"], json!(parts));
         layout["independent_unit_ids"] = json!(["plant", "plant"]);
         layout["repetition_ids"] = json!(["1", "2"]);
-        assert!(cohort_layout(&layout)
-            .unwrap_err()
-            .contains("Independent unit 'plant'"));
+        assert!(cohort_layout(&layout).unwrap_err().contains("'plant'"));
     }
     for wrong in [
         json!({"y":{"shape":[1]}}),

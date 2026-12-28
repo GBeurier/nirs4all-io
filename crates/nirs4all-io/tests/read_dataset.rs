@@ -379,6 +379,43 @@ fn of_arrays(settings: Map<String, Value>) -> Result<(DatasetItem, Value), Strin
     Ok((made, how))
 }
 
+/// YAML 1.2 reads `no` and `off` as texts.
+#[test]
+fn a_word_switches_a_setting_on_or_off() {
+    for (word, on) in [
+        ("no", false),
+        ("Off", false),
+        ("false", false),
+        ("yes", true),
+        ("ON", true),
+    ] {
+        for config in [
+            json!({"aggregate": "sample", "aggregate_exclude_outliers": word}),
+            json!({"aggregate": {"by": "sample", "exclude_outliers": word}}),
+        ] {
+            let (_, how) = settings(config.clone(), json!({})).unwrap();
+            assert_eq!(how[3].as_bool().unwrap_or(false), on, "{config}");
+        }
+    }
+    let config = json!({"aggregate": "sample", "aggregate_exclude_outliers": "never"});
+    let error = settings(config, json!({})).unwrap_err();
+    assert!(error.contains("is true or false, got 'never'"), "{error}");
+}
+
+/// The column of the independent units has the same name as beside arrays.
+#[test]
+fn a_configuration_names_its_independent_units() {
+    let config = json!({"independent_unit_ids": "sample"});
+    let (made, _) = settings(config, json!({})).unwrap();
+    let units = &made.item["dataset"]["dataset"]["independent_unit_ids"];
+    assert_eq!(*units, json!(["a", "a", "b", "b"]));
+    assert!(
+        made.warnings.iter().all(|told| !told.contains("no effect")),
+        "{:?}",
+        made.warnings
+    );
+}
+
 /// Whether the rows of a request can have these settings of a configuration.
 fn short_names(config: &Value) -> bool {
     let by = &config["aggregate"]["by"];

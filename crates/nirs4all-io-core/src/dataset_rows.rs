@@ -976,7 +976,7 @@ impl DatasetRows {
             if *row >= measured {
                 return Err(format!("The copy {number} copies the row {row}, and the last row that is no copy is {}", measured.saturating_sub(1)));
             }
-            let name = format!("{}:copy{number}", ids[*row]);
+            let name = crate::dataset_view::copy_name(&ids[*row], number);
             if known.contains(&name) {
                 return Err(format!(
                     "The sample name {} is the one that a copy of a row gets: write another one.",

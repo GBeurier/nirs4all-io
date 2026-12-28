@@ -510,6 +510,39 @@ fn each_copy_has_its_own_marks_and_the_values_of_its_original() {
 }
 
 #[test]
+fn a_copy_has_one_name_in_the_table_and_in_the_record() {
+    for own in [
+        json!({"sample_ids": [1, 2]}),
+        json!({"metadata": {"sample_id": [1, 2]}}),
+    ] {
+        let mut rows = json!({"name": "corn", "partitions": ["train", "train"],
+            "sources": [{"shape": [2, 1]}], "targets": [[1.5, 2.5]]});
+        rows.as_object_mut()
+            .unwrap()
+            .extend(own.as_object().unwrap().clone());
+        let (mut table, _) = DatasetView::new(serde_json::from_value(rows).unwrap()).unwrap();
+        for copies in [["1:copy0", "2:copy1"], ["1:copy2", "2:copy3"]] {
+            let options = json!({"shapes": [[2, 1]], "selector": {"sample": ["1", "2"]}, "augmentation": "shift"});
+            let made = table.change("augment_samples", options).unwrap();
+            assert_eq!(made["sample"], json!(copies), "{own}");
+        }
+        let found = table.indices(
+            "x",
+            &json!({"selector": {"sample": [2]}, "include_augmented": false}),
+        );
+        assert_eq!(found.unwrap(), [1], "{own}");
+        let ids = json!(["1", "2", "1:copy0", "2:copy1", "1:copy2", "2:copy3"]);
+        let seen = table.ask("rows", &json!({})).unwrap();
+        let seen = seen["sample"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.to_string().replace('"', ""));
+        assert_eq!(json!(seen.collect::<Vec<_>>()), ids, "{own}");
+    }
+}
+
+#[test]
 fn dataset_view_inferred_and_aggregate_groups_count_scans() {
     for name in ["sample_id", "leaf"] {
         let mut d = DatasetView::default();
