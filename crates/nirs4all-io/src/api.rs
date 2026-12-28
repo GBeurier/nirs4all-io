@@ -10,7 +10,9 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_arch = "wasm32"))]
 use cap_std::ambient_authority;
+#[cfg(not(target_arch = "wasm32"))]
 use cap_std::fs::Dir;
 use nirs4all_io_core::conventions::{assignments_to_spec_dict, match_items, resolve_profiles};
 use nirs4all_io_core::infer::describe::proposed_decimal as proposed_decimal_bytes;
@@ -19,22 +21,26 @@ use nirs4all_io_core::infer::plan::DatasetPlan;
 use nirs4all_io_core::materialize::loaders::{
     undeclared_delimiter, DelimiterVerdict, DELIMITER_SAMPLE_BYTES,
 };
+use nirs4all_io_core::materialize::InMemorySource;
+#[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_core::materialize::{
-    assemble_in_memory_with_tabular_limits, parse_fold_str, InMemorySource, SourcePayload,
-    TabularReadLimits,
+    assemble_in_memory_with_tabular_limits, parse_fold_str, SourcePayload, TabularReadLimits,
 };
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
 use nirs4all_io_core::spec::normalize::{apply_key_aliases, canonical_key, complete_folder_spec};
 use nirs4all_io_core::spec::{
     normalize_to_spec_dict, role_tagged_config_to_spec, validate_spec, DatasetSpec, SpecError,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use same_file::Handle;
 use serde_json::{json, Value};
 
 use crate::materialize::assemble::assemble_with_budget;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::materialize::fold_file_format;
 use crate::materialize::limits::ReadBudget;
+use crate::materialize::AssembledDataset;
 pub use crate::materialize::LoadLimits;
-use crate::materialize::{fold_file_format, AssembledDataset};
 use crate::read_dataset::{absolute, configuration, configuration_suffix};
 use crate::resolve::resolve_path;
 
@@ -144,6 +150,7 @@ impl RoleTaggedReadLimits {
         self.max_cells
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn tabular(self) -> TabularReadLimits {
         TabularReadLimits::new(
             self.max_record_bytes,
@@ -273,13 +280,15 @@ fn folder_spec(
     Ok((DatasetSpec::from_value(&spec)?, PathBuf::from(".")))
 }
 
-fn to_spec_with_budget(
+pub(crate) fn to_spec_with_budget(
     input: &Input,
     conventions: Option<&[String]>,
     name: Option<&str>,
     budget: &mut ReadBudget,
 ) -> Result<(DatasetSpec, PathBuf), SpecError> {
-    admit_automatic_input(input, budget.limits)?;
+    if budget.supplied.is_empty() {
+        admit_automatic_input(input, budget.limits)?;
+    }
     match input {
         Input::Spec(v) if folder_of(v).is_some() => {
             folder_spec(v, Path::new("."), conventions, name, budget)
@@ -293,7 +302,7 @@ fn to_spec_with_budget(
         }
         Input::Path(p) => to_spec_path(p, None, conventions, name, budget),
         Input::PathBeside(p, base) => to_spec_path(p, Some(base), conventions, name, budget),
-        Input::Paths(ps) => to_spec_paths(ps, conventions, name, budget.limits),
+        Input::Paths(ps) => to_spec_paths(ps, conventions, name, budget),
     }
 }
 
@@ -494,10 +503,12 @@ pub fn to_spec_role_tagged(config: &Value, name: Option<&str>) -> Result<Dataset
     Ok(spec)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn role_err(message: impl Into<String>) -> SpecError {
     SpecError::new(format!("role-tagged config: {}", message.into()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn reject_compressed(path: &str, field: &str) -> Result<(), SpecError> {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".gz") || lower.ends_with(".zip") {
@@ -512,6 +523,7 @@ fn reject_compressed(path: &str, field: &str) -> Result<(), SpecError> {
 /// beneath an already-open directory handle, including under concurrent
 /// symlink replacement. Bytes are then read from that same file handle; the
 /// checked path is never reopened by the scientific loader.
+#[cfg(not(target_arch = "wasm32"))]
 struct ConfinedReader {
     root: Dir,
     root_path: PathBuf,
@@ -520,6 +532,7 @@ struct ConfinedReader {
     total_bytes: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ConfinedReader {
     fn new(dataset_root: &Path, limits: RoleTaggedReadLimits) -> Result<Self, SpecError> {
         let root_path = std::fs::canonicalize(dataset_root)
@@ -650,6 +663,7 @@ impl ConfinedReader {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fold_format(path: &str, configured: &str) -> Result<String, SpecError> {
     if !configured.is_empty() && configured != "auto" {
         return Ok(configured.to_string());
@@ -662,6 +676,7 @@ fn fold_format(path: &str, configured: &str) -> Result<String, SpecError> {
 /// Materialize a role-tagged config through the existing fs-free scientific
 /// loader after every source and fold file has been securely opened and read
 /// under `dataset_root` with explicit byte budgets.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_role_tagged_assembled(
     config: &Value,
     dataset_root: &Path,
@@ -681,6 +696,7 @@ pub fn load_role_tagged_assembled(
 /// as [`load_role_tagged_assembled`]. File metadata is checked before buffer
 /// allocation, and reads are capped at the smaller remaining budget plus one
 /// byte so concurrent file growth cannot bypass either limit.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_role_tagged_assembled_with_limits(
     config: &Value,
     dataset_root: &Path,
@@ -768,7 +784,7 @@ fn to_spec_path(
         let spec = spec_from_directory(p, conventions, &dir_name, budget.limits)?;
         return Ok((spec, path.to_path_buf()));
     }
-    if path.is_file() {
+    if budget.supplied.contains_key(path) || path.is_file() {
         let base_name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -781,9 +797,13 @@ fn to_spec_path(
             "sources": [{"id": "data", "role": "features", "input": base_name}],
         }))?;
         if matches!(suffix.as_deref(), Some("csv" | "tsv" | "txt")) {
-            check_discovery_file(path, budget.limits)?;
-            let prefix = dialect_prefix(path)?;
-            spec.sources[0].params.delimiter = match undeclared_delimiter(&prefix) {
+            let prefix = if let Some(bytes) = budget.supplied.get(path) {
+                &bytes[..bytes.len().min(DELIMITER_SAMPLE_BYTES)]
+            } else {
+                check_discovery_file(path, budget.limits)?;
+                &dialect_prefix(path)?[..]
+            };
+            spec.sources[0].params.delimiter = match undeclared_delimiter(prefix) {
                 DelimiterVerdict::Detected(delimiter) => Some((delimiter as char).to_string()),
                 _ => None,
             };
@@ -794,10 +814,10 @@ fn to_spec_path(
                 .is_none_or(str::is_empty)
             {
                 spec.sources[0].params.decimal_separator =
-                    proposed_decimal_bytes(&prefix, &spec.sources[0].params);
+                    proposed_decimal_bytes(prefix, &spec.sources[0].params);
             }
         }
-        refuse_lone_vector(path, &LoadingParams::default(), budget.limits)?;
+        refuse_lone_vector(path, &LoadingParams::default(), budget)?;
         let base = path
             .parent()
             .map(Path::to_path_buf)
@@ -812,13 +832,14 @@ fn to_spec_path(
 pub(crate) fn refuse_lone_vector(
     path: &Path,
     params: &LoadingParams,
-    limits: LoadLimits,
+    discovery: &ReadBudget,
 ) -> Result<(), SpecError> {
     use crate::materialize::loaders::{decode_arrays, is_array_path, read_source_bytes};
     if !is_array_path(path) {
         return Ok(());
     }
-    let mut budget = ReadBudget::new(limits)?;
+    let mut budget = ReadBudget::new(discovery.limits)?;
+    budget.supplied = discovery.supplied.clone();
     let bytes = read_source_bytes(path, &mut budget)?;
     let file = decode_arrays(path, &bytes, &mut budget)?;
     let name = path.display().to_string();
@@ -930,7 +951,7 @@ fn spec_from_directory(
     }
     let mut spec_dict = assignments_to_spec_dict(&result, name);
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
-    let samples = discovery_samples(&spec_dict, &refs, limits)?;
+    let samples = discovery_samples(&spec_dict, &refs, &ReadBudget::new(limits)?)?;
     propose_source_delimiters(&mut spec_dict, &refs, &samples)?;
     check_discovery_tables(&spec_dict, &samples, limits)?;
     configure_generated_keys(
@@ -962,8 +983,9 @@ fn to_spec_paths(
     paths: &[String],
     conventions: Option<&[String]>,
     name: Option<&str>,
-    limits: LoadLimits,
+    budget: &ReadBudget,
 ) -> Result<(DatasetSpec, PathBuf), SpecError> {
+    let limits = budget.limits;
     let iset = crate::resolve::resolve_list(paths, false)?;
     let conv = conv_refs(conventions);
     let conv_ref: Vec<&str> = conv.iter().map(String::as_str).collect();
@@ -977,7 +999,7 @@ fn to_spec_paths(
     }
     let mut spec_dict = assignments_to_spec_dict(&result, name.unwrap_or("dataset"));
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
-    let samples = discovery_samples(&spec_dict, &refs, limits)?;
+    let samples = discovery_samples(&spec_dict, &refs, budget)?;
     propose_source_delimiters(&mut spec_dict, &refs, &samples)?;
     check_discovery_tables(&spec_dict, &samples, limits)?;
     configure_generated_keys(
@@ -1050,8 +1072,9 @@ fn check_discovery_file(path: &Path, limits: LoadLimits) -> Result<u64, SpecErro
 fn discovery_samples(
     spec: &Value,
     refs: &crate::resolve::FileReferences,
-    limits: LoadLimits,
+    budget: &ReadBudget,
 ) -> Result<HashMap<String, Vec<u8>>, SpecError> {
+    let limits = budget.limits;
     let mut samples = HashMap::new();
     let mut total = 0u64;
     let mut physical = HashMap::new();
@@ -1068,6 +1091,13 @@ fn discovery_samples(
             }
             if !physical.contains_key(&item.identity) {
                 let path = Path::new(&item.identity);
+                if let Some(bytes) = budget.supplied.get(path) {
+                    samples.insert(
+                        name.to_owned(),
+                        bytes[..bytes.len().min(DELIMITER_SAMPLE_BYTES)].to_vec(),
+                    );
+                    continue;
+                }
                 let size = check_discovery_file(path, limits)?;
                 total = total
                     .checked_add(size)
@@ -1121,7 +1151,7 @@ fn check_generated_identity(
     }
     let iset = crate::resolve::resolve_list(&paths, false)?;
     let refs = crate::resolve::used_file_references(&iset, &value)?;
-    let samples = discovery_samples(&value, &refs, limits)?;
+    let samples = discovery_samples(&value, &refs, &ReadBudget::new(limits)?)?;
     refuse_generated_identity(spec, |source| sample_inputs(source, &samples))
 }
 

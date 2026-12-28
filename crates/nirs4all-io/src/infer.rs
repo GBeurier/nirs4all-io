@@ -31,7 +31,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::api::refuse_lone_vector;
-use crate::materialize::limits::LoadLimits;
+use crate::materialize::limits::{LoadLimits, ReadBudget};
 use crate::materialize::loaders::{is_array_path, read_table, LoadedTable};
 use crate::resolve::{
     absolutize_file_references, resolve_list, resolve_path, used_file_references, FileReferences,
@@ -153,7 +153,7 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
         refuse_lone_vector(
             Path::new(path),
             &LoadingParams::from_value(Some(&Value::Object(params.clone())))?,
-            LoadLimits::default(),
+            &ReadBudget::new(LoadLimits::default())?,
         )?;
         single_matrix(path, params, &mut plan)
     } else if file_items.len() == 1 {

@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Dataset requests can read named bytes on a page. IO reads JCAMP-DX spectra through Formats and opens saved tables for row queries and edits.
 - `feature_names` and the header of a file in a configuration give their unit when every name writes it, as in `5000 cm-1`.
 - `repetition: false` warns when several rows have the same `sample_id`: they stay in one part of each fold.
 - Images, series and a mixed table in one dataset can lack samples. The empty cells of the table and the hidden measurements of an

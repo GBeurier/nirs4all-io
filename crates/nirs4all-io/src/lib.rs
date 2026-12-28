@@ -11,12 +11,14 @@
 pub mod api;
 pub mod infer;
 pub mod materialize;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod multimodal_import;
 pub mod read_dataset;
 pub mod resolve;
 mod scans;
 pub mod settings;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use api::{
     load_role_tagged_assembled, load_role_tagged_assembled_with_limits, to_spec_role_tagged,
     RoleTaggedReadLimits, MAX_ROLE_TAGGED_FILE_BYTES, MAX_ROLE_TAGGED_TOTAL_BYTES,

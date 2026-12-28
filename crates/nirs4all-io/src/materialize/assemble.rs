@@ -29,8 +29,8 @@ use super::archive::is_archive;
 use super::folds::{parse_fold_file_with_budget, Fold};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    decode_arrays, decode_parquet_columns, decode_workbook, is_array_path, is_parquet_path,
-    is_spreadsheet_path, read_archive_member, read_source_bytes,
+    decode_arrays, decode_workbook, is_array_path, is_parquet_path, is_spreadsheet_path,
+    read_archive_member, read_source_bytes,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -277,20 +277,32 @@ fn archive_payload(
 fn decode_payload(
     path: &Path,
     bytes: Vec<u8>,
-    parquet_columns: Option<&[String]>,
+    _parquet_columns: Option<&[String]>,
     budget: &mut ReadBudget,
 ) -> Result<SourcePayload, SpecError> {
     Ok(if is_spreadsheet_path(path) {
         SourcePayload::Sheets(decode_workbook(path, &bytes, budget)?)
     } else if is_parquet_path(path) {
-        SourcePayload::Frame(decode_parquet_columns(
+        #[cfg(target_arch = "wasm32")]
+        return Err(SpecError::new("Parquet needs a native reader"));
+        #[cfg(not(target_arch = "wasm32"))]
+        SourcePayload::Frame(super::loaders::decode_parquet_columns(
             path,
             bytes,
-            parquet_columns,
+            _parquet_columns,
             budget,
         )?)
     } else if is_array_path(path) {
         SourcePayload::Arrays(decode_arrays(path, &bytes, budget)?)
+    } else if super::loaders::jcamp(path, &bytes) {
+        let records = nirs4all_formats::open_bytes(path, &bytes)
+            .map_err(|error| SpecError::new(error.to_string()))?;
+        let records = records
+            .into_iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()
+            .map_err(|error| SpecError::new(error.to_string()))?;
+        SourcePayload::Records(records)
     } else {
         SourcePayload::Bytes(bytes)
     })
@@ -466,7 +478,7 @@ pub(crate) fn assemble_with_budget(
 }
 
 fn read_index_file(path: &Path, budget: &mut ReadBudget) -> Result<Vec<i64>, SpecError> {
-    if !path.exists() {
+    if !budget.supplied.contains_key(path) && !path.exists() {
         return Err(SpecError::new(format!(
             "partitions.index_file: file not found: {}",
             path.display()

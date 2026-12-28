@@ -199,7 +199,12 @@ fn formats_vendor_jcamp_refuses_the_native_tabular_route() {
         "sources": [{"id": "nirs", "role": "features", "input": "formats_vendor_nirs.dx"}]
     }))
     .unwrap();
-    let error = assemble(&spec, &path).unwrap_err();
+    assert_jcamp_spectrum(&assemble(&spec, &path).unwrap());
+    let error = nirs4all_io::materialize::read_table(
+        &path.join("formats_vendor_nirs.dx"),
+        &Default::default(),
+    )
+    .unwrap_err();
     assert!(error.message.contains("JCAMP-DX spectrum"));
     assert!(error.message.contains("requires the decoded-record path"));
 }

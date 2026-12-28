@@ -145,6 +145,7 @@ impl LoadLimits {
 /// One accounting scope for config, source/variation, index and fold reads.
 pub(crate) struct ReadBudget {
     pub limits: LoadLimits,
+    pub supplied: std::sync::Arc<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>,
     total: u64,
     decoded: u64,
     files: u64,
@@ -155,6 +156,7 @@ impl ReadBudget {
         limits.validate()?;
         Ok(Self {
             limits,
+            supplied: Default::default(),
             total: 0,
             decoded: 0,
             files: 0,
@@ -170,6 +172,14 @@ impl ReadBudget {
         path: &Path,
         additional: u64,
     ) -> Result<Vec<u8>, SpecError> {
+        if !self.supplied.is_empty() || cfg!(target_arch = "wasm32") {
+            let supplied = self.supplied.clone();
+            let bytes = supplied
+                .get(path)
+                .ok_or_else(|| SpecError::new(format!("there is no file `{}`", path.display())))?;
+            self.charge_supplied_file(bytes.len() as u64)?;
+            return Ok(bytes.clone());
+        }
         self.read_bounded_file(path, additional, || std::fs::File::open(path))
     }
 
@@ -186,6 +196,7 @@ impl ReadBudget {
         Ok(bytes)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn open_range_file(
         &mut self,
         path: &Path,

@@ -11,6 +11,7 @@
 
 mod archive;
 pub mod assemble;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod envi;
 pub mod folds;
 pub mod frame;
@@ -24,6 +25,7 @@ pub use assemble::{
     package_with_limits_and_storage, AssembledDataset, FoldProvenance, IdentityProvenance,
     PartitionBlock, ASSEMBLED_DATASET_VERSION,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use envi::{
     read_envi_cube_region, read_envi_regions, CubeWindow, EnviCubeDType, EnviCubeRegion,
     EnviRegionSource, EnviSampleRegion,

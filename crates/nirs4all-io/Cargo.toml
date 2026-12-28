@@ -28,6 +28,8 @@ lzma-rs = "0.3"
 bzip2 = "0.6"
 calamine = { version = "0.39", features = ["dates"] }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arrow-array = "60.1.0"
 arrow-schema = "60.1.0"
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap", "zstd"] }

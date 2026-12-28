@@ -34,7 +34,7 @@ pub(crate) fn parse_fold_file_with_budget(
     fmt: &str,
     budget: &mut ReadBudget,
 ) -> Result<Vec<Fold>, SpecError> {
-    if !path.exists() {
+    if !budget.supplied.contains_key(path) && !path.exists() {
         return Err(SpecError::new(format!(
             "fold file not found: {}",
             path.display()

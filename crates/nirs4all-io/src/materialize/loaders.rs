@@ -10,35 +10,44 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_arch = "wasm32"))]
 use arrow_array::types::{
     ArrowPrimitiveType, Float32Type, Float64Type, Int16Type, Int32Type, Int64Type, Int8Type,
     UInt16Type, UInt32Type, UInt64Type, UInt8Type,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use arrow_array::{
     Array, BooleanArray, LargeStringArray, PrimitiveArray, RecordBatchReader, StringArray,
     StringViewArray,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use arrow_schema::DataType;
 use nirs4all_formats::{
     builtin_probes, decode_xlsx_cells, probe_bytes, read_arrays, ArrayFile, ArrayFormat,
     ArrayValues, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_core::infer::table::{ColDtype, NumericKind};
 use nirs4all_io_core::materialize::arrays::array_table;
 use nirs4all_io_core::materialize::assemble::frame_with_params;
 use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
+#[cfg(not(target_arch = "wasm32"))]
+use nirs4all_io_core::materialize::loaders::{apply_na_policy, refuse_unapplied_options};
 use nirs4all_io_core::materialize::loaders::{
-    apply_na_policy, read_sheet, read_table_bytes_with_limits, refuse_unapplied_options, Sheet,
-    SheetCell,
+    read_sheet, read_table_bytes_with_limits, Sheet, SheetCell,
 };
 use nirs4all_io_core::spec::dataset_spec::LoadingParams;
 use nirs4all_io_core::spec::SpecError;
+#[cfg(not(target_arch = "wasm32"))]
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+#[cfg(not(target_arch = "wasm32"))]
 use parquet::arrow::ProjectionMask;
 use serde_json::Value;
 
 use super::archive::is_archive;
-use super::frame::{Cell, Column, Frame};
+#[cfg(not(target_arch = "wasm32"))]
+use super::frame::Column;
+use super::frame::{Cell, Frame};
 use super::limits::{limit_error, LoadLimits, ReadBudget};
 
 pub use nirs4all_io_core::materialize::loaders::{effective_params, LoadedTable};
@@ -93,25 +102,23 @@ fn read_tabular_source_bytes(path: &Path, budget: &mut ReadBudget) -> Result<Vec
     Ok(bytes)
 }
 
-/// Refuse a header or a spectrum that the delimited reader would take for a table.
+/// Refuse a header that the delimited reader would take for a table.
 fn check_tabular_bytes(path: &Path, bytes: &[u8]) -> Result<(), SpecError> {
     let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("hdr") {
         check_envi_header(path, path, bytes)?;
     }
-    if ["dx", "jdx", "jcamp"]
+    Ok(())
+}
+
+pub(super) fn jcamp(path: &Path, bytes: &[u8]) -> bool {
+    let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    ["dx", "jdx", "jcamp"]
         .iter()
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
         && probe_bytes(path, bytes)
             .iter()
             .any(|candidate| candidate.format == "jcamp-dx")
-    {
-        return Err(SpecError::new(format!(
-            "JCAMP-DX spectrum '{}' requires the decoded-record path; read it with nirs4all-formats and supply the named records",
-            path.display()
-        )));
-    }
-    Ok(())
 }
 
 /// The member of an archive that `params` names, or the only one that can be
@@ -413,6 +420,7 @@ mod xlsx_profile_tests {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parquet_header_unit(params: &LoadingParams) -> String {
     params
         .header_unit
@@ -420,6 +428,7 @@ fn parquet_header_unit(params: &LoadingParams) -> String {
         .unwrap_or_else(|| "text".to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parquet_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String>>, SpecError> {
     match params.format.values.get("columns") {
         None | Some(Value::Null) => Ok(None),
@@ -441,12 +450,14 @@ fn parquet_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn unsupported_parquet_type(name: &str, data_type: &DataType) -> SpecError {
     SpecError::new(format!(
         "parquet column '{name}' has unsupported type {data_type}; supported types are bool, signed/unsigned integers within i64 range, float32/float64, utf8 strings, and null"
     ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn downcast_array<'a, T: 'static>(name: &str, array: &'a dyn Array) -> Result<&'a T, SpecError> {
     array.as_any().downcast_ref::<T>().ok_or_else(|| {
         SpecError::new(format!(
@@ -456,6 +467,7 @@ fn downcast_array<'a, T: 'static>(name: &str, array: &'a dyn Array) -> Result<&'
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_integer_cells<T>(
     name: &str,
     array: &dyn Array,
@@ -482,6 +494,7 @@ where
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_float_cells<T>(
     name: &str,
     array: &dyn Array,
@@ -502,6 +515,7 @@ where
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_bool_cells(
     name: &str,
     array: &dyn Array,
@@ -518,6 +532,7 @@ fn append_bool_cells(
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_string_array<F>(
     array_len: usize,
     is_null: impl Fn(usize) -> bool,
@@ -535,6 +550,7 @@ fn append_string_array<F>(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn append_array_cells(
     name: &str,
     array: &dyn Array,
@@ -590,6 +606,7 @@ fn append_array_cells(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn column_from_parquet_cells(
     name: &str,
     data_type: &DataType,
@@ -637,6 +654,7 @@ fn column_from_parquet_cells(
     Ok(column)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_parquet(
     path: &Path,
     raw: Vec<u8>,
@@ -779,6 +797,7 @@ fn decode_parquet(
     Ok(frame)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode_parquet_columns(
     path: &Path,
     raw: Vec<u8>,
@@ -817,10 +836,17 @@ pub fn read_table_with_limits(
     } else {
         (path.to_path_buf(), read_source_bytes(path, &mut budget)?)
     };
+    if jcamp(&path, &bytes) {
+        return Err(SpecError::new(format!(
+            "JCAMP-DX spectrum '{}' requires the decoded-record path; read it with nirs4all-formats and supply the named records",
+            path.display()
+        )));
+    }
     if is_spreadsheet_path(&path) {
         let sheets = decode_workbook(&path, &bytes, &mut budget)?;
         return read_sheet(&sheets, params, Some(limits.tabular()));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if is_parquet_path(&path) {
         let frame = decode_parquet(&path, bytes, params, &mut budget)?;
         return apply_na_policy(&frame, &params.na);

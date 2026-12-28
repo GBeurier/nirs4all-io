@@ -96,13 +96,7 @@ pub fn row_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
     if !selector.is_object() {
         return Err("give a selector with partition, sample or metadata columns".into());
     }
-    let data = &record["dataset"];
-    let rows = DatasetRows {
-        sample_ids: read(data["sample_ids"].clone())?,
-        partitions: read(data["partitions"]["values"].clone())?,
-        metadata: data["metadata"].as_object().cloned().unwrap_or_default(),
-        ..DatasetRows::default()
-    };
+    let rows = record_rows(record)?;
     let view = DatasetView {
         rows,
         ..DatasetView::default()
@@ -114,7 +108,84 @@ pub fn row_mask(record: &Value, selector: &Value) -> Result<Vec<bool>> {
     Ok(keep)
 }
 
+fn record_rows(record: &Value) -> Result<DatasetRows> {
+    let data = &record["dataset"];
+    Ok(DatasetRows {
+        sample_ids: read(data["sample_ids"].clone())?,
+        partitions: read(data["partitions"]["values"].clone())?,
+        metadata: data["metadata"].as_object().cloned().unwrap_or_default(),
+        ..DatasetRows::default()
+    })
+}
+
 impl DatasetView {
+    /// Recover the declarations of a normalized table saved without its view.
+    pub fn from_record(record: &Value) -> Result<Self> {
+        let data = &record["dataset"];
+        let mut rows = record_rows(record)?;
+        rows.name = read(data["name"].clone())?;
+        rows.task_type = read(data["task_type"].clone())?;
+        rows.groups = read(data["groups"]["values"].clone())?;
+        let mut measured = data["sample_ids"].as_array().unwrap().len();
+        if let Some(copies) = record["copy_of"].as_array() {
+            measured = copies.iter().take_while(|v| v.is_null()).count();
+            let ids: Vec<String> = read(data["sample_ids"].clone())?;
+            let originals = copies[measured..]
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(String::from)
+                        .ok_or("Copies must follow the measured rows")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            rows.copies = crate::public_dataset::selected_rows(&ids[..measured], &originals)?;
+        }
+        for cells in rows.metadata.values_mut().filter_map(Value::as_array_mut) {
+            cells.truncate(measured);
+        }
+        if let Some(Groups::Rows(groups)) = &mut rows.groups {
+            groups.truncate(measured);
+        }
+        for source in data["sources"].as_array().into_iter().flatten() {
+            let axis = source["axis_coordinates"]
+                .get("feature")
+                .unwrap_or(&source["feature_names"]);
+            let labels = axis
+                .as_array()
+                .map(|names| names.iter().map(py_str_scalar).collect());
+            let mask = source["presence_mask"]["values"]
+                .as_array()
+                .into_iter()
+                .flatten();
+            rows.sources.push(RowSource {
+                name: read(source["name"].clone())?,
+                shape: read(source["array"]["shape"].clone())?,
+                headers: labels,
+                counted: source["counted"] == true,
+                unit: read(source["axis_units"]["feature"].clone())?,
+                absent: mask
+                    .enumerate()
+                    .filter_map(|(i, v)| (v == false).then_some(i))
+                    .collect(),
+                ..Default::default()
+            });
+        }
+        let (names, width) = crate::training_record::target_labels(data);
+        rows.target_names = names;
+        rows.counted_targets = data["counted_targets"] == true;
+        rows.target_dtype = read(data["y"]["dtype"].clone())?;
+        rows.targets = vec![Vec::new(); width];
+        let values = data["y"]["values"].as_array().into_iter().flatten();
+        for (i, row) in values.take(measured).enumerate() {
+            let mask = list(&data["target_mask"]["values"][i]);
+            for (j, cell) in list(row).iter().enumerate() {
+                let missing = mask.get(j).is_some_and(|v| v == false);
+                rows.targets[j].push(if missing { Value::Null } else { cell.clone() });
+            }
+        }
+        Self::new(rows).map(|(view, _)| view)
+    }
+
     /// Place the rows once. The caller applies the returned order to its matrices.
     pub fn new(mut rows: DatasetRows) -> Result<(Self, Option<Vec<usize>>)> {
         let order = rows.place()?;

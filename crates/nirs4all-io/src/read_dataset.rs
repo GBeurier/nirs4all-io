@@ -149,6 +149,9 @@ pub struct DatasetRequest {
     /// The path of a file, of a folder or of a configuration in JSON or YAML, a list of files, or
     /// a configuration.
     pub input: Option<Value>,
+    /// On a page the host supplies the bytes of each named file.
+    #[serde(skip)]
+    pub files: std::sync::Arc<std::collections::HashMap<PathBuf, Vec<u8>>>,
     /// Tables in memory whose names occur in `input`.
     pub tables: Vec<MemoryTable>,
     /// The folder of the relative paths of a configuration. By default the working folder, or the
@@ -173,6 +176,14 @@ pub struct DatasetRequest {
     pub editable: bool,
 }
 
+impl DatasetRequest {
+    fn budget(&self, limits: LoadLimits) -> Result<ReadBudget> {
+        let mut budget = ReadBudget::new(limits)?;
+        budget.supplied = self.files.clone();
+        Ok(budget)
+    }
+}
+
 /// The dataset of a run from a request.
 ///
 /// # Errors
@@ -183,16 +194,26 @@ pub fn read_dataset(mut request: DatasetRequest) -> Result<DatasetItem> {
         .input
         .as_ref()
         .filter(|_| request.matrices.is_empty());
-    let record = input.map(|input| written_record(input, request.base_dir.as_deref()));
-    if let Some(record) = record.transpose()?.flatten() {
+    let record = input.map(|input| written_record(input, &request));
+    if let Some(mut record) = record.transpose()?.flatten() {
         let columns = request.target.is_some() || request.metadata.is_some();
         let declared = columns || request.rows.keys().any(|key| key != "name");
         if declared {
             let detail = "this file is the record of a dataset, which holds its targets, its names and its metadata: change them there";
             return Err(error(detail.into()));
         }
-        let (item, warnings) = (json!({"dataset": record}), vec![]);
-        return Ok(DatasetItem { item, warnings });
+        let mut item = json!({});
+        if request.editable && input.is_some_and(Value::is_object) {
+            record = nirs4all_io_core::public_dataset::normalize_dataset(&record).map_err(error)?;
+            let view =
+                nirs4all_io_core::dataset_view::DatasetView::from_record(&record).map_err(error)?;
+            item["view"] = json!(view).to_string().into();
+        }
+        item["dataset"] = record;
+        return Ok(DatasetItem {
+            item,
+            warnings: vec![],
+        });
     }
     // The user names these files, so no budget stops a large one.
     let make = if request.editable {
@@ -240,7 +261,7 @@ pub fn read_rows(
         declared_rows(request.rows, request.matrices).map_err(error)?
     } else {
         let names = tables.iter().map(|table| table.name.clone());
-        let mut budget = ReadBudget::new(limits)?;
+        let mut budget = request.budget(limits)?;
         let (request, warnings) =
             describe_with_budget(request, &names.collect::<Vec<_>>(), &mut budget)?;
         let input = request.input.unwrap_or_default();
@@ -253,7 +274,7 @@ pub fn read_rows(
         let by_position = by_position.count();
         let spec = DatasetSpec::from_value(&input)?;
         validate_spec(&spec)?;
-        let mut read = api::read_rows(&spec, Path::new("."), &mut budget, tables)?;
+        let mut read = api::read_rows(&spec, Path::new(""), &mut budget, tables)?;
         read.warnings.splice(..0, warnings);
         declare_over(&mut read, request.rows).map_err(error)?;
         let settled = read.rows.settle();
@@ -298,11 +319,8 @@ pub fn describe(
     request: DatasetRequest,
     tables: &[String],
 ) -> Result<(DatasetRequest, Vec<String>)> {
-    describe_with_budget(
-        request,
-        tables,
-        &mut ReadBudget::new(LoadLimits::unlimited())?,
-    )
+    let mut budget = request.budget(LoadLimits::unlimited())?;
+    describe_with_budget(request, tables, &mut budget)
 }
 
 fn describe_with_budget(
@@ -343,14 +361,16 @@ fn describe_with_budget(
 }
 
 /// The record that a file holds, `nirs4all.dataset.v1` or a later one.
-fn written_record(input: &Value, base: Option<&Path>) -> Result<Option<Value>> {
-    let Some(path) = input.as_str() else {
-        return Ok(None);
+fn written_record(input: &Value, request: &DatasetRequest) -> Result<Option<Value>> {
+    let base = request.base_dir.as_deref().unwrap_or(Path::new(""));
+    let config = match input {
+        Value::String(path) => configuration(
+            &base.join(path),
+            &mut request.budget(LoadLimits::unlimited())?,
+        )?,
+        Value::Object(_) if input.get("schema").is_some() => Some(input.clone()),
+        _ => None,
     };
-    let config = configuration(
-        &base.unwrap_or(Path::new("")).join(path),
-        &mut ReadBudget::new(LoadLimits::unlimited())?,
-    )?;
     Ok(config.filter(|config| {
         let schema = config["schema"].as_str();
         schema.is_some_and(|schema| schema.starts_with("nirs4all.dataset.v"))
@@ -375,6 +395,10 @@ fn specification(
 ) -> Result<Named> {
     let input = request.input.as_ref().unwrap_or(&Value::Null);
     let conventions = request.conventions.as_deref();
+    let discover = |input: &Input| {
+        let mut budget = request.budget(LoadLimits::default())?;
+        api::to_spec_with_budget(input, conventions, None, &mut budget)
+    };
     let given = request.base_dir.clone().unwrap_or_default();
     let stem = |path: &Path| Some(path.file_stem()?.to_string_lossy().into_owned());
     let named = |(spec, base): (DatasetSpec, PathBuf), name: Option<String>| Named {
@@ -394,7 +418,7 @@ fn specification(
                 found
             } else {
                 let input = Input::Path(path.to_string_lossy().into_owned());
-                let (spec, base) = to_spec(&input, conventions, None)?;
+                let (spec, base) = discover(&input)?;
                 match &request.target {
                     None if path.is_dir() => named((spec, base), Some(folder_name(written))),
                     None => named((spec, base), stem(&path)),
@@ -416,7 +440,7 @@ fn specification(
                 Ok(given.join(path).to_string_lossy().into_owned())
             };
             let input = Input::Paths(paths.iter().map(path).collect::<Result<_>>()?);
-            named(to_spec(&input, conventions, None)?, None)
+            named(discover(&input)?, None)
         }
         Value::Object(config) => {
             let mut found = configured(input, &given, conventions, warnings)?;
@@ -476,6 +500,9 @@ fn configured(
 
 /// A folder from the root, so that its files are found from any other one.
 pub(crate) fn absolute(folder: &Path) -> Result<PathBuf> {
+    if cfg!(target_arch = "wasm32") {
+        return Ok(crate::resolve::logical_path(folder));
+    }
     let folder = match folder.as_os_str().is_empty() {
         true => Path::new("."),
         false => folder,
@@ -518,6 +545,13 @@ fn name_of_files(spec: &Value, tables: &[String]) -> String {
     };
     let file = Path::new(file);
     let folder = file.parent().unwrap_or(Path::new(""));
+    if folder.as_os_str().is_empty() {
+        return file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+    }
     // A folder that ends with `..` has its name on the disk only.
     let real = folder
         .file_name()
@@ -561,7 +595,7 @@ pub(crate) fn configuration(path: &Path, budget: &mut ReadBudget) -> Result<Opti
 }
 
 fn read_document(path: &Path, budget: &mut ReadBudget) -> Result<Value> {
-    if !path.is_file() {
+    if !budget.supplied.contains_key(path) && !path.is_file() {
         return Err(SpecError::new(format!(
             "there is no file `{}`",
             path.display()

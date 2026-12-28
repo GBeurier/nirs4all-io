@@ -191,7 +191,9 @@ fn file_item(
         ref_,
         kind: "file".into(),
         identity: abspath.clone(),
-        content_hash: sha256_file(path).ok(),
+        content_hash: (!cfg!(target_arch = "wasm32"))
+            .then(|| sha256_file(path).ok())
+            .flatten(),
         extension: Some(compound_extension(&name)),
         sidecars: sidecar_map.get(&abspath).cloned().unwrap_or_default(),
         hints,
@@ -263,7 +265,10 @@ fn resolve_paths(paths: &[String], recursive: bool) -> Result<InputSet, SpecErro
             expanded.push(PathBuf::from(raw));
         }
     }
-    let mut files: Vec<PathBuf> = expanded.into_iter().filter(|p| p.is_file()).collect();
+    let mut files: Vec<PathBuf> = expanded
+        .into_iter()
+        .filter(|p| cfg!(target_arch = "wasm32") || p.is_file())
+        .collect();
     sort_by_lower_abspath(&mut files);
     let sidecar_map = group_sidecars(&files);
     let attached: HashSet<String> = sidecar_map.values().flatten().cloned().collect();
