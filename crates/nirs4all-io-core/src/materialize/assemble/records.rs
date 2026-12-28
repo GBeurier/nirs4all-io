@@ -124,6 +124,7 @@ pub(super) fn rows_to_frame(
             columns,
             n_rows: rows.len(),
             numbered: false,
+            counted: false,
             header_unit: "text".into(),
         },
         params,
@@ -151,6 +152,7 @@ pub(super) fn records_to_frame(
             columns: vec![],
             n_rows: 0,
             numbered: false,
+            counted: false,
             header_unit: header_unit_from_axis(""),
         });
     }
@@ -343,6 +345,7 @@ pub(super) fn records_to_frame(
         columns,
         n_rows: n,
         numbered: false,
+        counted: false,
         header_unit: header_unit_from_axis(&axis_unit),
     })
 }

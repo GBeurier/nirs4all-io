@@ -40,6 +40,7 @@ pub struct DatasetRows {
     pub target_dtype: Option<String>,
     /// The name of each target. By default `y`, or `y0`, `y1` and so on.
     pub target_names: Vec<String>,
+    pub counted_targets: bool,
     /// The cells of each metadata column. The last partitions can have none.
     pub metadata: Map<String, Value>,
     /// The last rows are copies: the row that each one copies.
@@ -74,6 +75,7 @@ pub struct RowSource {
     /// The names of the columns, or their positions as numbers.
     #[serde(deserialize_with = "header_texts")]
     pub headers: Option<Vec<String>>,
+    pub counted: bool,
     /// The declared unit of the headers.
     pub unit: Option<String>,
     /// The signal that the user or the file declared.
@@ -835,11 +837,15 @@ impl DatasetRows {
                 Some(positions) => (json!({"feature": unit}), json!({"feature": positions})),
                 None => (json!({}), json!({})),
             };
-            json!({
+            let mut bands = json!({
                 "name": name, "axes": ["sample", "feature"], "shape": [null, source.shape.1],
                 "axis_units": units, "axis_coordinates": coordinates,
                 "feature_names": (positions.is_none() && names).then_some(headers),
-            })
+            });
+            if source.counted && headers.is_empty() {
+                bands["counted"] = true.into();
+            }
+            bands
         };
         self.sources.iter().enumerate().map(source).collect()
     }
@@ -1055,6 +1061,9 @@ impl DatasetRows {
             check_target_names(&self.target_names, self.targets.len())?;
             if self.target_names.is_empty() {
                 data[crate::public_dataset::UNNAMED_TARGETS] = true.into();
+                if self.counted_targets {
+                    data["counted_targets"] = true.into();
+                }
             }
             data["target_names"] = json!(self.target_labels());
             (data["y"], data["target_mask"]) = (y, mask);

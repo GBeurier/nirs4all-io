@@ -234,6 +234,7 @@ pub struct PartitionBlock {
     pub y_headers: Vec<String>,
     /// The table had no header row. Its target headers count the columns.
     pub numbered_targets: bool,
+    pub counted_targets: bool,
     pub y_categorical: IndexMap<String, Value>,
     pub metadata: Option<Frame>,
     pub weights: Option<Vec<f64>>,
@@ -396,6 +397,7 @@ impl AssembledDataset {
                         if t.numbered {
                             y["numbered"] = true.into();
                         }
+                        if t.counted { y["counted"] = true.into(); }
                         y
                     }),
                     "y_headers": b.y_headers,
@@ -538,7 +540,7 @@ fn first_row_kind(
     };
     if !header_looks_like_a_row(&table, spectra, decimal) {
         FirstRow::Names
-    } else if !spectra && crate::training_record::displayed_columns(&names, "").is_some() {
+    } else if !spectra && crate::training_record::displayed_columns(&names).is_some() {
         FirstRow::Counted
     } else {
         FirstRow::Sample
@@ -1327,6 +1329,9 @@ fn build_source_table(
     }
     let before = bands(&roles, &df);
     let mut findings = Map::new();
+    if df.counted && !before.is_empty() {
+        findings.insert("counted".into(), true.into());
+    }
     if let Some((column, row, text)) = text_in_spectra(&df, &before, |column, row| {
         numeric_scope.decimal(column, row)
     }) {

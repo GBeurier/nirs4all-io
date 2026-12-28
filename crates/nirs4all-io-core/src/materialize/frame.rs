@@ -549,6 +549,8 @@ pub struct Frame {
     pub header_unit: String,
     /// Whether the reader numbered columns in the absence of a header.
     pub numbered: bool,
+    /// Whether the table displays those numbers to its user.
+    pub counted: bool,
 }
 
 /// A row-major dense `f64` matrix (an assembled feature/variation block).
@@ -585,6 +587,7 @@ impl Frame {
             n_rows: 0,
             header_unit: "text".into(),
             numbered: false,
+            counted: false,
         }
     }
 
@@ -596,6 +599,7 @@ impl Frame {
             n_rows,
             header_unit: header_unit.into(),
             numbered: false,
+            counted: false,
         }
     }
 
@@ -807,6 +811,7 @@ impl Frame {
             n_rows: self.n_rows,
             header_unit: self.header_unit.clone(),
             numbered: self.numbered,
+            counted: self.counted,
         }
     }
 
@@ -848,6 +853,7 @@ impl Frame {
             n_rows: mask.iter().filter(|&&m| m).count(),
             header_unit: self.header_unit.clone(),
             numbered: self.numbered,
+            counted: self.counted,
         }
     }
 }

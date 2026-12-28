@@ -326,12 +326,18 @@ class TensorSource:
     axis_coordinates: Mapping[str, Sequence[Any] | np.ndarray] | None = field(default=None, kw_only=True)
     presence_mask: Sequence[bool] | np.ndarray | None = field(default=None, kw_only=True, repr=False)
     repetition_ids: Sequence[str] | None = field(default=None, kw_only=True)
+    _counted: bool = field(default=False, kw_only=True, repr=False)
     _borrow_values: InitVar[bool] = field(default=False, kw_only=True)
 
     def __post_init__(self, _borrow_values: bool) -> None:
         ids = _identities(self.sample_ids, "source sample_ids", unique=False)
         repetitions = _experimental_labels(self.repetition_ids, len(ids), "source repetition_ids")
         raw_values = self.values
+        if self.feature_names is None and hasattr(raw_values, "columns"):
+            from ._inputs import column_names, counted_columns
+
+            object.__setattr__(self, "feature_names", column_names(raw_values))
+            object.__setattr__(self, "_counted", counted_columns(raw_values))
         if np.ma.isMaskedArray(raw_values):
             raise ValueError("Source values must be a plain array with explicit presence_mask, not a NumPy masked array")
         if self.representation_id in _MIXED and isinstance(raw_values, (list, tuple)):
@@ -402,7 +408,7 @@ class TensorSource:
             values, present = self.values[positions], np.asarray(self.presence_mask)[positions]
         return TensorSource(
             values, ids, representation_id=self.representation_id,
-            axes=self.axes, feature_names=self.feature_names,
+            axes=self.axes, feature_names=self.feature_names, _counted=self._counted,
             axis_units=self.axis_units, axis_coordinates=self.axis_coordinates,
             presence_mask=present,
         )
@@ -412,7 +418,7 @@ class TensorSource:
         return (
             _restore_tensor_source,
             (self.values, self.sample_ids, self.representation_id, self.axes, self.feature_names,
-             dict(self.axis_units or {}), dict(self.axis_coordinates or {}), self.presence_mask, str(self.values.dtype), self.repetition_ids),
+             dict(self.axis_units or {}), dict(self.axis_coordinates or {}), self.presence_mask, str(self.values.dtype), self.repetition_ids, self._counted),
         )
 
     def _to_record(self, name: str, array: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -421,6 +427,7 @@ class TensorSource:
             "representation_id": self.representation_id,
             "axes": list(self.axes or ()),
             "feature_names": None if self.feature_names is None else list(self.feature_names),
+            **({"counted": True} if self._counted else {}),
             "axis_units": dict(self.axis_units or {}),
             "axis_coordinates": {axis: list(values) for axis, values in (self.axis_coordinates or {}).items()},
             "array": _array_to_dict(self.values) if array is None else array,
@@ -504,6 +511,7 @@ class MultimodalDataset:
         sample_ids: Sequence[str],
         y: Any = None,
         target_names: Sequence[str] | None = None,
+        _counted_targets: bool = False,
         target_mask: Any = None,
         task_type: Literal["regression", "classification"] | None = None,
         source_alignment: Literal["strict", "left"] = "strict",
@@ -515,6 +523,11 @@ class MultimodalDataset:
         metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,
         repetitions: Mapping[str, Any] | None = None,
     ) -> None:
+        if target_names is None and hasattr(y, "columns"):
+            from ._inputs import column_names, counted_columns
+
+            target_names, _counted_targets = column_names(y), counted_columns(y)
+        self._counted_targets = _counted_targets
         ids = _identities(sample_ids, "dataset sample_ids")
         if not sources:
             raise ValueError("At least one named source is required")
@@ -621,7 +634,7 @@ class MultimodalDataset:
             self._declared_targets, self.target_mask, self.task_type, None if self.y is None else str(self.y.dtype),
             self.source_alignment,
             self.independent_unit_ids, self.repetition_ids,
-            None if self.metadata is None else dict(self.metadata),
+            None if self.metadata is None else dict(self.metadata), self._counted_targets,
         ))
 
     def source_values(
@@ -681,7 +694,7 @@ class MultimodalDataset:
             {name: source._project(ids, rows) for name, source in self.sources.items()},
             sample_ids=ids,
             y=None if self.y is None else self.y[positions],
-            target_names=self._declared_targets,
+            target_names=self._declared_targets, _counted_targets=self._counted_targets,
             target_mask=None if self.target_mask is None else self.target_mask[positions],
             task_type=self.task_type,
             source_alignment=self.source_alignment,
@@ -772,6 +785,7 @@ class MultimodalDataset:
             ],
             "y": None if self.y is None else _array_to_dict(self.y),
             "target_names": list(self.target_names),
+            **({"counted_targets": True} if self._counted_targets else {}),
             **({"unnamed_targets": True} if self.y is not None and self._declared_targets is None else {}),
             "target_mask": None if self.target_mask is None else _array_to_dict(self.target_mask),
             "task_type": self.task_type,
@@ -842,7 +856,7 @@ class MultimodalDataset:
                     raise ValueError("Borrowed sources require the signal_1d representation")
                 sources[name] = ragged
                 continue
-            source = _closed_fields(raw_source, fields, f"sources[{index}]", optional=frozenset({"presence_mask"}))
+            source = _closed_fields(raw_source, fields, f"sources[{index}]", optional=frozenset({"presence_mask", "counted"}))
             name = source["name"]
             if not isinstance(name, str) or not name.strip() or name in sources:
                 raise ValueError("Multimodal JSON source names must be non-empty and unique")
@@ -867,13 +881,14 @@ class MultimodalDataset:
                 representation_id=source["representation_id"], axes=source["axes"],
                 feature_names=source["feature_names"], axis_units=source["axis_units"], axis_coordinates=source["axis_coordinates"],
                 presence_mask=None if source.get("presence_mask") is None else _array_from_dict(source["presence_mask"], f"{label}.presence_mask"),
-                _borrow_values=borrow_values,
+                _borrow_values=borrow_values, _counted=source.get("counted", False),
             )
         if borrowed:
             raise ValueError(f"Unknown borrowed source names: {sorted(map(str, borrowed))}")
         return cls(
             sources, sample_ids=record["sample_ids"], name=record["name"],
             y=None if record["y"] is None else _array_from_dict(record["y"], "y"),
+            _counted_targets=record.get("counted_targets", False),
             target_names=None if record.get("unnamed_targets") else record.get("target_names"),
             target_mask=None if record.get("target_mask") is None else _array_from_dict(record["target_mask"], "target_mask"),
             task_type=record.get("task_type"),
@@ -917,12 +932,12 @@ def _restore_tensor_source(
     axis_coordinates: Mapping[str, Sequence[Any]],
     presence_mask: np.ndarray,
     dtype: str,
-    repetition_ids: Sequence[str] | None = None,
+    repetition_ids: Sequence[str] | None = None, counted: bool = False,
 ) -> TensorSource:
     return TensorSource(
         np.asarray(values, dtype=dtype), sample_ids, representation_id=representation_id, axes=axes,
         feature_names=feature_names, axis_units=axis_units, axis_coordinates=axis_coordinates,
-        presence_mask=presence_mask, repetition_ids=repetition_ids,
+        presence_mask=presence_mask, repetition_ids=repetition_ids, _counted=counted,
     )
 
 
@@ -931,11 +946,11 @@ def _restore_dataset(
     target_names: Sequence[str] | None, target_mask: np.ndarray | None, task_type: Literal["regression", "classification"] | None, target_dtype: str | None,
     source_alignment: Literal["strict", "left"],
     independent_unit_ids: Sequence[str] | None = None, repetition_ids: Sequence[str] | None = None,
-    metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,
+    metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None, counted_targets: bool = False,
 ) -> MultimodalDataset:
     return MultimodalDataset(
         sources, sample_ids=sample_ids, y=None if y is None else np.asarray(y, dtype=target_dtype), groups=groups, partitions=partitions, name=name,
-        target_names=target_names, target_mask=target_mask, task_type=task_type,
+        target_names=target_names, _counted_targets=counted_targets, target_mask=target_mask, task_type=task_type,
         source_alignment=source_alignment,
         independent_unit_ids=independent_unit_ids, repetition_ids=repetition_ids, metadata=metadata,
     )

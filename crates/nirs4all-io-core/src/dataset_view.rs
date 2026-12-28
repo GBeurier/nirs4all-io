@@ -1169,6 +1169,7 @@ impl DatasetView {
                 let before = self.rows.targets.first().map_or(0, Vec::len);
                 let mut next = self.clone();
                 let mut order = None;
+                let mut warnings = Vec::new();
                 if operation == "declare" {
                     next.declare(options.clone())?;
                     if options.get("identity").is_some() && self.rows.sample_ids.is_none() {
@@ -1191,18 +1192,21 @@ impl DatasetView {
                     let names = read::<Option<Vec<String>>>(options["target_names"].take())?
                         .unwrap_or_default();
                     crate::dataset_rows::check_target_names(&names, columns.len())?;
+                    let counted = options["counted_targets"] == true;
                     let rows = &mut next.rows;
                     if rows.targets.is_empty() && rows.target_names.is_empty() {
+                        rows.counted_targets = counted;
                         rows.target_names = names;
                         rows.targets = columns;
                     } else {
                         let width = rows.target_names.len().max(rows.targets.len());
-                        crate::training_record::check_order_of_unnamed(&rows.target_names, &names)?;
                         let indices = crate::training_record::target_columns(
                             &rows.target_names,
                             width,
                             &names,
                             columns.len(),
+                            counted,
+                            &mut warnings,
                         )?;
                         rows.targets.resize_with(width, Vec::new);
                         for (old, &at) in rows.targets.iter_mut().zip(&indices) {
@@ -1218,7 +1222,8 @@ impl DatasetView {
                 if options["forced"] == false {
                     next.rows.task_type = None;
                 }
-                let warning = targets.as_ref().and_then(|v| v.warning.as_ref());
+                warnings.extend(targets.as_ref().and_then(|v| v.warning.clone()));
+                let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
                 let earlier = next
                     .earlier(
                         "targets",

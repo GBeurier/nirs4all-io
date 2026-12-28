@@ -701,6 +701,7 @@ fn partition_columns(
     let file = |(names, named, unit, removed)| FileBands {
         names,
         named,
+        counted: false,
         unit,
         removed,
     };

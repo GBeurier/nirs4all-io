@@ -116,39 +116,44 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
 }
 
 /// Match a complete permutation of the numbers displayed for unnamed columns.
-pub(crate) fn displayed_columns(names: &[String], prefix: &str) -> Option<Vec<usize>> {
-    counted_columns(names, prefix, 0)
-}
-
-fn counted_columns(names: &[String], prefix: &str, first: usize) -> Option<Vec<usize>> {
+pub(crate) fn displayed_columns(names: &[String]) -> Option<Vec<usize>> {
+    let (prefix, first) = match names.first()?.as_bytes().first()? {
+        b'V' => ("V", 1),
+        b'y' => ("y", 0),
+        _ => ("", 0),
+    };
     let places = names.iter().zip(0..).collect::<BTreeMap<_, _>>();
     (first..first + names.len())
         .map(|i| places.get(&format!("{prefix}{i}")).copied())
         .collect()
 }
 
-/// Whether the columns `given` of a table can be read in the order of `trained` when they have no
-/// name. The names of a table can be the numbers of its columns, in another order: `1, 0`, `y1, y0`
-/// or the `V2, V1` of R. New columns without a name then follow this order, or their own numbers. A
-/// file without a row of names has no numbers.
-///
-/// # Errors
-/// When the names of the training count its columns in another order.
-pub fn check_order_of_unnamed(trained: &[String], given: &[String]) -> DatasetResult<()> {
-    if !given.is_empty() {
-        return Ok(());
+/// At least one table has no names. A reader can still show the column numbers.
+/// A permutation on the training side needs the inverse of the lookup on the new side.
+pub(crate) fn unnamed_columns(
+    wanted: &[String],
+    given: &[String],
+    counted: bool,
+    width: usize,
+    mut notice: Option<String>,
+) -> (Vec<usize>, Vec<String>) {
+    if let Some(order) = displayed_columns(given) {
+        return (order, vec![]);
     }
-    let counted = displayed_columns(trained, "")
-        .or_else(|| displayed_columns(trained, "y"))
-        .or_else(|| counted_columns(trained, "V", 1));
-    if counted.is_none_or(|order| order.into_iter().eq(0..trained.len())) {
-        return Ok(());
+    let mut columns = (0..width).collect::<Vec<_>>();
+    if let Some(order) = displayed_columns(wanted).filter(|order| *order != columns) {
+        if counted {
+            for (number, place) in order.into_iter().enumerate() {
+                columns[place] = number;
+            }
+            return (columns, vec![]);
+        }
+        notice.get_or_insert_with(|| format!(
+            "the training targets are {} and the new targets have no names: columns are read by position",
+            wanted.join(", ")
+        ));
     }
-    let trained = trained.iter().map(String::as_str).collect::<Vec<_>>();
-    Err(format!(
-        "the first columns are named {}, and the new ones have no name, or only their number: give them the same names in the same order",
-        crate::bands::listed(&trained)
-    ))
+    (columns, notice.into_iter().collect())
 }
 
 /// The column of each training target in the new rows. An empty slice means nobody
@@ -161,6 +166,8 @@ pub fn target_columns(
     width: usize,
     given: &[String],
     count: usize,
+    counted: bool,
+    warnings: &mut Vec<String>,
 ) -> DatasetResult<Vec<usize>> {
     if !wanted.is_empty() && !given.is_empty() {
         let find = |name| {
@@ -175,10 +182,9 @@ pub fn target_columns(
             "The new targets have {count} columns, and the first ones have {width}"
         ));
     }
-    Ok(displayed_columns(given, "")
-        .or_else(|| displayed_columns(given, "y"))
-        .filter(|order| !order.is_empty())
-        .unwrap_or_else(|| (0..width).collect()))
+    let (columns, told) = unnamed_columns(wanted, given, counted, width, None);
+    warnings.extend(told);
+    Ok(columns)
 }
 
 /// The names supplied by the reader and the width of a normalized target table.
@@ -197,11 +203,21 @@ pub fn target_labels(data: &Value) -> (Vec<String>, usize) {
 ///
 /// # Errors
 /// A target required by the training is absent, or nothing says which column is the one of a target.
-pub fn take_training_targets(data: &mut Value, trained: &Value) -> DatasetResult<()> {
+pub fn take_training_targets(
+    data: &mut Value,
+    trained: &Value,
+    warnings: &mut Vec<String>,
+) -> DatasetResult<()> {
     let (wanted, width) = target_labels(trained);
     let (given, count) = target_labels(data);
-    check_order_of_unnamed(&wanted, &given)?;
-    let order = target_columns(&wanted, width, &given, count)?;
+    let order = target_columns(
+        &wanted,
+        width,
+        &given,
+        count,
+        data["counted_targets"] == true,
+        warnings,
+    )?;
     let vector = width <= 1 && trained["y"]["shape"][1].is_null();
     data["target_names"] = trained["target_names"].clone();
     if wanted.is_empty() && width > 0 {
@@ -388,7 +404,7 @@ pub fn append_rows(
     }
 
     let data = &mut whole["dataset"];
-    take_training_targets(more, data).map_err(|e| format!("`{label}`: {e}"))?;
+    take_training_targets(more, data, warnings).map_err(|e| format!("`{label}`: {e}"))?;
     if text(&data["y"]) != text(&more["y"]) {
         return fail("its target differs from that of the dataset".into());
     }
@@ -732,6 +748,7 @@ pub fn cut_targets(
     record: &mut Value,
     points: &[Vec<f64>],
     learned: &[String],
+    warnings: &mut Vec<String>,
 ) -> DatasetResult<()> {
     let data = &mut record["dataset"];
     if data["task_type"] == "classification" {
@@ -739,6 +756,7 @@ pub fn cut_targets(
     }
     let every = points.first().ok_or("the cut of the target has no point")?;
     let (names, _) = target_labels(data);
+    let counted = data["counted_targets"] == true;
     let Some(rows) = data["y"]["values"].as_array_mut() else {
         return Ok(());
     };
@@ -747,15 +765,14 @@ pub fn cut_targets(
     let cuts: Vec<_> = if learned.is_empty() && points.len() == 1 {
         (0..width).map(|at| (at, every)).collect()
     } else if !names.is_empty() && names.len() < learned.len() {
-        let lists = target_columns(&names, width, learned, points.len())?;
+        let lists = target_columns(&names, width, learned, points.len(), false, warnings)?;
         lists
             .into_iter()
             .map(|at| &points[at])
             .enumerate()
             .collect()
     } else {
-        check_order_of_unnamed(learned, &names)?;
-        let columns = target_columns(learned, points.len(), &names, width)?;
+        let columns = target_columns(learned, points.len(), &names, width, counted, warnings)?;
         columns.into_iter().zip(points.iter().cycle()).collect()
     };
     for row in rows {
@@ -838,11 +855,11 @@ mod tests {
     #[test]
     fn a_value_on_a_point_is_in_the_class_above_it() {
         let mut one = record(json!([1.0, 2.0, null, 3.5]), "float64");
-        cut_targets(&mut one, &[vec![2.0, 3.0]], &[]).unwrap();
+        cut_targets(&mut one, &[vec![2.0, 3.0]], &[], &mut vec![]).unwrap();
         assert_eq!(one["dataset"]["y"]["values"], json!([0, 1, null, 2]));
-        assert!(cut_targets(&mut one, &[vec![2.0]], &[]).is_err());
+        assert!(cut_targets(&mut one, &[vec![2.0]], &[], &mut vec![]).is_err());
         let mut two = record(json!([[1.0, 1.0], [2.0, 9.0]]), "float64");
-        cut_targets(&mut two, &[vec![2.0], vec![1.0, 5.0]], &[]).unwrap();
+        cut_targets(&mut two, &[vec![2.0], vec![1.0, 5.0]], &[], &mut vec![]).unwrap();
         assert_eq!(two["dataset"]["y"]["values"], json!([[0, 1], [1, 2]]));
     }
 
@@ -854,7 +871,7 @@ mod tests {
         let cut = |columns: &[&str], y: Value| {
             let mut table = record(y, "float64");
             table["dataset"]["target_names"] = json!(columns);
-            cut_targets(&mut table, &points, &learned).unwrap();
+            cut_targets(&mut table, &points, &learned, &mut vec![]).unwrap();
             table["dataset"]["y"]["values"].clone()
         };
         assert_eq!(
@@ -871,9 +888,9 @@ mod tests {
         );
         assert_eq!(cut(&["high"], json!([188.0])), json!([0]));
         let wanted = names(&["a", "y0"]);
-        assert!(target_columns(&wanted, 2, &names(&["y0", "y1"]), 2).is_err());
+        assert!(target_columns(&wanted, 2, &names(&["y0", "y1"]), 2, false, &mut vec![]).is_err());
         assert_eq!(
-            target_columns(&wanted, 2, &names(&["y0", "a"]), 2).unwrap(),
+            target_columns(&wanted, 2, &names(&["y0", "a"]), 2, false, &mut vec![]).unwrap(),
             [1, 0]
         );
     }
@@ -906,6 +923,7 @@ mod tests {
             (&["y0", "y1"], &["y1", "other"], None),
             (&[], &["1", "0"], Some(&[1, 0])),
             (&[], &["y1", "y0"], Some(&[1, 0])),
+            (&[], &["V2", "V1"], Some(&[1, 0])),
             (&[], &["01", "00"], Some(&[0, 1])),
             (&[], &["y1", "column_1"], Some(&[0, 1])),
             (&[], &["1", "column_1"], Some(&[0, 1])),
@@ -919,19 +937,17 @@ mod tests {
         for &(train, new, expected) in cases {
             let names = |v: &[&str]| v.iter().map(|name| name.to_string()).collect::<Vec<_>>();
             let width = |v: &[&str]| if v.is_empty() { 2 } else { v.len() };
-            let actual = target_columns(&names(train), width(train), &names(new), width(new));
+            let actual = target_columns(
+                &names(train),
+                width(train),
+                &names(new),
+                width(new),
+                false,
+                &mut vec![],
+            );
             assert_eq!(actual.ok().as_deref(), expected, "{train:?}, {new:?}");
         }
-        assert!(target_columns(&[], 2, &[], 1).is_err());
-        for counted in [["1", "0"], ["y1", "y0"], ["V2", "V1"]] {
-            let mut trained = counted.map(str::to_owned);
-            let error = check_order_of_unnamed(&trained, &[]).unwrap_err();
-            assert!(error.contains(&trained.join(", ")), "{error}");
-            check_order_of_unnamed(&trained, &trained).unwrap();
-            trained.reverse();
-            check_order_of_unnamed(&trained, &[]).unwrap();
-        }
-        check_order_of_unnamed(&["b", "a"].map(str::to_owned), &[]).unwrap();
+        assert!(target_columns(&[], 2, &[], 1, false, &mut vec![]).is_err());
     }
 
     #[test]
@@ -955,8 +971,10 @@ mod tests {
         // The names of this training are the numbers of its columns, in another order.
         let mut d = row("train", json!(["y1", "y0"]));
         let test = row("test", Value::Null);
-        let error = append_rows(&mut d, &test, "test", "test_data", &mut vec![]).unwrap_err();
-        assert!(error.contains("y1, y0"), "{error}");
+        let mut warnings = vec![];
+        append_rows(&mut d, &test, "test", "test_data", &mut warnings).unwrap();
+        assert!(warnings[0].contains("y1, y0"));
+        assert_eq!(d["dataset"]["y"]["values"][1], json!([1.25, 101.25]));
         append_rows(
             &mut d,
             &row("named", json!(["y0", "y1"])),
@@ -965,7 +983,7 @@ mod tests {
             &mut vec![],
         )
         .unwrap();
-        assert_eq!(d["dataset"]["y"]["values"][1], json!([101.25, 1.25]));
+        assert_eq!(d["dataset"]["y"]["values"][2], json!([101.25, 1.25]));
     }
 
     #[test]
@@ -1172,5 +1190,60 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn counted_and_bare_columns() {
+        let schema = |names: &[String], counted| {
+            json!({
+                "name": "nir", "shape": [null, 3], "axes": ["sample", "feature"],
+                "feature_names": (!names.is_empty()).then_some(names), "counted": counted
+            })
+        };
+        let straight = [0, 1, 2];
+        for labels in [["2", "0", "1"], ["y2", "y0", "y1"], ["V3", "V1", "V2"]] {
+            let names = labels.map(str::to_owned);
+            let other = ["a", "b", "c"].map(str::to_owned);
+            for (trained, new, counted, order, band_warning, target_warning) in [
+                (&names[..], &[][..], true, [2, 0, 1], false, false),
+                (&names, &[], false, straight, true, true),
+                (&[], &names, false, [1, 2, 0], false, false),
+                (&other, &[], true, straight, true, false),
+                (&other, &[], false, straight, true, false),
+                (&[], &[], true, straight, false, false),
+            ] {
+                let (bands, told) =
+                    crate::bands::training_columns(&schema(new, counted), &schema(trained, false))
+                        .unwrap();
+                assert_eq!(bands, order);
+                assert_eq!(!told.is_empty(), band_warning);
+                let mut told = vec![];
+                assert_eq!(
+                    target_columns(trained, 3, new, 3, counted, &mut told).unwrap(),
+                    order
+                );
+                assert_eq!(!told.is_empty(), target_warning);
+            }
+        }
+    }
+
+    #[test]
+    fn displayed_numbers_survive_selection_without_changing_identity() {
+        use crate::public_dataset::dataset_identity_facts;
+        let y = json!({"dtype":"float64","shape":[2,2],"values":[[1.,2.],[3.,4.]]});
+        let mut record = cohort(&["a", "b"], [1000., 1100.], json!([[5., 6.], [7., 8.]]), y);
+        let source = &mut record["dataset"]["sources"][0];
+        source["axis_coordinates"] = json!({});
+        source["axis_units"] = json!({});
+        let bare = dataset_identity_facts(&record).unwrap();
+        record["dataset"]["sources"][0]["counted"] = true.into();
+        record["dataset"]["counted_targets"] = true.into();
+        let mut record = normalize_dataset(&record).unwrap();
+        assert_eq!(dataset_identity_facts(&record).unwrap(), bare);
+        keep_rows(&mut record, &[false, true]);
+        let raw = &normalize_dataset(&record).unwrap()["dataset"];
+        assert_eq!(raw["sources"][0]["counted"], true);
+        assert_eq!(raw["counted_targets"], true);
+        assert_eq!(raw[UNNAMED_TARGETS], true);
     }
 }

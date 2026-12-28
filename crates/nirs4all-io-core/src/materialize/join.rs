@@ -48,6 +48,7 @@ pub(super) fn file_bands(table: &Frame) -> FileBands {
     FileBands {
         names: table.column_names(),
         named: !table.numbered,
+        counted: table.counted,
         ..Default::default()
     }
 }
@@ -67,25 +68,28 @@ pub(super) fn align_samples(
             continue;
         }
         let given = file_bands(frame);
+        let mut told = Vec::new();
         let order = match role {
             Role::Targets => crate::training_record::target_columns(
                 trained.labels(),
                 trained.names.len(),
                 given.labels(),
                 given.names.len(),
+                given.counted,
+                &mut told,
             )
             .map_err(SpecError::new)?,
             Role::Features => {
-                let (columns, told) = partition_columns(&trained, &given, "concat_samples")
+                let (columns, notices) = partition_columns(&trained, &given, "concat_samples")
                     .map_err(SpecError::new)?;
-                if given.named {
-                    warnings.extend(told);
-                }
+                told = notices;
                 columns
             }
             _ => continue, // Mixed tables use the schema union below.
         };
-        if trained.named && !given.named {
+        if given.named {
+            warnings.extend(told);
+        } else if !told.is_empty() {
             unnamed.push(files[i].name.as_str());
         }
         let mut columns = frame.columns.drain(..).map(Some).collect::<Vec<_>>();
@@ -190,6 +194,7 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
     (
         Frame {
             numbered: frames.iter().all(|f| f.numbered),
+            counted: frames.iter().all(|f| f.counted),
             ..Frame::from_columns(columns, &frames[0].header_unit)
         },
         origins,
@@ -306,6 +311,7 @@ pub fn concat_features_with_limits(
     }
     let out = Frame {
         numbered: frames.iter().all(|frame| frame.numbered),
+        counted: frames.iter().all(|frame| frame.counted),
         ..Frame::from_columns(columns, &frames[0].header_unit)
     };
     audit.n_result = out.n_rows;
@@ -574,6 +580,7 @@ pub fn join_tables_with_limits(
     }
     let out = Frame {
         numbered: left.numbered && right.numbered,
+        counted: left.counted && right.counted,
         ..Frame::from_columns(columns, &left.header_unit)
     };
 
