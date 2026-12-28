@@ -109,7 +109,7 @@ def test_a_declared_unit_makes_wavelengths_of_whole_numbers(tmp_path):
     files = {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv")}
     assert nio.load(files, target="spectrodataset").headers(0) is None
     declared = nio.load({**files, "global_params": {"header_unit": "nm"}}, target="spectrodataset")
-    assert declared.float_headers(0).tolist() == [0.0, 1.0, 2.0]
+    assert declared.bands(src=0).tolist() == [0.0, 1.0, 2.0]
 
 
 def test_matrices_of_the_host_are_described_and_not_copied():
