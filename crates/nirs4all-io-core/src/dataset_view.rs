@@ -448,6 +448,7 @@ impl DatasetView {
         let selected = || self.positions(&options["selector"], true, true);
         match operation {
             "places" => Ok(json!(self.indices(operation, options)?)),
+            "measured_rows" => self.measured_rows(options),
             "rows" => {
                 let rows = self.indices("x", options)?;
                 let mut table = json!({"position":rows});
@@ -554,6 +555,48 @@ impl DatasetView {
             }
             _ => Err(format!("Unknown dataset question '{operation}'")),
         }
+    }
+
+    /// The rows to score, with their original names for the link to the training set.
+    fn measured_rows(&self, options: &Value) -> Result<Value> {
+        let positions = self.positions(&options["selector"], false, false)?;
+        let count = self.originals();
+        let (names, _) = self.rows.names(&mut self.rows.metadata.clone(), count)?;
+        let numbered = names.is_none();
+        let names = names.unwrap_or_else(|| crate::public_dataset::row_numbers(count));
+        let chosen = positions.iter().map(|&i| &names[i]).collect::<Vec<_>>();
+        let mut result = json!({"position":positions,"sample_ids":chosen,"numbered_rows":numbered});
+        let column = |key| -> Result<Value> {
+            let cells = self.column(key)?;
+            Ok(positions
+                .iter()
+                .map(|&i| cells.get(i).cloned().unwrap_or_default())
+                .collect())
+        };
+        let ids = match options.get("sample_ids").filter(|v| !v.is_null()) {
+            Some(ids) => Some(ids.clone()),
+            None => options["sample_id_column"]
+                .as_str()
+                .map(column)
+                .transpose()?,
+        };
+        if let Some(ids) = ids {
+            result["original_ids"] = result["sample_ids"].take();
+            result["sample_ids"] = ids;
+            result["numbered_rows"] = false.into();
+        }
+        if let Some(name) = options["group_column"].as_str() {
+            result["groups"] = column(name)?;
+        }
+        if let Some(columns) = options["metadata_columns"].as_array() {
+            for name in columns {
+                let key = name
+                    .as_str()
+                    .ok_or("give the name of each metadata column")?;
+                result["metadata"][key] = column(key)?;
+            }
+        }
+        Ok(result)
     }
 
     fn add_samples(&mut self, options: &Value, copies: bool) -> Result<Value> {

@@ -656,3 +656,62 @@ fn the_same_sample_id_in_two_partitions_warns_like_a_declared_identity() {
         .iter()
         .any(|message| message.starts_with("1 name(s) of 'sample_id'")));
 }
+
+#[test]
+fn measured_rows_have_the_names_of_the_record_without_copies() {
+    let rows = json!({"partitions":["train","val","val","train"],"copies":[1],
+        "sample_ids":["one","two","three","copy"],"sources":[{"shape":[4,2]}]});
+    let (view, _) =
+        crate::dataset_view::DatasetView::new(serde_json::from_value(rows).unwrap()).unwrap();
+    let selected = view
+        .ask("measured_rows", &json!({"selector":{"partition":"val"}}))
+        .unwrap();
+    assert_eq!(
+        selected,
+        json!({"position":[1,2],"sample_ids":["two","three"],"numbered_rows":false})
+    );
+}
+
+#[test]
+fn a_prediction_keeps_the_names_and_order_of_its_rows() {
+    let names = |ids: Value, metadata: Value| {
+        prediction_names(&json!({"rows":2,"sample_ids":ids,"metadata":metadata}))
+    };
+    assert!(names(json!(["a"]), Value::Null)
+        .unwrap_err()
+        .contains("1 names for 2 rows"));
+    assert!(names(json!(["a", " "]), Value::Null)
+        .unwrap_err()
+        .contains("empty name"));
+    let ids = json!(["a", "b"]);
+    assert_eq!(
+        names(Value::Null, json!({"sample_ids":ids})).unwrap()["sample_ids"],
+        ids
+    );
+    assert!(names(ids.clone(), json!({"sample_ids":["b","a"]})).is_err());
+    assert!(names(ids.clone(), json!({"sample_id":["b","a"]})).is_err());
+    assert_eq!(
+        names(ids.clone(), json!({"sample_id":["c","c"]})).unwrap()["sample_ids"],
+        ids
+    );
+}
+
+#[test]
+fn the_held_out_rows_can_name_their_columns() {
+    let rows = json!({"partitions":["train","val","val"],"sources":[{"shape":[3,2]}],
+        "metadata":{"leaf":["a","b","c"],"plant":[1,2,2],"day":[3,4,5]}});
+    let (view, _) =
+        crate::dataset_view::DatasetView::new(serde_json::from_value(rows).unwrap()).unwrap();
+    let selected = view
+        .ask(
+            "measured_rows",
+            &json!({"selector":{"partition":"val"},
+        "sample_id_column":"leaf","group_column":"plant","metadata_columns":["day"]}),
+        )
+        .unwrap();
+    assert_eq!(selected["sample_ids"], json!(["b", "c"]));
+    assert_eq!(selected["groups"], json!([2, 2]));
+    assert_eq!(selected["metadata"], json!({"day":[4,5]}));
+    assert_eq!(selected["numbered_rows"], false);
+    assert_eq!(selected["original_ids"], json!(["s1", "s2"]));
+}

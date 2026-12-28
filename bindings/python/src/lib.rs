@@ -507,6 +507,14 @@ fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
     Ok((names.unwrap_or_else(numbers), given))
 }
 
+/// Names supplied by the caller and the estimator, in prediction order.
+#[pyfunction]
+fn prediction_names(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+    let request: Value = depythonize(request).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let result = nirs4all_io_facade::core::dataset_rows::prediction_names(&request);
+    to_py(py, &result.map_err(PyValueError::new_err)?["sample_ids"])
+}
+
 /// The member `parent` of a record with the rows of this one that have these names.
 #[pyfunction]
 fn parent_of_rows(
@@ -772,6 +780,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
     m.add_function(wrap_pyfunction!(place_rows, m)?)?;
     m.add_function(wrap_pyfunction!(row_names, m)?)?;
+    m.add_function(wrap_pyfunction!(prediction_names, m)?)?;
     m.add_function(wrap_pyfunction!(parent_of_rows, m)?)?;
     m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;

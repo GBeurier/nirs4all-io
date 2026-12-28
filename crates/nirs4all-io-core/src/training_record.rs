@@ -189,6 +189,23 @@ pub fn append_rows(
         );
     }
 
+    // A held-out measurement can come from a text column. Never number its labels
+    // independently of the training rows.
+    if matches!(
+        whole["dataset"]["y"]["dtype"].as_str(),
+        Some("float32" | "float64")
+    ) && text(&rows["dataset"]["y"])
+    {
+        let target = UndeclaredTarget::read(&rows)?;
+        if target
+            .columns
+            .iter()
+            .flatten()
+            .all(|cell| !is_observed(cell) || cell.0.is_finite())
+        {
+            target.write(&mut rows, "float64", |(value, _)| json!(value));
+        }
+    }
     let (data, more) = (&mut whole["dataset"], &mut rows["dataset"]);
     let sources = data["sources"].as_array().map_or(0, Vec::len);
     let given = more["sources"].as_array_mut().ok_or("no source")?;
@@ -700,6 +717,20 @@ mod tests {
                     "axis_units": {"wavelength": "nm"},
                     "axis_coordinates": {"wavelength": wavelengths},
                     "array": {"dtype": "float64", "shape": [rows, 2], "values": x}}]}})
+    }
+
+    #[test]
+    fn score_rows_can_give_measured_targets_as_text() {
+        let row = |name, dtype, y: Value| {
+            let y = json!({"dtype": dtype, "shape": [1], "values": [y]});
+            cohort(&[name], [1000.0, 1100.0], json!([[1.0, 2.0]]), y)
+        };
+        let mut data = row("train", "float64", json!(1.25));
+        let more = row("held", "object", json!(" 2.75 "));
+        append_rows(&mut data, &more, "train", "score", &mut vec![]).unwrap();
+        assert_eq!(data["dataset"]["y"]["values"], json!([1.25, 2.75]));
+        let word = row("other", "object", json!("wheat"));
+        assert!(append_rows(&mut data, &word, "train", "score", &mut vec![]).is_err());
     }
 
     #[test]

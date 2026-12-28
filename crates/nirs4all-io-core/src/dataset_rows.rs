@@ -516,6 +516,47 @@ pub fn write_class_labels(record: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Names for a prediction, also when the estimator returns them in its metadata.
+/// A repeated `sample_id` identifies specimens, not individual rows.
+///
+/// # Errors
+/// A missing name or two different names for one row.
+pub fn prediction_names(request: &Value) -> Result<Value> {
+    let count = request["rows"].as_u64().ok_or("give the number of rows")? as usize;
+    let metadata = &request["metadata"];
+    let mut names = None;
+    for given in [&request["sample_ids"], &metadata["sample_ids"]] {
+        if given.is_null() {
+            continue;
+        }
+        let ids = Vec::<String>::deserialize(given).map_err(|e| format!("sample_ids: {e}"))?;
+        if ids.len() != count {
+            return Err(format!(
+                "sample_ids has {} names for {count} rows",
+                ids.len()
+            ));
+        }
+        if ids.iter().any(|id| id.trim().is_empty()) {
+            return Err("sample_ids has an empty name".into());
+        }
+        if names.as_ref().is_some_and(|known| known != &ids) {
+            return Err(
+                "sample_ids and metadata['sample_ids'] give other names to the same rows".into(),
+            );
+        }
+        names = Some(ids);
+    }
+    if let Some(column) = metadata.get("sample_id") {
+        let mut columns = Map::from_iter([("sample_id".into(), column.clone())]);
+        let (column, _) = name_samples(&mut columns, &["sample_id".into()], count);
+        if matches!((&names, &column), (Some(ids), Some(known)) if ids != known) {
+            return Err("sample_ids and the metadata column sample_id give other names to the same rows: keep the right ones".into());
+        }
+        names = names.or(column);
+    }
+    Ok(json!({"sample_ids":names}))
+}
+
 impl DatasetRows {
     fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
