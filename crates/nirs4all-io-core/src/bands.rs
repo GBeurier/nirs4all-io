@@ -267,7 +267,7 @@ pub fn training_columns(
         format!("; the nearest band to {} is {near}", missing[0])
     });
     Err(format!(
-        "the source `{source}` lacks {} band(s) of the training data: {}{nearest}. If a file has no row of band names, declare that it has no header (`has_header: false`)",
+        "the source `{source}` lacks {} band(s) of the training data: {}{nearest}. Given {new:?}, expected {old:?}. If a file has no row of band names, declare that it has no header (`has_header: false`)",
         missing.len(),
         listed(&missing)
     ))

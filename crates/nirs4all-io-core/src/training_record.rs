@@ -3,6 +3,7 @@
 //! The caller decides; these functions write the record.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::bands::take_training_bands;
@@ -114,6 +115,28 @@ fn keep_array(array: Option<&mut Value>, kept: &[bool]) {
     }
 }
 
+/// Match names first, even if they look like the default names of an array.
+pub(crate) fn column_order(
+    what: &str,
+    known: &[String],
+    given: &[String],
+    numbered: impl Fn(&[String]) -> bool,
+) -> DatasetResult<Option<Vec<usize>>> {
+    if known == given {
+        return Ok(None);
+    }
+    if known.len() == given.len() {
+        let order: Option<Vec<_>> = known
+            .iter()
+            .map(|name| given.iter().position(|v| v == name))
+            .collect();
+        if order.is_some() || numbered(known) || numbered(given) {
+            return Ok(order);
+        }
+    }
+    Err(format!("The {what} {given:?} do not match {known:?}"))
+}
+
 /// Add the rows of another record to `record`, in `partition`. They have the sources of `record`
 /// and take its bands. A row without a group or a unit is one by itself, and a metadata column
 /// that one side lacks is empty there. Rows that nobody named get the name of `label` before their
@@ -207,31 +230,25 @@ pub fn append_rows(
         }
     }
     let (data, more) = (&mut whole["dataset"], &mut rows["dataset"]);
-    let sources = data["sources"].as_array().map_or(0, Vec::len);
+    let sources = data["sources"].as_array_mut().ok_or("no source")?;
     let given = more["sources"].as_array_mut().ok_or("no source")?;
-    if given.len() != sources {
-        return fail(format!(
-            "it has {} sources, and the dataset has {sources}",
-            given.len()
-        ));
-    }
-    for (name, schema) in schemas {
-        let own = whole["dataset"]["sources"]
-            .as_array_mut()
-            .into_iter()
-            .flatten();
-        let own = own
-            .into_iter()
-            .find(|source| source["name"] == name.as_str());
-        let new = match given.len() {
-            1 => given.first_mut(),
-            _ => given
-                .iter_mut()
-                .find(|source| source["name"] == name.as_str()),
-        };
-        let (Some(own), Some(new)) = (own, new) else {
-            return fail(format!("it has no source `{name}`"));
-        };
+    let labels = |list: &[Value]| {
+        list.iter()
+            .map(|s| s["name"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (first, second) = (labels(sources), labels(given));
+    let numbered_sources = |names: &[String]| {
+        names == [crate::dataset_rows::UNNAMED_SOURCE]
+            || names
+                .iter()
+                .enumerate()
+                .all(|(i, name)| *name == format!("source_{i}"))
+    };
+    let order = column_order("sources", &first, &second, numbered_sources)
+        .map_err(|e| format!("`{label}`: {e}"))?;
+    for (i, (own, (name, schema))) in sources.iter_mut().zip(schemas).enumerate() {
+        let new = &mut given[order.as_ref().map_or(i, |order| order[i])];
         let told = take_training_bands(new, &schema);
         warnings.extend(told.map_err(|error| format!("`{label}`: {error}"))?);
         let form = |source: &Value| {
@@ -272,12 +289,29 @@ pub fn append_rows(
             text(y),
         )
     };
+    let numbered = |names: &[String]| {
+        names == ["y"]
+            || names
+                .iter()
+                .enumerate()
+                .all(|(i, name)| *name == format!("y{i}"))
+    };
+    let names_of =
+        |data: &Value| Vec::<String>::deserialize(&data["target_names"]).map_err(|e| e.to_string());
+    let order = column_order("targets", &names_of(data)?, &names_of(more)?, numbered)
+        .map_err(|e| format!("`{label}`: {e}"))?;
     if tail(&data["y"]) != tail(&more["y"]) {
         return fail("its target differs from that of the dataset".into());
     }
     if !data["y"].is_null() {
-        extend_array(&mut data["y"], &mut more["y"])?;
-        extend_array(&mut data["target_mask"], &mut more["target_mask"])?;
+        for key in ["y", "target_mask"] {
+            if let Some(order) = &order {
+                for row in more[key]["values"].as_array_mut().into_iter().flatten() {
+                    *row = order.iter().map(|&at| row[at].take()).collect();
+                }
+            }
+            extend_array(&mut data[key], &mut more[key])?;
+        }
     }
     for key in ["groups", "independent_unit_ids", "repetition_ids"] {
         let labels = |values: &mut Value, names: &[String]| {
@@ -345,7 +379,7 @@ fn other_numbers(numbers: &[String], label: &str, taken: &[String]) -> Vec<Strin
 }
 
 /// Give other names to rows of the record, wherever it has them.
-fn rename_rows(record: &mut Value, names: &BTreeMap<String, String>) {
+pub(crate) fn rename_rows(record: &mut Value, names: &BTreeMap<String, String>) {
     let rename = |cells: Option<&mut Value>| {
         for cell in cells.and_then(Value::as_array_mut).into_iter().flatten() {
             if let Some(name) = cell.as_str().and_then(|name| names.get(name)) {
@@ -717,6 +751,69 @@ mod tests {
                     "axis_units": {"wavelength": "nm"},
                     "axis_coordinates": {"wavelength": wavelengths},
                     "array": {"dtype": "float64", "shape": [rows, 2], "values": x}}]}})
+    }
+
+    #[test]
+    fn declaration_test_targets_and_masks_follow_training_names() {
+        let row = |id, names, mask| {
+            let y = json!({"dtype":"float64","shape":[1,2],"values":[[1.25,101.25]]});
+            let mut r = cohort(&[id], [1000., 1100.], json!([[1., 2.]]), y);
+            r["dataset"]["target_names"] = names;
+            r["dataset"]["target_mask"] = json!({"dtype":"bool","shape":[1,2],"values":[mask]});
+            r
+        };
+        let mut d = row("train", json!(["a", "b"]), json!([true, true]));
+        let test = row("test", json!(["b", "a"]), json!([false, true]));
+        append_rows(&mut d, &test, "test", "test_data", &mut vec![]).unwrap();
+        assert_eq!(d["dataset"]["y"]["values"][1], json!([101.25, 1.25]));
+        assert_eq!(
+            d["dataset"]["target_mask"]["values"][1],
+            json!([true, false])
+        );
+        let other = row("other", json!(["b", "c"]), json!([true, true]));
+        let error = append_rows(&mut d, &other, "test", "test_data", &mut vec![]).unwrap_err();
+        assert!(error.contains("a") && error.contains("c"), "{error}");
+    }
+
+    #[test]
+    fn declaration_join_keeps_each_sources_row_names() {
+        let mut train = cohort(
+            &["a", "b"],
+            [1000., 1100.],
+            json!([[2., 2.], [1., 1.]]),
+            Value::Null,
+        );
+        train["dataset"]["sources"][0]["sample_ids"] = json!(["b", "a"]);
+        let mut test = cohort(
+            &["c", "d"],
+            [1000., 1100.],
+            json!([[4., 4.], [3., 3.]]),
+            Value::Null,
+        );
+        test["dataset"]["sources"][0]["sample_ids"] = json!(["d", "c"]);
+        append_rows(&mut train, &test, "test", "test_data", &mut vec![]).unwrap();
+        let source = &train["dataset"]["sources"][0];
+        let pairs = source["sample_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(source["array"]["values"].as_array().unwrap());
+        for (id, values) in pairs {
+            let at = ["a", "b", "c", "d"]
+                .iter()
+                .position(|name| id == name)
+                .unwrap();
+            assert_eq!(values[0].as_f64().unwrap(), (at + 1) as f64, "{id}");
+        }
+    }
+
+    #[test]
+    fn declaration_join_checks_a_single_named_source() {
+        let mut train = cohort(&["a"], [1000., 1100.], json!([[1., 1.]]), Value::Null);
+        let mut test = cohort(&["b"], [1000., 1100.], json!([[2., 2.]]), Value::Null);
+        test["dataset"]["sources"][0]["name"] = json!("mir");
+        let err = append_rows(&mut train, &test, "test", "test_data", &mut vec![]).unwrap_err();
+        assert!(err.contains("nir") && err.contains("mir"), "{err}");
     }
 
     #[test]
