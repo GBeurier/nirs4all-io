@@ -1342,6 +1342,14 @@ mod tests {
         let spec = json!({"sources": [{"id": "x", "role": "features", "input": "X.csv"}], "aggregate": {"group_by": "sid"}});
         let error = DatasetSpec::from_value(&spec).unwrap_err();
         assert!(error.message.contains("aggregate: unknown key 'group_by'"));
+        let files = json!({"train_x":"x.csv","train_y":"y.csv","train_group":"m.csv",
+            "aggregation":{"group_by":"sample_id","method":"mean"}});
+        let spec = crate::spec::normalize_to_spec_dict(&files).unwrap();
+        let error = DatasetSpec::from_value(&spec).unwrap_err();
+        assert_eq!(
+            error.message,
+            r#"aggregate: unknown key 'group_by'; write {"by": a column, "method": "mean"}"#
+        );
     }
 
     #[test]

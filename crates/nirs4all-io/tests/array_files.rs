@@ -87,6 +87,50 @@ fn training(data: &AssembledDataset) -> (Vec<f64>, Option<Vec<f64>>) {
 
 #[test]
 fn sources_choose_the_arrays_of_one_file() {
+    let spectra = ("spectra", matrix());
+    let protein = ("protein", numbers("(2,)", &[0.1, 0.2]));
+    let other = ("other", numbers("(2, 1)", &[8., 9.]));
+    let dir = folder(&[
+        ("features.npz", npz(&[other, spectra.clone()])),
+        ("targets.npz", npz(std::slice::from_ref(&protein))),
+        ("all.npz", npz(&[protein, spectra])),
+        ("bare.npz", npz(&[("arr_0", matrix())])),
+        ("same.csv", b"0;1;2\n1;2;3\n4;5;6.5\n".to_vec()),
+    ]);
+    let expected = vec![1., 2., 3., 4., 5., 6.5];
+    let load = |config| read(config, dir.path());
+    let config = json!({"train_x":"features.npz","train_y":"targets.npz","key":"spectra"});
+    assert_eq!(
+        training(&load(config).unwrap()),
+        (expected.clone(), Some(vec![0.1, 0.2]))
+    );
+    let config = json!({"train_x":"features.npz","train_y":"targets.npz","key":"other","train_x_params":{"key":"spectra"}});
+    assert_eq!(training(&load(config).unwrap()).0, expected);
+    let config =
+        json!({"train_x":["features.npz","same.csv"],"train_y":"targets.npz","key":"spectra"});
+    let data = load(config).unwrap();
+    assert_eq!(data.blocks["train"].x.len(), 2);
+    for matrix in &data.blocks["train"].x {
+        assert_eq!(matrix.data, expected);
+    }
+    let mut both = json!({"train_x":"all.npz","train_y":"all.npz","key":"spectra"});
+    let error = load(both.clone()).unwrap_err();
+    assert!(
+        error.contains("several arrays: protein, spectra"),
+        "{error}"
+    );
+    both["train_y_params"] = json!({"key":"protein"});
+    assert_eq!(
+        training(&load(both).unwrap()),
+        (expected, Some(vec![0.1, 0.2]))
+    );
+    let error = load(json!({"train_x":"bare.npz","global_params":{"target_column":"protein"}}))
+        .unwrap_err();
+    assert!(
+        error.contains("column name 'protein' not found; available:") && error.contains("'0', '1'"),
+        "{error}"
+    );
+
     let folder = folder(&[
         (
             "a.npz",
@@ -381,4 +425,75 @@ fn latin1_text_is_still_a_table() {
     let names: Vec<_> = frame.columns.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["prot\u{e9}ine", "eau"]);
     assert_eq!(frame.n_rows, 1);
+}
+
+#[test]
+fn file_columns_of_numpy_and_csv_files() {
+    use nirs4all_io::core::dataset_view::DatasetView;
+    use nirs4all_io::read_dataset::{read_dataset, read_rows};
+    for (merge, labels) in [
+        ("concat_samples", ["b", "a"]),
+        ("concat_samples", ["1100", "1200"]),
+        ("concat_features", ["1", "column_1"]),
+        ("concat_features", ["1100", "column_1"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b] = labels;
+        // The first three rows are [1,2], [3,4], [5,6]. Targets are ten higher.
+        let source = |id: &str, role: &str, offset: f64| {
+            let [u, v, w, x, y, z] = [1., 2., 3., 4., 5., 6.].map(|n| n + offset);
+            let bare = format!("{id}.npy");
+            let named = format!("{id}.csv");
+            let path = |name: &str| dir.path().join(name);
+            let inputs = if merge == "concat_samples" {
+                let last = format!("{id}-last.csv");
+                std::fs::write(path(&bare), numbers("(1, 2)", &[u, v])).unwrap();
+                std::fs::write(path(&named), format!("{a};{b}\n{w};{x}\n")).unwrap();
+                std::fs::write(path(&last), format!("{b};{a}\n{z};{y}\n")).unwrap();
+                vec![bare, named, last]
+            } else {
+                std::fs::write(path(&named), format!("{a}\n{u}\n{w}\n{y}\n")).unwrap();
+                std::fs::write(path(&bare), numbers("(3, 1)", &[v, x, z])).unwrap();
+                vec![named, bare]
+            };
+            json!({"id":id,"role":role,"input":inputs,"merge":merge,"params":{"has_header":true,"delimiter":";"}})
+        };
+        let mut request = json!({"input":{"sources":[source("x", "features", 0.), source("y", "targets", 10.)]},"base_dir":dir.path()});
+        request["input"]["sources"][1]["join"] = json!({"to":"x","how":"1:1"});
+        let read = |r: &Value| {
+            read_dataset(serde_json::from_value(r.clone()).unwrap())
+                .unwrap()
+                .item["dataset"]["dataset"]
+                .clone()
+        };
+        let data = read(&request);
+        assert_eq!(data["sources"][0]["feature_names"], json!(labels));
+        assert_eq!(data["target_names"], json!(labels));
+        assert_eq!(
+            data["sources"][0]["array"]["values"],
+            json!([[1., 2.], [3., 4.], [5., 6.]])
+        );
+        assert_eq!(
+            data["y"]["values"],
+            json!([[11., 12.], [13., 14.], [15., 16.]])
+        );
+        if b == "1200" {
+            let rows = read_rows(
+                serde_json::from_value(request.clone()).unwrap(),
+                vec![],
+                LoadLimits::default(),
+            )
+            .unwrap();
+            let view = DatasetView::new(rows.rows).unwrap().0;
+            assert_eq!(
+                view.ask("bands", &json!({})).unwrap(),
+                json!([1100., 1200.])
+            );
+            request["input"]["sources"][0]["params"]["header_unit"] = json!("nm");
+            assert_eq!(
+                read(&request)["sources"][0]["axis_coordinates"]["feature"],
+                json!([1100., 1200.])
+            );
+        }
+    }
 }

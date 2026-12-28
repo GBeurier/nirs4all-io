@@ -415,3 +415,60 @@ fn ignored_xlsx_1e999_keeps_infinity_and_physical_text_labels_separate() {
         assert_eq!(block.y.as_ref().unwrap().data, y);
     }
 }
+
+#[test]
+fn header_unit_none_keeps_the_first_row_of_an_excel_sheet() {
+    use nirs4all_io::api::{load_assembled, Input};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let x = dir.path().join("x.xlsx");
+    let y = dir.path().join("y.xlsx");
+    write_scientific_workbook(
+        &x,
+        r#"
+        <row r="1"><c r="A1"><v>0.95</v></c><c r="B1"><v>0.4</v></c><c r="C1"><v>0.2</v></c></row>
+        <row r="2"><c r="A2"><v>0.65</v></c><c r="B2"><v>0.5</v></c><c r="C2"><v>0.3</v></c></row>"#,
+        false,
+    );
+    write_scientific_workbook(
+        &y,
+        r#"
+        <row r="1"><c r="A1"><v>0.5</v></c></row>
+        <row r="2"><c r="A2"><v>1.5</v></c></row>"#,
+        false,
+    );
+    let load = |config| load_assembled(&Input::Spec(config), None, None).unwrap();
+    let mut config = json!({"train_x":x,"global_params":{"header_unit":"none"}});
+    let expected = [0.95, 0.4, 0.2, 0.65, 0.5, 0.3];
+    assert_eq!(load(config.clone()).blocks["train"].x[0].data, expected);
+    config["train_y"] = json!(y);
+    let data = load(config.clone());
+    let train = &data.blocks["train"];
+    assert_eq!(train.x[0].data, expected);
+    assert_eq!(train.y.as_ref().unwrap().data, [0.5, 1.5]);
+    write_scientific_workbook(
+        &x,
+        r#"
+        <row r="1"><c r="A1"><v>5.2</v></c><c r="B1"><v>4.5</v></c><c r="C1"><v>5.1</v></c></row>
+        <row r="2"><c r="A2"><v>4.1</v></c><c r="B2"><v>5.4</v></c><c r="C2"><v>4.8</v></c></row>"#,
+        false,
+    );
+    assert_eq!(
+        load(config).blocks["train"].x[0].data,
+        [5.2, 4.5, 5.1, 4.1, 5.4, 4.8]
+    );
+}
+
+#[test]
+fn one_sheet_supplies_both_features_and_targets() {
+    use nirs4all_io::api::{load_assembled, Input};
+    use serde_json::json;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/spectra_refs.xlsx");
+    let config = json!({"train_x":path,"train_x_filter":[1],"train_y":path,"train_y_filter":[0],"sheet_name":"refs"});
+    let data = load_assembled(&Input::Spec(config), None, None).unwrap();
+    let train = &data.blocks["train"];
+    assert_eq!(train.x[0].data, [1., 0., 1.]);
+    let y = &train.y.as_ref().unwrap().data;
+    assert_eq!([y[0], y[2]], [12.5, 3.]);
+    assert!(y[1].is_nan());
+}
