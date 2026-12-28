@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::pyfmt::{nanmax, nanmean, nanmin, nanstd, py_fmt_f3, py_pct0};
 
+pub const TASK_THRESHOLD: f64 = 0.05;
 const WATER_BANDS_NM: [f64; 3] = [1450.0, 1940.0, 2500.0];
 
 /// Return `(task_type, score)`. Integers: 2→binary, 3..=100→multiclass, else regression.
@@ -59,7 +60,7 @@ pub fn detect_target_task(cells: &[TargetCell]) -> (&'static str, f64) {
     };
     if !cells.iter().any(is_label) {
         let numbers: Vec<f64> = cells.iter().map(|(number, _)| *number).collect();
-        return detect_task_type(&numbers, 0.05);
+        return detect_task_type(&numbers, TASK_THRESHOLD);
     }
     let labels: BTreeSet<_> = cells.iter().filter_map(|(_, text)| text.as_ref()).collect();
     let task = if labels.len() == 2 {

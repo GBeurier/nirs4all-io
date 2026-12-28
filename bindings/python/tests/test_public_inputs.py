@@ -115,12 +115,11 @@ def test_array_admission_rejects_misalignment_and_small_budgets(inp, limits):
 
 @pytest.mark.parametrize("storage", [None, {"features": "float32"}])
 def test_native_frames_direct_entry_enforces_budget_before_copy(storage):
-    from nirs4all_io._native import assemble_frames
+    from nirs4all_io._inputs import _table
 
     spec = {"sources": [{"id": "x", "role": "features", "input": "x"}]}
-    frames = [{"name": "x", "columns": ["a"], "rows": [["longer"]]}]
-    with pytest.raises(ValueError, match="field.*limit"):
-        assemble_frames(spec, frames, limits={"max_field_bytes": 2}, storage=storage)
+    with pytest.raises(ValueError, match="limit.*field"):
+        nio.assembled_full(spec, tables=[_table(np.array([["longer"]]), "x")], limits={"max_field_bytes": 2}, storage=storage)
 
 
 def test_missing_array_values_are_preserved_without_dropping_rows_or_features():
@@ -183,17 +182,6 @@ def test_array_categorical_targets_keep_labels_across_partitions():
     np.testing.assert_array_equal(ds.y({"partition": "test"}).ravel(), [0, 1, 0])
 
 
-@pytest.mark.parametrize("code", [-1, 0.5, 2, float("inf")])
-def test_string_target_kind_refuses_numeric_code_carriers(code):
-    from nirs4all_io._adapter import _decode_targets
-    from test_partition_projection import matrix
-
-    # V3 carries string labels directly; old numeric code carriers are refused.
-    target = {"columns": [{"name": "label", "kind": "classification_string", "block": matrix([code], 1, 1)}]}
-    with pytest.raises(ValueError, match="string-label"):
-        _decode_targets(target)
-
-
 def test_categorical_codebook_preserves_missing_targets():
     import struct
 
@@ -226,24 +214,10 @@ def test_public_v2_ragged_masked_transport_and_matrix_projection():
     assert projected["target_mask"] == expected["dataset"]["target_mask"]["values"]
 
 
-def test_the_names_of_samples_come_from_a_column_or_from_their_numbers():
-    from nirs4all_io import name_samples
-
-    metadata = {"leaf": ["a", "b", "c"], "plant": ["p", "p", "q"], "fold_id": ["0", "1", "0"]}
-    with pytest.warns(UserWarning, match="`fold_id` is left out"):
-        names, kept = name_samples(metadata, ["plant", "leaf"], 3)
-    assert names == ["a", "b", "c"]
-    assert kept == {"leaf": ["a", "b", "c"], "plant": ["p", "p", "q"]}
-    assert name_samples({"plant": metadata["plant"]}, ["plant", "leaf"], 3) == (None, {"plant": ["p", "p", "q"]})
-
-
 def test_a_dataset_keeps_the_mark_of_the_rows_that_nobody_named():
     x = np.arange(6.).reshape(3, 2)
     rows = {"name": "rows", "sources": [{"name": "nir", "shape": [3, 2]}], "targets": [[1., 2., 3.]]}
     named = {**rows, "sample_ids": ["s0", "s1", "s2"]}
-    assert nio.row_names(rows) == (["s0", "s1", "s2"], False)
-    assert nio.row_names(named) == (["s0", "s1", "s2"], True)
-
     def record(rows):
         return json.loads(json.dumps(nio.dataset_item(rows, [x])["dataset"], default=lambda cells: cells.tolist()))
 
@@ -254,7 +228,7 @@ def test_a_dataset_keeps_the_mark_of_the_rows_that_nobody_named():
     part = data.take(["s2", "s0"])
     assert part.to_dict()["numbered_rows"] is True
     # Rows of this dataset keep their places in it, also in a part of a part and in its record.
-    parent = nio.parent_of_rows(given, ["s0", "s2"])
+    parent = data.take(["s0", "s2"]).to_dict()["parent"]
     assert parent["rows"] == [0, 2] and part.to_dict()["parent"] == {**parent, "rows": [2, 0]}
     assert part.take(["s0", "s2"]).to_dict()["parent"] == nio.Dataset(part.to_dict()).take(["s0", "s2"]).to_dict()["parent"] == parent
     assert "numbered_rows" not in nio.Dataset.from_dict(record(named)).to_dict()
@@ -333,8 +307,7 @@ def test_path_reference_public_pattern_under_literal_base(tmp_path, via):
         (directory / "part-a.csv").write_text(f"x;y\n{value};1.5\n")
     spec = {"sources": [{"id": "x", "role": "features", "input": "part-*.csv", "merge": "concat_samples"}]}
     if via == "base_dir":
-        from nirs4all_io import _absolutize_input_ref
-        actual = _absolutize_input_ref("part-*.csv", base)
+        actual = nio._native.to_spec(spec, base_dir=base.absolute())["sources"][0]["input"]
     elif via == "pair":
         class Provider:
             def to_io_spec(self):
@@ -349,11 +322,12 @@ def test_path_reference_public_pattern_under_literal_base(tmp_path, via):
 
 @pytest.mark.skipif(os.name != "posix", reason="literal wildcard filenames require Unix")
 def test_path_reference_public_exact_wildcard_name_is_literal(tmp_path):
-    from nirs4all_io import _absolutize_input_ref
     literal = tmp_path / "part-*.csv"
     literal.write_text("x\n0.1\n")
     (tmp_path / "part-a.csv").write_text("x\n7.1\n")
-    assert _absolutize_input_ref("part-*.csv", tmp_path) == str(literal)
+    config = tmp_path / "table.json"
+    config.write_text(json.dumps({"train_x": "part-*.csv"}))
+    assert nio.to_spec(config).sources[0]["input"] == str(literal)
 
 
 @pytest.mark.parametrize("via", ["base_dir", "pair", "yaml"])
@@ -369,8 +343,7 @@ def test_path_reference_public_dotted_scoped_pattern(tmp_path, monkeypatch, via)
     Path("run2/part-a.csv").write_text("x;y\n7.1;9.5\n")
     spec = {"sources": [{"id": "x", "role": "features", "input": "part-*.csv", "merge": "concat_samples"}]}
     if via == "base_dir":
-        from nirs4all_io import _absolutize_input_ref
-        actual = _absolutize_input_ref("part-*.csv", base)
+        actual = nio._native.to_spec(spec, base_dir=base.absolute())["sources"][0]["input"]
     elif via == "pair":
         class Provider:
             def to_io_spec(self):
@@ -385,80 +358,33 @@ def test_path_reference_public_dotted_scoped_pattern(tmp_path, monkeypatch, via)
     assert selected[0].read_text() == "x;y\n0.1;1.5\n"
 
 
-@pytest.fixture
-def source_array_transport(monkeypatch):
-    """Spy on transport only; no native selection or assembly is simulated."""
-    from copy import deepcopy
-
-    from test_partition_projection import packet
-
-    from nirs4all_io import _inputs, _native
-
-    policy = {"max_rows": 100, "max_columns": 100, "max_cells": 1000,
-              "max_field_bytes": 1024, "max_decoded_total_bytes": 100000, "max_files": 10}
-    # Explicit unit limits exercise the real Python admission, not the native resolver.
-    monkeypatch.setattr(_inputs, "resolved_load_limits", lambda limits: {**policy, **(limits or {})})
-    state = {"calls": [], "full": packet()}
-
-    def transport(spec, frames, **options):
-        state["calls"].append({"spec": deepcopy(spec), "frames": deepcopy(frames), "options": deepcopy(options)})
-        return deepcopy(state["full"])
-
-    def rows(request, *, tables, **options):
-        return _native.assembled_rows(transport(request["input"], tables, **options))
-
-    monkeypatch.setattr(_native, "assemble_frames", transport)
-    monkeypatch.setattr(nio, "_native_load_rows", rows)
-    return state
-
-
-def test_source_array_public_storage_options_and_default_routes(source_array_transport):
+def test_source_array_public_storage_options_and_default_routes():
     from test_partition_projection import Recorder
 
     x = np.array([[1., -0.], [3., np.nan]])
     y = np.array([.25, np.nan])
-    state = source_array_transport
-    full = state["full"]
-    full["blocks"] = {"train": full["blocks"]["train"]}
-    full["partition_order"] = ["train"]
-    limits = {"max_cells": 20}
-    ds = nio.load((x, y), target="spectrodataset", spectro_dataset_cls=Recorder, limits=limits)
-    call = state["calls"][-1]
-    assert call["options"] == {"limits": limits}
-    assert call["frames"] == [
-        {"name": "array_features", "columns": ["0", "1"], "rows": [[1., -0.], [3., None]], "named": False},
-        {"name": "array_targets", "columns": ["y0"], "rows": [[.25], [None]], "named": False},
-    ]
-    assert np.signbit(call["frames"][0]["rows"][0][1])
-    assert call["spec"]["params"] == {"na": {"policy": "ignore"}}
-    assert ds.samples[0][1].dtype == np.float64
-    assert ds.targets[0].dtype == np.float64
+    ds = nio.load((x, y), target="spectrodataset", spectro_dataset_cls=Recorder, limits={"max_cells": 20})
+    assert np.signbit(ds.samples[0][1][0, 1])
+    assert ds.samples[0][1].dtype == np.float64 and ds.targets[0].dtype == np.float64
     assert np.isnan(ds.samples[0][1][1, 1]) and np.isnan(ds.targets[0][1, 0])
-    # Raw/default routes do not receive a storage request.
-    assert nio.load((x, y), target="assembled")["assembled_schema_version"] == 3
-    package = nio.load((x, y), target="package")
-    assert package.to_assembled().blocks["train"].n_samples == 2
-    assert [call["options"] for call in state["calls"][1:]] == [
-        {"limits": None, "summary": True}, {"limits": None, "summary": False}]
+    assert nio.load((x, y))["assembled_schema_version"] == 3
+    assert nio.load((x, y), target="package").to_assembled().blocks["train"].n_samples == 2
 
 
-def test_source_array_public_metadata_identity_is_forwarded(source_array_transport):
+def test_source_array_public_metadata_identity_is_forwarded():
     from test_partition_projection import Recorder
 
-    state = source_array_transport
-    full = state["full"]
-    full["blocks"] = {"train": full["blocks"]["train"]}
-    full["partition_order"] = ["train"]
     metadata = pd.DataFrame({"sid": ["train0", "train1"]})
     ds = nio.load({"X": np.array([[1., -0.], [3., np.nan]]), "y": np.array([.25, np.nan]), "metadata": metadata},
                   target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert state["calls"][0]["frames"][2] == {"name": "<train_group>", "columns": ["sid"], "rows": [["train0"], ["train1"]], "named": True}
     assert ds.metadata[0]["sid"].tolist() == ["train0", "train1"]
 
 
-def _declared_memory_spec_frames():
-    """Existing raw-frame contract: deterministic partitions and inline folds."""
-    spec = {"task_type": "regression", "params": {"na": {"policy": "ignore"}}, "sources": [{"id": "nir", "role": "mixed", "input": "x", "key": "sid",
+@pytest.mark.parametrize("package", [False, True])
+def test_source_memory_declared_spec_keeps_four_partitions_ids_and_folds(package):
+    from test_partition_projection import Recorder
+
+    spec = {"task_type": "regression", "params": {"na": {"policy": "ignore"}}, "sources": [{"id": "nir", "role": "mixed", "key": "sid",
             "columns": [{"role": "features", "select": ["a", "b"]}, {"role": "targets", "select": ["y"]},
                         {"role": "metadata", "select": ["sid"]}]}],
             "partitions": {"by": "index", "train": [0, 1], "test": [2, 3], "val": [4, 5], "predict": [6, 7]},
@@ -467,73 +393,46 @@ def _declared_memory_spec_frames():
             [11., -0., 10.25, "test0"], [13., None, None, "test1"],
             [21., -0., 20.25, "val0"], [23., None, None, "val1"],
             [31., -0., 30.25, "predict0"], [33., None, None, "predict1"]]
-    return spec, [{"name": "x", "columns": ["a", "b", "y", "sid"], "rows": rows}]
-
-
-def test_source_memory_declared_spec_keeps_four_partitions_ids_and_folds(source_array_transport, monkeypatch):
-    from copy import deepcopy
-
-    from test_partition_projection import Recorder
-
-    from nirs4all_io import _inputs
-
-    spec, frames = _declared_memory_spec_frames()
-    for block in source_array_transport["full"]["blocks"].values():
-        block["weights"] = None
-        block["processings"] = [[]]
-    # This is a declared-spec transport test, not new NumPy tuple syntax.
-    monkeypatch.setattr(_inputs, "array_payload", lambda *args: (deepcopy(spec), deepcopy(frames)))
-    ds = nio.load(object(), target="spectrodataset", spectro_dataset_cls=Recorder)
-    call = source_array_transport["calls"][0]
-    assert call["spec"] == spec and call["frames"] == frames
+    spec["sources"][0]["input"] = pd.DataFrame(rows, columns=["a", "b", "y", "sid"])
+    if package:
+        ds = nio.to_spectrodataset(nio.to_dataset_package(spec)._full, spectro_dataset_cls=Recorder)
+    else:
+        ds = nio.load(spec, target="spectrodataset", spectro_dataset_cls=Recorder)
     assert [part for part, _ in ds.samples] == ["train", "val", "test", "predict"]
     assert [len(values) for _, values in ds.samples] == [2, 2, 2, 2]
     assert len(ds.metadata) == len(ds.targets) == 1
     assert ds.metadata[0]["sid"].tolist() == [part + suffix for part in ["train", "val", "test", "predict"] for suffix in ["0", "1"]]
     np.testing.assert_equal(ds.targets[0].reshape(-1), [.25, np.nan, 20.25, np.nan, 10.25, np.nan, 30.25, np.nan])
+    for index, (part, values) in enumerate(ds.samples):
+        assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * [0, 2, 1, 3][index]
+        assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
+    assert ds.targets[0].dtype == np.float64
     assert ds.folds == [([0], [1])]
 
 
 @pytest.mark.parametrize("limits", [{"max_cells": 1}, {"max_rows": 1}, {"max_columns": 1},
                                     {"max_decoded_total_bytes": 1}, {"max_files": 1}, {"max_field_bytes": 1}])
-def test_source_array_public_limits_refuse_before_native_transport(source_array_transport, limits):
-    with pytest.raises(ValueError, match="budget"):
+def test_source_array_public_limits(limits):
+    with pytest.raises(ValueError, match="limit"):
         nio.load((np.ones((2, 2)), np.array(["long", "text"])), target="spectrodataset", limits=limits)
-    assert source_array_transport["calls"] == []
 
 
 @pytest.mark.parametrize("inp", [(np.ones((2, 2)), np.ones(3)),
                                   (np.ones((2, 2)), np.ones(2), np.array(["train", "invalid"]))])
-def test_source_array_public_alignment_and_existing_split_vocabulary(source_array_transport, inp):
+def test_source_array_public_alignment_and_existing_split_vocabulary(inp):
     with pytest.raises(ValueError):
         nio.load(inp, target="spectrodataset")
-    assert source_array_transport["calls"] == []
 
 
-def test_source_array_public_sdk_constructor_matches_direct(source_array_transport):
-    """Real SDK constructor, with explicitly source-only native transport."""
+def test_source_array_public_sdk_constructor_matches_direct():
     pytest.importorskip("nirs4all", reason="The SDK is not installed")
     from nirs4all.data import SpectroDataset
 
-    state = source_array_transport
-    full = state["full"]
-    del full["identity"]["provenance"]["sample_id"]
-    del full["blocks"]["val"]
-    full["partition_order"] = ["train", "test", "predict"]
-    full["folds"] = []
-    for block in full["blocks"].values():
-        block["metadata"] = None
-        block["weights"] = None
-        block["processings"] = [[]]
-        block["feature_headers"] = [["0", "1"]]
     split = np.array(["test", "train", "predict", "train", "test", "predict"])
     x = np.array([[11., -0.], [1., -0.], [31., -0.], [3., np.nan], [13., np.nan], [33., np.nan]], dtype=np.float64)
     y = np.array([10.25, .25, 30.25, np.nan, np.nan, np.nan], dtype=np.float64)
     projected = nio.load((x, y, split), target="spectrodataset")
-    call = state["calls"][0]
-    assert call["spec"]["partitions"] == {"by": "index", "train": [1, 3], "test": [0, 4], "predict": [2, 5]}
-    np.testing.assert_array_equal(np.asarray(call["frames"][0]["rows"], dtype=float), x)
-    direct = SpectroDataset(name=full["name"])
+    direct = SpectroDataset(name=projected.name)
     for part in ["train", "test", "predict"]:
         rows = split == part
         # The direct SDK receives the same independent original arrays.
@@ -548,41 +447,24 @@ def test_source_array_public_sdk_constructor_matches_direct(source_array_transpo
 
 
 def test_native_memory_storage_requests():
-    """Requires the future coherent compiled native gate; never run via a spy."""
     from nirs4all_io._adapter import _matrix
-    from nirs4all_io._native import assemble_frames
+    from nirs4all_io._inputs import _table
 
-    spec = {"params": {"na": {"policy": "ignore"}}, "sources": [{"id": "x", "role": "features", "input": "x"}]}
-    frames = [{"name": "x", "columns": ["a"], "rows": [[1 + 2**-30], [None]]}]
-    default = assemble_frames(spec, frames)["blocks"]["train"]["x"][0]
-    rounded = assemble_frames(spec, frames, storage={"features": "float32"})["blocks"]["train"]["x"][0]
-    requested = assemble_frames(spec, frames, storage={"features": "float64"})["blocks"]["train"]["x"][0]
+    def matrix(storage=None):
+        spec = {"sources": [{"id": "x", "role": "features", "input": "<x>"}]}
+        table = _table(np.array([[1 + 2**-30], [np.nan]]), "<x>")
+        return nio.assembled_full(spec, tables=[table], storage=storage)["blocks"]["train"]["x"][0]
+
+    default = matrix()
+    rounded = matrix({"features": "float32"})
+    requested = matrix({"features": "float64"})
     assert default["dtype"] == requested["dtype"] == "float64"
     assert _matrix(default)[0, 0] == _matrix(requested)[0, 0] == 1 + 2**-30
     assert rounded["dtype"] == "float32" and rounded["precision"]["consumer"] is None
     assert _matrix(rounded)[0, 0] == 1. and np.isnan(_matrix(rounded)[1, 0])
     with pytest.raises(ValueError, match="unknown field `consumer`"):
-        assemble_frames(spec, frames, storage={"consumer": "SpectroDataset"})
+        matrix({"consumer": "SpectroDataset"})
 
-
-
-def test_native_memory_declared_partitions_identity_and_folds():
-    """Compiled transport control retained for the later native wheel gate."""
-    from nirs4all_io._native import assemble_frames
-    from test_partition_projection import Recorder
-
-    spec, frames = _declared_memory_spec_frames()
-    full = assemble_frames(spec, frames)
-    ds = nio.to_spectrodataset(full, spectro_dataset_cls=Recorder)
-    assert [part for part, _ in ds.samples] == ["train", "val", "test", "predict"]
-    assert [len(values) for _, values in ds.samples] == [2, 2, 2, 2]
-    for index, (part, values) in enumerate(ds.samples):
-        assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * [0, 2, 1, 3][index]
-        assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
-        assert len(ds.metadata) == len(ds.targets) == 1
-        assert ds.metadata[0]["sid"].tolist()[2 * index:2 * index + 2] == [part + "0", part + "1"]
-        assert ds.targets[0].dtype == np.float64 and np.isnan(ds.targets[0][2 * index + 1, 0])
-    assert ds.folds == [([0], [1])]
 
 
 def test_native_spectrodataset_values_are_the_exact_package_values(tmp_path):

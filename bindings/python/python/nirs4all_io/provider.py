@@ -12,13 +12,28 @@ or checkpoint.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from math import isfinite
 from typing import Any
 
 import numpy as np
 
 from . import _native
-from .public_content import _json_copy
 from .multimodal import MultimodalDataset, _identities
+
+
+def _json_copy(value: Any, label: str) -> Any:
+    """Validate JSON without silently stringifying keys or non-finite floats."""
+    if value is None or type(value) in (bool, int, str):
+        return value
+    if type(value) is float and isfinite(value):
+        return value
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise ValueError(f"{label} must have string JSON keys")
+        return {key: _json_copy(item, label) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_copy(item, label) for item in value]
+    raise ValueError(f"{label} must contain only finite JSON values")
 
 
 def _json_mapping(value: Any, label: str) -> dict[str, Any]:
@@ -28,9 +43,9 @@ def _json_mapping(value: Any, label: str) -> dict[str, Any]:
     return result
 
 
-def _unsigned(value: Any, label: str, *, maximum: int | None = None) -> int:
-    if type(value) is not int or value < 0 or (maximum is not None and value > maximum):
-        raise ValueError(f"{label} must be a non-negative integer" + (f" no greater than {maximum}" if maximum is not None else ""))
+def _seed(value: int) -> int:
+    if type(value) is not int or not 0 <= value < 2**64:
+        raise ValueError("seed must be an unsigned 64-bit integer")
     return value
 
 
@@ -45,7 +60,11 @@ def _view_schema_fingerprint(cohort: MultimodalDataset) -> str:
     return _native.view_schema({
         "sources": cohort.schema_descriptors(),
         "source_alignment": cohort.source_alignment,
-        "targets": cohort.target_descriptor(),
+        "targets": {
+            "shape": None if cohort.y is None else list(cohort.y.shape),
+            "dtype": None if cohort.y is None else str(cohort.y.dtype),
+            "target_names": cohort.target_names, "task_type": cohort.task_type,
+        },
     })
 
 
@@ -108,7 +127,7 @@ class DataProvider:
         self._provider_id = provider_id
         self._provider_version = provider_version
         self._params = _json_mapping({} if params is None else params, "params")
-        self._seed = _unsigned(seed, "seed", maximum=2**64 - 1)
+        self._seed = _seed(seed)
         self._context = _json_mapping({} if context is None else context, "context")
         # Isolate a fixed base from changes to the caller's container/buffers.
         self._base = None if base is None else base.take(base.sample_ids)
@@ -232,7 +251,7 @@ class DataProvider:
             self.state_dict()  # Refuse a mutated PLAN cohort before invoking the view callback.
         fixed_base = self._base if view_base is None else view_base
         ids = _identities(sample_ids, "view sample_ids")
-        effective_seed = self.seed if seed is None else _unsigned(seed, "seed", maximum=2**64 - 1)
+        effective_seed = self.seed if seed is None else _seed(seed)
         effective_context = _json_mapping(self._context if context is None else context, "context")
         evidence = _native.provider_view({
             "sample_ids": ids, "view_key": view_key, "base": fixed_base.sample_ids,
@@ -290,7 +309,7 @@ class DataProvider:
         and is recorded in checkpoints. The effective seed may be a native task
         seed without changing the provider's root recipe seed.
         """
-        effective_seed = self.seed if seed is None else _unsigned(seed, "seed", maximum=2**64 - 1)
+        effective_seed = self.seed if seed is None else _seed(seed)
         effective_context = _json_mapping(self._context if context is None else context, "context")
         return self._produce(effective_seed, effective_context)
 
@@ -332,6 +351,10 @@ class DataProvider:
         return ProviderBatches(self, batch_size, sample_ids=sample_ids, start=start, drop_last=drop_last)
 
 
+def _batch_end(position: int, count: int, batch_size: int, drop_last: bool) -> int | None:
+    return _native.provider_batch({"position": position, "count": count, "batch_size": batch_size, "drop_last": drop_last})
+
+
 class ProviderBatches(Iterator[MultimodalDataset]):
     """A bounded batch cursor over a materialized provider cohort.
 
@@ -345,30 +368,26 @@ class ProviderBatches(Iterator[MultimodalDataset]):
         self, provider: DataProvider, batch_size: int, *,
         sample_ids: Sequence[str] | None = None, start: int = 0, drop_last: bool = False,
     ) -> None:
-        self._batch_size = _unsigned(batch_size, "batch_size")
-        if self._batch_size == 0:
-            raise ValueError("batch_size must be positive")
-        if type(drop_last) is not bool:
-            raise ValueError("drop_last must be boolean")
+        self._batch_size = batch_size
         self._drop_last = drop_last
         self._cohort = provider.cohort
         self._sample_ids = self._cohort.sample_ids if sample_ids is None else _identities(sample_ids, "selection sample_ids")
         _native.selected_rows(self._cohort.sample_ids, self._sample_ids)
         self._provider_state = provider.state_dict()
-        self._position = _unsigned(start, "start", maximum=len(self._sample_ids))
+        self._position = start
+        self._end = _batch_end(start, len(self._sample_ids), batch_size, drop_last)
 
     def __iter__(self) -> ProviderBatches:
         return self
 
     def __next__(self) -> MultimodalDataset:
-        end = _native.provider_batch({
-            "position": self._position, "count": len(self._sample_ids), "drop_last": self._drop_last, "batch_size": self._batch_size,
-        })
-        if end is None or end == self._position:
+        end = self._end
+        if end is None:
             self._position = len(self._sample_ids)
             raise StopIteration
         batch = self._cohort.take(self._sample_ids[self._position:end])
         self._position = end
+        self._end = _batch_end(end, len(self._sample_ids), self._batch_size, self._drop_last)
         return batch
 
     def state_dict(self) -> dict[str, Any]:
@@ -382,3 +401,4 @@ class ProviderBatches(Iterator[MultimodalDataset]):
         """Verify the regenerated cohort/view before changing the cursor."""
         saved = _native.batch_checkpoint({"current": self.state_dict(), "saved": _json_mapping(state, "checkpoint")})
         self._position = saved["position"]
+        self._end = _batch_end(self._position, len(self._sample_ids), self._batch_size, self._drop_last)

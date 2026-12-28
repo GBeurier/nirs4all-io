@@ -38,3 +38,34 @@ def test_left_join_keeps_missing_measurement_and_absent_row_distinct():
     assert raw["array"]["values"] == [[None], [0.0]]
     assert raw["presence_mask"]["values"] == [True, False]
     assert record["dataset"]["sources"][1]["array"]["values"] == [["x", 1], [None, None]]
+
+
+def test_provider_and_sklearn_resume_in_the_selected_order():
+    from nirs4all_io.provider_adapters import SklearnProviderAdapter
+
+    ids = ["a", "b", "c", "d", "e"]
+    cohort = Dataset.from_sources({"nir": [[i] for i in range(5)]}, sample_ids=ids, y=list(range(5))).multimodal
+    provider = DataProvider(lambda **kwargs: cohort, provider_id="test")
+    provider.materialize()
+    options = dict(sample_ids=ids[::-1], start=1, drop_last=True)
+    cursor = provider.batches(2, **options)
+    assert next(cursor).sample_ids == ("d", "c")
+    saved = cursor.state_dict()
+    assert next(cursor).sample_ids == ("b", "a")
+    cursor.load_state_dict(saved)
+    assert [batch.sample_ids for batch in cursor] == [("b", "a")]
+    adapter = SklearnProviderAdapter(provider, source="nir")
+    assert [x.ravel().tolist() for x, _ in adapter.batches(2, **options)] == [[3, 2], [1, 0]]
+    assert len(list(adapter.batches(2, drop_last=True))) == 2
+
+
+def test_ragged_missing_point_in_an_absent_series():
+    import numpy as np
+    import pytest
+    from nirs4all_io import RaggedSeriesSource
+
+    data = np.array([[1.0], [np.nan]])
+    source = RaggedSeriesSource(data, [0, 1, 2], ["a", "b"], presence_mask=[True, False])
+    assert np.isnan(source.values[1][0, 0])
+    with pytest.raises(ValueError, match="finite"):
+        RaggedSeriesSource(data, [0, 1, 2], ["a", "b"])

@@ -2,6 +2,10 @@
 
 ## [0.8.0] - Unreleased
 
+- Python reads tuples and configured arrays with the same IO tables. Float32 targets retain their precision. Packages respect metadata columns and missing-value settings, and memory limits count all tables. For a configuration with arrays, `load` returns the assembled summary like a file. Use `to_dataset_package(...).to_assembled()` for the arrays.
+- Python now exports package types directly from `nirs4all_io`. Read representation IDs from `package.manifest().entries`. Use `to_spec` for configuration keys, `load_rows` and `dataset_item` for sample names, metadata and source columns, and `Dataset.take(...).to_dict()` for parent rows.
+- Use `Dataset.to_matrix_regression` or `Dataset.to_masked_matrix_regression` in place of projection shortcuts. Read a source's `presence_mask` directly and select samples with `take`. Multimodal records own their arrays. Use the cohort's `descriptors()` and `schema_descriptors()`, and `dataset_content_bytes` for dataset identity.
+
 - Signal detection accepts a confidence threshold for a matrix and keeps the default of 0.7 for datasets.
 - IO warns when it reads several targets by position because only one table has names. Dataset configurations can take tables in memory through the same reader as Python.
 - Stacked files take column names from the first file with a header. IO warns which files it reads by position. Joining columns beside named ones gives each unnamed column a name such as `column_1`.

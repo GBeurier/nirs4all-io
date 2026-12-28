@@ -184,3 +184,30 @@ fn concatenation_checks_combined_rows_before_allocation() {
         4
     );
 }
+
+#[test]
+fn memory_tables_share_the_limits_before_copying() {
+    let limits = LoadLimits {
+        max_cells: 8,
+        max_files: 2,
+        max_field_bytes: 8,
+        max_record_bytes: 16,
+        max_decoded_file_bytes: 48,
+        max_decoded_total_bytes: 64,
+        ..Default::default()
+    };
+    limits.check_table_shapes(&[(3, 2), (1, 2)]).unwrap();
+    assert!(limits.check_table_shapes(&[(3, 2), (1, 3)]).is_err());
+    assert!(limits.check_table_shapes(&[(1, 1); 3]).is_err());
+    limits.check_table_bytes(8, 16, 48, 64).unwrap();
+    for (field, record, table, total) in [
+        (9, 16, 48, 64),
+        (8, 17, 48, 64),
+        (8, 16, 49, 64),
+        (8, 16, 48, 65),
+    ] {
+        assert!(limits
+            .check_table_bytes(field, record, table, total)
+            .is_err());
+    }
+}

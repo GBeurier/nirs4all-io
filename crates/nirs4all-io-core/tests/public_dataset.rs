@@ -741,6 +741,15 @@ fn a_column_with_another_value_in_each_row_names_the_samples() {
     assert_eq!(scans.unwrap(), ["1", "2", "x"]);
     assert_eq!(named(&["partition"]).unwrap(), ["p", "q", "r"]);
     assert_eq!(named(&["leaf"]), None);
+    let mut columns = json!({"plant":["p","p","q"],"leaf":["a","b","c"],"fold_id":["0","1","0"]});
+    let (names, reserved) = name_samples(
+        columns.as_object_mut().unwrap(),
+        &["plant".into(), "leaf".into()],
+        3,
+    );
+    assert_eq!(names.unwrap(), ["a", "b", "c"]);
+    assert_eq!(reserved, ["fold_id"]);
+    assert!(columns.get("fold_id").is_none());
     let numbers = row_numbers(3);
     assert_eq!(numbers, ["s0", "s1", "s2"]);
 }
@@ -1514,4 +1523,32 @@ fn two_targets_have_two_distinct_names() {
         layout["target_names"] = names;
         assert!(cohort_layout(&layout).unwrap_err().contains("target_names"));
     }
+}
+
+#[test]
+fn tensor_source_repetition_ids_follow_its_scans() {
+    use nirs4all_io_core::public_dataset::tensor_layout;
+    let mut source = json!({"rows":2,"representation_id":"signal_1d","array":{"shape":[2,1],"dtype":"float64"},"axis_units":{},"axis_coordinates":{}});
+    source["repetition_ids"] = json!(["1", "2"]);
+    assert!(tensor_layout(&source).is_ok());
+    for ids in [json!(["1"]), json!(["", "2"]), json!(["1", "a\x00"])] {
+        source["repetition_ids"] = ids;
+        assert!(tensor_layout(&source).is_err());
+    }
+}
+
+#[test]
+fn ragged_series_require_finite_points_only_when_present() {
+    let check = |points: &[usize]| {
+        nirs4all_io_core::public_dataset::ragged_channels(
+            &[0, 2, 2, 3],
+            &[json!(true), json!(false), json!(false)],
+            1,
+            &Value::Null,
+            &Value::Null,
+            points,
+        )
+    };
+    assert!(check(&[2]).is_ok());
+    assert!(check(&[1, 2]).unwrap_err().contains("finite"));
 }

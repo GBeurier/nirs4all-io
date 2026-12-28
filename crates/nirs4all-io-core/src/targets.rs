@@ -183,7 +183,11 @@ pub fn read_targets(
     }
     let detected = |columns: &[Vec<f64>]| {
         let of_rows = |column: &Vec<f64>| rows.iter().map(|row| column[*row]).collect::<Vec<_>>();
-        detect_task_type(&columns.iter().flat_map(of_rows).collect::<Vec<_>>(), 0.05).0
+        detect_task_type(
+            &columns.iter().flat_map(of_rows).collect::<Vec<_>>(),
+            crate::infer::detectors::TASK_THRESHOLD,
+        )
+        .0
     };
     if columns.iter().all(|column| column.texts.is_none()) {
         let numbers = columns.iter().map(|column| column.numbers.clone());

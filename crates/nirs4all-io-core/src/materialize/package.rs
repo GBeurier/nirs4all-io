@@ -2022,4 +2022,39 @@ mod tests {
             assert_eq!(entry.codec, uri.codec);
         }
     }
+
+    #[test]
+    fn package_representation_names() {
+        use repr_ids::*;
+        assert_eq!(
+            [
+                SIGNAL_1D,
+                SIGNAL_WITH_PROCESSINGS,
+                FEATURE_BLOCK_SET,
+                TARGET_NUMERIC,
+                TARGET_CATEGORICAL,
+                TARGET_NUMERIC_MATRIX,
+                TARGET_CATEGORICAL_MATRIX,
+                SAMPLE_METADATA,
+                GRAY_IMAGE,
+                RGB_IMAGE,
+                MC_IMAGE,
+                MULTISPECTRAL_IMAGE
+            ],
+            [
+                "signal_1d",
+                "signal_with_processings",
+                "feature_block_set",
+                "target_numeric",
+                "target_categorical",
+                "target_numeric_matrix",
+                "target_categorical_matrix",
+                "sample_metadata",
+                "gray_image",
+                "rgb_image",
+                "mc_image",
+                "multispectral_image"
+            ]
+        );
+    }
 }

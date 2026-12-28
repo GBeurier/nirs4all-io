@@ -3,15 +3,14 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from ._native import resolved_load_limits, undeclared_positions
-from .multimodal import metadata_cells
+from ._native import array_config
+from .multimodal import _metadata_cell
 from .targets import exact_array, unmasked
 
 
@@ -51,150 +50,63 @@ def as_matrix(value: Any) -> Any:
     return value
 
 
-def array_x(inp: Any) -> np.ndarray | None:
-    """The matrix in X, (X, y), (X, y, split) or {"X": X, "y": y}."""
-    if isinstance(inp, tuple) and inp:
-        inp = inp[0]
-    elif isinstance(inp, Mapping):
-        inp = inp.get("X", inp.get("x"))
-    x = as_matrix(inp)
-    return x if isinstance(x, np.ndarray) else None
-
-
-def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
-    """Arrays by name, with the keys of a configuration beside them, as a configuration and what it declares about its rows.
-
-    The metadata, the groups and the names are one table, so that they stay beside their rows when the reading removes some.
-    """
-    if not isinstance(config, Mapping) or not ("X" in config or isinstance(as_matrix(config.get("x")), np.ndarray)):
-        return config, {}
-    config = {{"x": "X", "Y": "y", "meta": "metadata"}.get(key, key): value for key, value in config.items()}
-    if "train_x" in config or "y" in config and "train_y" in config:
-        raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
-    given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids", "target_names")}
-    if isinstance(given["X"], tuple):
-        given["X"] = list(given["X"])
-    if isinstance(given["X"], pd.DataFrame):
-        check_features(given["X"])
-        if not config.keys() & {"train_x_params", "global_params"} and undeclared_positions(column_names(given["X"]) or []) is not None:
-            config["train_x_params"] = {"header_unit": "nm"}
-    given["y"] = exact_array(given["y"])
-    config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
-    columns = {} if given["metadata"] is None else given["metadata"]
-    columns = columns if isinstance(columns, (Mapping, pd.DataFrame)) else pd.DataFrame(columns)
-    # The rows of a Series are those of X by their places: pandas would join them by its index.
-    table = {str(name): pd.Series(unmasked(cells)).to_numpy() for name, cells in columns.items()}
-    rows: dict[str, Any] = {}
-    if given["target_names"] is not None:
-        rows["target_names"] = [str(name) for name in given["target_names"]]
-    if isinstance(given["groups"], str):
-        rows["groups"] = given["groups"]
-    elif given["groups"] is not None:
-        groups = np.asarray(unmasked(given["groups"])).reshape(-1)
-        if "groups" in table and table["groups"].tolist() != groups.tolist():
-            raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
-        table["groups"], rows["groups"] = groups, "groups"
-    if given["sample_ids"] is not None:
-        table["sample_ids"], rows["identity"] = np.asarray(unmasked(given["sample_ids"])).reshape(-1), {"sample_id": "sample_ids"}
-    if table:
-        if "train_group" in config:
-            raise ValueError("dataset must not mix groups/metadata and train_group declarations")
-        count = len(given["X"][0] if isinstance(given["X"], list) and np.ndim(given["X"][0]) == 2 else given["X"])
-        if wrong := [name for name, cells in table.items() if len(cells) != count]:
-            raise ValueError(f"{wrong[0]!r} has {len(table[wrong[0]])} values for the {count} rows of X")
-        config["train_group"] = pd.DataFrame(table)
-    return config, rows
-
-
-def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[dict]] | None:
-    """Transport supported NumPy inputs as typed frames, without partitioning."""
-    x = array_x(inp)
-    if x is None:
-        return None
-    y = split = metadata = None
-    if isinstance(inp, tuple):
-        if len(inp) not in {1, 2, 3}:
+def named_arrays(value: Any, *, package: bool = False) -> tuple[Any, dict[str, Any]]:
+    """Expose the arrays and column labels of a tuple or mapping to IO."""
+    split = None
+    if isinstance(value, Mapping):
+        x = as_matrix(value.get("X", value.get("x")))
+        if "X" not in value and not isinstance(x, np.ndarray):
+            return value, {}
+        config = {{"Y": "y", "meta": "metadata"}.get(key, key): item for key, item in value.items() if key not in {"X", "x"}}
+        if isinstance(x, tuple):
+            x = list(x)
+    else:
+        items = value if isinstance(value, tuple) else (value,)
+        if not items or not isinstance(x := as_matrix(items[0]), np.ndarray):
+            return value, {}
+        if len(items) > 3:
             raise ValueError("Array tuple must be (X,), (X, y), or (X, y, split)")
-        y = inp[1] if len(inp) > 1 else None
-        split = inp[2] if len(inp) > 2 else None
-    elif isinstance(inp, Mapping):
-        y, metadata = inp.get("y", inp.get("Y")), inp.get("metadata", inp.get("meta"))
-    if x.ndim != 2 or not all(x.shape):
-        raise ValueError("X must be a non-empty 2D array")
-    policy = resolved_load_limits(limits)
-    total_cells = total_bytes = 0
-    frames: list[dict] = []
-    sources: list[dict] = []
-
-    def frame(array: Any, role: str, prefix: str) -> None:
-        nonlocal total_cells, total_bytes
-        names = column_names(array)
-        counted = counted_columns(array)
-        array = np.asarray(unmasked(array))
-        if array.ndim == 1:
-            array = array.reshape(-1, 1)
-        if array.ndim != 2 or len(array) != len(x):
-            raise ValueError(f"{role} must have the same number of rows as X")
-        total_cells += array.size
-        total_bytes += array.nbytes
-        if array.dtype.kind in {"O", "U", "S"}:
-            for value in array.flat:
-                if isinstance(value, str):
-                    encoded_size = len(value.encode("utf-8"))
-                    if encoded_size > policy["max_field_bytes"]:
-                        raise ValueError("Array text field exceeds byte budget")
-                    total_bytes += encoded_size
-        if (array.shape[0] > policy["max_rows"] or array.shape[1] > policy["max_columns"]
-                or total_cells > policy["max_cells"] or total_bytes > policy["max_decoded_total_bytes"]):
-            raise ValueError("Array input exceeds shape/byte budget")
-        columns = names or [f"{prefix}{i}" for i in range(array.shape[1])]
-        identity = f"array_{role}"
-        frames.append({"name": identity, "columns": columns, "rows": array, "named": names is not None, "counted": counted})
-        source: dict[str, Any] = {"id": identity, "role": role, "input": identity}
-        if role != "features":
-            source["join"] = {"to": "array_features", "how": "1:1"}
-        sources.append(source)
-
-    frame(x, "features", "")
-    if y is not None:
-        frame(exact_array(y), "targets", "y")
-    if metadata is not None:
-        frame(metadata, "metadata", "")
-    # Historical array inputs preserve missing values and row order; unlike
-    # text parsing, there is no implicit NA-driven row or feature removal.
-    spec: dict[str, Any] = {"name": name or "array_dataset", "sources": sources, "params": {"na": {"policy": "ignore"}}}
-    if split is not None:
-        split = np.asarray(split)
-        partitions = ("train", "test", "val", "predict")
-        if split.ndim != 1 or len(split) != len(x) or not np.isin(split, partitions).all():
-            raise ValueError("split must contain one train/test/val/predict label per row")
-        indices = {part: np.flatnonzero(split == part).tolist() for part in partitions}
-        # Preserve the existing declaration when validation was not supplied.
-        if indices["val"]:
-            indices = {part: rows for part, rows in indices.items() if rows}
-        else:
-            del indices["val"]
-        spec["partitions"] = {"by": "index", **indices}
-    elif y is None:
-        sources[0]["partition"] = "predict"
-        for source in sources[1:]:
-            source["partition"] = "predict"
-    if len(frames) > policy["max_files"]:
-        raise ValueError("Array input exceeds source count budget")
-    # Admit all shapes/fields before duplicating any arrays into Python lists.
-    for item in frames:
-        rows = item["rows"].tolist()
-        item["rows"] = [[None if isinstance(value, float) and math.isnan(value) else value for value in row] for row in rows]
-    return spec, frames
-
-
-def _cell(value: Any) -> Any:
-    """Give a cell of a DataFrame a type that the native reader knows."""
-    if value is None or value is pd.NaT or value is pd.NA or isinstance(value, float) and math.isnan(value):
-        return None
-    if isinstance(value, np.generic) and not isinstance(value, np.datetime64):
-        value = value.item()
-    return value if isinstance(value, (bool, int, float, str)) else metadata_cells([value])[0]
+        config = {"y": items[1]} if len(items) > 1 else {}
+        split = items[2] if len(items) > 2 else None
+    if isinstance(x, pd.DataFrame):
+        check_features(x)
+    y = exact_array(config.pop("y", None))
+    columns = config.pop("metadata", None)
+    if columns is not None and not isinstance(columns, (Mapping, pd.DataFrame)):
+        columns = pd.DataFrame(columns)
+    # Series follow the positions of X. A DataFrame would join them by index.
+    table = {} if columns is None else {str(key): pd.Series(unmasked(cells)).to_numpy() for key, cells in columns.items()}
+    rows: dict[str, Any] = {}
+    if (names := config.pop("target_names", None)) is not None:
+        rows["target_names"] = list(map(str, names))
+    groups = config.pop("groups", None)
+    conflict = False
+    if isinstance(groups, str):
+        rows["groups"] = groups
+    elif groups is not None:
+        groups = np.asarray(unmasked(groups)).reshape(-1)
+        conflict = "groups" in table and table["groups"].tolist() != groups.tolist()
+        table["groups"], rows["groups"] = groups, "groups"
+    if (ids := config.pop("sample_ids", None)) is not None:
+        table["sample_ids"], rows["identity"] = np.asarray(unmasked(ids)).reshape(-1), {"sample_id": "sample_ids"}
+    first = x[0] if isinstance(x, list) and x else x
+    declared = array_config({
+        "named": isinstance(value, Mapping), "package": package, "matrix": isinstance(x, np.ndarray),
+        "keys": list(config), "shape": np.shape(first), "headers": column_names(x),
+        "targets": None if y is None else np.shape(y), "target_headers": column_names(y),
+        "split": None if split is None else np.asarray(split).tolist(),
+        "metadata": {key: len(cells) for key, cells in table.items()} or None, "conflicting_groups": conflict,
+    })
+    if "target_headers" in declared:
+        rows["target_headers"] = declared.pop("target_headers")
+    arrays = {"<train_x>": x, "<train_y>": y}
+    if table:
+        arrays["<train_group>"] = pd.DataFrame(table)
+    if "sources" in declared:
+        restore_tables(declared, arrays)
+    else:
+        declared = {key: arrays.get(item, item) if isinstance(item, str) else item for key, item in declared.items()}
+    return {**config, **declared}, rows
 
 
 def _table(value: Any, name: str) -> dict[str, Any]:
@@ -203,17 +115,11 @@ def _table(value: Any, name: str) -> dict[str, Any]:
         raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
     frame = pd.DataFrame(unmasked(value))
     named = column_names(value) is not None
-    table = {"name": name, "columns": list(map(str, frame.columns)), "named": named, "counted": counted_columns(value)}
+    table = {"shape": frame.shape, "name": name, "columns": list(map(str, frame.columns)), "named": named, "counted": counted_columns(value)}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
         dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"
-        return {**table, "source_dtype": dtype, "float64": frame.to_numpy(dtype="<f8").tobytes()}
-    return {**table, "rows": [list(row) for row in zip(*([_cell(cell) for cell in frame.iloc[:, index]] for index in range(frame.shape[1])), strict=True)]}
-
-
-def take_tables(config: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Replace the arrays and DataFrames of a configuration by names, and return them as native tables."""
-    named, values = name_tables(config)
-    return named, [_table(value, name) for name, value in values.items()]
+        return {**table, "source_dtype": dtype, "float64": lambda: frame.to_numpy(dtype="<f8").tobytes()}
+    return {**table, "rows": ([cell if isinstance(cell, str) else _metadata_cell(cell) for cell in row] for row in frame.itertuples(index=False, name=None))}
 
 
 def name_tables(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

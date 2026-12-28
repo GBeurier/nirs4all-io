@@ -18,6 +18,106 @@ pub type Matrix = Vec<Vec<Option<f64>>>;
 /// The name of a dataset of arrays that its user does not name. A run refuses an empty one.
 pub const ARRAY_NAME: &str = "array_dataset";
 
+/// Declare the tables of a host in the same configuration as files. Bare arrays
+/// carry no partition keys, so an unlabelled matrix is for prediction. A named
+/// configuration can supply its own loading parameters beside the arrays.
+pub fn array_config(input: &Value) -> Result<Value> {
+    let keys = input["keys"]
+        .as_array()
+        .ok_or("Expected configuration keys")?;
+    let has = |key: &str| keys.iter().any(|k| k == key);
+    // A named input to the row reader is a training configuration. The package
+    // shorthand for a single array also accepts X, y and metadata by name.
+    let bare = input["named"] != true
+        || input["package"] == true && input["matrix"] == true && keys.is_empty();
+    let shape = &input["shape"];
+    let rows = shape[0].as_u64().unwrap_or_default();
+    let targets = &input["targets"];
+    let metadata = &input["metadata"];
+    if has("train_x") || (!targets.is_null() && has("train_y")) {
+        return Err("dataset must not mix X/y and train_x/train_y declarations".into());
+    }
+    if !metadata.is_null() {
+        if has("train_group") {
+            return Err("dataset must not mix groups/metadata and train_group declarations".into());
+        }
+        if input["conflicting_groups"] == true {
+            return Err("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'".into());
+        }
+        for (name, count) in metadata.as_object().ok_or("Expected metadata columns")? {
+            if *count != rows {
+                return Err(format!(
+                    "'{name}' has {count} values for the {rows} rows of X"
+                ));
+            }
+        }
+    }
+    let mut config = json!({"train_x":"<train_x>"});
+    if !targets.is_null() {
+        config["train_y"] = json!("<train_y>");
+    }
+    if !metadata.is_null() {
+        config["train_group"] = json!("<train_group>");
+    }
+    if !has("train_x_params") && !has("global_params") && !input["headers"].is_null() {
+        let names = serde_json::from_value::<Vec<String>>(input["headers"].clone())
+            .map_err(|e| e.to_string())?;
+        if crate::bands::undeclared_positions(&names).is_some() {
+            config["train_x_params"] = json!({"header_unit":"nm"});
+        }
+    }
+    if !bare {
+        return Ok(config);
+    }
+    if rows == 0 || !shape.as_array().is_some_and(|s| s.len() == 2 && s[1] != 0) {
+        return Err("X must be a non-empty 2D array".into());
+    }
+    if !targets.is_null() && (targets[0] != rows || targets.get(2).is_some()) {
+        return Err("targets must have the same number of rows as X".into());
+    }
+    config["name"] = json!(ARRAY_NAME);
+    config["train_x_names"] = json!(["array_features"]);
+    let mut spec = crate::spec::normalize::legacy_to_spec_dict(config.as_object().unwrap());
+    if input["package"] == true && !targets.is_null() && input["target_headers"].is_null() {
+        let count = targets[1].as_u64().unwrap_or(1);
+        spec["target_headers"] = (0..count).map(|i| json!(format!("y{i}"))).collect();
+    }
+    let split = &input["split"];
+    for source in spec["sources"].as_array_mut().unwrap() {
+        source["id"] = json!(format!("array_{}", source["role"].as_str().unwrap()));
+        if !split.is_null() {
+            source.as_object_mut().unwrap().remove("partition");
+        } else if targets.is_null() {
+            source["partition"] = json!("predict");
+        }
+    }
+    if !split.is_null() {
+        let error = "split must contain one train/test/val/predict label per row";
+        let names = split
+            .as_array()
+            .filter(|s| s.len() as u64 == rows)
+            .ok_or(error)?;
+        let mut parts = json!({"by":"index","train":[],"test":[],"val":[],"predict":[]});
+        for (i, name) in names.iter().enumerate() {
+            parts
+                .get_mut(name.as_str().ok_or(error)?)
+                .and_then(Value::as_array_mut)
+                .ok_or(error)?
+                .push(json!(i));
+        }
+        if parts["val"].as_array().unwrap().is_empty() {
+            parts.as_object_mut().unwrap().remove("val");
+        } else {
+            parts
+                .as_object_mut()
+                .unwrap()
+                .retain(|_, v| !v.as_array().is_some_and(Vec::is_empty));
+        }
+        spec["partitions"] = parts;
+    }
+    Ok(spec)
+}
+
 /// The dataset of a run, and what its user must know.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DatasetItem {

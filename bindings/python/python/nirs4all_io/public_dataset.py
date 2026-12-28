@@ -9,7 +9,7 @@ import numpy as np
 
 from . import _native
 from ._native import parent_of_rows
-from .dataset_facade import load_dataset_document, load_multimodal_definition
+from .dataset_facade import load_dataset_document
 from .multimodal import MultimodalDataset, TensorSource, _array_to_dict, _identities, joined_scans
 from .ragged import RaggedSeriesSource
 
@@ -83,7 +83,7 @@ class Dataset:
             self.multimodal, self.origin_ids, self.fold_ids, self.copy_of = parsed.multimodal, parsed.origin_ids, parsed.fold_ids, parsed.copy_of
             self.schema_version, self.numbered_rows, self.parent = parsed.schema_version, parsed.numbered_rows, parsed.parent
             return
-        self.multimodal = load_multimodal_definition(definition)
+        self.multimodal = definition if isinstance(definition, MultimodalDataset) else MultimodalDataset.from_dict(definition)
         for source in self.multimodal.sources.values():
             if isinstance(source, RaggedSeriesSource):
                 _portable_storage(source.values.values, "ragged source")
@@ -193,12 +193,9 @@ class Dataset:
         result._whole = self if self.numbered_rows else None  # A name that the user gave needs no place.
         return result
 
-    def _projection(self, source_id: str, *, vector: bool = False, masked: bool = False) -> dict[str, Any]:
-        arrays = _native.matrix_arrays(self.to_dict(), source_id, vector, masked)
+    def _projection(self, source_id: str, *, masked: bool = False) -> dict[str, Any]:
+        arrays = _native.matrix_arrays(self.to_dict(), source_id, masked)
         return {**arrays, "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids)}
-
-    def to_dense_regression(self, source_id: str) -> dict[str, Any]:
-        return self._projection(source_id, vector=True)
 
     def to_masked_matrix_regression(self, source_id: str) -> dict[str, Any]:
         return self._projection(source_id, masked=True)
@@ -213,11 +210,8 @@ def dataset(value: Any, **kwargs: Any) -> Dataset:
         if kwargs:
             raise ValueError("Dataset options cannot override an existing Dataset")
         return value
-    value = load_dataset_document(value)
-    if isinstance(value, Mapping) and value.get("schema") in _native.DATASET_SCHEMAS:
-        if kwargs:
-            raise ValueError("Dataset options cannot override a dataset envelope")
-        return Dataset.from_dict(value)
-    if isinstance(value, Mapping) and "sample_ids" in kwargs:
-        return Dataset.from_sources(value, **kwargs)
+    if "sample_ids" in kwargs:
+        value = load_dataset_document(value)
+        if isinstance(value, Mapping) and value.get("schema") not in _native.DATASET_SCHEMAS:
+            return Dataset.from_sources(value, **kwargs)
     return Dataset(value, **kwargs)

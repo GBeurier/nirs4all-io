@@ -59,16 +59,6 @@ class Recorder:
         self.folds = folds
 
 
-@pytest.mark.parametrize("version", [None, 1, 2, 3.0, True, "3", 4])
-def test_v3_gate_refuses_other_versions(version):
-    full = packet()
-    full["assembled_schema_version"] = version
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        DatasetPackage(full)
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        to_spectrodataset(full, spectro_dataset_cls=Recorder)
-
-
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_declared_numeric_bytes_validity_and_bits(dtype):
     values = [1 + 2**-30, -0.0, 0, .125]
@@ -207,17 +197,6 @@ def test_real_sdk_four_partitions_matches_direct_constructor():
     assert projected.folds == [([0], [1])]
 
 
-def test_memory_summary_uses_the_same_v3_gate(monkeypatch):
-    from nirs4all_io import _inputs, _native
-
-    monkeypatch.setattr(_inputs, "array_payload", lambda *args: ({}, []))
-    monkeypatch.setattr(_native, "assemble_frames", lambda *args, **kwargs: {"assembled_schema_version": 2})
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        nio.load(object(), target="assembled")
-    monkeypatch.setattr(_native, "assemble_frames", lambda *args, **kwargs: packet())
-    assert nio.load(object(), target="assembled")["assembled_schema_version"] == 3
-
-
 def test_declared_weight_validity_is_retained_without_narrowing():
     full = packet()
     full["blocks"]["train"]["weights"] = matrix([1 + 2**-30, 0], 2, 1, validity=[True, False])
@@ -227,18 +206,6 @@ def test_declared_weight_validity_is_retained_without_narrowing():
     ds = to_spectrodataset(full, spectro_dataset_cls=Recorder)
     assert ds.metadata[0]["__sample_weight__"].iloc[0] == 1 + 2**-30
     assert np.isnan(ds.metadata[0]["__sample_weight__"].iloc[1])
-
-
-def test_malformed_byte_blocks_refuse_instead_of_using_legacy_data():
-    block = matrix([1.], 1, 1)
-    block["data"] = [42.]
-    block["data_bytes_hex"] = "00"
-    with pytest.raises(ValueError):
-        _matrix(block)
-    block = matrix([1.], 1, 1)
-    block["validity"] = [1]
-    with pytest.raises(ValueError, match="validity"):
-        _matrix(block)
 
 
 # Corrective B1-B4 cases below use literal v3 packets, never native assembly.

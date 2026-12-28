@@ -42,7 +42,6 @@ def test_several_arrays_are_several_sources_and_a_declared_policy_wins():
 
 
 def test_the_specification_of_a_configuration_keeps_its_arrays():
-    assert nio.canonical_keys({"Xcal": X, "colour": "red"}) == {"Xcal": "train_x", "colour": None}
     spec = nio.to_spec({"Xcal": [X, "b.csv"], "Ycal": pd.Series([1, 2, 3])})
     assert spec["sources"][0]["input"] is X and spec["sources"][1]["input"] == "b.csv"
     spec["sources"][1]["input"] = X[:, :1]
@@ -211,3 +210,60 @@ def test_numeric_lists_are_one_matrix(data):
     if not isinstance(data, list):
         assert rows["targets"] == [[1, 2, 3]]
     np.testing.assert_equal(matrices, [X])
+
+
+def test_tuple_and_configuration_keep_the_same_target_precision_and_values():
+    y = np.array([0.24206192069, 0.3, 0.4], dtype=np.float32)
+    for data in ((X, y), {"X": X, "y": y}, {"train_x": X, "train_y": y}):
+        rows, matrices = nio.load_rows(data)
+        target = nio.dataset_item(rows, matrices)["dataset"]["dataset"]["y"]
+        assert target["dtype"] == "float32"
+        np.testing.assert_array_equal(target["values"], y)
+        np.testing.assert_array_equal(matrices[0], X)
+
+
+def test_array_metadata_and_settings_reach_the_package():
+    config = {"X": X, "y": np.arange(3.), "metadata": {"site": ["a", "b", "c"]},
+              "global_params": {"na_policy": "remove_sample"}}
+    train = _blocks(config)["train"]
+    assert train.metadata["site"].tolist() == ["a", "c"]
+    np.testing.assert_equal(train.X[0], X[[0, 2]])
+
+
+@pytest.mark.parametrize("dtype", [float, int])
+def test_cell_limit_counts_all_tables_including_floats(dtype):
+    config = {"train_x": X, "test_x": np.ones((1, 2), dtype=dtype)}
+    with pytest.raises(ValueError, match="limit"):
+        nio.load_rows(config, limits={"max_cells": 7})
+    nio.load_rows(config, limits={"max_cells": 8})
+
+
+@pytest.mark.parametrize("limit,size", [("max_field_bytes", 8), ("max_record_bytes", 16), ("max_decoded_file_bytes", 48)])
+def test_numeric_table_limits_apply_before_copy(limit, size):
+    with pytest.raises(ValueError, match="limit"):
+        nio.load_rows({"train_x": X}, limits={limit: size - 1})
+    nio.load_rows({"train_x": X}, limits={limit: size})
+
+
+def test_shape_limit_precedes_numpy_byte_conversion(monkeypatch):
+    def unexpected_copy(*args, **kwargs):
+        pytest.fail("the matrix was copied before checking the size")
+
+    monkeypatch.setattr(pd.DataFrame, "to_numpy", unexpected_copy)
+    with pytest.raises(ValueError, match="limit"):
+        nio.load(X, limits={"max_cells": 1})
+
+
+def test_package_keeps_unnamed_array_labels_and_declared_columns():
+    y = np.arange(6.0).reshape(3, 2)
+    assert nio.to_dataset_package((X, y)).to_assembled().blocks["train"].y_headers == ["y0", "y1"]
+    table = pd.DataFrame(y, columns=["mass", "oil"])
+    assert nio.to_dataset_package((X, table)).to_assembled().blocks["train"].y_headers == ["mass", "oil"]
+
+
+def test_named_arrays_give_the_same_record_as_declared_buffers():
+    y = np.array([0.24, 0.3, 0.4], dtype=np.float32)
+    rows = {"targets": [y.tolist()], "target_dtype": y.dtype.name}
+    expected = nio.dataset_item(*nio.load_rows(matrices=[X], rows=rows))
+    for data in ({"X": X, "y": y}, {"train_x": X, "train_y": y}):
+        np.testing.assert_equal(nio.dataset_item(*nio.load_rows(data)), expected)

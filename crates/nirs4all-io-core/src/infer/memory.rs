@@ -614,7 +614,7 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
         });
     }
     if !all_target_values.is_empty() {
-        let (task, score) = detect_task_type(&all_target_values, 0.05);
+        let (task, score) = detect_task_type(&all_target_values, super::detectors::TASK_THRESHOLD);
         plan.task_type = Some(Decision::new(
             task,
             score,

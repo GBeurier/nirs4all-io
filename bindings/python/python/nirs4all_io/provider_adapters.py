@@ -33,6 +33,7 @@ import numpy as np
 
 from . import _native
 from .multimodal import MultimodalDataset, _identities
+from .provider import _batch_end
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 
 if TYPE_CHECKING:
@@ -179,16 +180,10 @@ class SklearnProviderAdapter:
         ``start`` is a sample offset within the explicitly selected ID sequence.
         No cursor or estimator checkpoint is implied by this adapter iterator.
         """
-        if type(batch_size) is not int or batch_size < 1:
-            raise ValueError("batch_size must be a positive integer")
         ids, positions = self._selection(sample_ids)
-        if type(start) is not int or not 0 <= start <= len(ids):
-            raise ValueError("start must be an integer sample offset within the selection")
-        for offset in range(start, len(ids), batch_size):
-            batch_ids = ids[offset:offset + batch_size]
-            if drop_last and len(batch_ids) < batch_size:
-                break
-            yield self._arrays(batch_ids, positions[offset:offset + batch_size], return_metadata=return_metadata)
+        while (end := _batch_end(start, len(ids), batch_size, drop_last)) is not None:
+            yield self._arrays(ids[start:end], positions[start:end], return_metadata=return_metadata)
+            start = end
 
 
 class _TorchSamples:

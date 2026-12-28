@@ -14,8 +14,7 @@ def test_packed_source_identity():
 
 def test_python_nonfinite_content_cannot_become_json_null():
     import pytest
-    from nirs4all_io.public_content import canonical_content_bytes, canonical_content_tree
+    from nirs4all_io import DataProvider
 
-    for encode in (canonical_content_tree, canonical_content_bytes):
-        with pytest.raises(ValueError):
-            encode([float("nan")])
+    with pytest.raises(ValueError, match="finite"):
+        DataProvider(lambda **kwargs: {}, provider_id="test", params={"x": [float("nan")]})

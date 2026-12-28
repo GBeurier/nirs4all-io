@@ -16,21 +16,17 @@ structural summary dict; ``target="spectrodataset"`` builds a real nirs4all
 
 from __future__ import annotations
 
-import glob
 import os
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import numpy as np
 
 from ._adapter import fill, fill_new, put_settings, to_spectrodataset
-from ._assembled import require_assembled_dataset
 from ._inputs import as_matrix, check_features, column_names, counted_columns
-from ._native import DatasetView, __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json, normalize_signal_type
-from ._native import canonical_keys as _native_canonical_keys
+from ._native import TASK_THRESHOLD, DatasetView, __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json, normalize_signal_type
 from ._native import declare_settings as _native_declare_settings
 from ._native import declared_rows as _native_declared_rows
 from ._native import describe_rows as _native_describe_rows
@@ -47,26 +43,19 @@ from ._package import (
     PayloadManifestEntry,
     PayloadStorageKind,
     RowPositionFallback,
-    repr_ids,
 )
-from .dataset_facade import to_masked_matrix_regression, to_matrix_regression
 from .multimodal import MultimodalDataset, TensorSource, metadata_cells
 from .provider import DataProvider, ProviderBatches
 from .public_dataset import Dataset, dataset
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
 from .rows import (
-    check_paired,
     class_labels,
     dataset_item,
     header_unit,
     matrices_of,
-    metadata_column,
     metadata_columns,
     place_rows,
-    parent_of_rows,
-    row_names,
     sample_column,
-    source_bands,
     source_rows,
     target_columns,
 )
@@ -78,7 +67,6 @@ __all__ = [
     "check_features",
     "column_names",
     "counted_columns",
-    "canonical_keys",
     "detect_target_task",
     "detect_task_type",
     "fold_file_format",
@@ -87,15 +75,12 @@ __all__ = [
     "Dataset",
     "DatasetView",
     "dataset",
-    "name_samples",
     "metadata_cells",
     "read_targets",
     "target_cells",
     "bands_in",
     "normalize_masked_ragged_dataset_json",
-    "to_matrix_regression",
     "projected_matrix_dataset",
-    "to_masked_matrix_regression",
     "to_spec",
     "validate",
     "load",
@@ -104,17 +89,12 @@ __all__ = [
     "declare_settings",
     "normalize_signal_type",
     "fill",
-    "check_paired",
     "class_labels",
     "dataset_item",
     "header_unit",
-    "metadata_column",
     "metadata_columns",
     "place_rows",
-    "parent_of_rows",
-    "row_names",
     "sample_column",
-    "source_bands",
     "source_rows",
     "target_columns",
     "to_dataset_package",
@@ -133,20 +113,8 @@ __all__ = [
     "PayloadManifestEntry",
     "PayloadStorageKind",
     "RowPositionFallback",
-    "repr_ids",
     "__version__",
 ]
-
-
-def _normalize_input(input: Any) -> Any:
-    """Coerce ``os.PathLike`` (and lists thereof) to plain ``str`` for the native
-    call, which accepts ``str`` paths, ``list[str]`` file lists, and ``dict``
-    specs. Mappings and plain strings pass through unchanged."""
-    if isinstance(input, os.PathLike):
-        return os.fspath(input)
-    if isinstance(input, (list, tuple)):
-        return [os.fspath(p) if isinstance(p, os.PathLike) else p for p in input]
-    return input
 
 
 def _plain_data(value: Any) -> Any:
@@ -159,74 +127,32 @@ def _plain_data(value: Any) -> Any:
     return value
 
 
-def _is_relative_local_ref(value: str) -> bool:
-    return not Path(value).is_absolute() and urlparse(value).scheme == ""
-
-
-def _absolutize_input_ref(value: Any, base_dir: Path) -> Any:
-    if isinstance(value, str) and _is_relative_local_ref(value):
-        exact = base_dir / value
-        if exact.is_file():
-            return str(exact.resolve())
-        if any(c in value for c in "*?["):
-            return str(Path(glob.escape(str(base_dir.resolve()))) / value)
-        return str(exact.resolve())
-    if isinstance(value, list):
-        return [_absolutize_input_ref(item, base_dir) for item in value]
-    return value
-
-
-def _absolutize_dataset_spec_refs(spec: dict[str, Any], base_dir: Path) -> None:
-    for source in spec.get("sources", []):
-        if not isinstance(source, dict):
-            continue
-        if "input" in source:
-            source["input"] = _absolutize_input_ref(source["input"], base_dir)
-        for variation in source.get("variations", []):
-            if isinstance(variation, dict) and "input" in variation:
-                variation["input"] = _absolutize_input_ref(variation["input"], base_dir)
-
-    partitions = spec.get("partitions")
-    if isinstance(partitions, dict):
-        for key in ("train_file", "test_file", "val_file", "predict_file"):
-            if key in partitions:
-                partitions[key] = _absolutize_input_ref(partitions[key], base_dir)
-
-    folds = spec.get("folds")
-    if isinstance(folds, dict) and "file" in folds:
-        folds["file"] = _absolutize_input_ref(folds["file"], base_dir)
-
-
 def _adapt_to_io_spec(input: Any, *, base_dir: str | Path | None = None) -> Any:
     if isinstance(input, DatasetPlan):
         input = input.resolved_spec
         if input is None:
             raise ValueError("plan has no resolved_spec")
     adapter = getattr(input, "to_io_spec", None)
-    if not callable(adapter):
-        raw = input
-        explicit_base = Path(base_dir) if base_dir is not None else None
-    else:
-        raw = adapter()
-        explicit_base = Path(base_dir) if base_dir is not None else None
+    raw = adapter() if callable(adapter) else input
+    explicit_base = Path(base_dir) if base_dir is not None else None
     if callable(adapter) and isinstance(raw, tuple):
         if len(raw) != 2:
             raise ValueError("to_io_spec() must return a spec dict or a (spec, base_dir) pair")
         raw, base = raw
         explicit_base = Path(base_dir or base) if base is not None else explicit_base
 
+    raw = _plain_data(raw)
     if not isinstance(raw, dict):
         return raw
 
     if explicit_base is not None:
         # The keys of a configuration, as `train_x`, name files too.
         from ._inputs import name_tables, restore_tables
-        named, tables = name_tables(_plain_data(raw))
-        spec: dict[str, Any] = _native_to_spec(named, None, None, explicit_base)
+        named, tables = name_tables(raw)
+        spec: dict[str, Any] = _native_to_spec(named, None, None, explicit_base, list(tables))
         restore_tables(spec, tables)
-        _absolutize_dataset_spec_refs(spec, explicit_base)
         return spec
-    return _plain_data(raw)
+    return raw
 
 
 class DatasetSpec(dict):
@@ -330,7 +256,7 @@ class DatasetPlan(dict):
         return f"DatasetPlan(overall_score={self.overall_score}, {decs})"
 
 
-def detect_task_type(y: Any, threshold: float = 0.05) -> tuple[str, float]:
+def detect_task_type(y: Any, threshold: float = TASK_THRESHOLD) -> tuple[str, float]:
     """Return the IO owner's task token and confidence for numeric observations.
 
     NumPy flattens convertible input in C order without modifying it. ``None``
@@ -398,7 +324,7 @@ def infer(input: Any, conventions: list[str] | None = None, *, params: dict | No
         raise TypeError("hints must be a mapping or None")
     if hints:
         raise ValueError("Non-empty inference hints are not implemented; edit the resolved_spec explicitly")
-    plan = _native_infer(_normalize_input(input), conventions, params, file_params)
+    plan = _native_infer(_plain_data(input), conventions, params, file_params)
     return DatasetPlan(plan)
 
 
@@ -416,24 +342,11 @@ def to_spec(input: Any, conventions: list[str] | None = None, name: str | None =
         :func:`validate` and :func:`load`.
     """
     from ._inputs import name_tables, restore_tables
-    native_input = _normalize_input(_adapt_to_io_spec(input))
+    native_input = _adapt_to_io_spec(input)
     named, tables = name_tables(native_input) if isinstance(native_input, dict) else (native_input, {})
     spec = _native_to_spec(named, conventions, name)
     restore_tables(spec, tables)
-    if isinstance(named, str) and Path(named).suffix.lower() in {".json", ".yaml", ".yml"}:
-        _absolutize_dataset_spec_refs(spec, Path(named).absolute().parent)
     return DatasetSpec(spec)
-
-
-def canonical_keys(config: Any) -> dict[str, str | None]:
-    """Return the one name of each root key of a configuration, and ``None`` for a key without effect.
-
-    Example:
-        >>> canonical_keys({"Xcal": "X.csv", "colour": "red"})
-        {'Xcal': 'train_x', 'colour': None}
-    """
-    keys = [str(key) for key in config]
-    return dict(zip(keys, _native_canonical_keys(keys), strict=True))
 
 
 def validate(spec: Any) -> None:
@@ -452,18 +365,24 @@ def _warn_loading(full: dict) -> dict:
     return full
 
 
-def _native_arguments(input: Any, conventions: list[str] | None, name: str | None, base_dir: str | Path | None, limits: Any) -> tuple[Any, dict[str, Any]]:
+def _native_arguments(input: Any, base_dir: str | Path | None, limits: Any) -> tuple[Any, dict[str, Any]]:
     """An input as the native reader takes it, with the arrays and DataFrames that it holds, and the limits."""
-    from ._inputs import take_tables
-    native_input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir))
+    from ._inputs import _table, name_tables, named_arrays
+    input, labels = named_arrays(input, package=True)
+    native_input = _adapt_to_io_spec(input, base_dir=base_dir)
     options: dict[str, Any] = {} if limits is None else {"limits": limits}
     if base_dir is not None and isinstance(native_input, str):
         options["base_dir"] = base_dir
     if isinstance(native_input, dict):
-        named, tables = take_tables(native_input)
+        named, tables = name_tables(native_input)
         if tables:
-            native_input = _native_to_spec(named, conventions, name)
-            options["tables"] = tables
+            native_input = named
+            frames = {key: _table(value, key) for key, value in tables.items()}
+            if "target_headers" in labels:
+                for source in named["sources"]:
+                    if source["role"] == "targets":
+                        frames[source["input"]]["columns"] = labels["target_headers"]
+            options["tables"] = list(frames.values())
     return native_input, options
 
 
@@ -475,7 +394,7 @@ def _request(input: Any, rows: Mapping[str, Any] | None, name: str | None, base_
     if isinstance(input, (str, os.PathLike)) and base_dir is not None:
         input = os.path.abspath(input)  # `base_dir` is the folder of the paths in this file.
     adapted = callable(getattr(input, "to_io_spec", None))
-    input = _normalize_input(_adapt_to_io_spec(input, base_dir=base_dir if adapted else None))
+    input = _adapt_to_io_spec(input, base_dir=base_dir if adapted else None)
     named, tables = name_tables(input) if isinstance(input, dict) else (input, {})
     declared = {key: value for key, value in {**rows, "name": name or rows.get("name")}.items() if value is not None}
     return {"input": named, "base_dir": None if base_dir is None else os.fspath(base_dir), "rows": declared, **fields}, tables
@@ -521,13 +440,11 @@ def load_rows(
         if any(given is not None for given in (input, target, metadata, conventions, base_dir, signal_type)):
             raise ValueError("write `input` or `matrices`: a dataset has its numbers from files or from arrays, which `rows` describes")
         return _native_declared_rows({**(rows or {}), "name": name or (rows or {}).get("name") or ""}, [np.shape(matrix) for matrix in matrices]), list(matrices)
-    from ._inputs import _table, array_payload
-    memory = None if isinstance(input, Mapping) else array_payload(input, name, limits)
-    arrays = memory[1] if memory else []
+    from ._inputs import _table
     request, named = _request(
-        memory[0] if memory else input, rows, name, base_dir, target=target, metadata=metadata, conventions=conventions, signal_type=signal_type,
+        input, rows, name, base_dir, target=target, metadata=metadata, conventions=conventions, signal_type=signal_type,
     )
-    tables = arrays + [_table(value, key) for key, value in named.items()]
+    tables = [_table(value, key) for key, value in named.items()]
     read, values, messages = _native_load_rows(request, limits=limits, tables=tables)
     for message in messages:
         warnings.warn(message, UserWarning, stacklevel=2)
@@ -549,9 +466,7 @@ def describe_rows(
         The arguments of :func:`load_rows` that read the same dataset from any folder: `input`, a specification with absolute paths,
         and `rows`, with the name of the dataset and its settings `task_type`, `repetition` and `aggregate`.
     """
-    from ._inputs import array_x, restore_tables
-    if not isinstance(input, Mapping) and array_x(input) is not None:
-        return {"input": input, "signal_type": signal_type, "rows": {"name": name or "array_dataset", **(rows or {})}}
+    from ._inputs import restore_tables
     request, tables = _request(input, rows, name, base_dir, conventions=conventions, signal_type=signal_type)
     spec, declared, messages = _native_describe_rows(request, list(tables))
     for message in messages:
@@ -614,24 +529,9 @@ def load(
             return input.to_assembled()
     if target == "spectrodataset":
         return fill_new(*load_rows(input, conventions=conventions, name=name, base_dir=base_dir, limits=limits), spectro_dataset_cls)
-    from ._inputs import array_payload
-    from ._native import assemble_frames
-    memory = array_payload(input, name, limits)
-    if memory is not None:
-        full = assemble_frames(*memory, limits=limits, summary=target == "assembled")
-        require_assembled_dataset(full)
-        if target == "assembled":
-            return full
-        if target in {"dataset_package", "package"}:
-            return DatasetPackage(full)
-        raise ValueError(f"unknown target {target!r}")
-    native_input, load_options = _native_arguments(input, conventions, name, base_dir, limits)
+    native_input, load_options = _native_arguments(input, base_dir, limits)
     if target == "assembled":
-        if "tables" in load_options:
-            return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options))).to_assembled()
-        summary = load_summary(native_input, conventions, name, **load_options)
-        require_assembled_dataset(summary)
-        return summary
+        return load_summary(native_input, conventions, name, **load_options)
     if target in {"dataset_package", "package"}:
         return DatasetPackage(_warn_loading(assembled_full(native_input, conventions, name, **load_options)))
     if target in {"dag-ml-data", "dag_ml_data"}:
@@ -651,12 +551,7 @@ def to_dataset_package(
     limits: dict[str, int] | str | None = None,
 ) -> DatasetPackage:
     """Materialize ``input`` into a target-agnostic :class:`DatasetPackage`."""
-    if isinstance(input, DatasetPackage):
-        return input
-    package = load(input, target="dataset_package", conventions=conventions, base_dir=base_dir, name=name, limits=limits)
-    if not isinstance(package, DatasetPackage):
-        raise TypeError(f"target 'dataset_package' returned {type(package).__name__}, expected DatasetPackage")
-    return package
+    return load(input, target="dataset_package", conventions=conventions, base_dir=base_dir, name=name, limits=limits)
 
 
 def describe_dataset_package(
@@ -671,26 +566,6 @@ def describe_dataset_package(
     """Return a bytes-free package summary for ``input``."""
     package = to_dataset_package(input, conventions=conventions, base_dir=base_dir, name=name, limits=limits)
     return package.to_canonical_summary() if canonical else package.to_summary_dict()
-
-
-def name_samples(metadata: Mapping[str, Sequence[Any]], identity: Sequence[str], rows: int) -> tuple[list[str] | None, dict[str, list[Any]]]:
-    """Name the rows of a table, and leave out the columns that a dataset record cannot hold.
-
-    Args:
-        metadata: The metadata columns.
-        identity: The columns that can name a row. The first one with another value in each row gives the names.
-        rows: The number of rows.
-
-    Returns:
-        The names, or None without such a column, and the columns of the record. A warning names each column left out: a record writes the
-        columns `partition`, `fold_id`, `group_id` and a few others itself.
-    """
-    from ._native import name_samples as name
-
-    names, reserved = name({column: list(cells) for column, cells in metadata.items()}, list(identity), rows)
-    for column in reserved:
-        warnings.warn(f"The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it.", UserWarning, stacklevel=2)
-    return names, {column: list(cells) for column, cells in metadata.items() if column not in reserved}
 
 
 def projected_matrix_dataset(record: Any, projections: Any) -> dict[str, Any]:

@@ -95,6 +95,42 @@ impl LoadLimits {
         Ok(())
     }
 
+    /// Admit all the host's tables before it copies the first buffer.
+    pub fn check_table_shapes(self, shapes: &[(u64, u64)]) -> Result<(), SpecError> {
+        if shapes.len() as u64 > self.max_files {
+            return Err(limit_error("memory sources", self.max_files));
+        }
+        let mut left = self.max_cells;
+        for &(rows, width) in shapes {
+            self.tabular().check_shape(rows, width)?;
+            left = left
+                .checked_sub(rows * width)
+                .ok_or_else(|| limit_error("memory cells", self.max_cells))?;
+        }
+        Ok(())
+    }
+
+    /// The largest field, record, table and total decoded sizes so far.
+    pub fn check_table_bytes(
+        self,
+        field: u64,
+        record: u64,
+        table: u64,
+        total: u64,
+    ) -> Result<(), SpecError> {
+        for (size, maximum, label) in [
+            (field, self.max_field_bytes, "memory field"),
+            (record, self.max_record_bytes, "memory record"),
+            (table, self.max_decoded_file_bytes, "memory source"),
+            (total, self.max_decoded_total_bytes, "memory payload"),
+        ] {
+            if size > maximum {
+                return Err(limit_error(label, maximum));
+            }
+        }
+        Ok(())
+    }
+
     pub fn tabular(self) -> TabularReadLimits {
         TabularReadLimits::new(
             self.max_record_bytes,

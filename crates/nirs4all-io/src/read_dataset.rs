@@ -30,13 +30,13 @@ const NOTES: [&str; 4] = ["version", "id", "title", "tags"];
 /// A table named by a configuration, with the column labels of the host.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MemoryTable {
-    name: String,
+    pub name: String,
     #[serde(default)]
-    columns: Vec<String>,
-    named: Option<bool>,
+    pub columns: Vec<String>,
+    pub named: Option<bool>,
     #[serde(default)]
-    counted: bool,
-    rows: Vec<Vec<Value>>,
+    pub counted: bool,
+    pub rows: Vec<Vec<Value>>,
 }
 
 impl MemoryTable {
@@ -79,15 +79,59 @@ impl MemoryTable {
             .zip(columns)
             .map(|(name, cells)| Column::from_array(name, cells))
             .collect();
-        let table = Frame {
-            numbered,
-            counted: self.counted,
-            ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
-        };
-        Ok(InMemorySource {
-            name: self.name,
-            payload: SourcePayload::Frame(table),
-        })
+        Ok(table_source(self.name, columns, numbered, self.counted))
+    }
+}
+
+/// Read the little-endian cells of a floating-point table, in row order.
+/// NaN is a missing cell. The source precision is independent of the transport.
+pub fn float_table(
+    name: String,
+    names: &[String],
+    named: bool,
+    counted: bool,
+    dtype: &str,
+    data: &[u8],
+) -> Result<InMemorySource> {
+    let width = names.len();
+    if width == 0 || !data.len().is_multiple_of(width * 8) {
+        return Err(SpecError::new("memory frame is not rectangular"));
+    }
+    let mut columns = Vec::with_capacity(width);
+    for (index, label) in names.iter().enumerate() {
+        let mut cells = Vec::with_capacity(data.len() / (width * 8));
+        for bytes in data.chunks_exact(8).skip(index).step_by(width) {
+            let value = f64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+            if value.is_infinite() {
+                return Err(SpecError::new(
+                    "infinite array values cannot be represented by the dataset wire",
+                ));
+            }
+            cells.push(if value.is_nan() {
+                Cell::Na
+            } else {
+                Cell::Float(value)
+            });
+        }
+        columns.push(Column::from_cells(label, cells).with_source_dtype(Some(dtype.to_owned())));
+    }
+    Ok(table_source(name, columns, !named, counted))
+}
+
+fn table_source(
+    name: String,
+    columns: Vec<Column>,
+    numbered: bool,
+    counted: bool,
+) -> InMemorySource {
+    let table = Frame {
+        numbered,
+        counted,
+        ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
+    };
+    InMemorySource {
+        name,
+        payload: SourcePayload::Frame(table),
     }
 }
 
@@ -614,6 +658,32 @@ fn warn_about_paired_sources(read: &mut FileRows) {
     if let Some(column) = column.filter(|_| rows.sources.len() > 1) {
         read.warnings.push(format!("{} describes the rows of all {} sources of dataset {}. The sources are paired by position: row i must be the same scan of the same sample in each source. The loader cannot check this.", py_repr_str(column), rows.sources.len(), py_repr_str(&rows.name)));
     }
+}
+
+/// A specification which can be read outside the folder of its configuration file.
+/// Directory scans already name their files relative to the scanned folder.
+pub fn portable_spec(
+    input: &Input,
+    conventions: Option<&[String]>,
+    name: Option<&str>,
+    base: Option<&Path>,
+    tables: &[String],
+) -> Result<Value> {
+    let (spec, base) = match (input, base) {
+        (Input::Spec(config), Some(base)) => (
+            to_spec_beside(config, base, conventions, name)?,
+            base.to_owned(),
+        ),
+        (Input::Path(file), _)
+            if configuration_suffix(Path::new(file)).is_some() && !Path::new(file).is_dir() =>
+        {
+            to_spec(input, conventions, name)?
+        }
+        _ => return Ok(to_spec(input, conventions, name)?.0.to_value()),
+    };
+    let mut value = spec.to_value();
+    absolute_paths(&mut value, &absolute(&base)?, tables);
+    Ok(value)
 }
 
 /// Put the folder before each relative path of a specification, but not before the name of a table.

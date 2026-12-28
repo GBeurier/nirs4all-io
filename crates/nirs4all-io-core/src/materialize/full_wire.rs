@@ -294,6 +294,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_wire_requires_the_integer_version() {
+        let read = |value: Value| DatasetPackage::from_full_value(&value).is_err();
+        assert!(read(json!({})));
+        for version in [
+            Value::Null,
+            json!(1),
+            json!(2),
+            json!(3.0),
+            json!(true),
+            json!("3"),
+            json!(4),
+        ] {
+            assert!(read(
+                json!({"assembled_schema_version":version, "blocks":{}})
+            ));
+        }
+        assert!(!read(json!({"assembled_schema_version":3, "blocks":{}})));
+    }
+
+    #[test]
+    fn full_wire_refuses_malformed_cells() {
+        let numbers = Matrix::new(vec![1.0], 1, 1).full_value();
+        assert!(labels(&numbers).unwrap_err().contains("string-label"));
+        for code in [-1., 0.5, 2., f64::INFINITY] {
+            let block = Matrix::new(vec![code], 1, 1).full_value();
+            assert!(labels(&block).is_err());
+        }
+        let mut block = numbers.clone();
+        block["validity"] = json!([1]);
+        assert!(Matrix::from_full_value(&block)
+            .unwrap_err()
+            .contains("validity"));
+        let mut block = numbers;
+        block["data_bytes_hex"] = json!("00");
+        assert!(Matrix::from_full_value(&block).is_err());
+        block["data"] = json!([42.0]);
+        assert!(Matrix::from_full_value(&block).is_err());
+        assert!(read_metadata(&json!({"n_rows":2,"columns":[{"name":"m","values":[1]}]})).is_err());
+    }
+
+    #[test]
     fn full_wire_metadata_keeps_the_cells_and_their_type() {
         for (values, label) in [
             (json!([9007199254740993_i64, null]), "numeric"),

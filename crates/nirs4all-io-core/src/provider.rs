@@ -261,7 +261,10 @@ pub fn provider_batch(request: &Value) -> DatasetResult<Value> {
         .as_u64()
         .filter(|n| *n >= start)
         .ok_or("Invalid checkpoint position")?;
-    if request["drop_last"] == true && count - start < size {
+    let drop_last = request["drop_last"]
+        .as_bool()
+        .ok_or("drop_last must be boolean")?;
+    if start == count || drop_last && count - start < size {
         return Ok(Value::Null);
     }
     Ok(json!(start.saturating_add(size).min(count)))
@@ -304,12 +307,22 @@ pub fn provider_fingerprint(value: &Value) -> DatasetResult<String> {
 /// Bind axes and types but leave the number of samples open for a view.
 pub fn view_schema(mut schema: Value) -> DatasetResult<String> {
     let target = &mut schema["targets"];
-    if let Some(object) = target.as_object_mut() {
-        object.remove("shape");
-    }
-    if let Some(mask) = target["target_mask"].as_object_mut() {
-        mask.remove("shape");
-    }
+    let shape = target
+        .as_object_mut()
+        .ok_or("Expected target declaration")?
+        .remove("shape");
+    target["layout"] = json!("sample_major");
+    let axes = match shape.as_ref().and_then(Value::as_array) {
+        Some(shape) if shape.len() == 1 => json!(["sample"]),
+        Some(_) => json!(["sample", "target"]),
+        None => Value::Null,
+    };
+    target["target_mask"] = if axes.is_null() {
+        Value::Null
+    } else {
+        json!({"dtype":"bool","true_means":"observed"})
+    };
+    target["axes"] = axes;
     provider_fingerprint(&schema)
 }
 
@@ -409,5 +422,33 @@ mod tests {
     fn a_batch_of_two_drops_the_fifth_row() {
         let request = json!({"position":4,"count":5,"batch_size":2,"drop_last":true});
         assert_eq!(provider_batch(&request).unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn provider_batches_refuse_invalid_cursors_and_sizes() {
+        let request = json!({"position":0,"count":3,"batch_size":2,"drop_last":false});
+        assert_eq!(provider_batch(&request).unwrap(), 2);
+        for (key, value) in [
+            ("batch_size", json!(0)),
+            ("position", json!(4)),
+            ("drop_last", json!(1)),
+        ] {
+            let mut wrong = request.clone();
+            wrong[key] = value;
+            assert!(provider_batch(&wrong).is_err());
+        }
+    }
+
+    #[test]
+    fn a_view_binds_target_axes_and_mask_meaning_but_not_row_count() {
+        let mut schema = json!({"sources":[],"targets":{"shape":[3,2],"dtype":"float32","target_names":["a","b"],"task_type":"regression"}});
+        let expected = json!({"sources":[],"targets":{"layout":"sample_major","axes":["sample","target"],"dtype":"float32","target_names":["a","b"],"task_type":"regression","target_mask":{"dtype":"bool","true_means":"observed"}}});
+        for rows in [3, 1] {
+            schema["targets"]["shape"][0] = json!(rows);
+            assert_eq!(
+                view_schema(schema.clone()).unwrap(),
+                provider_fingerprint(&expected).unwrap()
+            );
+        }
     }
 }

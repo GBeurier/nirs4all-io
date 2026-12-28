@@ -14,63 +14,39 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._assembled import require_assembled_dataset
 from ._native import assembled_rows
 from .rows import matrices_of
 
 
 def _matrix(d: dict[str, Any]) -> np.ndarray:
     """Decode owner-selected little-endian numeric bytes, restoring missing cells."""
-    dtype = {"float32": np.dtype("<f4"), "float64": np.dtype("<f8")}.get(d["dtype"])
-    if dtype is None:
-        raise ValueError("Unsupported assembled numeric dtype")
+    dtype = {"float32": "<f4", "float64": "<f8"}[d["dtype"]]
     array = np.frombuffer(bytes.fromhex(d["data_bytes_hex"]), dtype=dtype).copy()
-    validity = d["validity"]
-    if len(validity) != array.size or any(type(value) is not bool for value in validity):
-        raise ValueError("Invalid assembled numeric validity")
-    array[~np.asarray(validity, dtype=bool)] = np.nan
+    array[~np.asarray(d["validity"], dtype=bool)] = np.nan
     return array.reshape(d["n_rows"], d["n_cols"])
 
 
 def _string_labels(block: dict[str, Any]) -> np.ndarray:
     """Unframe the owner's U64-length-prefixed UTF-8 labels, without interpreting values."""
-    if block["dtype"] != "string-label" or block["n_cols"] != 1:
-        raise ValueError("Invalid assembled string-label block")
     data = bytes.fromhex(block["data_bytes_hex"])
-    validity = block["validity"]
-    if len(validity) != block["n_rows"] or any(type(value) is not bool for value in validity):
-        raise ValueError("Invalid assembled string-label validity")
     values: list[Any] = []
     offset = 0
-    for valid in validity:
-        if offset + 8 > len(data):
-            raise ValueError("Truncated assembled string-label length")
+    for valid in block["validity"]:
         length = int.from_bytes(data[offset:offset + 8], "little")
         offset += 8
         end = offset + length
-        if end > len(data):
-            raise ValueError("Truncated assembled string-label value")
         label = data[offset:end].decode("utf-8")
         values.append(label if valid else np.nan)
         offset = end
-    if offset != len(data):
-        raise ValueError("Trailing assembled string-label bytes")
     return np.asarray(values, dtype=object).reshape(block["n_rows"], 1)
 
 
 def _decode_targets(y: dict[str, Any]) -> np.ndarray:
     """Decode each declared target kind; heterogeneous columns retain their types."""
-    columns = []
-    for column in y["columns"]:
-        kind = column["kind"]
-        if kind == "classification_string":
-            columns.append(_string_labels(column["block"]))
-        elif kind in {"numeric", "classification_integer"}:
-            columns.append(_matrix(column["block"]))
-        else:
-            raise ValueError(f"Unsupported assembled target kind {kind!r}")
-    if not columns:
-        raise ValueError("Assembled target table requires columns")
+    columns = [
+        _string_labels(column["block"]) if column["kind"] == "classification_string" else _matrix(column["block"])
+        for column in y["columns"]
+    ]
     # Object storage prevents NumPy from converting numeric peers into text.
     if any(column.dtype == object for column in columns):
         result = np.empty((columns[0].shape[0], len(columns)), dtype=object)
@@ -155,7 +131,6 @@ def to_spectrodataset(full: dict, *, spectro_dataset_cls: type | None = None) ->
     The columns are those of the training file. A partition with the same bands in another order or with more of
     them is read by their names, as new rows are, and a missing band is refused.
     """
-    require_assembled_dataset(full)
     rows, values, messages = assembled_rows(full)
     for message in messages:
         warnings.warn(message, UserWarning, stacklevel=3)

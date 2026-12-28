@@ -10,11 +10,11 @@
 //! objects via `pythonize`. Nothing here imports `nirs4all`.
 
 use nirs4all_io_facade::api::{
-    load_assembled_with_limits, load_package_with_tables, to_spec as facade_to_spec,
-    to_spec_beside, Input, LoadLimits,
+    load_assembled_with_limits, load_package_with_tables, Input, LoadLimits,
 };
 use nirs4all_io_facade::core::dataset_rows::DatasetRows;
 use nirs4all_io_facade::core::file_rows::FileRows;
+use nirs4all_io_facade::core::infer::detectors::TASK_THRESHOLD;
 use nirs4all_io_facade::core::materialize::{
     AssembledDataset, DatasetPackage, NumericStorage, NumericStorageOptions,
 };
@@ -137,7 +137,7 @@ fn to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
 
 /// Detect task type through the existing IO owner, using its f64 contract.
 #[pyfunction]
-#[pyo3(signature = (y, threshold=0.05))]
+#[pyo3(signature = (y, threshold=TASK_THRESHOLD))]
 fn detect_task_type(y: Vec<f64>, threshold: f64) -> (String, f64) {
     let (task_type, score) = nirs4all_io_facade::core::infer::detect_task_type(&y, threshold);
     (task_type.to_owned(), score)
@@ -258,34 +258,24 @@ fn infer(
 
 /// Normalize an input into a canonical DatasetSpec dict.
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None, base_dir=None))]
+#[pyo3(signature = (input, conventions=None, name=None, base_dir=None, tables=Vec::new()))]
 fn to_spec(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
     conventions: Option<Vec<String>>,
     name: Option<String>,
     base_dir: Option<std::path::PathBuf>,
+    tables: Vec<String>,
 ) -> PyResult<Py<PyAny>> {
-    let (conventions, name) = (conventions.as_deref(), name.as_deref());
-    let spec = match (to_input(input, None)?, base_dir) {
-        (Input::Spec(config), Some(base)) => to_spec_beside(&config, &base, conventions, name),
-        (input, _) => facade_to_spec(&input, conventions, name).map(|(spec, _)| spec),
-    };
-    to_py(
-        py,
-        &spec
-            .map_err(|e| PyValueError::new_err(e.message))?
-            .to_value(),
+    let value = read_dataset::portable_spec(
+        &to_input(input, None)?,
+        conventions.as_deref(),
+        name.as_deref(),
+        base_dir.as_deref(),
+        &tables,
     )
-}
-
-/// The one name of each root key of a configuration, or `None` for a key without effect.
-#[pyfunction]
-fn canonical_keys(keys: Vec<String>) -> Vec<Option<String>> {
-    use nirs4all_io_facade::core::spec::normalize::canonical_key;
-    keys.iter()
-        .map(|key| canonical_key(key).map(String::from))
-        .collect()
+    .map_err(|e| PyValueError::new_err(e.message))?;
+    to_py(py, &value)
 }
 
 /// Validate a DatasetSpec (a dict or a JSON string); raises `ValueError` if invalid.
@@ -306,7 +296,7 @@ fn validate(spec: &Bound<'_, PyAny>) -> PyResult<()> {
 /// Materialize an input and return the rounded structural summary dict
 /// (target="assembled").
 #[pyfunction]
-#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, base_dir=None))]
+#[pyo3(signature = (input, conventions=None, name=None, *, limits=None, base_dir=None, tables=None))]
 fn load_summary(
     py: Python<'_>,
     input: &Bound<'_, PyAny>,
@@ -314,7 +304,21 @@ fn load_summary(
     name: Option<String>,
     limits: Option<&Bound<'_, PyAny>>,
     base_dir: Option<PathBuf>,
+    tables: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
+    if let Some(tables) = tables {
+        let limits = parse_load_limits(limits)?;
+        let package = load_package_with_tables(
+            &to_input(input, base_dir)?,
+            conventions.as_deref(),
+            name.as_deref(),
+            limits,
+            &Default::default(),
+            memory::tables(tables, &limits)?,
+        )
+        .map_err(|e| PyValueError::new_err(e.message))?;
+        return to_py(py, &package.to_assembled().to_summary_value());
+    }
     let assembled = load_assembled_with_limits(
         &to_input(input, base_dir)?,
         conventions.as_deref(),
@@ -499,20 +503,6 @@ fn place_rows(
     Ok((to_py(py, &rows)?, order))
 }
 
-/// The name that a record gives to each row that is no copy, and whether the user gave these names.
-#[pyfunction]
-fn row_names(rows: &Bound<'_, PyAny>) -> PyResult<(Vec<String>, bool)> {
-    let rows: DatasetRows =
-        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    let count = rows.sources.first().map_or(0, |source| source.shape.0);
-    let count = count - rows.copies.len();
-    let names = rows.names(&mut rows.metadata.clone(), count);
-    let (names, _) = names.map_err(PyValueError::new_err)?;
-    let numbers = || nirs4all_io_facade::core::public_dataset::row_numbers(count);
-    let given = names.is_some();
-    Ok((names.unwrap_or_else(numbers), given))
-}
-
 /// Names supplied by the caller and the estimator, in prediction order.
 #[pyfunction]
 fn prediction_names(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
@@ -535,14 +525,6 @@ fn parent_of_rows(
     to_py(py, &parent.map_err(PyValueError::new_err)?)
 }
 
-/// The columns of each source as a record describes them, without rows.
-#[pyfunction]
-fn source_bands(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    let rows: DatasetRows =
-        depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    to_py(py, &rows.source_bands().into())
-}
-
 /// The `y` of a dataset: the labels of a classification as whole numbers or text. `data` has its
 /// `task_type`, its `y` and its `target_mask`.
 #[pyfunction]
@@ -562,31 +544,12 @@ fn header_unit(name: &str) -> PyResult<&'static str> {
     Ok(unit.map_err(|e| PyValueError::new_err(e.message))?.value())
 }
 
-/// Refuse targets or metadata that cannot be paired with the samples, which have these partitions.
-#[pyfunction]
-fn check_paired(given: usize, name: &str, partitions: Vec<String>) -> PyResult<()> {
-    nirs4all_io_facade::core::dataset_rows::check_paired(given, name, &partitions)
-        .map_err(PyValueError::new_err)
-}
-
 /// The metadata column that names the sample of each row, as a run reads it.
 #[pyfunction]
 fn sample_column(rows: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
     let rows: DatasetRows =
         depythonize(rows).map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(rows.sample_column().cloned())
-}
-
-/// The cells of a metadata column, all of one kind.
-#[pyfunction]
-fn metadata_column(cells: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    let py = cells.py();
-    let cells: Vec<Value> =
-        depythonize(cells).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    to_py(
-        py,
-        &nirs4all_io_facade::core::dataset_rows::metadata_column(&cells).into(),
-    )
 }
 
 /// The assembled values, with the `findings` of the reader if there are any.
@@ -638,22 +601,6 @@ fn projected_matrix_dataset(
     )
 }
 
-/// The names of the rows of a table, and the columns that a record cannot hold.
-#[pyfunction]
-fn name_samples(
-    metadata: &Bound<'_, PyAny>,
-    identity: Vec<String>,
-    rows: usize,
-) -> PyResult<(Option<Vec<String>>, Vec<String>)> {
-    let mut metadata: serde_json::Map<String, Value> =
-        depythonize(metadata).map_err(|error| PyValueError::new_err(error.to_string()))?;
-    Ok(nirs4all_io_facade::core::public_dataset::name_samples(
-        &mut metadata,
-        &identity,
-        rows,
-    ))
-}
-
 /// Read target columns, each one with its numbers or with its texts. Returns the task, the columns as numbers and a warning for the user.
 #[pyfunction]
 #[pyo3(signature = (columns, trained, task=None, refuse_missing=false))]
@@ -688,36 +635,10 @@ fn is_missing_target(text: &str) -> bool {
     nirs4all_io_facade::core::targets::is_missing_target(text)
 }
 
-/// The columns of a file that hold the bands of the training file, and warnings. A file is
-/// `(names, named, unit, removed columns)`.
-#[pyfunction]
-fn partition_columns(
-    trained: (Vec<String>, bool, Option<String>, Vec<usize>),
-    given: (Vec<String>, bool, Option<String>, Vec<usize>),
-    source: &str,
-) -> PyResult<(Vec<usize>, Vec<String>)> {
-    use nirs4all_io_facade::core::bands::{partition_columns as columns, FileBands};
-
-    let file = |(names, named, unit, removed)| FileBands {
-        names,
-        named,
-        counted: false,
-        unit,
-        removed,
-    };
-    columns(&file(trained), &file(given), source).map_err(PyValueError::new_err)
-}
-
 /// The labels of an axis as numbers, or `None` when one is no number.
 #[pyfunction]
 fn band_positions(labels: Vec<String>) -> Option<Vec<f64>> {
     nirs4all_io_facade::core::bands::band_positions(&labels)
-}
-
-/// The same for names whose unit nobody declared, or `None` when they count the columns.
-#[pyfunction]
-fn undeclared_positions(labels: Vec<String>) -> Option<Vec<f64>> {
-    nirs4all_io_facade::core::bands::undeclared_positions(&labels)
 }
 
 /// The labels of an axis in `unit` as numbers in `wanted`.
@@ -802,6 +723,7 @@ fn ragged_channels(
     channels: usize,
     names: &Bound<'_, PyAny>,
     unit: &Bound<'_, PyAny>,
+    nonfinite_points: Vec<usize>,
 ) -> PyResult<()> {
     let present = presence.into_iter().map(Value::Bool).collect::<Vec<_>>();
     dataset::ragged_channels(
@@ -810,30 +732,9 @@ fn ragged_channels(
         channels,
         &arguments(names)?,
         &arguments(unit)?,
+        &nonfinite_points,
     )
     .map_err(PyValueError::new_err)
-}
-
-#[pyfunction]
-fn compatible_source_schemas(
-    current: &Bound<'_, PyAny>,
-    saved: &Bound<'_, PyAny>,
-) -> PyResult<Py<PyAny>> {
-    to_py(
-        current.py(),
-        &dataset::compatible_source_schemas(&arguments(current)?, &arguments(saved)?)
-            .map_err(PyValueError::new_err)?,
-    )
-}
-
-#[pyfunction]
-fn metadata_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
-    dataset::metadata_number(&arguments(value)?).map_err(PyValueError::new_err)
-}
-
-#[pyfunction]
-fn canonical_content_bytes(value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
-    dataset::canonical_content_bytes(&arguments(value)?).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
@@ -847,15 +748,10 @@ fn dataset_content_bytes(value: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
 }
 
 #[pyfunction]
-fn matrix_arrays(
-    value: &Bound<'_, PyAny>,
-    source_id: &str,
-    vector: bool,
-    masked: bool,
-) -> PyResult<Py<PyAny>> {
+fn matrix_arrays(value: &Bound<'_, PyAny>, source_id: &str, masked: bool) -> PyResult<Py<PyAny>> {
     to_py(
         value.py(),
-        &dataset::matrix_arrays(&arguments(value)?, source_id, vector, masked)
+        &dataset::matrix_arrays(&arguments(value)?, source_id, false, masked)
             .map_err(PyValueError::new_err)?,
     )
 }
@@ -911,13 +807,11 @@ dataset_functions!(
     dataset::cohort_layout,
     dataset::dataset_envelope,
     dataset::normalize_dataset,
-    dataset::canonical_source_schema,
-    dataset::canonical_content_tree,
     dataset::dataset_content_record,
     dataset::dataset_identity_facts,
     dataset::multimodal_runtime_input,
     dataset::replay_plan,
-    dataset::u07_sources,
+    dataset_item::array_config,
     dataset::source_defaults,
     provider::provider_recipe,
     provider::provider_fields,
@@ -944,6 +838,11 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         dataset::MASKED_RAGGED_DATASET_TYPE.0,
     )?;
     m.add("CONTENT_PROFILE", dataset::CONTENT_IDENTITY_PROFILES[1])?;
+    m.add("TASK_THRESHOLD", TASK_THRESHOLD)?;
+    m.add("MULTIMODAL_NAME", dataset::MULTIMODAL_NAME)?;
+    m.add("DEFAULT_ALIGNMENT", dataset::DEFAULT_ALIGNMENT)?;
+    m.add("DEFAULT_PRESENT", dataset::DEFAULT_PRESENT)?;
+    m.add("SERIES_REPRESENTATION", dataset::SERIES_REPRESENTATION)?;
     m.add("MULTIMODAL_TYPE", dataset::MULTIMODAL_TYPE)?;
     m.add("MULTIMODAL_FIELDS", dataset::MULTIMODAL_FIELDS.to_vec())?;
     m.add("MULTIMODAL_OPTIONAL", dataset::MULTIMODAL_OPTIONAL.to_vec())?;
@@ -969,10 +868,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tensor_descriptor, m)?)?;
     m.add_function(wrap_pyfunction!(ragged_batch, m)?)?;
     m.add_function(wrap_pyfunction!(ragged_channels, m)?)?;
-    m.add_function(wrap_pyfunction!(compatible_source_schemas, m)?)?;
-    m.add_function(wrap_pyfunction!(metadata_number, m)?)?;
     m.add_function(wrap_pyfunction!(missing_cell, m)?)?;
-    m.add_function(wrap_pyfunction!(canonical_content_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_content_bytes, m)?)?;
 
     // The local Python candidate uses Cargo's X.Y.Z-dev.N and PEP 440's X.Y.Z.devN.
@@ -988,16 +884,12 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(declared_float_cell, m)?)?;
     m.add_function(wrap_pyfunction!(infer, m)?)?;
     m.add_function(wrap_pyfunction!(projected_matrix_dataset, m)?)?;
-    m.add_function(wrap_pyfunction!(name_samples, m)?)?;
     m.add_function(wrap_pyfunction!(read_targets, m)?)?;
     m.add_function(wrap_pyfunction!(is_missing_target, m)?)?;
-    m.add_function(wrap_pyfunction!(partition_columns, m)?)?;
     m.add_function(wrap_pyfunction!(band_positions, m)?)?;
-    m.add_function(wrap_pyfunction!(undeclared_positions, m)?)?;
     m.add_function(wrap_pyfunction!(bands_in, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;
-    m.add_function(wrap_pyfunction!(canonical_keys, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(load_summary, m)?)?;
     m.add_function(wrap_pyfunction!(assembled_full, m)?)?;
@@ -1010,16 +902,14 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(assembled_rows, m)?)?;
     m.add_function(wrap_pyfunction!(dataset_record, m)?)?;
     m.add_function(wrap_pyfunction!(place_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(row_names, m)?)?;
     m.add_function(wrap_pyfunction!(prediction_names, m)?)?;
     m.add_function(wrap_pyfunction!(parent_of_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(source_bands, m)?)?;
     m.add_function(wrap_pyfunction!(class_labels, m)?)?;
-    m.add_function(wrap_pyfunction!(check_paired, m)?)?;
     m.add_function(wrap_pyfunction!(header_unit, m)?)?;
     m.add_function(wrap_pyfunction!(sample_column, m)?)?;
-    m.add_function(wrap_pyfunction!(metadata_column, m)?)?;
-    m.add_function(wrap_pyfunction!(memory::resolved_load_limits, m)?)?;
-    m.add_function(wrap_pyfunction!(memory::assemble_frames, m)?)?;
+    m.add(
+        "ASSEMBLED_DATASET_VERSION",
+        materialize::ASSEMBLED_DATASET_VERSION,
+    )?;
     Ok(())
 }

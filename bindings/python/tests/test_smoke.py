@@ -3,8 +3,6 @@
 from pathlib import Path
 
 import pytest
-from nirs4all_io._adapter import to_spectrodataset
-from nirs4all_io._package import DatasetPackage
 
 import nirs4all_io as nio
 
@@ -29,19 +27,6 @@ def test_load_assembled_summary():
     assert "blocks" in assembled
     assert type(assembled["assembled_schema_version"]) is int
     assert assembled["assembled_schema_version"] == 3
-
-
-@pytest.mark.parametrize("wire_version", [None, 2, 3.0, True, "3"])
-def test_public_assembled_paths_reject_non_integer_or_retired_wire(monkeypatch, wire_version):
-    """Fresh-wheel public readers accept only an exact integer v3 marker."""
-    full = {"assembled_schema_version": wire_version, "blocks": {}}
-    monkeypatch.setattr(nio, "load_summary", lambda *_args: full)
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        nio.load("legacy.csv", target="assembled")
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        DatasetPackage(full)
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        nio.to_spectrodataset(full, spectro_dataset_cls=_RecordingDataset)
 
 
 def test_validate_rejects_invalid_spec():
@@ -99,11 +84,6 @@ def test_spectrodataset_adapter_drives_the_builder():
     assert {m["partition"] for m in ds.add_samples_calls} == {"train", "test"}
     assert ds.targets >= 1
 
-
-def test_spectrodataset_adapter_rejects_retired_unversioned_wire():
-    """Wheel-level guard: direct adapter calls cannot revive v1 fallback."""
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        to_spectrodataset({}, spectro_dataset_cls=_RecordingDataset)
 
 # These cases require the rebuilt native owner; never run against an old wheel.
 def _partition_label_spec(path, **partitions):

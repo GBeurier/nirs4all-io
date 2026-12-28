@@ -286,3 +286,70 @@ fn an_unnamed_row_does_not_repeat_an_integer_name() {
         .unwrap();
     assert_eq!(added["sample"], json!(["s2"]));
 }
+
+#[test]
+fn array_tables_follow_the_split_in_row_order() {
+    let mut input = json!({"shape":[4,2], "keys":[], "metadata":{"site":4}});
+    let prediction = array_config(&input).unwrap();
+    assert_eq!(prediction["name"], ARRAY_NAME);
+    assert_eq!(prediction["sources"][0]["partition"], "predict");
+    assert_eq!(prediction["sources"][1]["partition"], "predict");
+    assert_eq!(prediction["sources"][1]["join"]["to"], "array_features");
+    input["targets"] = json!([4]);
+    input["split"] = json!(["val", "train", "test", "train"]);
+    let spec = array_config(&input).unwrap();
+    assert_eq!(
+        spec["partitions"],
+        json!({"by":"index","train":[1,3],"test":[2],"val":[0]})
+    );
+    for split in [
+        json!(["train"]),
+        json!(["val", "train", "unknown", "train"]),
+    ] {
+        input["split"] = split;
+        assert!(array_config(&input).is_err());
+    }
+    input["targets"] = json!([3]);
+    assert!(array_config(&input).unwrap_err().contains("targets"));
+}
+
+#[test]
+fn array_tables_keep_configured_units_and_check_metadata_lengths() {
+    let mut input = json!({"shape":[2,2],"named":true,"keys":[], "headers":["1100","1200"], "metadata":{"leaf":2}});
+    assert_eq!(
+        array_config(&input).unwrap()["train_x_params"]["header_unit"],
+        "nm"
+    );
+    input["keys"] = json!(["global_params"]);
+    assert!(array_config(&input)
+        .unwrap()
+        .get("train_x_params")
+        .is_none());
+    input["metadata"]["leaf"] = json!(1);
+    assert!(array_config(&input).unwrap_err().contains("leaf"));
+}
+
+#[test]
+fn array_tables_distinguish_explicit_row_numbers() {
+    let names = json!(["s0", "s1", "s2"]);
+    for rows in [json!({}), json!({"sample_ids":names})] {
+        let given = rows.get("sample_ids").is_some();
+        let dataset = read(rows, json!([X])).unwrap().item["dataset"].take();
+        assert_eq!(dataset["dataset"]["sample_ids"], names);
+        assert_eq!(dataset["numbered_rows"] == true, !given);
+    }
+}
+
+#[test]
+fn array_tables_number_unnamed_targets_in_packages() {
+    let mut input = json!({"shape":[3,2], "targets":[3,2], "package":true, "keys":[]});
+    assert_eq!(
+        array_config(&input).unwrap()["target_headers"],
+        json!(["y0", "y1"])
+    );
+    input["targets"] = json!([3]);
+    assert_eq!(
+        array_config(&input).unwrap()["target_headers"],
+        json!(["y0"])
+    );
+}

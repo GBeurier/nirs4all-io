@@ -63,9 +63,9 @@ def test_columns_and_rows_show_what_is_absent():
     columns = scans({"join": "columns"})
     assert list(columns.sources) == ["mir_1", "mir_2", "raman_1", "raman_2", "raman_3"]
     np.testing.assert_array_equal(columns.sources["mir_1"].values, MIR[[1, 0, 4]])
-    np.testing.assert_array_equal(columns.source_presence()["raman_3"], [True, True, False])
+    np.testing.assert_array_equal(columns.sources["raman_3"].presence_mask, [True, True, False])
     rows = scans({"join": "rows"})
-    presence = rows.source_presence()
+    presence = {name: source.presence_mask for name, source in rows.sources.items()}
     assert len(rows) == 14 and (presence["mir"].sum(), presence["raman"].sum()) == (6, 8)
     assert not (presence["mir"] & presence["raman"]).any()
 

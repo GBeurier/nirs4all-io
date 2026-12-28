@@ -21,6 +21,10 @@ fn fail<T>(label: &str) -> DatasetResult<T> {
     Err(label.to_owned())
 }
 pub const MULTIMODAL_TYPE: (&str, u32) = ("nirs4all.multimodal-dataset", 1);
+pub const MULTIMODAL_NAME: &str = "multimodal";
+pub const DEFAULT_ALIGNMENT: &str = "strict";
+pub const DEFAULT_PRESENT: bool = true;
+pub const SERIES_REPRESENTATION: &str = "series_mv";
 pub const SERIES_AXES: &[&str] = &["sample", "time", "variable"];
 pub const MIXED_TABLES: &[&str] = &["tabular_mixed", "sample_metadata"];
 pub const MULTIMODAL_FIELDS: &[&str] = &[
@@ -456,7 +460,7 @@ fn axes(
             "multichannel_image",
             "image",
         ),
-        "series_mv" => (SERIES_AXES, "time_series", "time_series"),
+        SERIES_REPRESENTATION => (SERIES_AXES, "time_series", "time_series"),
         _ => return fail("Unsupported fixed-size representation"),
     })
 }
@@ -595,6 +599,9 @@ pub fn tensor_layout(source: &Value) -> DatasetResult<Value> {
     if source["rows"] != shape[0] {
         return fail("Source rows differ from sample IDs");
     }
+    if !source["repetition_ids"].is_null() {
+        check_labels(&source["repetition_ids"], "source repetition_ids", shape[0])?;
+    }
     Ok(json!(names))
 }
 
@@ -628,6 +635,7 @@ pub fn ragged_channels(
     channels: usize,
     names: &Value,
     unit: &Value,
+    nonfinite_points: &[usize],
 ) -> DatasetResult<()> {
     if presence.len() + 1 != offsets.len() {
         return fail("Ragged offsets must provide exactly one series per source sample ID");
@@ -648,6 +656,12 @@ pub fn ragged_channels(
         return fail("Invalid ragged time_unit");
     }
 
+    for point in nonfinite_points {
+        let series = offsets[1..].partition_point(|end| end <= point);
+        if presence.get(series) == Some(&Value::Bool(true)) {
+            return fail("Present ragged series values must be finite; per-cell missingness is not supported");
+        }
+    }
     Ok(())
 }
 
@@ -692,7 +706,8 @@ pub(crate) fn normalize_ragged(
             &[]
         },
     )?;
-    if source["representation_id"] != "series_mv" || source["axes"] != json!(SERIES_AXES) {
+    if source["representation_id"] != SERIES_REPRESENTATION || source["axes"] != json!(SERIES_AXES)
+    {
         return fail("Invalid ragged representation or axes");
     }
     let source_ids = strings(&source["sample_ids"], true)?;
@@ -746,6 +761,7 @@ pub(crate) fn normalize_ragged(
         shape[1],
         &source["channel_names"],
         &source["time_unit"],
+        &[],
     )?;
     let times = if source["time_coordinates"].is_null() {
         None
@@ -1146,7 +1162,7 @@ fn normalize_dataset_record(
 fn strict_alignment(raw: &Value) -> DatasetResult<bool> {
     match raw.get("source_alignment") {
         None => Ok(true),
-        Some(value) if value == "strict" => Ok(true),
+        Some(value) if value == DEFAULT_ALIGNMENT => Ok(true),
         Some(value) if value == "left" => Ok(false),
         _ => fail("source_alignment must be strict or left"),
     }
@@ -1369,16 +1385,21 @@ fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
     Ok(())
 }
 
+fn check_labels(value: &Value, label: &str, size: usize) -> DatasetResult<()> {
+    let names = strings(value, false).map_err(|why| format!("{label}: {why}"))?;
+    if names.len() != size || names.iter().any(|id| id.contains('\0')) {
+        return Err(format!("{label} shape mismatch"));
+    }
+    Ok(())
+}
+
 fn check_annotations(raw: &Value, size: usize) -> DatasetResult<()> {
     if raw.get("repetition_ids").is_some() && raw.get("independent_unit_ids").is_none() {
         return fail("repetition_ids require independent_unit_ids");
     }
     for labels in ["independent_unit_ids", "repetition_ids"] {
         if let Some(v) = raw.get(labels) {
-            let names = strings(v, false).map_err(|why| format!("{labels}: {why}"))?;
-            if names.len() != size || names.iter().any(|id| id.contains('\0')) {
-                return Err(format!("{labels} shape mismatch"));
-            }
+            check_labels(v, labels, size)?;
         }
     }
     if let Some(metadata) = raw.get("metadata") {
@@ -1657,7 +1678,7 @@ pub fn declare_groups(record: &mut Value, columns: &[String]) -> DatasetResult<V
 }
 fn mask_true(shape: &[usize]) -> Value {
     if shape.is_empty() {
-        json!(true)
+        json!(DEFAULT_PRESENT)
     } else {
         Value::Array((0..shape[0]).map(|_| mask_true(&shape[1..])).collect())
     }
@@ -3234,7 +3255,7 @@ pub fn source_defaults(request: &Value) -> DatasetResult<Value> {
         let representation = match name.as_str() {
             "spectra" | "nir" => "signal_1d",
             "image" => "rgb_image",
-            "series" => "series_mv",
+            "series" => SERIES_REPRESENTATION,
             "metadata" => "tabular_mixed",
             _ => "tabular_numeric",
         };

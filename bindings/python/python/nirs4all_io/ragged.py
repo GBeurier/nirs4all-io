@@ -56,7 +56,7 @@ class RaggedSeriesBatch:
         coordinates = None
         if self.time_coordinates is not None:
             coordinates = _readonly(self.time_coordinates)
-            if coordinates.ndim != 1 or coordinates.shape[0] != values.shape[0] or coordinates.dtype.kind not in "iuf":
+            if coordinates.ndim != 1 or coordinates.dtype.kind not in "iuf":
                 raise ValueError("Ragged time_coordinates must be a real numeric vector with one coordinate per point")
         _native.ragged_batch(offsets.tolist(), len(values), None if coordinates is None else coordinates.tolist())
         object.__setattr__(self, "values", values)
@@ -144,7 +144,7 @@ class RaggedSeriesSource:
     channel_names: tuple[str, ...] | None
     time_unit: str | None
     presence_mask: np.ndarray = field(repr=False)
-    representation_id = "series_mv"
+    representation_id = _native.SERIES_REPRESENTATION
     axes = tuple(_native.SERIES_AXES)
 
     def __init__(
@@ -152,20 +152,14 @@ class RaggedSeriesSource:
         time_coordinates: Any = None, channel_names: Sequence[str] | None = None,
         time_unit: str | None = None, presence_mask: Any = None,
     ) -> None:
-        from .multimodal import _identities, _readonly
+        from .multimodal import _identities, _presence
 
         ids = _identities(sample_ids, "source sample_ids")
         batch = RaggedSeriesBatch(values, offsets, time_coordinates=time_coordinates)
-        if np.ma.isMaskedArray(presence_mask):
-            raise ValueError("presence_mask must be an explicit boolean array, not a NumPy masked array")
-        presence = _readonly(np.ones(len(ids), dtype=bool) if presence_mask is None else presence_mask)
-        if presence.dtype.kind != "b" or presence.shape != (len(ids),):
-            raise ValueError("presence_mask must have boolean dtype and one dimension matching source sample_ids")
+        presence = _presence(presence_mask, len(ids))
         names = None if channel_names is None else _identities(channel_names, "channel_names")
-        _native.ragged_channels(batch.offsets.tolist(), presence.tolist(), batch.values.shape[1], names, time_unit)
-        for index in np.flatnonzero(presence):
-            if not np.isfinite(batch[int(index)]).all():
-                raise ValueError("Present ragged series values must be finite; per-cell missingness is not supported")
+        nonfinite = np.flatnonzero(~np.isfinite(batch.values).all(axis=1))
+        _native.ragged_channels(batch.offsets.tolist(), presence.tolist(), batch.values.shape[1], names, time_unit, nonfinite.tolist())
         object.__setattr__(self, "values", batch)
         object.__setattr__(self, "sample_ids", ids)
         object.__setattr__(self, "channel_names", names)
@@ -211,17 +205,6 @@ class RaggedSeriesSource:
             channel_names=self.channel_names, time_unit=self.time_unit,
             presence_mask=np.asarray([False if row is None else bool(self.presence_mask[row]) for row in rows], dtype=bool),
         )
-
-    def descriptor(self, source_id: str) -> dict[str, Any]:
-        """Describe a variable time axis without exposing its concrete lengths."""
-        from .multimodal import _descriptor
-
-        return _descriptor(self, source_id, False)
-
-    def schema_descriptor(self, source_id: str) -> dict[str, Any]:
-        from .multimodal import _descriptor
-
-        return _descriptor(self, source_id, True)
 
     def _to_record(self, source_id: str) -> dict[str, Any]:
         from .multimodal import _array_to_dict

@@ -1026,3 +1026,32 @@ fn configuration_with_tables_in_memory() {
         json!(["train", "train", "test"])
     );
 }
+
+#[test]
+fn memory_float_table_preserves_numbers_and_missing_cells() {
+    use nirs4all_io::read_dataset::float_table;
+    let read = |bytes: &[u8]| {
+        float_table(
+            "<train_x>".into(),
+            &["a".into(), "b".into()],
+            true,
+            false,
+            "float32",
+            bytes,
+        )
+    };
+    let bytes = |last: f64| {
+        [-0.0, last]
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    assert!(read(&[0; 8]).is_err());
+    assert!(read(&bytes(f64::INFINITY)).is_err());
+    let source = read(&bytes(f64::NAN)).unwrap();
+    let request = serde_json::from_value(json!({"input":{"train_x":"<train_x>"}})).unwrap();
+    let result = read_rows(request, vec![source], LoadLimits::default()).unwrap();
+    let matrix = &result.matrices[0];
+    assert!(matrix[0].is_sign_negative());
+    assert!(matrix[1].is_nan());
+}

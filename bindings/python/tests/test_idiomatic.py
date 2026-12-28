@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import nirs4all_io as nio
-from nirs4all_io.materialize import DatasetPackage, PayloadStorageKind, repr_ids
+from nirs4all_io import DatasetPackage, PayloadStorageKind
 
 CORPUS = Path(__file__).resolve().parents[3] / "tests/goldens/contract/corpus"
 
@@ -90,7 +90,7 @@ def test_dataset_package_target_exposes_manifest_summary_and_assembled_view():
     assert len(manifest.root) == 64
     by_id = {entry.id: entry for entry in manifest.entries}
     assert "train/x0" in by_id
-    assert by_id["train/x0"].representation_id == repr_ids.SIGNAL_1D
+    assert by_id["train/x0"].representation_id == "signal_1d"
     assert by_id["train/x0"].storage is PayloadStorageKind.INLINE
     assert len(by_id["train/x0"].content_hash) == 64
 
@@ -201,29 +201,6 @@ def test_dataset_package_v4_cross_language_wire_golden():
         / "tests/goldens/dataset_package_v4.cross_language.canonical"
     ).read_text(encoding="utf-8")
     assert DatasetPackage(full).to_canonical_summary() == expected
-
-
-def test_dataset_package_rejects_retired_unversioned_assembled_wire():
-    with pytest.raises(ValueError, match="assembled_schema_version=3"):
-        DatasetPackage({"name": "legacy"})
-
-
-def test_public_repr_ids_match_package_contract():
-    for name in (
-        "SIGNAL_1D",
-        "SIGNAL_WITH_PROCESSINGS",
-        "FEATURE_BLOCK_SET",
-        "TARGET_NUMERIC",
-        "TARGET_CATEGORICAL",
-        "TARGET_NUMERIC_MATRIX",
-        "TARGET_CATEGORICAL_MATRIX",
-        "SAMPLE_METADATA",
-        "GRAY_IMAGE",
-        "RGB_IMAGE",
-        "MC_IMAGE",
-        "MULTISPECTRAL_IMAGE",
-    ):
-        assert isinstance(getattr(repr_ids, name), str)
 
 
 def test_python_dag_ml_data_target_points_to_rust_bridge():
@@ -475,10 +452,3 @@ def test_projection_metadata_package_preserves_object_cells(values):
     frame = _frame(meta)
     assert frame["m"].dtype == object
     assert frame["m"].tolist() == values
-
-
-def test_projection_metadata_package_rejects_row_count_mismatch():
-    from nirs4all_io._package import _frame
-
-    with pytest.raises(ValueError, match="rows"):
-        _frame({"n_rows": 2, "columns": [{"name": "m", "values": [1]}]})

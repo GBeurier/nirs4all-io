@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -20,25 +20,7 @@ __all__ = [
     "PayloadManifestEntry",
     "PayloadStorageKind",
     "RowPositionFallback",
-    "repr_ids",
 ]
-
-
-class repr_ids:
-    """Representation-id strings shared by the DatasetPackage surfaces."""
-
-    SIGNAL_1D = "signal_1d"
-    SIGNAL_WITH_PROCESSINGS = "signal_with_processings"
-    FEATURE_BLOCK_SET = "feature_block_set"
-    TARGET_NUMERIC = "target_numeric"
-    TARGET_CATEGORICAL = "target_categorical"
-    TARGET_NUMERIC_MATRIX = "target_numeric_matrix"
-    TARGET_CATEGORICAL_MATRIX = "target_categorical_matrix"
-    SAMPLE_METADATA = "sample_metadata"
-    GRAY_IMAGE = "gray_image"
-    RGB_IMAGE = "rgb_image"
-    MC_IMAGE = "mc_image"
-    MULTISPECTRAL_IMAGE = "multispectral_image"
 
 
 class PayloadStorageKind(StrEnum):
@@ -67,21 +49,7 @@ class PayloadManifestEntry:
     codec: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "partition": self.partition,
-            "role": self.role,
-            "payload_kind": self.payload_kind,
-            "representation_id": self.representation_id,
-            "dtype": self.dtype,
-            "shape": self.shape,
-            "axes": self.axes,
-            "content_hash": self.content_hash,
-            "byte_len": self.byte_len,
-            "storage": self.storage.value,
-            "uri": self.uri,
-            "codec": self.codec,
-        }
+        return {**asdict(self), "storage": self.storage.value}
 
 
 @dataclass(frozen=True)
@@ -105,12 +73,7 @@ class RowPositionFallback:
     fingerprint: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "used": self.used,
-            "reason": self.reason,
-            "partitions": self.partitions,
-            "fingerprint": self.fingerprint,
-        }
+        return asdict(self)
 
 
 @dataclass
@@ -155,10 +118,10 @@ class DatasetPackage:
     def __init__(self, full: dict[str, Any]) -> None:
         self._summary = package_summary(full)
         self._full = full
-        self.name = str(full.get("name") or "dataset")
-        self.task_type = str(full.get("task_type") or "auto")
-        self.signal_type = str(full.get("signal_type") or "auto")
-        self.n_sources = int(full.get("n_sources") or 0)
+        self.name = full["name"]
+        self.task_type = full["task_type"]
+        self.signal_type = full["signal_type"]
+        self.n_sources = full["n_sources"]
         self.repetition = full.get("repetition")
         self.aggregate = full.get("aggregate")
         self.folds = [(list(train), list(val)) for train, val in full.get("folds", [])]
@@ -182,11 +145,7 @@ class DatasetPackage:
         return self._summary
 
     def to_assembled(self) -> _AssembledDataset:
-        blocks = {
-            str(partition): _block_from_full(block)
-            for partition in self._full["partition_order"]
-            for block in [self._full["blocks"][partition]]
-        }
+        blocks = {part: _block_from_full(self._full["blocks"][part]) for part in self._full["partition_order"]}
         return _AssembledDataset(
             name=self.name,
             task_type=self.task_type,
@@ -204,8 +163,6 @@ class DatasetPackage:
 def _frame(meta: dict[str, Any] | None) -> pd.DataFrame | None:
     if meta is None:
         return None
-    if any(len(column["values"]) != meta["n_rows"] for column in meta.get("columns", [])):
-        raise ValueError("Package metadata rows differ from declared row count")
     return pd.DataFrame({str(column["name"]): pd.Series(column["values"], dtype=object) for column in meta.get("columns", [])}, index=range(meta["n_rows"]))
 
 

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
-"""Small user-facing projections of IO's versioned multimodal dataset record.
-
-These functions assemble and validate raw sources only. Learned encoders,
-prediction and archive verification belong to Methods, DAG-ML and Core.
-"""
+"""Convert NumPy dtype declarations and Python paths for IO."""
 
 from __future__ import annotations
 
@@ -51,51 +47,4 @@ def load_dataset_document(definition: Any) -> Any:
         return definition
     if not isinstance(definition, (str, Path)):
         raise TypeError("dataset definition must be a MultimodalDataset, mapping, JSON/YAML text or path")
-    from . import _native
     return _native.dataset_document(str(definition), isinstance(definition, Path))
-
-
-def load_multimodal_definition(definition: Mapping[str, Any] | str | Path | MultimodalDataset) -> MultimodalDataset:
-    """Load the same closed IO dataset declaration from a dict, JSON or YAML.
-
-    IO reads a path as UTF-8 and parses text directly.
-    The existing ``MultimodalDataset`` constructor owns all shape, identity and
-    alignment checks. It never reads an original training workspace.
-    """
-    document = load_dataset_document(definition)
-    if isinstance(document, MultimodalDataset):
-        return document
-    return MultimodalDataset.from_dict(document)
-
-
-def to_dense_regression(
-    definition: Mapping[str, Any] | str | Path | MultimodalDataset,
-    *, source_id: str,
-) -> dict[str, Any]:
-    """Project one explicitly chosen numeric matrix for a dense workflow.
-
-    A multimodal cohort is never silently flattened or fused. The workflow
-    receives exactly ``X``, ``y`` and aligned ``sample_ids``.
-    """
-    return _native.matrix_arrays(_record(definition), source_id, True, False)
-
-
-def _record(definition: Any) -> dict[str, Any]:
-    from .public_dataset import Dataset
-
-    return Dataset(load_multimodal_definition(definition)).to_dict()
-
-
-def to_matrix_regression(definition: Mapping[str, Any] | str | Path | MultimodalDataset, *, source_id: str) -> dict[str, Any]:
-    """Project complete numeric targets without silently discarding masks."""
-    return _native.matrix_arrays(_record(definition), source_id, False, False)
-
-
-def to_masked_matrix_regression(definition: Mapping[str, Any] | str | Path | MultimodalDataset, *, source_id: str) -> dict[str, Any]:
-    """Project explicit observed masks and zero storage for missing targets."""
-    return _native.matrix_arrays(_record(definition), source_id, False, True)
-
-
-def to_u07_raw_sources(definition: Mapping[str, Any] | str | Path | MultimodalDataset) -> dict[str, Any]:
-    """Return the raw four-source replay input and its source schemas."""
-    return _native.u07_sources(_record(definition))
