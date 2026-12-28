@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 use nirs4all_io_core::dataset_item::rows_of_shapes;
 use nirs4all_io_core::dataset_view::DatasetView;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn dataset_view_copies_follow_the_selected_originals() {
@@ -181,6 +181,23 @@ fn refused_rows_do_not_change_any_source() {
     ] {
         assert!(d.change("augment_samples", options).is_err());
         assert_eq!(json!(d), before);
+    }
+}
+
+#[test]
+fn names_that_write_their_unit_need_no_other() {
+    let shown = |options: Value| {
+        let mut d = DatasetView::default();
+        d.change("add_samples", options).unwrap();
+        d.ask("bands", &json!({"unit":"nm"}))
+    };
+    let names = json!(["5000 cm-1", "4000 cm-1"]);
+    let found = shown(json!({"shapes":[[1,2]],"feature_names":names}));
+    assert_eq!(found.unwrap(), json!([2000., 2500.]));
+    let two = json!({"shapes":[[1,2],[1,2]],"feature_names":[names,["fat","ash"]]});
+    assert_eq!(shown(two).unwrap(), json!([2000., 2500.]));
+    for names in [json!(["5000", "4000"]), json!(["5000 cm-1", "4000 nm"])] {
+        assert!(shown(json!({"shapes":[[1,2]],"feature_names":names})).is_err());
     }
 }
 

@@ -196,7 +196,16 @@ pub fn rows_of_shapes(
             source.insert("headers".into(), labels.clone());
             // In a list of units, null marks a source whose columns have names.
             let usual = unit.is_null() && wavelengths.is_some();
-            source.insert("unit".into(), if usual { json!("nm") } else { declared });
+            let written = || {
+                let labels = labels.as_array()?.iter().map(crate::pyfmt::py_str_scalar);
+                crate::bands::written_unit(&labels.collect::<Vec<_>>())
+            };
+            let unit = match declared {
+                _ if usual => json!("nm"),
+                Value::Null if unit.is_null() => json!(written()),
+                unit => unit,
+            };
+            source.insert("unit".into(), unit);
         } else if let Some(columns) = columns {
             let labels: Vec<String> = columns
                 .as_array()

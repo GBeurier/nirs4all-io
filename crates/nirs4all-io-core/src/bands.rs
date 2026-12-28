@@ -422,18 +422,20 @@ fn written_band(label: &str) -> Option<(f64, Option<&'static str>)> {
     Some((position, unit))
 }
 
+/// The unit that all these names write after their number, as in `5000 cm-1`.
+pub fn written_unit(labels: &[String]) -> Option<&'static str> {
+    let mut units = labels.iter().map(|label| written_band(label)?.1);
+    let unit = units.next()??;
+    (unit != "um" && units.all(|other| other == Some(unit))).then_some(unit)
+}
+
 /// The unit of the titles of a table in memory, when nobody declared one: the unit that they all
 /// write, or nanometres for bare numbers. `None` for names, for column numbers and for other units.
 pub fn titles_unit(labels: &[String]) -> Option<&'static str> {
-    let found = labels.iter().map(|label| written_band(label));
-    let units = found.collect::<Option<Vec<_>>>()?;
-    let unit = units.first()?.1;
-    if units.iter().any(|(_, other)| *other != unit) {
-        return None;
-    }
-    match unit {
-        None => undeclared_positions(labels).map(|_| "nm"),
-        Some(unit) => (unit != "um").then_some(unit),
+    let bare = |label: &String| written_band(label).is_some_and(|(_, unit)| unit.is_none());
+    match labels.iter().all(bare) {
+        true => undeclared_positions(labels).map(|_| "nm"),
+        false => written_unit(labels),
     }
 }
 

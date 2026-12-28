@@ -230,15 +230,19 @@ pub(super) fn assemble_block(
         block
             .feature_names
             .push((!ft.df.numbered).then(|| headers.clone()));
+        // Names such as `5000 cm-1` give their unit, when nobody declared one.
+        let own = ft.raw_unit.is_none() && ft.raw_coordinates.is_none() && !ft.df.numbered;
+        let written = own.then(|| crate::bands::written_unit(&headers)).flatten();
+        let unit = written.unwrap_or(&ft.header_unit).to_string();
         block.feature_axes.push(vec![serde_json::json!({
-            "name":package::feature_axis_name(&ft.header_unit),
-            "unit":ft.raw_unit,"coordinates":coordinates
+            "name":package::feature_axis_name(&unit),
+            "unit":ft.raw_unit.as_deref().or(written),"coordinates":coordinates
         })]);
         block
             .representation_ids
             .push(package::repr_ids::SIGNAL_1D.into());
         block.feature_headers.push(headers);
-        block.header_units.push(ft.header_unit.clone());
+        block.header_units.push(unit);
         block.signal_types.push(ft.signal_type.clone());
         let mut src_proc: Vec<(String, Matrix)> = Vec::new();
         if !ft.variations.is_empty() {

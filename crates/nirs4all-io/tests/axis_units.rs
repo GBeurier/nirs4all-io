@@ -4,6 +4,7 @@
 //! Expected units come from the physical ranges: near infrared is 780 to
 //! 2500 nm, that is 12800 to 4000 cm-1, and mid infrared is 4000 to 400 cm-1.
 
+use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::infer::infer_path;
 use nirs4all_io::materialize::assemble;
 use serde_json::{json, Value};
@@ -118,6 +119,36 @@ fn a_written_unit_is_used_whatever_the_range() {
         let (proposed, _, assembled, _) = infer(&header, '.');
         assert_eq!(proposed, json!(unit), "{start} to {stop} {unit}");
         assert_eq!(assembled, unit);
+    }
+}
+
+/// A configuration that names the file does not guess, but it reads the unit in the names.
+#[test]
+fn a_configured_file_reads_the_unit_that_its_names_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let read = |header: &[&str], unit: Option<&str>| {
+        let header = header
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>();
+        std::fs::write(dir.path().join("x.csv"), table(&header, '.')).unwrap();
+        let mut config = json!({"train_x": dir.path().join("x.csv")});
+        if let Some(unit) = unit {
+            config["train_x_params"] = json!({"header_unit": unit});
+        }
+        let spec = normalize_to_spec_dict(&config).unwrap();
+        let spec = DatasetSpec::from_value(&spec).unwrap();
+        let block = assemble(&spec, dir.path()).unwrap().blocks["train"].clone();
+        (
+            block.header_units[0].clone(),
+            block.feature_axes[0][0]["unit"].clone(),
+        )
+    };
+    let written = ["5000 cm-1", "4000 cm-1", "2500 cm-1"];
+    assert_eq!(read(&written, None), ("cm-1".into(), json!("cm-1")));
+    assert_eq!(read(&written, Some("text")), ("text".into(), json!("text")));
+    for names in [["5000", "4000", "2500"], ["5000 cm-1", "4000 nm", "2500"]] {
+        assert_eq!(read(&names, None), ("text".into(), Value::Null));
     }
 }
 
