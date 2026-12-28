@@ -107,7 +107,8 @@ def test_a_declared_unit_makes_wavelengths_of_whole_numbers(tmp_path):
     (tmp_path / "x.csv").write_text("0;1;2\n0.1;0.2;0.3\n0.2;0.3;0.4\n")
     (tmp_path / "y.csv").write_text("y\n1\n2\n")
     files = {"train_x": str(tmp_path / "x.csv"), "train_y": str(tmp_path / "y.csv")}
-    assert nio.load(files, target="spectrodataset").headers(0) is None
+    plain = nio.load(files, target="spectrodataset")
+    assert plain.headers(0) == ["0", "1", "2"] and plain.header_unit(0) is None
     declared = nio.load({**files, "global_params": {"header_unit": "nm"}}, target="spectrodataset")
     assert declared.bands(src=0).tolist() == [0.0, 1.0, 2.0]
 

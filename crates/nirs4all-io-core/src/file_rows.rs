@@ -100,7 +100,10 @@ impl<'a> Part<'a> {
                 names = positions.into_iter().map(py_float_repr).collect();
             }
         }
-        let named = matrix.feature_names.is_some();
+        // A first row that looks like a sample names no bands, unless the user declares that it does.
+        let sample = &found["first_row_looks_like_a_sample"];
+        let named =
+            matrix.feature_names.is_some() && (sample.is_null() || sample["declared"] == true);
         FileBands {
             names,
             named,

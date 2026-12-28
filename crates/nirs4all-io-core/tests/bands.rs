@@ -2,7 +2,7 @@
 //! column holds the number of its band in `NM`, so the values show which columns were read.
 use nirs4all_io_core::bands::{
     band_positions, bands_in, in_unit, partition_columns, take_training_bands, training_columns,
-    unchecked_bands, FileBands,
+    unchecked_bands, undeclared_positions, FileBands,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
@@ -379,6 +379,14 @@ fn bands_are_given_in_a_declared_unit() {
         Some(vec![4000.0, -2.0])
     );
     assert_eq!(band_positions(&["feature_852_nm".to_string()]), None);
+    // Counted from 0 or 1, in any order and with the gap that a target leaves.
+    for labels in [&["0", "1", "2"][..], &["2", "1"], &["0", "1", "3"], &["0"]] {
+        let labels = labels.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(undeclared_positions(&labels), None, "{labels:?}");
+        assert!(band_positions(&labels).is_some());
+    }
+    let waves = ["1000", "1002"].map(String::from);
+    assert_eq!(undeclared_positions(&waves), Some(vec![1000.0, 1002.0]));
     for (labels, unit, message) in [
         (["1000", "1100"], "text", "declare `header_unit`"),
         (["1000", "0"], "cm-1", "above zero"),

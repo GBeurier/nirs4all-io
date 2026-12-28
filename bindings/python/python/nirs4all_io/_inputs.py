@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._native import band_positions, resolved_load_limits
+from ._native import resolved_load_limits, undeclared_positions
 from .multimodal import metadata_cells
 from .targets import exact_array, unmasked
 
@@ -64,7 +64,7 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
         given["X"] = list(given["X"])
     if isinstance(given["X"], pd.DataFrame):
         check_features(given["X"])
-        if not config.keys() & {"train_x_params", "global_params"} and band_positions(column_names(given["X"])) is not None:
+        if not config.keys() & {"train_x_params", "global_params"} and undeclared_positions(column_names(given["X"])) is not None:
             config["train_x_params"] = {"header_unit": "nm"}
     given["y"] = exact_array(given["y"])
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}

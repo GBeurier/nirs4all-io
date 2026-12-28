@@ -74,6 +74,7 @@ from .targets import read_targets, target_cells
 
 __all__ = [
     "as_matrix",
+    "band_positions",
     "check_features",
     "column_names",
     "canonical_keys",
@@ -89,7 +90,6 @@ __all__ = [
     "metadata_cells",
     "read_targets",
     "target_cells",
-    "band_positions",
     "bands_in",
     "normalize_masked_ragged_dataset_json",
     "to_matrix_regression",

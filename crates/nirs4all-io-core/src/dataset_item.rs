@@ -110,7 +110,7 @@ pub fn rows_of_shapes(
                 .iter()
                 .map(crate::pyfmt::py_str_scalar)
                 .collect();
-            if crate::bands::band_positions(&labels).is_some() {
+            if crate::bands::undeclared_positions(&labels).is_some() {
                 source.insert("unit".into(), json!("nm"));
             }
             source.insert("headers".into(), json!(labels));
