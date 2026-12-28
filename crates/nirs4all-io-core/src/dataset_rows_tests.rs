@@ -715,3 +715,20 @@ fn the_held_out_rows_can_name_their_columns() {
     assert_eq!(selected["numbered_rows"], false);
     assert_eq!(selected["original_ids"], json!(["s1", "s2"]));
 }
+
+#[test]
+fn measured_mask_combines_the_conditions_in_row_order() {
+    use crate::dataset_view::measured_mask;
+    let mut record = item(
+        json!({"sample_ids":["a","b","c","d"], "metadata":{"site":[1,2,2,2]},
+                                "partitions":["train","train","test","test"]}),
+    )["dataset"]
+        .take();
+    record["copy_of"] = json!([null, null, null, "c"]);
+    let selected = json!({"sample":["d","c","b"],"site":2,"partition":"test"});
+    assert_eq!(
+        measured_mask(&record, &selected).unwrap(),
+        [false, false, true, false]
+    );
+    assert!(measured_mask(&record, &json!({"absent":1})).is_err());
+}
