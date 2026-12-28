@@ -337,7 +337,7 @@ fn configured(
     warnings: &mut Vec<String>,
 ) -> Result<Named> {
     let mut config = config.as_object().cloned().unwrap_or_default();
-    say_unknown_keys(&config, warnings);
+    say_unknown_keys(&config, warnings)?;
     read_group_by(&mut config, warnings);
     let base = absolute(base)?;
     let keys = apply_key_aliases(&config);
@@ -475,15 +475,34 @@ fn parse_document(text: &str, format: Option<&str>) -> Result<Value> {
 }
 
 /// Say which keys change nothing.
-fn say_unknown_keys(config: &Map<String, Value>, warnings: &mut Vec<String>) {
+fn say_unknown_keys(config: &Map<String, Value>, warnings: &mut Vec<String>) -> Result<()> {
     let written = config.iter();
     let written = written.filter(|(key, value)| !value.is_null() && !key.starts_with('_'));
     let written = written.map(|(key, _)| key.as_str());
     let unknown = written.filter(|key| !NOTES.contains(key) && canonical_key(key).is_none());
-    let unknown = unknown.map(|key| format!("'{key}'")).collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        warnings.push(format!("The dataset key(s) {} have no effect. Settings of a dataset are for example 'global_params', 'train_x_params', 'repetition', 'task_type' and 'signal_type'.", unknown.join(", ")));
+    let mut names = Vec::new();
+    for key in unknown {
+        if matches!(
+            key,
+            "feature_names"
+                | "wavelengths"
+                | "unit"
+                | "sample_ids"
+                | "target_names"
+                | "groups"
+                | "target_dtype"
+                | "refuse_missing"
+                | "identity"
+                | "copies"
+        ) {
+            return Err(SpecError::new(format!("'{key}' belongs to a dataset of arrays. A configuration reads the bands and the row labels from its tables")));
+        }
+        names.push(format!("'{key}'"));
     }
+    if !names.is_empty() {
+        warnings.push(format!("The dataset key(s) {} have no effect. Settings of a dataset are for example 'global_params', 'train_x_params', 'repetition', 'task_type' and 'signal_type'.", names.join(", ")));
+    }
+    Ok(())
 }
 
 /// Say what `group_by` does here, because beside `split` the same word names the groups that the folds

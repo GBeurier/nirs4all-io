@@ -12,7 +12,7 @@ import pandas as pd
 
 from ._native import resolved_load_limits
 from .multimodal import metadata_cells
-from .targets import exact_array
+from .targets import exact_array, unmasked
 
 
 def as_matrix(value: Any) -> Any:
@@ -53,17 +53,19 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
     columns = {} if given["metadata"] is None else given["metadata"]
     columns = columns if isinstance(columns, (Mapping, pd.DataFrame)) else pd.DataFrame(columns)
     # The rows of a Series are those of X by their places: pandas would join them by its index.
-    table = {str(name): pd.Series(cells).to_numpy() for name, cells in columns.items()}
+    table = {str(name): pd.Series(unmasked(cells)).to_numpy() for name, cells in columns.items()}
     rows: dict[str, Any] = {}
     if given["target_names"] is not None:
         rows["target_names"] = [str(name) for name in given["target_names"]]
-    if given["groups"] is not None:
-        groups = np.asarray(given["groups"]).reshape(-1)
+    if isinstance(given["groups"], str):
+        rows["groups"] = given["groups"]
+    elif given["groups"] is not None:
+        groups = np.asarray(unmasked(given["groups"])).reshape(-1)
         if "groups" in table and table["groups"].tolist() != groups.tolist():
             raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
         table["groups"], rows["groups"] = groups, "groups"
     if given["sample_ids"] is not None:
-        table["sample_ids"], rows["identity"] = np.asarray(given["sample_ids"]).reshape(-1), {"sample_id": "sample_ids"}
+        table["sample_ids"], rows["identity"] = np.asarray(unmasked(given["sample_ids"])).reshape(-1), {"sample_id": "sample_ids"}
     if table:
         if "train_group" in config:
             raise ValueError("dataset must not mix groups/metadata and train_group declarations")
@@ -97,7 +99,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
     def frame(array: Any, role: str, prefix: str) -> None:
         nonlocal total_cells, total_bytes
         names = [str(value) for value in array.columns] if hasattr(array, "columns") else None
-        array = np.asarray(array)
+        array = np.asarray(unmasked(array))
         if array.ndim == 1:
             array = array.reshape(-1, 1)
         if array.ndim != 2 or len(array) != len(x):
@@ -168,7 +170,7 @@ def _table(value: Any, name: str) -> dict[str, Any]:
     """Describe an array, a Series or a DataFrame as a native table. A column without a name has its position."""
     if isinstance(value, np.ndarray) and value.ndim not in (1, 2):
         raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
-    frame = pd.DataFrame(value)
+    frame = pd.DataFrame(unmasked(value))
     table = {"name": name, "columns": [str(column) for column in frame.columns]}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
         dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"

@@ -225,14 +225,14 @@ impl DatasetView {
     }
 
     /// Rows in input order. Index and tag reads match a copy itself. Matrix reads
-    /// take the selected originals and append their copies, in order of creation.
+    /// include copies of selected originals and can also name a copy directly.
     pub fn positions(
         &self,
         selector: &Value,
         include_augmented: bool,
         individual: bool,
     ) -> Result<Vec<usize>> {
-        let n = if individual {
+        let n = if individual || include_augmented {
             self.parts().len()
         } else {
             self.originals()
@@ -243,7 +243,9 @@ impl DatasetView {
             match key.as_str() {
                 "sample" => {
                     let selected: HashSet<_> = self.places(wanted)?.into_iter().collect();
-                    rows.retain(|i| selected.contains(i));
+                    rows.retain(|i| {
+                        selected.contains(i) || !individual && selected.contains(&self.origin(*i))
+                    });
                 }
                 "partition" => {
                     if wanted != "all" {
@@ -258,7 +260,7 @@ impl DatasetView {
                         .and_then(comparison)
                         .filter(|_| cells.iter().all(|c| c.is_null() || c.is_number()));
                     rows.retain(|&i| {
-                        let row = if individual && !tag {
+                        let row = if !individual || !tag {
                             self.origin(i)
                         } else {
                             i
@@ -271,19 +273,6 @@ impl DatasetView {
                     })
                 }
             }
-        }
-        if include_augmented && !individual && !self.rows.copies.is_empty() {
-            let mut selected = vec![false; n];
-            for &i in &rows {
-                selected[i] = true;
-            }
-            rows.extend(
-                self.rows
-                    .copies
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, &origin)| selected[origin].then_some(n + i)),
-            );
         }
         Ok(rows)
     }

@@ -36,6 +36,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
+import pandas as pd
 
 from . import _native
 from .ragged import RaggedSeriesBatch, RaggedSeriesSource
@@ -133,7 +134,7 @@ def metadata_cells(cells: Sequence[Any]) -> list[str | float | bool | None]:
 def _metadata_cell(cell: Any) -> str | float | bool | None:
     if isinstance(cell, np.generic) and not isinstance(cell, np.datetime64):
         cell = cell.item()
-    if cell is None or cell != cell or isinstance(cell, str) and not cell.strip():
+    if cell is None or cell is pd.NA or cell is np.ma.masked or cell != cell or isinstance(cell, str) and not cell.strip():
         return None
     if isinstance(cell, (str, bool, int, float)):
         return cell
