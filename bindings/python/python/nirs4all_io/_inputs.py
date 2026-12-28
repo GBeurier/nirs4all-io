@@ -10,14 +10,26 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ._native import resolved_load_limits
+from ._native import resolved_load_limits, undeclared_positions
 from .multimodal import metadata_cells
 from .targets import exact_array, unmasked
 
 
+def column_names(value: Any) -> list[str] | None:
+    """Keep the column numbers too. IO matches them before falling back to position."""
+    return list(map(str, value.columns)) if isinstance(value, pd.DataFrame) else None
+
+
+def check_features(frame: pd.DataFrame) -> None:
+    """A feature column contains real numbers."""
+    for name, column in frame.items():
+        if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_complex_dtype(column):
+            raise ValueError(f"X needs numbers in column {name!r}")
+
+
 def as_matrix(value: Any) -> Any:
     """A rectangular list of numeric rows is one matrix. Leave lists of sources alone."""
-    if isinstance(value, list) and value and isinstance(value[0], list):
+    if isinstance(value, list) and value and isinstance(value[0], (list, tuple, np.ndarray)) and np.ndim(value[0]) == 1:
         try:
             table = np.asarray(value)
         except ValueError:
@@ -48,6 +60,12 @@ def named_arrays(config: Any) -> tuple[Any, dict[str, Any]]:
     if "train_x" in config or "y" in config and "train_y" in config:
         raise ValueError("dataset must not mix X/y and train_x/train_y declarations")
     given = {name: config.pop(name, None) for name in ("X", "y", "metadata", "groups", "sample_ids", "target_names")}
+    if isinstance(given["X"], tuple):
+        given["X"] = list(given["X"])
+    if isinstance(given["X"], pd.DataFrame):
+        check_features(given["X"])
+        if not config.keys() & {"train_x_params", "global_params"} and undeclared_positions(column_names(given["X"])) is not None:
+            config["train_x_params"] = {"header_unit": "nm"}
     given["y"] = exact_array(given["y"])
     config |= {name: value for name, value in (("train_x", given["X"]), ("train_y", given["y"])) if value is not None}
     columns = {} if given["metadata"] is None else given["metadata"]
@@ -98,7 +116,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
 
     def frame(array: Any, role: str, prefix: str) -> None:
         nonlocal total_cells, total_bytes
-        names = [str(value) for value in array.columns] if hasattr(array, "columns") else None
+        names = column_names(array)
         array = np.asarray(unmasked(array))
         if array.ndim == 1:
             array = array.reshape(-1, 1)
@@ -118,7 +136,7 @@ def array_payload(inp: Any, name: str | None, limits: Any) -> tuple[dict, list[d
             raise ValueError("Array input exceeds shape/byte budget")
         columns = names or [f"{prefix}{i}" for i in range(array.shape[1])]
         identity = f"array_{role}"
-        frames.append({"name": identity, "columns": columns, "rows": array})
+        frames.append({"name": identity, "columns": columns, "rows": array, "named": names is not None})
         source: dict[str, Any] = {"id": identity, "role": role, "input": identity}
         if role != "features":
             source["join"] = {"to": "array_features", "how": "1:1"}
@@ -171,7 +189,8 @@ def _table(value: Any, name: str) -> dict[str, Any]:
     if isinstance(value, np.ndarray) and value.ndim not in (1, 2):
         raise ValueError(f"{name}: an array must have one or two dimensions, not {value.ndim}")
     frame = pd.DataFrame(unmasked(value))
-    table = {"name": name, "columns": [str(column) for column in frame.columns]}
+    named = isinstance(value, pd.DataFrame) or isinstance(value, pd.Series) and value.name is not None
+    table = {"name": name, "columns": list(map(str, frame.columns)), "named": named}
     if frame.shape[1] and all(dtype.kind == "f" for dtype in frame.dtypes):
         dtype = "float32" if all(dtype.itemsize == 4 for dtype in frame.dtypes) else "float64"
         return {**table, "source_dtype": dtype, "float64": frame.to_numpy(dtype="<f8").tobytes()}

@@ -209,6 +209,8 @@ pub struct TargetTable {
     pub kinds: Vec<u8>,
     /// `sample × target` (encoded) matrix.
     pub matrix: Matrix,
+    /// Whether the headers only count the columns.
+    pub numbered: bool,
     /// Target column headers.
     pub headers: Vec<String>,
     /// Per-column categorical mapping (`{"categories": [...]}`), when encoded.
@@ -698,6 +700,7 @@ impl DatasetPackage {
                     kinds,
                     matrix,
                     headers: b.y_headers.clone(),
+                    numbered: b.numbered_targets,
                     categorical: b.y_categorical.clone(),
                     representation_id,
                 };
@@ -793,6 +796,7 @@ impl DatasetPackage {
                     PayloadBlock::TargetTable(tt) => {
                         block.y = Some(tt.matrix.clone());
                         block.y_headers = tt.headers.clone();
+                        block.numbered_targets = tt.numbered;
                         block.y_categorical = tt.categorical.clone();
                     }
                     PayloadBlock::MetadataTable(mt) => {
@@ -1428,6 +1432,7 @@ mod tests {
             processings: vec![vec![]],
             y: Some(matrix(2, 1)),
             y_headers: vec!["protein".into()],
+            numbered_targets: false,
             y_categorical: Default::default(),
             metadata: Some(Frame::from_columns(
                 vec![

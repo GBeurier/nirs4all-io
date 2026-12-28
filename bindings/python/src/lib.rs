@@ -713,6 +713,12 @@ fn band_positions(labels: Vec<String>) -> Option<Vec<f64>> {
     nirs4all_io_facade::core::bands::band_positions(&labels)
 }
 
+/// The same for names whose unit nobody declared, or `None` when they count the columns.
+#[pyfunction]
+fn undeclared_positions(labels: Vec<String>) -> Option<Vec<f64>> {
+    nirs4all_io_facade::core::bands::undeclared_positions(&labels)
+}
+
 /// The labels of an axis in `unit` as numbers in `wanted`.
 #[pyfunction]
 fn bands_in(labels: Vec<String>, unit: &str, wanted: &str) -> PyResult<Vec<f64>> {
@@ -986,6 +992,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_missing_target, m)?)?;
     m.add_function(wrap_pyfunction!(partition_columns, m)?)?;
     m.add_function(wrap_pyfunction!(band_positions, m)?)?;
+    m.add_function(wrap_pyfunction!(undeclared_positions, m)?)?;
     m.add_function(wrap_pyfunction!(bands_in, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_masked_ragged_dataset_json, m)?)?;
     m.add_function(wrap_pyfunction!(to_spec, m)?)?;

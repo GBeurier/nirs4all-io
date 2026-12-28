@@ -373,6 +373,18 @@ pub fn band_positions(labels: &[String]) -> Option<Vec<f64>> {
         .filter(|found| !found.is_empty())
 }
 
+/// The positions in the names of columns whose unit nobody declared. Whole numbers from 0 or 1 count
+/// the columns, as in a table that pandas wrote, with a gap where a target was: they are only names.
+pub fn undeclared_positions(labels: &[String]) -> Option<Vec<f64>> {
+    let found = band_positions(labels)?;
+    let least = found.iter().copied().fold(f64::INFINITY, f64::min);
+    let most = found.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let counts = (least == 0.0 || least == 1.0)
+        && most < 2.0 * found.len() as f64
+        && found.iter().all(|position| position.fract() == 0.0);
+    (!counts).then_some(found)
+}
+
 /// The bands of a source in `wanted`, `nm` or `cm-1`. Columns that the user declared without an axis
 /// (`none` or `index`) are counted from 0.
 ///

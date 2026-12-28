@@ -426,8 +426,8 @@ def test_source_array_public_storage_options_and_default_routes(source_array_tra
     call = state["calls"][-1]
     assert call["options"] == {"limits": limits}
     assert call["frames"] == [
-        {"name": "array_features", "columns": ["0", "1"], "rows": [[1., -0.], [3., None]]},
-        {"name": "array_targets", "columns": ["y0"], "rows": [[.25], [None]]},
+        {"name": "array_features", "columns": ["0", "1"], "rows": [[1., -0.], [3., None]], "named": False},
+        {"name": "array_targets", "columns": ["y0"], "rows": [[.25], [None]], "named": False},
     ]
     assert np.signbit(call["frames"][0]["rows"][0][1])
     assert call["spec"]["params"] == {"na": {"policy": "ignore"}}
@@ -452,7 +452,7 @@ def test_source_array_public_metadata_identity_is_forwarded(source_array_transpo
     metadata = pd.DataFrame({"sid": ["train0", "train1"]})
     ds = nio.load({"X": np.array([[1., -0.], [3., np.nan]]), "y": np.array([.25, np.nan]), "metadata": metadata},
                   target="spectrodataset", spectro_dataset_cls=Recorder)
-    assert state["calls"][0]["frames"][2] == {"name": "<train_group>", "columns": ["sid"], "rows": [["train0"], ["train1"]]}
+    assert state["calls"][0]["frames"][2] == {"name": "<train_group>", "columns": ["sid"], "rows": [["train0"], ["train1"]], "named": True}
     assert ds.metadata[0]["sid"].tolist() == ["train0", "train1"]
 
 

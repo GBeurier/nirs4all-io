@@ -83,30 +83,6 @@ impl<'a> Part<'a> {
             None => left.next().cloned(),
         });
         let mut names = names.collect::<Vec<_>>();
-        // A file without a header has the names 0, 1, 2... A target that comes from the same file leaves a gap.
-        let targets = self
-            .targets
-            .into_iter()
-            .flat_map(|table| table.headers.iter().cloned());
-        let metadata = self
-            .metadata
-            .into_iter()
-            .flat_map(|table| table.frame.column_names());
-        let others = names
-            .iter()
-            .cloned()
-            .chain(targets)
-            .chain(metadata)
-            .collect::<IndexSet<_>>();
-        let digits =
-            |name: &String| !name.is_empty() && name.bytes().all(|digit| digit.is_ascii_digit());
-        let last = names
-            .iter()
-            .filter_map(|name| name.parse::<usize>().ok())
-            .max();
-        let counted = names.iter().all(digits)
-            && last.unwrap_or_default() < others.len() + names.len()
-            && (0..last.unwrap_or_default()).all(|place| others.contains(&place.to_string()));
         let mut declared = false;
         for axis in &matrix.axes {
             declared |= !axis["unit"].is_null();
@@ -126,7 +102,8 @@ impl<'a> Part<'a> {
         }
         // A first row that looks like a sample names no bands, unless the user declares that it does.
         let sample = &found["first_row_looks_like_a_sample"];
-        let named = (declared || !counted) && (sample.is_null() || sample["declared"] == true);
+        let named =
+            matrix.feature_names.is_some() && (sample.is_null() || sample["declared"] == true);
         FileBands {
             names,
             named,
@@ -136,12 +113,19 @@ impl<'a> Part<'a> {
     }
 
     /// The cells of each target column in the order of `headers`.
-    fn target_cells(&self, headers: &[String], first: &str) -> Result<Vec<Vec<Value>>> {
+    fn target_cells(
+        &self,
+        origin: &TargetTable,
+        first: &str,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<Vec<Value>>> {
+        let headers = &origin.headers;
         let Some(table) = self.targets else {
             return Ok(vec![vec![Value::Null; self.size]; headers.len()]);
         };
         let names = &table.headers;
-        let shared = names.iter().any(|name| headers.contains(name));
+        let named = !origin.numbered && !table.numbered;
+        let shared = named && names.iter().any(|name| headers.contains(name));
         let distinct = names.iter().collect::<IndexSet<_>>().len() == names.len();
         let same = distinct
             && names.len() == headers.len()
@@ -153,6 +137,9 @@ impl<'a> Part<'a> {
                 listed(names),
                 listed(headers)
             ));
+        }
+        if named && !shared {
+            warnings.push(format!("The {} data has the targets {} and the {first} data has {}. They are paired by position.", self.name, listed(names), listed(headers)));
         }
         if table.matrix.n_rows != self.size {
             return Err(format!(
@@ -232,46 +219,6 @@ fn listed(names: &[impl AsRef<str>]) -> String {
         .iter()
         .map(|name| crate::pyfmt::py_repr_str(name.as_ref()));
     format!("[{}]", names.collect::<Vec<_>>().join(", "))
-}
-
-/// Whether a name of a target is only a number, as in a file without a header.
-fn is_number(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|letter| letter.is_ascii_digit() || "-+.,e".contains(letter))
-}
-
-/// The partitions with targets. Targets with other names in another partition are paired by position.
-fn labelled<'a>(parts: &'a [Part<'a>], warnings: &mut Vec<String>) -> Result<Vec<&'a Part<'a>>> {
-    let labelled = parts
-        .iter()
-        .filter(|part| part.targets.is_some())
-        .collect::<Vec<_>>();
-    let trained = parts.iter().any(|part| part.name == "train");
-    let Some(first) = labelled.first() else {
-        return Ok(labelled);
-    };
-    if trained && first.name != "train" {
-        return Err(format!("The {} data has targets and the training data has none. Give the targets of the training, or test data only.", first.name));
-    }
-    let headers = |part: &Part| {
-        part.targets
-            .map(|table| table.headers.clone())
-            .unwrap_or_default()
-    };
-    let names = headers(first);
-    for part in &labelled[1..] {
-        let given = headers(part);
-        let apart = !given.iter().any(|name| names.contains(name));
-        if names.len() == given.len()
-            && apart
-            && !names.iter().chain(&given).any(|name| is_number(name))
-        {
-            warnings.push(format!("The {} data has the targets {} and the {} data has {}. They are paired by position.", part.name, listed(&given), first.name, listed(&names)));
-        }
-    }
-    Ok(labelled)
 }
 
 /// Whether a source has the name that a key of a configuration gives it, as `train_x` or `test_x_2`.
@@ -384,10 +331,16 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
         count += part.size;
     }
 
-    let labelled = labelled(&parts, &mut warnings)?;
+    let labelled = parts
+        .iter()
+        .filter(|part| part.targets.is_some())
+        .collect::<Vec<_>>();
     let (mut targets, mut target_names) = (Vec::new(), Vec::new());
     let mut target_dtype = None;
     if let (Some(origin), Some(last)) = (labelled.first(), labelled.last()) {
+        if origin.name != "train" && parts.iter().any(|part| part.name == "train") {
+            return Err(format!("The {} data has targets and the training data has none. Give the targets of the training, or test data only.", origin.name));
+        }
         let table = origin.targets.ok_or("Targets required")?;
         let headers = &table.headers;
         let dtype = &table.matrix.precision.source_dtype;
@@ -399,15 +352,14 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             target_dtype.clone_from(dtype);
         }
         targets = vec![Vec::new(); headers.len()];
-        // A table without a header has numbers.
-        let mut names = headers.iter().enumerate();
-        if !names.all(|(column, name)| *name == column.to_string()) {
+        if !table.numbered {
             target_names.clone_from(headers);
         }
         for part in &parts {
-            for (cells, more) in targets
-                .iter_mut()
-                .zip(part.target_cells(headers, origin.name)?)
+            for (cells, more) in
+                targets
+                    .iter_mut()
+                    .zip(part.target_cells(table, origin.name, &mut warnings)?)
             {
                 cells.extend(more);
             }

@@ -230,6 +230,8 @@ pub struct PartitionBlock {
     pub processings: Vec<Vec<(String, Matrix)>>,
     pub y: Option<Matrix>,
     pub y_headers: Vec<String>,
+    /// The table had no header row. Its target headers count the columns.
+    pub numbered_targets: bool,
     pub y_categorical: IndexMap<String, Value>,
     pub metadata: Option<Frame>,
     pub weights: Option<Vec<f64>>,
@@ -392,7 +394,7 @@ impl AssembledDataset {
                     "representation_ids": b.representation_ids,
                     "header_units": b.header_units,
                     "signal_types": b.signal_types,
-                    "y": target.map(|t| serde_json::json!({"columns":super::projection::target_columns(t)})),
+                    "y": target.map(|t| serde_json::json!({"columns":super::projection::target_columns(t), "numbered":t.numbered})),
                     "y_headers": b.y_headers,
                     "y_categorical": b.y_categorical,
                     "metadata": b.metadata.as_ref().map(frame_full),
@@ -843,7 +845,7 @@ pub fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame,
         frame.clone()
     };
     refuse_unapplied_options(params, &out.columns, "decoded tables")?;
-    let counted = |unit: &str| out.header_unit == "index" && super::loaders::is_wavelength(unit);
+    let counted = |unit: &str| out.numbered && super::loaders::is_wavelength(unit);
     if let Some(unit) = params.header_unit.filter(|unit| !counted(unit.value())) {
         out.header_unit = unit.value().to_string();
     }
@@ -918,7 +920,7 @@ fn load_source_frame_mem(
             }
         }
     }
-    let counted = frames[0].header_unit == "index";
+    let counted = frames[0].numbered;
     let raw_unit = params
         .header_unit
         .map(|unit| unit.value().to_owned())

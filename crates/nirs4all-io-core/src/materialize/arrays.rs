@@ -72,6 +72,7 @@ pub fn array_table(
         column
     };
     let mut table = Frame::from_columns((0..columns).map(column).collect(), "index");
+    table.numbered = true;
     table.n_rows = rows;
     Ok(table)
 }

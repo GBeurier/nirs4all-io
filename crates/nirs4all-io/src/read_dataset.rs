@@ -482,6 +482,11 @@ fn say_unknown_keys(config: &Map<String, Value>, warnings: &mut Vec<String>) -> 
     let unknown = written.filter(|key| !NOTES.contains(key) && canonical_key(key).is_none());
     let mut names = Vec::new();
     for key in unknown {
+        if key == "weights" {
+            return Err(SpecError::new(
+                "Give weights in a metadata column and name it in fit_inputs",
+            ));
+        }
         if matches!(
             key,
             "feature_names"

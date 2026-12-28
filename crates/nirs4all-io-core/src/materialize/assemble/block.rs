@@ -227,7 +227,9 @@ pub(super) fn assemble_block(
         } else {
             package::header_coordinates(&headers).map_err(SpecError::new)?
         };
-        block.feature_names.push(Some(headers.clone()));
+        block
+            .feature_names
+            .push((!ft.df.numbered).then(|| headers.clone()));
         block.feature_axes.push(vec![serde_json::json!({
             "name":package::feature_axis_name(&ft.header_unit),
             "unit":ft.raw_unit,"coordinates":coordinates
@@ -376,6 +378,9 @@ pub(super) fn assemble_block(
         let mut matrix = column_stack(&y_cols);
         matrix.precision = precision;
         block.y = Some(matrix);
+        block.numbered_targets = target_cols
+            .iter()
+            .all(|c| tables[&role_cols[c].1].df.numbered);
         block.y_headers = target_headers;
         block.y_categorical = cats;
     }
@@ -589,6 +594,7 @@ pub(super) fn slice_block(block: &PartitionBlock, mask: &[bool]) -> PartitionBlo
             .collect(),
         y: block.y.as_ref().map(take),
         y_headers: block.y_headers.clone(),
+        numbered_targets: block.numbered_targets,
         y_categorical: block.y_categorical.clone(),
         metadata: block.metadata.as_ref().map(|f| f.mask_rows(mask)),
         weights: block.weights.as_ref().map(|w| {

@@ -433,6 +433,7 @@ fn frame_from_column_values(frame: &Frame, values_by_column: Vec<Vec<Cell>>) -> 
         columns,
         n_rows: frame.n_rows,
         header_unit: frame.header_unit.clone(),
+        numbered: frame.numbered,
     }
 }
 
@@ -560,6 +561,7 @@ pub fn apply_na_policy(frame: &Frame, na: &NaConfig) -> Result<Frame, SpecError>
                 .collect(),
             n_rows: frame.n_rows,
             header_unit: frame.header_unit.clone(),
+            numbered: frame.numbered,
         }),
         NaPolicy::Replace => {
             let method = na.fill_method.unwrap_or(FillMethod::Value);
@@ -861,6 +863,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
             columns,
             n_rows: data.len(),
             header_unit: header_unit(params, has_header),
+            numbered: !has_header,
         },
         &params.na,
     )
@@ -1512,6 +1515,7 @@ pub(crate) fn read_table_bytes_for_keys(
                 columns: vec![],
                 n_rows: 0,
                 header_unit: header_unit(params, has_header),
+                numbered: !has_header,
             },
             &params.na,
         );
@@ -1575,6 +1579,7 @@ pub(crate) fn read_table_bytes_for_keys(
             columns,
             n_rows: records.len() - data_start,
             header_unit: header_unit(params, has_header),
+            numbered: !has_header,
         },
         &params.na,
     )

@@ -123,6 +123,7 @@ pub(super) fn rows_to_frame(
         &Frame {
             columns,
             n_rows: rows.len(),
+            numbered: false,
             header_unit: "text".into(),
         },
         params,
@@ -149,6 +150,7 @@ pub(super) fn records_to_frame(
         return Ok(Frame {
             columns: vec![],
             n_rows: 0,
+            numbered: false,
             header_unit: header_unit_from_axis(""),
         });
     }
@@ -340,6 +342,7 @@ pub(super) fn records_to_frame(
     Ok(Frame {
         columns,
         n_rows: n,
+        numbered: false,
         header_unit: header_unit_from_axis(&axis_unit),
     })
 }
