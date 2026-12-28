@@ -135,23 +135,17 @@ pub(crate) fn unnamed_columns(
     given: &[String],
     counted: bool,
     width: usize,
-    mut notice: Option<String>,
+    notice: Option<String>,
 ) -> (Vec<usize>, Vec<String>) {
     if let Some(order) = displayed_columns(given) {
         return (order, vec![]);
     }
     let mut columns = (0..width).collect::<Vec<_>>();
-    if let Some(order) = displayed_columns(wanted).filter(|order| *order != columns) {
-        if counted {
-            for (number, place) in order.into_iter().enumerate() {
-                columns[place] = number;
-            }
-            return (columns, vec![]);
+    if let Some(order) = displayed_columns(wanted).filter(|order| counted && *order != columns) {
+        for (number, place) in order.into_iter().enumerate() {
+            columns[place] = number;
         }
-        notice.get_or_insert_with(|| format!(
-            "the training targets are {} and the new targets have no names: columns are read by position",
-            wanted.join(", ")
-        ));
+        return (columns, vec![]);
     }
     (columns, notice.into_iter().collect())
 }
@@ -182,8 +176,23 @@ pub fn target_columns(
             "The new targets have {count} columns, and the first ones have {width}"
         ));
     }
-    let (columns, told) = unnamed_columns(wanted, given, counted, width, None);
-    warnings.extend(told);
+    let notice = match (width, wanted.is_empty(), given.is_empty()) {
+        (2.., false, true) => Some(format!(
+            "the training targets are {} and the new targets have no names: columns are read by position",
+            wanted.join(", ")
+        )),
+        (2.., true, false) => Some(format!(
+            "the training targets have no names and the new targets are {}: columns are read by position",
+            given.join(", ")
+        )),
+        _ => None,
+    };
+    let (columns, told) = unnamed_columns(wanted, given, counted, width, notice);
+    for warning in told {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
     Ok(columns)
 }
 
@@ -910,6 +919,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_positional_match_of_several_targets_warns() {
+        let names = ["oil".into(), "ash".into()];
+        let mut warnings = Vec::new();
+        for counted in [false, true] {
+            target_columns(&names, 2, &[], 2, counted, &mut warnings).unwrap();
+        }
+        assert_eq!(warnings, ["the training targets are oil, ash and the new targets have no names: columns are read by position"]);
+        warnings.clear();
+        target_columns(&[], 2, &names, 2, false, &mut warnings).unwrap();
+        assert_eq!(warnings, ["the training targets have no names and the new targets are oil, ash: columns are read by position"]);
+        warnings.clear();
+        target_columns(&names[..1], 1, &[], 1, false, &mut warnings).unwrap();
+        target_columns(&[], 1, &names[..1], 1, false, &mut warnings).unwrap();
+        target_columns(&[], 2, &[], 2, false, &mut warnings).unwrap();
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
     fn target_column_rules() {
         let cases: &[(&[&str], &[&str], Option<&[usize]>)] = &[
             (&["a", "b"], &["a", "b"], Some(&[0, 1])),
@@ -1208,8 +1235,9 @@ mod tests {
                 (&names[..], &[][..], true, [2, 0, 1], false, false),
                 (&names, &[], false, straight, true, true),
                 (&[], &names, false, [1, 2, 0], false, false),
-                (&other, &[], true, straight, true, false),
-                (&other, &[], false, straight, true, false),
+                (&other, &[], true, straight, true, true),
+                (&other, &[], false, straight, true, true),
+                (&[], &other, false, straight, true, true),
                 (&[], &[], true, straight, false, false),
             ] {
                 let (bands, told) =

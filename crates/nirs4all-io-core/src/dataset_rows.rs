@@ -514,7 +514,11 @@ pub fn write_class_labels(record: &mut Value) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn check_target_names(names: &[String], count: usize) -> Result<()> {
+/// Check that a named table has one distinct name per target.
+///
+/// # Errors
+/// Names repeat or do not cover the columns.
+pub fn check_target_names(names: &[String], count: usize) -> Result<()> {
     if count > 0
         && !names.is_empty()
         && (names.len() != count || names.iter().collect::<BTreeSet<_>>().len() != count)

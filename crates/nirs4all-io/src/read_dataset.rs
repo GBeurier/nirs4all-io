@@ -8,7 +8,7 @@ use nirs4all_io_core::dataset_item::{
     dataset_item, declare_over, declared_rows, DatasetItem, Matrix, ARRAY_NAME,
 };
 use nirs4all_io_core::file_rows::FileRows;
-use nirs4all_io_core::materialize::InMemorySource;
+use nirs4all_io_core::materialize::{Cell, Column, Frame, InMemorySource, SourcePayload};
 use nirs4all_io_core::pyfmt::{py_repr_str, py_str_scalar, py_truthy};
 use nirs4all_io_core::row_settings::{declare_settings, Declared};
 use nirs4all_io_core::spec::enums::{Role, SignalType};
@@ -27,6 +27,70 @@ type Result<T> = std::result::Result<T, SpecError>;
 /// Notes for the reader of a configuration.
 const NOTES: [&str; 4] = ["version", "id", "title", "tags"];
 
+/// A table named by a configuration, with the column labels of the host.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemoryTable {
+    name: String,
+    #[serde(default)]
+    columns: Vec<String>,
+    named: Option<bool>,
+    #[serde(default)]
+    counted: bool,
+    rows: Vec<Vec<Value>>,
+}
+
+impl MemoryTable {
+    /// Build the same frame for every host.
+    ///
+    /// # Errors
+    /// The table is not rectangular or a cell is not a scalar.
+    pub fn into_source(self) -> Result<InMemorySource> {
+        let numbered = !self.named.unwrap_or(!self.columns.is_empty());
+        let names = if self.columns.is_empty() {
+            (0..self.rows.first().map_or(0, Vec::len))
+                .map(|i| i.to_string())
+                .collect()
+        } else {
+            self.columns
+        };
+        let mut columns = vec![Vec::new(); names.len()];
+        for row in self.rows {
+            if row.len() != columns.len() {
+                return Err(SpecError::new("memory frame is not rectangular"));
+            }
+            for (column, value) in columns.iter_mut().zip(row) {
+                column.push(match value {
+                    Value::Null => Cell::Na,
+                    Value::Bool(v) => Cell::Bool(v),
+                    Value::String(v) => Cell::Str(v),
+                    Value::Number(v) => match v.as_i64() {
+                        Some(i) => Cell::Int(i),
+                        None => Cell::Float(
+                            v.as_f64()
+                                .ok_or_else(|| SpecError::new("invalid numeric cell"))?,
+                        ),
+                    },
+                    _ => return Err(SpecError::new("array cells must be scalar")),
+                });
+            }
+        }
+        let columns = names
+            .iter()
+            .zip(columns)
+            .map(|(name, cells)| Column::from_array(name, cells))
+            .collect();
+        let table = Frame {
+            numbered,
+            counted: self.counted,
+            ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
+        };
+        Ok(InMemorySource {
+            name: self.name,
+            payload: SourcePayload::Frame(table),
+        })
+    }
+}
+
 /// What a host asks for: `input`, or `matrices` with what `rows` says about them.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -34,6 +98,8 @@ pub struct DatasetRequest {
     /// The path of a file, of a folder or of a configuration in JSON or YAML, a list of files, or
     /// a configuration.
     pub input: Option<Value>,
+    /// Tables in memory whose names occur in `input`.
+    pub tables: Vec<MemoryTable>,
     /// The folder of the relative paths of a configuration. By default the working folder, or the
     /// folder of the file with the configuration.
     pub base_dir: Option<PathBuf>,
@@ -60,7 +126,7 @@ pub struct DatasetRequest {
 ///
 /// # Errors
 /// When the files or the arrays give no dataset with paired rows.
-pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
+pub fn read_dataset(mut request: DatasetRequest) -> Result<DatasetItem> {
     let error = |message: String| SpecError::new(message);
     let input = request
         .input
@@ -83,7 +149,11 @@ pub fn read_dataset(request: DatasetRequest) -> Result<DatasetItem> {
     } else {
         dataset_item
     };
-    let read = read_rows(request, vec![], LoadLimits::unlimited())?;
+    let tables = std::mem::take(&mut request.tables)
+        .into_iter()
+        .map(MemoryTable::into_source)
+        .collect::<Result<_>>()?;
+    let read = read_rows(request, tables, LoadLimits::unlimited())?;
     make(read).map_err(error)
 }
 

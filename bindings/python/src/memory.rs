@@ -142,16 +142,18 @@ pub(crate) fn tables(
         }
     }
     let mut sources = Vec::new();
-    let mut total_cells = 0_u64;
     for frame in frames.try_iter()? {
         let frame = frame?;
-        let numbered = frame.contains("named")? && !frame.get_item("named")?.extract::<bool>()?;
-        let counted = frame.contains("counted")? && frame.get_item("counted")?.extract::<bool>()?;
-        let table = |columns| Frame {
-            numbered, counted,
-            ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
-        };
         if let Ok(data) = frame.get_item("float64") {
+            let numbered =
+                frame.contains("named")? && !frame.get_item("named")?.extract::<bool>()?;
+            let counted =
+                frame.contains("counted")? && frame.get_item("counted")?.extract::<bool>()?;
+            let table = |columns| Frame {
+                numbered,
+                counted,
+                ..Frame::from_columns(columns, if numbered { "index" } else { "text" })
+            };
             let name: String = frame.get_item("name")?.extract()?;
             let names: Vec<String> = frame.get_item("columns")?.extract()?;
             let dtype = frame.get_item("source_dtype")?.extract()?;
@@ -162,61 +164,13 @@ pub(crate) fn tables(
             });
             continue;
         }
-        let value: Value = depythonize(&frame).map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let name = value["name"]
-            .as_str()
-            .ok_or_else(|| PyValueError::new_err("frame name required"))?;
-        let names = value["columns"]
-            .as_array()
-            .ok_or_else(|| PyValueError::new_err("frame columns required"))?;
-        let rows = value["rows"]
-            .as_array()
-            .ok_or_else(|| PyValueError::new_err("frame rows required"))?;
-        limits
-            .tabular()
-            .check_shape(rows.len() as u64, names.len() as u64)
-            .map_err(|e| PyValueError::new_err(e.message))?;
-        total_cells = total_cells
-            .checked_add((rows.len() as u64).saturating_mul(names.len() as u64))
-            .ok_or_else(|| PyValueError::new_err("memory cell count overflow"))?;
-        if total_cells > limits.max_cells {
-            return Err(PyValueError::new_err("memory cells exceed aggregate limit"));
-        }
-        if rows
-            .iter()
-            .any(|row| row.as_array().is_none_or(|row| row.len() != names.len()))
-        {
-            return Err(PyValueError::new_err("memory frame is not rectangular"));
-        }
-        let mut columns = Vec::new();
-        for (index, column) in names.iter().enumerate() {
-            let column = column
-                .as_str()
-                .ok_or_else(|| PyValueError::new_err("column name must be text"))?;
-            let cells: PyResult<Vec<Cell>> = rows
-                .iter()
-                .map(|row| match &row[index] {
-                    Value::Null => Ok(Cell::Na),
-                    Value::Bool(v) => Ok(Cell::Bool(*v)),
-                    Value::String(v) => Ok(Cell::Str(v.clone())),
-                    Value::Number(v) => {
-                        if let Some(v) = v.as_i64() {
-                            Ok(Cell::Int(v))
-                        } else {
-                            v.as_f64()
-                                .map(Cell::Float)
-                                .ok_or_else(|| PyValueError::new_err("invalid numeric cell"))
-                        }
-                    }
-                    _ => Err(PyValueError::new_err("array cells must be scalar")),
-                })
-                .collect();
-            columns.push(Column::from_array(column, cells?));
-        }
-        sources.push(InMemorySource {
-            name: name.into(),
-            payload: SourcePayload::Frame(table(columns)),
-        });
+        let table: nirs4all_io_facade::read_dataset::MemoryTable =
+            depythonize(&frame).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        sources.push(
+            table
+                .into_source()
+                .map_err(|e| PyValueError::new_err(e.message))?,
+        );
     }
     Ok(sources)
 }
