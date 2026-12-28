@@ -87,17 +87,14 @@ impl<'a> Part<'a> {
         for axis in &matrix.axes {
             declared |= !axis["unit"].is_null();
             // The positions on the axis say more than the names.
-            let positions = axis["coordinates"]
+            if let Some(values) = axis["coordinates"]
                 .as_array()
-                .filter(|_| removed.is_empty());
-            let positions = positions.and_then(|positions| {
-                positions
-                    .iter()
-                    .map(Value::as_f64)
-                    .collect::<Option<Vec<_>>>()
-            });
-            if let Some(positions) = positions {
-                names = positions.into_iter().map(py_float_repr).collect();
+                .filter(|_| removed.is_empty())
+            {
+                let position = |v: &Value| v.as_f64().map(py_float_repr);
+                if let Some(labels) = values.iter().map(position).collect() {
+                    names = labels;
+                }
             }
         }
         // A first row that looks like a sample names no bands, unless the user declares that it does.
@@ -124,23 +121,30 @@ impl<'a> Part<'a> {
             return Ok(vec![vec![Value::Null; self.size]; headers.len()]);
         };
         let names = &table.headers;
-        let named = !origin.numbered && !table.numbered;
-        let shared = named && names.iter().any(|name| headers.contains(name));
-        let distinct = names.iter().collect::<IndexSet<_>>().len() == names.len();
-        let same = distinct
-            && names.len() == headers.len()
-            && names.iter().all(|name| headers.contains(name));
-        if shared && !same || names.len() != headers.len() {
-            return Err(format!(
+        let detail = || {
+            format!(
                 "The {} data has the targets {} and the {first} data has {}",
                 self.name,
                 listed(names),
                 listed(headers)
-            ));
+            )
+        };
+        let disjoint = !origin.numbered
+            && !table.numbered
+            && names.len() == headers.len()
+            && !names.iter().any(|name| headers.contains(name));
+        if disjoint {
+            warnings.push(format!("{}. They are paired by position.", detail()));
         }
-        if named && !shared {
-            warnings.push(format!("The {} data has the targets {} and the {first} data has {}. They are paired by position.", self.name, listed(names), listed(headers)));
-        }
+        let wanted = if origin.numbered { &[][..] } else { headers };
+        let given = if table.numbered || disjoint {
+            &[][..]
+        } else {
+            names
+        };
+        let columns =
+            crate::training_record::target_columns(wanted, headers.len(), given, names.len())
+                .map_err(|_| detail())?;
         if table.matrix.n_rows != self.size {
             return Err(format!(
                 "The {} data has {} rows of targets for {} samples",
@@ -165,12 +169,8 @@ impl<'a> Part<'a> {
             (_, Some(value)) if whole => json!(value as i64),
             (_, value) => json!(value),
         };
-        let place = |(at, name): (usize, &String)| match shared {
-            true => names.iter().position(|other| other == name).unwrap_or(at),
-            false => at,
-        };
-        let columns = headers.iter().enumerate().map(place);
         Ok(columns
+            .into_iter()
             .map(|column| (0..self.size).map(|row| cell(row, column)).collect())
             .collect())
     }
@@ -331,24 +331,22 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
         count += part.size;
     }
 
-    let labelled = parts
+    let mut labelled = parts
         .iter()
-        .filter(|part| part.targets.is_some())
-        .collect::<Vec<_>>();
+        .filter_map(|part| Some((part.name, part.targets?)));
     let (mut targets, mut target_names) = (Vec::new(), Vec::new());
     let mut target_dtype = None;
-    if let (Some(origin), Some(last)) = (labelled.first(), labelled.last()) {
-        if origin.name != "train" && parts.iter().any(|part| part.name == "train") {
-            return Err(format!("The {} data has targets and the training data has none. Give the targets of the training, or test data only.", origin.name));
+    if let Some((origin, table)) = labelled.next() {
+        let last = labelled
+            .clone()
+            .next_back()
+            .map_or(origin, |(name, _)| name);
+        if origin != "train" && parts.iter().any(|part| part.name == "train") {
+            return Err(format!("The {origin} data has targets and the training data has none. Give the targets of the training, or test data only."));
         }
-        let table = origin.targets.ok_or("Targets required")?;
         let headers = &table.headers;
         let dtype = &table.matrix.precision.source_dtype;
-        if labelled
-            .iter()
-            .filter_map(|part| part.targets)
-            .all(|other| other.matrix.precision.source_dtype == *dtype)
-        {
+        if labelled.all(|(_, other)| other.matrix.precision.source_dtype == *dtype) {
             target_dtype.clone_from(dtype);
         }
         targets = vec![Vec::new(); headers.len()];
@@ -359,11 +357,11 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             for (cells, more) in
                 targets
                     .iter_mut()
-                    .zip(part.target_cells(table, origin.name, &mut warnings)?)
+                    .zip(part.target_cells(table, origin, &mut warnings)?)
             {
                 cells.extend(more);
             }
-            if part.name == last.name {
+            if part.name == last {
                 break;
             }
         }

@@ -15995,7 +15995,8 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "numbered": true
                 },
                 "y_headers": [
                   "y"
@@ -16672,7 +16673,8 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "numbered": true
                 },
                 "y_headers": [
                   "y"
@@ -17382,7 +17384,8 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "numbered": true
                 },
                 "y_headers": [
                   "y"
@@ -18059,7 +18062,8 @@
                         }
                       }
                     }
-                  ]
+                  ],
+                  "numbered": true
                 },
                 "y_headers": [
                   "y"

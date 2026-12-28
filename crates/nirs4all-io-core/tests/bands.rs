@@ -169,21 +169,12 @@ fn units_must_agree() {
 #[test]
 fn other_names_for_the_same_bands_are_read_by_position_with_a_warning() {
     let fine = ["3999.64", "3997.71", "3995.78", "3993.85", "3991.93"];
-    let counts = |from: usize| {
-        (from..from + 5)
-            .map(|i| format!("V{i}"))
-            .collect::<Vec<_>>()
-    };
-    let [zero, one] = [counts(0), counts(1)];
-    let zero = zero.iter().map(String::as_str).collect::<Vec<_>>();
-    let one = one.iter().map(String::as_str).collect::<Vec<_>>();
     let words = ["a", "b", "c", "d", "e"];
     for (trained, new) in [
         (&fine[..], &["4000", "3998", "3996", "3994", "3992"][..]),
         (&fine, &["3999", "3997", "3995", "3993", "3991"]),
         (&NM, &words),
         (&NM, &["1", "2", "3", "4", "5"]),
-        (&zero, &one),
     ] {
         let (row, warnings) = read(&named(new, &ALL), &named(trained, &ALL)).unwrap();
         assert_eq!(row, json!(ALL));
@@ -217,31 +208,28 @@ fn columns_without_a_label_are_read_by_position() {
             "{warnings:?}"
         );
     }
-    for new in [bare(&ALL), named(&["x0", "x1", "x2", "x3", "x4"], &ALL)] {
-        assert_eq!(read(&new, &bare(&ALL)).unwrap(), (json!(ALL), vec![]));
-    }
-    // A training whose labels count the columns has no band to check.
-    let counts = at(&[0.0, 1.0, 2.0, 3.0, 4.0], json!("index"), &ALL);
-    for trained in [&counts, &named(&["x0", "x1", "x2", "x3", "x4"], &ALL)] {
-        assert_eq!(read(&bare(&ALL), trained).unwrap(), (json!(ALL), vec![]));
-        let schema = public_source_schema(trained, "nir").unwrap();
-        assert_eq!(unchecked_bands("nir", &schema), None);
-    }
-    // Names that count the columns leave the coordinates of the new rows.
+    assert_eq!(
+        read(&bare(&ALL), &bare(&ALL)).unwrap(),
+        (json!(ALL), vec![])
+    );
+    let mut scans = at(&[1000.0, 1100.0], json!("nm"), &[0, 1])["dataset"]["sources"][0].take();
+    let before = scans.clone();
+    let training = public_source_schema(&bare(&[0, 1]), "nir").unwrap();
+    take_training_bands(&mut scans, &training).unwrap();
+    assert_eq!(scans, before);
+    let named_columns = named(&["x0", "x1", "x2", "x3", "x4"], &ALL);
     let schema = |record: &Value| public_source_schema(record, "nir").unwrap();
-    let mut new = at(&[1000.0, 1100.0], json!("nm"), &[0, 1])["dataset"]["sources"][0].take();
-    let before = new.clone();
-    let counted = schema(&named(&["f0", "f1"], &[0, 1]));
-    assert_eq!(take_training_bands(&mut new, &counted).unwrap().len(), 1);
-    assert_eq!(new, before);
-    // Another number of columns stays, for the reader to refuse.
+    assert!(unchecked_bands("nir", &schema(&named_columns)).is_some());
+    assert_eq!(read(&named_columns, &bare(&ALL)).unwrap().1.len(), 1);
     let trained = schema(&named(&NM, &ALL));
-    let columns = training_columns(&schema(&bare(&[0, 1])), &trained).unwrap();
-    assert_eq!(columns, (vec![0, 1], vec![]));
-    let mut short = bare(&[0, 1])["dataset"]["sources"][0].take();
-    let before = short.clone();
-    take_training_bands(&mut short, &trained).unwrap();
-    assert_eq!(short, before);
+    assert!(training_columns(&schema(&bare(&[0, 1])), &trained).is_err());
+    assert!(read(&named(&["1", "2"], &[0, 1]), &named(&["0", "1"], &[0, 1])).is_err());
+    assert_eq!(
+        read(&named(&["0", "1"], &[1, 0]), &bare(&[0, 1]))
+            .unwrap()
+            .0,
+        json!([0, 1])
+    );
 }
 
 /// A spectrum with its wavelengths, and the bands of a picture.

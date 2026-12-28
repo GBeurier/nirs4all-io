@@ -489,25 +489,23 @@ pub fn write_class_labels(record: &mut Value) -> Result<()> {
     if data["task_type"] != "classification" || !decimal {
         return Ok(());
     }
-    let several = data["y"]["shape"]
+    let cells = data["y"]["values"]
         .as_array()
-        .is_some_and(|shape| shape.len() > 1);
-    let (cells, masks) = (
-        data["y"]["values"].as_array(),
-        data["target_mask"]["values"].as_array(),
-    );
-    let cells = cells.ok_or("The targets of a record are an array")?;
-    let mask = |row: usize| masks.and_then(|masks| masks.get(row));
+        .ok_or("The targets of a record are an array")?;
+    let masks = &data["target_mask"]["values"];
     let width = data["y"]["shape"][1].as_u64().unwrap_or(1) as usize;
-    let mut columns = vec![Vec::with_capacity(cells.len()); if several { width } else { 1 }];
-    for (row, cell) in cells.iter().enumerate() {
-        for (column, values) in columns.iter_mut().enumerate() {
-            let (cell, seen) = match several {
-                true => (&cell[column], mask(row).map(|mask| &mask[column])),
-                false => (cell, mask(row)),
+    let mut columns = vec![Vec::with_capacity(cells.len()); width];
+    for (row, cells) in cells.iter().enumerate() {
+        for (at, values) in columns.iter_mut().enumerate() {
+            let (cell, seen) = match cells {
+                Value::Array(_) => (&cells[at], &masks[row][at]),
+                _ => (cells, &masks[row]),
             };
-            let hidden = seen.is_some_and(|seen| seen == &json!(false));
-            values.push(if hidden { Value::Null } else { cell.clone() });
+            values.push(if seen == false {
+                Value::Null
+            } else {
+                cell.clone()
+            });
         }
     }
     data["y"] = target_values(&columns, true)?.0;
@@ -593,6 +591,14 @@ pub fn prediction_names(request: &Value) -> Result<Value> {
 }
 
 impl DatasetRows {
+    pub(crate) fn target_labels(&self) -> Vec<String> {
+        if self.target_names.is_empty() {
+            crate::public_dataset::default_targets(self.targets.len())
+        } else {
+            self.target_names.clone()
+        }
+    }
+
     fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
             let (name, _) = self.metadata.get_key_value("sample_id")?;
@@ -1047,11 +1053,10 @@ impl DatasetRows {
             }
             version = if known { 1 } else { 2 };
             check_target_names(&self.target_names, self.targets.len())?;
-            data["target_names"] = match (self.target_names.len(), self.targets.len()) {
-                (0, 1) => json!(["y"]),
-                (0, count) => (0..count).map(|column| format!("y{column}")).collect(),
-                _ => json!(self.target_names),
-            };
+            if self.target_names.is_empty() {
+                data[crate::public_dataset::UNNAMED_TARGETS] = true.into();
+            }
+            data["target_names"] = json!(self.target_labels());
             (data["y"], data["target_mask"]) = (y, mask);
         }
         data["sources"] = json!(self.write_sources(&ids, order.as_deref()));

@@ -33,7 +33,10 @@ pub const MULTIMODAL_FIELDS: &[&str] = &[
     "groups",
     "partitions",
 ];
+/// The names of these targets were assigned by IO for display.
+pub const UNNAMED_TARGETS: &str = "unnamed_targets";
 pub const MULTIMODAL_OPTIONAL: &[&str] = &[
+    UNNAMED_TARGETS,
     "target_names",
     "target_mask",
     "task_type",
@@ -1327,6 +1330,13 @@ pub fn tensor_descriptor(source: &Value, schema: bool) -> DatasetResult<Value> {
     Ok(descriptor)
 }
 
+pub(crate) fn default_targets(width: usize) -> Vec<String> {
+    match width {
+        1 => vec!["y".into()],
+        _ => (0..width).map(|i| format!("y{i}")).collect(),
+    }
+}
+
 fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
     if !raw["task_type"].is_null()
         && raw["task_type"] != "regression"
@@ -1334,19 +1344,12 @@ fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
     {
         return fail("Unsupported task_type");
     }
-    if raw.get("target_names").is_none_or(Value::is_null) {
-        let width = raw["y"]["shape"]
-            .as_array()
-            .filter(|s| s.len() == 2)
-            .and_then(|s| s[1].as_u64())
-            .unwrap_or(1);
-        raw["target_names"] = json!(if raw["y"].is_null() {
-            vec![]
-        } else if width == 1 {
-            vec!["y".to_owned()]
-        } else {
-            (0..width).map(|i| format!("y{i}")).collect()
-        });
+    if raw["target_names"].is_null() {
+        let width = raw["y"]["shape"][1].as_u64().unwrap_or(1) as usize;
+        if !raw["y"].is_null() {
+            raw[UNNAMED_TARGETS] = json!(true);
+        }
+        raw["target_names"] = json!(default_targets(if raw["y"].is_null() { 0 } else { width }));
     }
     let targets =
         strings(&raw["target_names"], true).map_err(|why| format!("target_names: {why}"))?;
@@ -1821,6 +1824,7 @@ fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
         .unwrap()
         .retain(|key, _| key != NUMBERED && key != PARENT);
     let raw = &mut normalized["dataset"];
+    raw.as_object_mut().unwrap().remove(UNNAMED_TARGETS);
     let u07 = raw["sources"]
         .as_array()
         .unwrap()
@@ -2562,6 +2566,7 @@ fn matrix_dataset_package_impl(
                 signal_types: vec![None],
                 processings: vec![vec![]],
                 y,
+                numbered_targets: raw[UNNAMED_TARGETS] == true,
                 y_headers: strings(&raw["target_names"], true)?,
                 y_categorical: codebooks.clone(),
                 metadata: Some(metadata),
@@ -3022,6 +3027,9 @@ pub fn materialize_spectral_projection(
     }
     output[NUMBERED] = normalized[NUMBERED].clone();
     let out = &mut output["dataset"];
+    if let Some(mark) = raw.get(UNNAMED_TARGETS) {
+        out[UNNAMED_TARGETS] = mark.clone();
+    }
     for field in ["sample_ids", "independent_unit_ids", "repetition_ids"] {
         if let Some(values) = raw.get(field) {
             out[field] = subset(values);
