@@ -583,6 +583,7 @@ class MultimodalDataset:
         self.sample_ids = ids
         self.y = target
         self.target_names = tuple(layout["target_names"])
+        self._declared_targets = None if target_names is None else self.target_names
         self.target_mask = mask
         self.task_type = task_type
         self.source_alignment = source_alignment
@@ -617,7 +618,7 @@ class MultimodalDataset:
         # dtype separately so reconstruction preserves the declared contract.
         return (_restore_dataset, (
             dict(self.sources), self.sample_ids, self.y, self.groups, self.partitions, self.name,
-            self.target_names, self.target_mask, self.task_type, None if self.y is None else str(self.y.dtype),
+            self._declared_targets, self.target_mask, self.task_type, None if self.y is None else str(self.y.dtype),
             self.source_alignment,
             self.independent_unit_ids, self.repetition_ids,
             None if self.metadata is None else dict(self.metadata),
@@ -680,7 +681,7 @@ class MultimodalDataset:
             {name: source._project(ids, rows) for name, source in self.sources.items()},
             sample_ids=ids,
             y=None if self.y is None else self.y[positions],
-            target_names=self.target_names,
+            target_names=self._declared_targets,
             target_mask=None if self.target_mask is None else self.target_mask[positions],
             task_type=self.task_type,
             source_alignment=self.source_alignment,
@@ -771,6 +772,7 @@ class MultimodalDataset:
             ],
             "y": None if self.y is None else _array_to_dict(self.y),
             "target_names": list(self.target_names),
+            **({"unnamed_targets": True} if self.y is not None and self._declared_targets is None else {}),
             "target_mask": None if self.target_mask is None else _array_to_dict(self.target_mask),
             "task_type": self.task_type,
             "groups": None if self.groups is None else _array_to_dict(self.groups),
@@ -872,7 +874,7 @@ class MultimodalDataset:
         return cls(
             sources, sample_ids=record["sample_ids"], name=record["name"],
             y=None if record["y"] is None else _array_from_dict(record["y"], "y"),
-            target_names=record.get("target_names"),
+            target_names=None if record.get("unnamed_targets") else record.get("target_names"),
             target_mask=None if record.get("target_mask") is None else _array_from_dict(record["target_mask"], "target_mask"),
             task_type=record.get("task_type"),
             source_alignment=record.get("source_alignment", "strict"),
@@ -926,7 +928,7 @@ def _restore_tensor_source(
 
 def _restore_dataset(
     sources: Mapping[str, TensorSource | RaggedSeriesSource], sample_ids: Sequence[str], y: Any, groups: Any, partitions: np.ndarray, name: str,
-    target_names: Sequence[str], target_mask: np.ndarray | None, task_type: Literal["regression", "classification"] | None, target_dtype: str | None,
+    target_names: Sequence[str] | None, target_mask: np.ndarray | None, task_type: Literal["regression", "classification"] | None, target_dtype: str | None,
     source_alignment: Literal["strict", "left"],
     independent_unit_ids: Sequence[str] | None = None, repetition_ids: Sequence[str] | None = None,
     metadata: Mapping[str, Sequence[str | float | bool | None]] | None = None,

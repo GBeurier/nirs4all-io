@@ -494,103 +494,36 @@ impl Column {
     /// Build a column from cells, inferring the pandas dtype: object if any
     /// string; bool if all-bool; int64 if all-int and no NA; else float64
     /// (with int/bool→float and NA→NaN promotion, as pandas does on a join/concat).
-    pub fn from_cells(name: &str, cells: Vec<Cell>) -> Column {
-        let mut any_str = false;
-        let mut any_bool = false;
-        let mut any_na = false;
-        let mut all_int = true;
-        let mut all_bool = true;
-        for c in &cells {
-            match c {
-                Cell::Str(_) => {
-                    any_str = true;
-                    all_int = false;
-                    all_bool = false;
-                }
-                Cell::Bool(_) => {
-                    any_bool = true;
-                    all_int = false;
-                }
-                Cell::Float(f) => {
-                    all_int = false;
-                    all_bool = false;
-                    if f.is_nan() {
-                        any_na = true;
-                    }
-                }
-                Cell::Na => {
-                    any_na = true;
-                    all_int = false;
-                }
-                Cell::Int(_) => {
-                    all_bool = false;
-                }
-            }
-        }
-        if any_str {
-            Column {
-                numeric_text: vec![],
-                names: vec![],
-                source_dtype: None,
-                name: name.into(),
-                dtype: ColDtype::String,
-                numeric_kind: NumericKind::NonNumeric,
-                values: cells,
-            }
-        } else if any_bool && all_bool {
-            Column {
-                numeric_text: vec![],
-                names: vec![],
-                source_dtype: None,
-                name: name.into(),
-                dtype: if any_na {
-                    ColDtype::String
-                } else {
-                    ColDtype::Bool
-                },
-                numeric_kind: if any_na {
-                    NumericKind::NonNumeric
-                } else {
-                    NumericKind::NonFloatNumeric
-                },
-                values: cells,
-            }
-        } else if all_int && !any_na {
-            Column {
-                numeric_text: vec![],
-                names: vec![],
-                source_dtype: None,
-                name: name.into(),
-                dtype: ColDtype::Numeric,
-                numeric_kind: NumericKind::NonFloatNumeric,
-                values: cells,
-            }
+    pub fn from_cells(name: &str, mut values: Vec<Cell>) -> Column {
+        let any_bool = values.iter().any(|c| matches!(c, Cell::Bool(_)));
+        let flags = any_bool && values.iter().all(|c| matches!(c, Cell::Bool(_) | Cell::Na));
+        let text = values.iter().any(|c| matches!(c, Cell::Str(_)));
+        let (dtype, numeric_kind) = if text || flags && values.contains(&Cell::Na) {
+            (ColDtype::String, NumericKind::NonNumeric)
+        } else if flags {
+            (ColDtype::Bool, NumericKind::NonFloatNumeric)
+        } else if values.iter().all(|c| matches!(c, Cell::Int(_))) {
+            (ColDtype::Numeric, NumericKind::NonFloatNumeric)
         } else {
-            let keep_integers = cells.iter().any(
+            // Keep the original integers for the precision check if any would lose digits.
+            let keep_integers = values.iter().any(
                 |c| matches!(c, Cell::Int(i) if !super::numeric::integer_exact_f64(i128::from(*i))),
             );
-            let values = cells
-                .into_iter()
-                .map(|c| match c {
-                    Cell::Bool(b) => Cell::Float(i64::from(b) as f64),
-                    Cell::Int(i)
-                        if !keep_integers && super::numeric::integer_exact_f64(i128::from(i)) =>
-                    {
-                        Cell::Float(i as f64)
-                    }
-                    Cell::Na => Cell::Float(f64::NAN),
-                    other => other,
-                })
-                .collect();
-            Column {
-                numeric_text: vec![],
-                names: vec![],
-                source_dtype: None,
-                name: name.into(),
-                dtype: ColDtype::Numeric,
-                numeric_kind: NumericKind::Float,
-                values,
+            for value in &mut values {
+                if !keep_integers || !matches!(value, Cell::Int(_)) {
+                    *value = Cell::Float(value.to_numeric());
+                }
             }
+            (ColDtype::Numeric, NumericKind::Float)
+        };
+        Column {
+            name: name.into(),
+            values,
+            dtype,
+            numeric_kind,
+            source_dtype: None,
+            numeric_text: vec![],
+            names: vec![],
         }
     }
 
@@ -626,6 +559,23 @@ pub struct Matrix {
     pub precision: super::numeric::PrecisionRecord,
     pub n_rows: usize,
     pub n_cols: usize,
+}
+
+/// A column without a declared storage type uses the default precision.
+pub(super) fn common_dtype<'a>(columns: impl Iterator<Item = &'a Column>) -> Option<String> {
+    let dtypes = columns
+        .map(|c| c.source_dtype.as_deref())
+        .collect::<HashSet<_>>();
+    if dtypes.len() < 2 {
+        dtypes.into_iter().next().flatten().map(str::to_owned)
+    } else if dtypes
+        .iter()
+        .all(|dtype| dtype.is_none_or(super::numeric::is_numeric_dtype))
+    {
+        Some("float64".into())
+    } else {
+        Some("mixed".into())
+    }
 }
 
 impl Frame {
@@ -817,21 +767,7 @@ impl Frame {
 
     /// The declared type of these columns. Numbers of several types are read as float64, each checked with its own type.
     pub fn numeric_source_dtype(&self, names: &[String]) -> Option<String> {
-        let dtypes = names
-            .iter()
-            .map(|name| self.column(name).and_then(|c| c.source_dtype.clone()))
-            .collect::<HashSet<_>>();
-        if dtypes.len() < 2 {
-            dtypes.into_iter().next().flatten()
-        } else if dtypes.iter().all(|dtype| {
-            dtype
-                .as_deref()
-                .is_some_and(super::numeric::is_numeric_dtype)
-        }) {
-            Some("float64".into())
-        } else {
-            Some("mixed".into())
-        }
+        common_dtype(names.iter().filter_map(|name| self.column(name)))
     }
 
     /// Append an int64 column (e.g. the row-index sentinel).

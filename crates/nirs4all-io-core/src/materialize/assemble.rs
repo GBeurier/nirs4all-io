@@ -368,20 +368,15 @@ impl AssembledDataset {
         let normalized = package.to_assembled();
         let mut blocks = Map::new();
         for (part, b) in &normalized.blocks {
-            let target = package.partitions[part]
-                .payloads
-                .iter()
-                .find_map(|(_, p)| match p {
-                    super::package::PayloadBlock::TargetTable(t) => Some(t),
-                    _ => None,
-                });
-            let weight = package.partitions[part]
-                .payloads
-                .iter()
-                .find_map(|(_, p)| match p {
-                    super::package::PayloadBlock::Weights(w) => Some(w),
-                    _ => None,
-                });
+            use super::package::PayloadBlock;
+            let (mut target, mut weight) = (None, None);
+            for (_, payload) in &package.partitions[part].payloads {
+                match payload {
+                    PayloadBlock::TargetTable(t) => target = Some(t),
+                    PayloadBlock::Weights(w) => weight = Some(w),
+                    _ => {}
+                }
+            }
             blocks.insert(
                 part.clone(),
                 serde_json::json!({
@@ -394,7 +389,13 @@ impl AssembledDataset {
                     "representation_ids": b.representation_ids,
                     "header_units": b.header_units,
                     "signal_types": b.signal_types,
-                    "y": target.map(|t| serde_json::json!({"columns":super::projection::target_columns(t), "numbered":t.numbered})),
+                    "y": target.map(|t| {
+                        let mut y = serde_json::json!({"columns":super::projection::target_columns(t)});
+                        if t.numbered {
+                            y["numbered"] = true.into();
+                        }
+                        y
+                    }),
                     "y_headers": b.y_headers,
                     "y_categorical": b.y_categorical,
                     "metadata": b.metadata.as_ref().map(frame_full),
@@ -513,9 +514,9 @@ fn first_row_kind(
     let params = effective_params(&spec.params, &source.params);
     let has_names = |table: &InMemorySource| {
         source.input == table.name
-            && matches!(
-                table.payload,
-                SourcePayload::Frame(_) | SourcePayload::Arrays(_)
+            && !matches!(
+                read_payload(table, &params),
+                Ok(SourcePayload::Bytes(_) | SourcePayload::Sheets(_))
             )
     };
     let generated = params.has_header == Some(false)
@@ -534,12 +535,7 @@ fn first_row_kind(
     };
     if !header_looks_like_a_row(&table, spectra, decimal) {
         FirstRow::Names
-    } else if !spectra
-        && names
-            .iter()
-            .enumerate()
-            .all(|(i, name)| *name == i.to_string())
-    {
+    } else if !spectra && crate::training_record::displayed_columns(&names, "").is_some() {
         FirstRow::Counted
     } else {
         FirstRow::Sample
@@ -873,7 +869,7 @@ fn load_source_frame_mem(
         )));
     }
     let lexical_keys = source_lexical_keys(source, spec);
-    let frames: Vec<Frame> = matched
+    let mut frames: Vec<Frame> = matched
         .iter()
         .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
@@ -882,43 +878,41 @@ fn load_source_frame_mem(
             audits.push(serde_json::json!({"source": source.id, "na": report}));
         }
     }
-    let mut raw_axes: Option<Value> = None;
+    let mut raw_axis: Option<&Value> = None;
     for input in &matched {
-        if let SourcePayload::Records(records) = read_payload(input, &params)? {
-            let name = select_signal(records, &params, &input.name)?;
-            for record in records {
-                if let Some(signal) = record_signal(record, name.as_deref()) {
-                    let axis = serde_json::json!({"unit":signal["axis"]["unit"],"coordinates":signal["axis"]["values"]});
-                    for coordinate in axis["coordinates"].as_array().into_iter().flatten() {
-                        if coordinate.is_number() {
-                            super::numeric::exact_json_number_f64(coordinate)
-                                .map_err(SpecError::new)?;
-                        }
+        let SourcePayload::Records(records) = read_payload(input, &params)? else {
+            continue;
+        };
+        let name = select_signal(records, &params, &input.name)?;
+        let signal = |record| record_signal(record, name.as_deref());
+        for signal in records.iter().filter_map(signal) {
+            let axis = &signal["axis"];
+            let values = &axis["values"];
+            let coordinates = values.as_array().into_iter().flatten();
+            for coordinate in coordinates.filter(|v| v.is_number()) {
+                super::numeric::exact_json_number_f64(coordinate).map_err(SpecError::new)?;
+            }
+            if let Some(old) = raw_axis {
+                let same = |(a, b): (&Value, &Value)| match (a.as_f64(), b.as_f64()) {
+                    (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
+                    _ => a == b,
+                };
+                let equal = match (&old["values"], values) {
+                    (Value::Array(a), Value::Array(b)) => {
+                        a.len() == b.len() && a.iter().zip(b).all(same)
                     }
-                    if raw_axes.as_ref().is_some_and(|known| {
-                        known["unit"] != axis["unit"]
-                            || match (
-                                known["coordinates"].as_array(),
-                                axis["coordinates"].as_array(),
-                            ) {
-                                (Some(left), Some(right)) => {
-                                    left.len() != right.len()
-                                        || left.iter().zip(right).any(|(a, b)| {
-                                            match (a.as_f64(), b.as_f64()) {
-                                                (Some(a), Some(b)) => a.to_bits() != b.to_bits(),
-                                                _ => a != b,
-                                            }
-                                        })
-                                }
-                                _ => known["coordinates"] != axis["coordinates"],
-                            }
-                    }) {
-                        return Err(SpecError::new("Decoded feature axes differ across records"));
-                    }
-                    raw_axes = Some(axis);
+                    (a, b) => a == b,
+                };
+                if old["unit"] != axis["unit"] || !equal {
+                    return Err(SpecError::new("Decoded feature axes differ across records"));
                 }
             }
+            raw_axis = Some(axis);
         }
+    }
+    let mut warnings = Vec::new();
+    if source.merge == MergeMode::ConcatSamples {
+        warnings = super::join::align_samples(&mut frames, source.role)?;
     }
     let counted = frames[0].numbered;
     let raw_unit = params
@@ -926,19 +920,11 @@ fn load_source_frame_mem(
         .map(|unit| unit.value().to_owned())
         .filter(|unit| !(counted && super::loaders::is_wavelength(unit)))
         .or_else(|| {
-            raw_axes.as_ref().and_then(|axis| {
-                axis["unit"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
+            raw_axis?["unit"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
         });
-    let raw_coordinates = raw_axes.as_ref().map(|axis| {
-        axis["coordinates"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    });
     let header_unit = frames[0].header_unit.clone();
     let signal = params.signal_type.map(|s| s.value().to_string());
     let names: Vec<String> = matched
@@ -961,7 +947,8 @@ fn load_source_frame_mem(
         match source.merge {
             MergeMode::ConcatSamples => {
                 let (df, origins, a) = concat_samples_with_limits(&frames, &names, tabular_limits)?;
-                audits.push(serde_json::json!({"source": source.id, "merge": a.operation, "warnings": a.warnings}));
+                warnings.extend(a.warnings);
+                audits.push(serde_json::json!({"source": source.id, "merge": a.operation, "warnings": warnings}));
                 (df, Some(origins))
             }
             MergeMode::ConcatFeatures => {
@@ -999,65 +986,40 @@ fn load_source_frame_mem(
             }
         }
     };
-    // Merge results preserve column order: horizontal merges append right
-    // non-key columns, while sample concatenation takes a schema union. Pair
-    // geometry with that actual output order rather than rebuilding its names.
-    let raw_coordinates = raw_coordinates
-        .map(|coordinates| {
-            let selected: Vec<Option<Value>> = if frames.len() > 1
-                && matches!(source.merge, MergeMode::ConcatFeatures | MergeMode::ByKey)
-            {
-                let key = key_list(&source.key).unwrap_or_default();
-                frames
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, frame)| {
-                        let key = &key;
-                        frame
-                            .columns
-                            .iter()
-                            .enumerate()
-                            .filter_map(move |(column, c)| {
-                                if index > 0 && key.contains(&c.name) {
-                                    None
-                                } else {
-                                    Some(coordinates.get(column).cloned())
-                                }
-                            })
-                    })
-                    .collect()
-            } else {
-                df.columns
-                    .iter()
-                    .map(|column| {
-                        frames[0]
-                            .columns
-                            .iter()
-                            .position(|original| original.name == column.name)
-                            .and_then(|index| coordinates.get(index))
-                            .cloned()
-                    })
-                    .collect()
-            };
-            if selected.len() != df.columns.len() {
-                return Err(SpecError::new(
-                    "Raw feature geometry lost column alignment during merge",
-                ));
+    // Horizontal merges append non-key columns. Stacked rows use the first frame's order.
+    let raw_coordinates = if let Some(axis) = raw_axis {
+        let coordinates = &axis["values"];
+        let horizontal = matches!(source.merge, MergeMode::ConcatFeatures | MergeMode::ByKey);
+        let keys = key_list(&source.key).unwrap_or_default();
+        let mut selected = Vec::new();
+        for (index, frame) in frames.iter().enumerate() {
+            if index > 0 && !horizontal {
+                break;
             }
-            let mut mapped = IndexMap::new();
-            for (column, coordinate) in df.columns.iter().zip(selected) {
-                if let Some(coordinate) = coordinate {
-                    if mapped.contains_key(&column.name) {
-                        return Err(SpecError::new(
-                            "Decoded feature column names collide before geometry insertion",
-                        ));
-                    }
-                    mapped.insert(column.name.clone(), coordinate);
+            for (at, column) in frame.columns.iter().enumerate() {
+                if index == 0 || !keys.contains(&column.name) {
+                    selected.push(coordinates.get(at));
                 }
             }
-            Ok(mapped)
-        })
-        .transpose()?;
+        }
+        if horizontal && selected.len() != df.columns.len() {
+            return Err(SpecError::new(
+                "Raw feature geometry lost column alignment during merge",
+            ));
+        }
+        let mut mapped = IndexMap::new();
+        for (column, coordinate) in df.columns.iter().zip(selected) {
+            let Some(value) = coordinate else { continue };
+            if mapped.insert(column.name.clone(), value.clone()).is_some() {
+                return Err(SpecError::new(
+                    "Decoded feature column names collide before geometry insertion",
+                ));
+            }
+        }
+        Some(mapped)
+    } else {
+        None
+    };
     Ok(LoadedSource {
         frame: df,
         numeric_scope,
@@ -1356,6 +1318,9 @@ fn build_source_table(
         }
     }
     let first_row = first_row_kind(source, spec, sources, &df, &before, &numeric_scope);
+    if first_row == FirstRow::Sample && source.role == Role::Targets {
+        df.numbered = true;
+    }
     if first_row == FirstRow::Sample && !before.is_empty() {
         let declared = effective_params(&spec.params, &source.params)
             .has_header
@@ -1540,10 +1505,11 @@ fn read_variation_frame_mem(
         )));
     }
     let lexical_keys = HashSet::new();
-    let frames: Vec<Frame> = matched
+    let mut frames: Vec<Frame> = matched
         .iter()
         .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
+    super::join::align_samples(&mut frames, source.role)?;
     let names: Vec<String> = (0..frames.len()).map(|i| i.to_string()).collect();
     let scope = NumericScope::inputs(
         &frames,

@@ -81,16 +81,6 @@ fn share_a_band((new, old): &(Vec<String>, Vec<String>)) -> bool {
     old.iter().any(|label| new.contains(&key(label)))
 }
 
-/// Whether the labels only count the columns, from 0 or from 1: `1, 2, 3` or `V0, V1, V2`.
-fn counted(labels: &[String]) -> bool {
-    let prefix = labels[0].trim_end_matches(|c: char| c.is_ascii_digit());
-    let from = |start: usize| {
-        let mut places = labels.iter().zip(start..);
-        places.all(|(label, place)| label.strip_prefix(prefix) == Some(&place.to_string()))
-    };
-    from(0) || from(1)
-}
-
 /// The places whose numbers lie half a step of the trained axis or more apart.
 fn half_a_step_apart(given: &[f64], trained: &[f64]) -> Vec<usize> {
     let step = |a: usize| match (trained.get(a), trained.get(a + 1)) {
@@ -112,15 +102,16 @@ fn listed(bands: &[&str]) -> String {
     format!("{}{more}", shown.join(", "))
 }
 
-/// What to say about the rows of `source`, whose columns have no label, when the training with the
-/// `public_source_schema` `trained` has bands. Labels that count the columns name no band.
+/// Warn when the new columns have no names to compare with the training.
 pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
-    let coordinates = band_axis(trained).and_then(|axis| texts(&trained["axis_coordinates"][axis]));
-    let names = texts(&trained["feature_names"]);
-    let mut labels = [coordinates, names].into_iter().flatten();
-    labels.any(|labels| !counted(&labels)).then(|| {
-        format!("cannot check the bands of `{source}`, whose columns have no names: {BY_POSITION}")
-    })
+    let axis = band_axis(trained)?;
+    (trained["feature_names"].is_array() || trained["axis_coordinates"][axis].is_array()).then(
+        || {
+            format!(
+                "cannot check the bands of `{source}`, whose columns have no names: {BY_POSITION}"
+            )
+        },
+    )
 }
 
 /// The columns of `given` that hold the bands of `trained`, in their order, and what the user
@@ -128,7 +119,7 @@ pub fn unchecked_bands(source: &str, trained: &Value) -> Option<String> {
 ///
 /// Coordinates or names say which band a column holds. When one side has neither, or when the
 /// two sides write other names for as many columns, the columns are read by position, with a
-/// warning. Without any label to compare, another number of columns is left to the caller.
+/// warning. Reading by position requires the same width.
 /// Coordinates are compared first, then names, then the coordinates of one side with the names of
 /// the other one.
 ///
@@ -164,46 +155,51 @@ pub fn training_columns(
         texts(&trained["feature_names"]),
     ];
     let same_width = columns.len() == width(trained);
-    let pairs = match (&positions, &names) {
-        ([Some(new), Some(old)], _) => vec![in_one_form(new, old)],
-        ([new_at, old_at], [new_names, old_names]) => {
-            let pairs = [
-                (new_names, old_names),
-                (new_at, old_names),
-                (new_names, old_at),
-            ];
-            let both = |(new, old): (&Option<Vec<_>>, &Option<Vec<_>>)| {
-                Some(in_one_form(new.as_ref()?, old.as_ref()?))
-            };
-            pairs.into_iter().filter_map(both).collect()
+    let [here, there] = positions.each_ref().map(Option::as_deref);
+    let [given_names, trained_names] = names.each_ref().map(Option::as_deref);
+    let pair = match here.zip(there) {
+        Some((new, old)) => Some(in_one_form(new, old)),
+        None => {
+            let both = given_names.zip(trained_names);
+            let across = here.zip(trained_names).or(given_names.zip(there));
+            // On a tie prefer the two sets of names.
+            [across, both]
+                .into_iter()
+                .flatten()
+                .map(|(new, old)| in_one_form(new, old))
+                .max_by_key(share_a_band)
         }
     };
-    let Some((new, old)) = pairs
-        .iter()
-        .find(|pair| share_a_band(pair))
-        .or(pairs.first())
-    else {
-        let nothing_trained = positions[1].is_none() && names[1].is_none();
-        let counts = names[0].as_ref().is_none_or(|names| counted(names));
+    let Some((new, old)) = &pair else {
+        let nothing_trained = there.is_none() && trained_names.is_none();
+        if !same_width {
+            return Err(format!("the source `{source}` has {} columns and the training data has {}, without a name that says which ones are the same", columns.len(), width(trained)));
+        }
+        if let Some(order) =
+            given_names.and_then(|names| crate::training_record::displayed_columns(names, ""))
+        {
+            return Ok((order, Vec::new()));
+        }
         let notice = match nothing_trained {
-            _ if !same_width => None,
             false => unchecked_bands(source, trained),
-            true if positions[0].is_none() && counts => None,
+            true if here.is_none() && given_names.is_none() => None,
             true => Some(format!(
                 "cannot check the bands of `{source}`, because the columns of the training data have no names: {BY_POSITION}"
             )),
         };
         return Ok((columns, Vec::from_iter(notice)));
     };
-    let new_keys = new.iter().map(|label| key(label)).collect::<Vec<_>>();
-    let places: HashMap<_, _> = new_keys.iter().zip(0..).collect();
-    let found = old.iter().map(|label| places.get(&key(label)).copied());
-    let found = found.collect::<Vec<Option<usize>>>();
-    let missing = old.iter().zip(&found).filter(|(_, found)| found.is_none());
-    let mut missing = missing.map(|(label, _)| label.as_str()).collect::<Vec<_>>();
-    let distinct = found.iter().collect::<BTreeSet<_>>().len();
-    let one_each = places.len() == new.len() && distinct == old.len();
-    if let (true, Some(columns)) = (one_each, found.into_iter().collect::<Option<Vec<_>>>()) {
+    let mut places: HashMap<_, _> = new.iter().map(|name| key(name)).zip(0..).collect();
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for label in old {
+        match places.remove(&key(label)) {
+            Some(at) => found.push(at),
+            None => missing.push(label.as_str()),
+        }
+    }
+    if missing.is_empty() && found.len() + places.len() == new.len() {
+        let columns = found;
         if let ([Some(_), Some(_)], [Some(new), Some(old)]) = (&positions, &names) {
             let mut pairs = columns.iter().map(|column| &new[*column]).zip(old);
             if let Some((new, old)) = pairs.find(|(new, old)| key(new) != key(old)) {
@@ -212,9 +208,9 @@ pub fn training_columns(
                 ));
             }
         }
-        let used = columns.iter().copied().collect::<BTreeSet<_>>();
-        let left = new.iter().enumerate().filter(|(at, _)| !used.contains(at));
-        let left = left.map(|(_, label)| label.as_str()).collect::<Vec<_>>();
+        let mut left = places.into_values().collect::<Vec<_>>();
+        left.sort_unstable();
+        let left = left.iter().map(|&at| new[at].as_str()).collect::<Vec<_>>();
         let warning = format!(
             "{} column(s) of the source `{source}` are left out, because the training data does not have them: {}",
             left.len(),
@@ -226,9 +222,12 @@ pub fn training_columns(
     let axes = numbers(new).zip(numbers(old));
     if same_width {
         let nothing_shared = missing.len() == old.len();
-        let counts = [new, old].map(|labels| counted(labels));
+        let counts = positions.iter().any(Option::is_none)
+            && [new, old]
+                .iter()
+                .any(|labels| undeclared_positions(labels).is_none());
         let by_position = match &axes {
-            _ if counts == [true; 2] || counts.contains(&true) && nothing_shared => true,
+            Some(_) if counts => nothing_shared,
             Some((new, trained)) => {
                 let apart = half_a_step_apart(new, trained);
                 let named = apart.iter().map(|at| old[*at].as_str());
@@ -240,7 +239,6 @@ pub fn training_columns(
                 }
                 apart.is_empty()
             }
-            // One side has numbers and the other one words.
             None => nothing_shared && numbers(new).is_some() != numbers(old).is_some(),
         };
         if by_position {
@@ -286,6 +284,14 @@ pub struct FileBands {
 }
 
 impl FileBands {
+    pub(crate) fn labels(&self) -> &[String] {
+        if self.named {
+            &self.names
+        } else {
+            &[]
+        }
+    }
+
     fn kept(&self) -> Vec<usize> {
         let places = 0..self.names.len();
         places.filter(|at| !self.removed.contains(at)).collect()
@@ -325,12 +331,6 @@ pub fn partition_columns(
         &given.schema(source, &every),
         &trained.schema(source, compared),
     )?;
-    if columns.len() != compared.len() {
-        return Err(format!(
-            "the source `{source}` has {} columns and the training data has {}, without a name that says which ones are the same",
-            columns.len(), kept.len()
-        ));
-    }
     if same_width {
         columns = kept.iter().map(|at| columns[*at]).collect();
     }
@@ -440,7 +440,7 @@ fn take_columns(values: &mut Value, axes_before: usize, columns: &[usize]) {
 
 /// Give a source of a normalized record the bands of a training, whose `public_source_schema` is
 /// `schema`: its columns in its order, with its names, unit and coordinates. Returns the warnings of
-/// [`training_columns`]. A source with another number of columns and no labels stays as it is.
+/// [`training_columns`].
 ///
 /// A spectrum and a table of numbers are the same matrix, and take the form of the training.
 ///
@@ -456,16 +456,10 @@ pub fn take_training_bands(source: &mut Value, schema: &Value) -> DatasetResult<
         return Ok(warnings);
     };
     let coordinates = &schema["axis_coordinates"][trained_axis];
-    let labelled = !coordinates.is_null() || !schema["feature_names"].is_null();
-    if columns.len() != width(schema) || !labelled {
-        return Ok(warnings);
-    }
     let axis = band_axis(source).unwrap_or(trained_axis).to_owned();
     let same_places = columns.iter().copied().eq(0..width(source));
-    // Names that only count the columns say less than the coordinates of the source.
-    let only_counts = coordinates.is_null()
-        && texts(&schema["feature_names"]).is_some_and(|names| counted(&names));
-    if same_places && only_counts && source["axis_coordinates"][&axis].is_array() {
+    // When the training has no labels, an explanation still knows the axis of these rows.
+    if same_places && coordinates.is_null() && schema["feature_names"].is_null() {
         return Ok(warnings);
     }
     if !same_places {
