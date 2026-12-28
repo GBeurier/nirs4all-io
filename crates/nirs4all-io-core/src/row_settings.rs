@@ -145,6 +145,11 @@ pub fn declare_settings(
 ) -> Result<(), String> {
     // A null declares nothing.
     for (key, value) in over.into_iter().filter(|(_, value)| !value.is_null()) {
+        if key == "task_type" {
+            let task = crate::dataset_rows::task_name(value.as_str().unwrap_or_default())?;
+            before.insert(key, task.into());
+            continue;
+        }
         if key != "aggregate" {
             before.insert(key, value);
             continue;
