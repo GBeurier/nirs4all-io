@@ -1007,3 +1007,22 @@ fn header_unit_none_skips_evenly_spaced_bands_and_matching_headers() {
         "{error}"
     );
 }
+
+#[test]
+fn configuration_with_tables_in_memory() {
+    let item = read(json!({
+        "input":{"train_x":"<train_x>","train_y":"<train_y>","test_x":"<test_x>","test_y":"<test_y>"},
+        "tables":[
+            {"name":"<train_x>", "rows":[[1,2],[3,4]]},
+            {"name":"<train_y>", "columns":["oil","ash"], "rows":[[1.25,101.25],[2.25,102.25]]},
+            {"name":"<test_x>", "rows":[[5,6]]},
+            {"name":"<test_y>", "columns":["ash","oil"], "rows":[[103.25,3.25]]}
+        ]
+    })).unwrap();
+    assert_eq!(data(&item)["target_names"], json!(["oil", "ash"]));
+    assert_eq!(data(&item)["y"]["values"][2], json!([3.25, 103.25]));
+    assert_eq!(
+        data(&item)["partitions"]["values"],
+        json!(["train", "train", "test"])
+    );
+}
