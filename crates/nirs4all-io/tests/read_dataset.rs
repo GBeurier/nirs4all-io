@@ -867,3 +867,142 @@ fn yaml_keys_and_tags() {
         assert!(dataset_document(invalid, false).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn file_columns_of_an_unnamed_training_partition() {
+    let dir = tempfile::tempdir().unwrap();
+    // Only the literal names 1 and 0 reverse the unnamed columns.
+    for test in ["1;0\n2;1\n4;3\n", "01;00\n1;2\n3;4\n"] {
+        write(
+            dir.path(),
+            &[
+                ("train.csv", "1;2\n3;4\n"),
+                ("test.csv", test),
+                ("y.csv", "5.5;6.5\n7.5;8.5\n"),
+                ("held.csv", "y1;y0\n6.5;5.5\n8.5;7.5\n"),
+            ],
+        );
+        for mut params in [json!({}), json!({"header_unit":"index"})] {
+            params["has_header"] = json!(false);
+            let mut config = json!({
+                "train_x":"train.csv", "test_x":"test.csv", "train_y":"y.csv", "test_y":"held.csv",
+                "train_x_params":params, "train_y_params":{"has_header":false},
+                "test_y_params":{"has_header":true}
+            });
+            params["has_header"] = json!(true);
+            config["test_x_params"] = params;
+            let made = read(json!({"input":config,"base_dir":dir.path()})).unwrap();
+            assert_eq!(
+                data(&made)["sources"][0]["array"]["values"],
+                json!([[1., 2.], [3., 4.], [1., 2.], [3., 4.]])
+            );
+            assert_eq!(
+                data(&made)["y"]["values"],
+                json!([[5.5, 6.5], [7.5, 8.5], [5.5, 6.5], [7.5, 8.5]])
+            );
+        }
+    }
+}
+
+#[test]
+fn header_unit_none_keeps_the_first_sample_and_class() {
+    let dir = tempfile::tempdir().unwrap();
+    let x = "0.91;0.42;0.12;0.08\n0.61;0.52;0.39;0.24\n0.73;0.32;0.23;0.11\n";
+    let values = json!([
+        [0.91, 0.42, 0.12, 0.08],
+        [0.61, 0.52, 0.39, 0.24],
+        [0.73, 0.32, 0.23, 0.11]
+    ]);
+    write(
+        dir.path(),
+        &[
+            ("x.csv", x),
+            ("y.csv", "0.5\n1.5\n2.5\n"),
+            ("classes.csv", "high\nlow\nhigh\n"),
+        ],
+    );
+    let read = |input: &Value| read(json!({"input":input,"base_dir":dir.path()})).unwrap();
+    let mut input = json!({"train_x":"x.csv","global_params":{"header_unit":"none"}});
+    assert_eq!(data(&read(&input))["sources"][0]["array"]["values"], values);
+    input["train_y"] = json!("classes.csv");
+    let classes = read(&input);
+    assert_eq!(data(&classes)["sources"][0]["array"]["values"], values);
+    assert_eq!(
+        data(&classes)["y"]["values"],
+        json!(["high", "low", "high"])
+    );
+    let request = serde_json::from_value(json!({"input": input, "base_dir": dir.path()})).unwrap();
+    let rows = read_rows(request, vec![], LoadLimits::default()).unwrap();
+    let view = nirs4all_io::core::dataset_view::DatasetView::new(rows.rows)
+        .unwrap()
+        .0;
+    let codes = view.ask("y", &json!({})).unwrap();
+    assert_eq!(codes, json!([[0.], [1.], [0.]]));
+    input["train_y"] = json!("y.csv");
+    let measured = read(&input);
+    assert_eq!(data(&measured)["sources"][0]["array"]["values"], values);
+    assert_eq!(data(&measured)["y"]["values"], json!([0.5, 1.5, 2.5]));
+    input["global_params"]["has_header"] = json!(true);
+    assert_eq!(
+        data(&read(&input))["sources"][0]["array"]["values"],
+        json!(&values.as_array().unwrap()[1..])
+    );
+    write(
+        dir.path(),
+        &[
+            ("x.csv", &format!("1000;1010;1020;1030\n{x}")),
+            ("y.csv", "protein\n0.5\n1.5\n2.5\n"),
+        ],
+    );
+    assert_eq!(data(&read(&input))["sources"][0]["array"]["values"], values);
+    input["global_params"] = json!({"header_unit":"none"});
+    assert_eq!(data(&read(&input))["sources"][0]["array"]["values"], values);
+}
+
+#[test]
+fn header_unit_none_skips_evenly_spaced_bands_and_matching_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({"train_x":"x.csv","train_y":"y.csv","train_m":"m.csv","global_params":{"header_unit":"none"}});
+    let load = |input: &Value| read(json!({"input":input,"base_dir":dir.path()}));
+    let y = (0..8).map(|i| i as f64 + 0.5).collect::<Vec<_>>();
+    let targets = y.iter().map(|v| format!("{v}\n")).collect::<String>();
+    let metadata = (0..8)
+        .map(|i| format!("{};{}\n", 2 * i, 2 * i + 1))
+        .collect::<String>();
+    write(dir.path(), &[("m.csv", &format!("0;1\n{metadata}"))]);
+    for (bands, scale) in [
+        ("950.0;950.3;950.6;951.0", 1000.),
+        ("3.86;7.72;11.57;15.43", 20.),
+        ("1;2;3;4", 5.),
+        ("1;2;3;4", 1.),
+    ] {
+        let rows = (0..8)
+            .map(|i| [0.94, 0.61, 0.32, 0.09].map(|x| (x - i as f64 * 0.01) * scale))
+            .collect::<Vec<_>>();
+        let mut table = format!("{bands}\n");
+        for [a, b, c, d] in &rows {
+            table.push_str(&format!("{a};{b};{c};{d}\n"));
+        }
+        write(dir.path(), &[("x.csv", &table)]);
+        for header in ["0", "protein"] {
+            write(dir.path(), &[("y.csv", &format!("{header}\n{targets}"))]);
+            let found = load(&input).unwrap();
+            let raw = data(&found);
+            assert_eq!(raw["sources"][0]["array"]["values"], json!(rows));
+            assert_eq!(raw["y"]["values"], json!(y));
+            let name = if bands.starts_with("1;") {
+                "train_m__1"
+            } else {
+                "1"
+            };
+            assert_eq!(raw["metadata"][name], json!([1, 3, 5, 7, 9, 11, 13, 15]));
+        }
+    }
+    write(dir.path(), &[("y.csv", &format!("{targets}8.5\n"))]);
+    let input = json!({"train_x":"x.csv","train_y":"y.csv","global_params":{"header_unit":"none"}});
+    let error = load(&input).unwrap_err();
+    assert!(
+        error.contains("'train_y' (9 rows) is not row-aligned with 'train_x' (8 rows)"),
+        "{error}"
+    );
+}

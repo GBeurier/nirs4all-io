@@ -77,6 +77,46 @@ fn a_target_column_is_a_target_and_never_a_feature() {
     assert!(error.unwrap_err().contains('q'));
     let twice = json!({"train_x": "@both.csv", "target_column": "y", "train_y_filter": [0]});
     assert!(load(dir.path(), &twice).unwrap_err().contains("keep one"));
+    let both =
+        json!({"global_params":{"target_column":"y"},"train_x":"@both.csv","train_y":"@both.csv"});
+    let one = [5.1, 5.2, 6.1, 6.2];
+    assert_eq!(spectra(&load(dir.path(), &both).unwrap(), "train"), [one]);
+    let several =
+        json!({"global_params":{"target_column":"y"},"train_x":["@both.csv","@both.csv"]});
+    assert_eq!(
+        spectra(&load(dir.path(), &several).unwrap(), "train"),
+        [one, one]
+    );
+
+    // The target may be the second column of a separate file, or text between bands.
+    let separate =
+        json!({"train_x":"@Xcal.csv","train_y":"@Ycal.csv","global_params":{"target_column":"z"}});
+    assert_eq!(
+        targets(&load(dir.path(), &separate).unwrap(), "train"),
+        [12., 14.]
+    );
+    std::fs::write(
+        dir.path().join("labels.csv"),
+        "1000;protein;1010\n1;high;2\n3;low;4\n5;high;6\n",
+    )
+    .unwrap();
+    let labelled = json!({"train_x":"@labels.csv","global_params":{"target_column":"protein"}});
+    let classes = load(dir.path(), &labelled).unwrap();
+    assert_eq!(spectra(&classes, "train"), [[1., 2., 3., 4., 5., 6.]]);
+    let codes = targets(&classes, "train");
+    assert_eq!(codes.len(), 3);
+    assert_eq!(codes[0], codes[2]);
+    assert_ne!(codes[0], codes[1]);
+
+    let missing = json!({"train_x":"@labels.csv","global_params":{"target_column":"fat"}});
+    let error = load(dir.path(), &missing).unwrap_err();
+    assert!(
+        error.contains("column name 'fat' not found; available:") && error.contains("'protein'"),
+        "{error}"
+    );
+    let conflict = json!({"train_x":"@labels.csv","global_params":{"target_column":"protein"},"train_y_filter":[0]});
+    let error = load(dir.path(), &conflict).unwrap_err();
+    assert!(error.contains("both name the target"), "{error}");
 }
 
 #[test]

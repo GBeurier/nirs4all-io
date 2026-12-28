@@ -1051,6 +1051,14 @@ mod tests {
         let mut told = Vec::new();
         let mut join =
             |data: &mut Value, more: &Value| append_rows(data, more, "train", "score", &mut told);
+        // User names that look like row numbers are still names.
+        for first in ["s0", "lot0"] {
+            let error = join(&mut of(&[first, "b", "c"]), &of(&[first, "b"])).unwrap_err();
+            assert_eq!(
+                error,
+                format!("`score`: the row `{first}` is also in the dataset")
+            );
+        }
         let mut unnamed = of(&["s0", "s1", "s2"]);
         unnamed["numbered_rows"] = json!(true);
 
