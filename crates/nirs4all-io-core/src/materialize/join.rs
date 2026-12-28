@@ -147,7 +147,10 @@ pub fn concat_samples(frames: &[Frame], names: &[String]) -> (Frame, Vec<String>
         ));
     }
     (
-        Frame::from_columns(columns, &frames[0].header_unit),
+        Frame {
+            numbered: frames.iter().all(|frame| frame.numbered),
+            ..Frame::from_columns(columns, &frames[0].header_unit)
+        },
         origins,
         audit,
     )
@@ -260,7 +263,10 @@ pub fn concat_features_with_limits(
             });
         }
     }
-    let out = Frame::from_columns(columns, &frames[0].header_unit);
+    let out = Frame {
+        numbered: frames.iter().all(|frame| frame.numbered),
+        ..Frame::from_columns(columns, &frames[0].header_unit)
+    };
     audit.n_result = out.n_rows;
     Ok((out, audit))
 }
@@ -525,7 +531,10 @@ pub fn join_tables_with_limits(
             std::mem::take(&mut right_numeric[ci]),
         ));
     }
-    let out = Frame::from_columns(columns, &left.header_unit);
+    let out = Frame {
+        numbered: left.numbered && right.numbered,
+        ..Frame::from_columns(columns, &left.header_unit)
+    };
 
     let mut audit = JoinAudit {
         operation: format!(

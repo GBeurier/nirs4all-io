@@ -28,7 +28,7 @@ import numpy as np
 
 from ._adapter import fill, fill_new, put_settings, to_spectrodataset
 from ._assembled import require_assembled_dataset
-from ._inputs import as_matrix
+from ._inputs import as_matrix, check_features, column_names
 from ._native import DatasetView, __version__, assembled_full, band_positions, bands_in, fold_file_format, load_summary, normalize_masked_ragged_dataset_json, normalize_signal_type
 from ._native import canonical_keys as _native_canonical_keys
 from ._native import declare_settings as _native_declare_settings
@@ -74,6 +74,8 @@ from .targets import read_targets, target_cells
 
 __all__ = [
     "as_matrix",
+    "check_features",
+    "column_names",
     "canonical_keys",
     "detect_target_task",
     "detect_task_type",

@@ -614,6 +614,8 @@ pub struct Frame {
     pub columns: Vec<Column>,
     pub n_rows: usize,
     pub header_unit: String,
+    /// Whether the reader numbered columns in the absence of a header.
+    pub numbered: bool,
 }
 
 /// A row-major dense `f64` matrix (an assembled feature/variation block).
@@ -632,6 +634,7 @@ impl Frame {
             columns: vec![],
             n_rows: 0,
             header_unit: "text".into(),
+            numbered: false,
         }
     }
 
@@ -642,6 +645,7 @@ impl Frame {
             columns,
             n_rows,
             header_unit: header_unit.into(),
+            numbered: false,
         }
     }
 
@@ -866,6 +870,7 @@ impl Frame {
             columns,
             n_rows: self.n_rows,
             header_unit: self.header_unit.clone(),
+            numbered: self.numbered,
         }
     }
 
@@ -906,6 +911,7 @@ impl Frame {
             columns,
             n_rows: mask.iter().filter(|&&m| m).count(),
             header_unit: self.header_unit.clone(),
+            numbered: self.numbered,
         }
     }
 }

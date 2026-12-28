@@ -158,6 +158,7 @@ fn target(value: &Value) -> TargetTable {
         }
     }
     TargetTable {
+        numbered: false,
         matrix,
         headers,
         categorical,
