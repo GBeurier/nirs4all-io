@@ -1,0 +1,507 @@
+// SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
+use nirs4all_io_core::dataset_view::DatasetView;
+use serde_json::json;
+
+#[test]
+fn dataset_view_copies_follow_the_selected_originals() {
+    let mut data = DatasetView::default();
+    data.change(
+        "add_samples",
+        json!({"shapes":[[3,2]],"partition":["train","test","train"],"sample":["a","b","c"]}),
+    )
+    .unwrap();
+    data.change("add_metadata", json!({"columns":{"site":["A","B","A"]}}))
+        .unwrap();
+    data.change(
+        "augment_samples",
+        json!({"shapes":[[2,2]], "selector":{"site":"A"}, "augmentation":"noise"}),
+    )
+    .unwrap();
+    let rows = data
+        .ask("rows", &json!({"selector":{"sample":"c"}}))
+        .unwrap();
+    assert_eq!(rows["position"], json!([2, 4]));
+    assert_eq!(rows["origin"], json!(["c", "c"]));
+}
+
+fn wheat() -> DatasetView {
+    let mut d = DatasetView::default();
+    d.change(
+        "add_samples",
+        json!({"shapes":[[4,3]],"headers":[["1000","1010","1020"]],"units":["nm"]}),
+    )
+    .unwrap();
+    d.change("add_samples", json!({"shapes":[[2,3]],"partition":"test"}))
+        .unwrap();
+    d.change(
+        "add_targets",
+        json!({"columns":[[1.5,2.5,3.5,4.5,5.5,6.5]]}),
+    )
+    .unwrap();
+    d.change(
+        "add_metadata",
+        json!({"columns":{"site":["A","A","B","B","A","C"],"scan":[1,2,1,2,1,null]}}),
+    )
+    .unwrap();
+    d
+}
+
+#[test]
+fn selectors_intersect_in_row_order_but_requested_ids_keep_their_order() {
+    let d = wheat();
+    for (selector, expected) in [
+        (json!({"site":"A"}), vec![0, 1, 4]),
+        (json!({"site":["B","C"]}), vec![2, 3, 5]),
+        (json!({"site":"A","partition":"train"}), vec![0, 1]),
+        (json!({"sample":[4,1]}), vec![1, 4]),
+        (json!({"partition":"all"}), vec![0, 1, 2, 3, 4, 5]),
+        (json!({"partition":["test"]}), vec![4, 5]),
+        (json!({"scan":null}), vec![5]),
+        (json!({"site":"Z"}), vec![]),
+        (json!({}), vec![0, 1, 2, 3, 4, 5]),
+    ] {
+        assert_eq!(d.positions(&selector, true, false).unwrap(), expected);
+    }
+    assert_eq!(
+        d.indices("places", &json!({"sample":[4,1]})).unwrap(),
+        [4, 1]
+    );
+    for selector in [json!({"farm":1}), json!({"sample":[9]})] {
+        assert!(d.positions(&selector, true, false).is_err());
+    }
+}
+
+#[test]
+fn compare_tags_and_metadata_but_keep_text_literal() {
+    let mut d = wheat();
+    let values = json!([-0.5, 0.3, 0.5, 0.7, 0.9, null]);
+    d.change(
+        "set_tag",
+        json!({"name":"score","sample":[0,1,2,3,4,5],"values":values}),
+    )
+    .unwrap();
+    d.change(
+        "add_metadata_column",
+        json!({"column":"size","values":values}),
+    )
+    .unwrap();
+    for (wanted, expected) in [
+        (json!("> 0.5"), vec![3, 4]),
+        (json!(">=0.5"), vec![2, 3, 4]),
+        (json!("< 0"), vec![0]),
+        (json!("!= 0.5"), vec![0, 1, 3, 4]),
+        (json!("0.3..0.7"), vec![1, 2, 3]),
+        (json!("-1..0.3"), vec![0, 1]),
+        (json!("0.7.."), vec![3, 4]),
+        (json!("..-0.5"), vec![0]),
+        (json!([0.5, 0.9]), vec![2, 4]),
+    ] {
+        for col in ["size", "score"] {
+            assert_eq!(
+                d.positions(&json!({(col):wanted}), true, false).unwrap(),
+                expected
+            );
+        }
+    }
+    d.change(
+        "add_metadata_column",
+        json!({"column":"lot","values":["0..1","> 0.5","a","b","c","d"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        d.positions(&json!({"lot":"0..1"}), true, false).unwrap(),
+        [0]
+    );
+    assert_eq!(
+        d.positions(&json!({"lot":"> 0.5"}), true, false).unwrap(),
+        [1]
+    );
+}
+
+#[test]
+fn changes_to_tags_are_by_id_and_new_rows_are_unmarked() {
+    let mut d = wheat();
+    d.change(
+        "set_tag",
+        json!({"name":"outlier","sample":[0,5],"values":true}),
+    )
+    .unwrap();
+    d.change(
+        "set_tag",
+        json!({"name":"grade","sample":[1,2],"values":["a","b"]}),
+    )
+    .unwrap();
+    d.change("set_tag", json!({"name":"grade","sample":[],"values":true}))
+        .unwrap();
+    assert_eq!(
+        d.positions(&json!({"outlier":true,"partition":"test"}), true, false)
+            .unwrap(),
+        [5]
+    );
+    assert_eq!(
+        d.ask("summary", &json!({})).unwrap()["tags"],
+        json!(["outlier", "grade"])
+    );
+    for name in ["site", "sample", "grade"] {
+        assert!(d
+            .change("set_tag", json!({"name":name,"sample":[0,1],"values":[1]}))
+            .is_err());
+    }
+    d.change("add_samples", json!({"shapes":[[1,3]]})).unwrap();
+    assert_eq!(
+        d.ask("get_tag", &json!({"name":"grade"})).unwrap(),
+        json!([null, "a", "b", null, null, null, null])
+    );
+    assert!(d.ask("get_tag", &json!({"name":"absent"})).is_err());
+}
+
+#[test]
+fn refused_rows_do_not_change_any_source() {
+    let mut d = wheat();
+    let before = json!(d);
+    for options in [
+        json!({"shapes":[[1,4]]}),
+        json!({"shapes":[[1,3],[1,2]]}),
+        json!({"shapes":[[1,3]],"sample":[0]}),
+        json!({"shapes":[[2,3]],"partition":["train"]}),
+        json!({"shapes":[[1,3]],"headers":[["1","2"]]}),
+        json!({"shapes":[[1,3]],"headers":[["1020","1010","1000"]]}),
+        json!({"shapes":[[1,3]],"units":["inch"]}),
+    ] {
+        assert!(d.change("add_samples", options).is_err());
+        assert_eq!(json!(d), before);
+    }
+    for options in [
+        json!({"shapes":[[5,3]]}),
+        json!({"shapes":[[6,2]]}),
+        json!({"shapes":[[6,3]],"count":[1,1]}),
+    ] {
+        assert!(d.change("augment_samples", options).is_err());
+        assert_eq!(json!(d), before);
+    }
+}
+
+#[test]
+fn the_bands_and_signal_belong_to_one_source() {
+    let mut d = DatasetView::default();
+    d.change(
+        "add_samples",
+        json!({"shapes":[[1,2],[1,2]],"headers":[["1000","2000"],["fat","ash"]]}),
+    )
+    .unwrap();
+    assert_eq!(d.ask("bands", &json!({})).unwrap(), json!([1000., 2000.]));
+    assert!(d.ask("bands", &json!({"unit":"nm"})).is_err());
+    assert!(d.ask("bands", &json!({"src":1})).is_err());
+    d.change("declare", json!({"header_unit":"nm","signal_type":"%R"}))
+        .unwrap();
+    assert_eq!(
+        d.ask("bands", &json!({"unit":"cm-1"})).unwrap(),
+        json!([10000., 5000.])
+    );
+    let signal = d.ask("signal", &json!({"detect":true})).unwrap();
+    assert_eq!(signal["signal"], "reflectance%");
+    assert_eq!(signal["detect"], false);
+    assert_eq!(
+        d.ask("signal", &json!({"redetect":true})).unwrap()["detect"],
+        true
+    );
+    assert_eq!(d.ask("signal", &json!({"src":1})).unwrap()["detect"], true);
+}
+
+#[test]
+fn classes_of_test_rows_do_not_renumber_training_classes() {
+    let mut d = DatasetView::default();
+    d.change("add_samples", json!({"shapes":[[3,1]]})).unwrap();
+    d.change("add_targets", json!({"columns":[["oat","barley","oat"]]}))
+        .unwrap();
+    d.change("add_samples", json!({"shapes":[[2,1]],"partition":"test"}))
+        .unwrap();
+    d.change("add_targets", json!({"columns":[["barley","wheat"]]}))
+        .unwrap();
+    assert_eq!(
+        d.ask("y", &json!({})).unwrap(),
+        json!([[1.], [0.], [1.], [0.], [2.]])
+    );
+    assert_eq!(
+        d.ask("y", &json!({"selector":{"y":"raw","partition":"test"}}))
+            .unwrap(),
+        json!([["barley"], ["wheat"]])
+    );
+    assert_eq!(d.ask("summary", &json!({})).unwrap()["num_classes"], 3);
+    assert!(d
+        .change("declare", json!({"task_type":"regression"}))
+        .is_err());
+    assert!(!d.ask("summary", &json!({})).unwrap()["task_type_declared"]
+        .as_bool()
+        .unwrap());
+}
+
+#[test]
+fn task_and_class_count_follow_the_training_rows() {
+    for (values, task) in [
+        (json!([0.1, 0.25, 0.7, 0.9]), "regression"),
+        (json!([0, 1, 0, 1]), "binary"),
+        (json!([1, 2, 3, 1]), "multiclass"),
+    ] {
+        let mut d = DatasetView::default();
+        d.change("add_samples", json!({"shapes":[[4,1]]})).unwrap();
+        d.change("add_targets", json!({"columns":[values]}))
+            .unwrap();
+        assert_eq!(d.ask("summary", &json!({})).unwrap()["task_type"], task);
+        if task != "regression" {
+            d.change("declare", json!({"task_type":"classification"}))
+                .unwrap();
+            assert_eq!(d.ask("summary", &json!({})).unwrap()["task_type"], task);
+        }
+        d.change("declare", json!({"task_type":"regression"}))
+            .unwrap();
+        assert_eq!(
+            d.ask("summary", &json!({})).unwrap()["task_type"],
+            "regression"
+        );
+        assert!(d
+            .change("add_targets", json!({"columns":[[1],[2]]}))
+            .is_err());
+    }
+}
+
+#[test]
+fn targets_and_metadata_can_stop_between_partitions() {
+    let mut d = DatasetView::default();
+    d.change("add_samples", json!({"shapes":[[2,1]]})).unwrap();
+    d.change("declare", json!({"task_type":"regression"}))
+        .unwrap();
+    assert!(d
+        .change("add_targets", json!({"columns":[["cat","dog"]]}))
+        .is_err());
+    d.change("add_targets", json!({"columns":[[1.5]]})).unwrap();
+    d.change("add_metadata", json!({"columns":{"a":[1]}}))
+        .unwrap();
+    d.change("add_samples", json!({"shapes":[[2,1]],"partition":"test"}))
+        .unwrap();
+    assert!(d.ask("check_row_counts", &json!({})).is_err());
+    let answer = d.change("add_targets", json!({"columns":[[2.5]]})).unwrap();
+    assert!(answer["earlier"]
+        .as_str()
+        .unwrap()
+        .contains("partition 'train'"));
+    let answer = d
+        .change("add_metadata", json!({"columns":{"b":[2]}}))
+        .unwrap();
+    assert!(answer["warning"]
+        .as_str()
+        .unwrap()
+        .contains("partition 'train'"));
+    d.ask("check_row_counts", &json!({})).unwrap();
+    assert_eq!(
+        d.ask("metadata", &json!({})).unwrap(),
+        json!({"a":[1,null,null,null],"b":[null,2,null,null]})
+    );
+    assert_eq!(
+        d.ask("y", &json!({"selector":{"partition":"test"}}))
+            .unwrap(),
+        json!([])
+    );
+}
+
+#[test]
+fn metadata_numbers_use_the_classes_of_the_whole_column() {
+    let mut d = wheat();
+    let encoded = d
+        .ask("metadata_numeric", &json!({"column":"site"}))
+        .unwrap();
+    assert_eq!(
+        encoded,
+        json!({"values":[0,0,1,1,0,2],"how":{"method":"label","classes":["A","B","C"]}})
+    );
+    let encoded = d
+        .ask(
+            "metadata_numeric",
+            &json!({"column":"site","selector":{"partition":"test"},"method":"onehot"}),
+        )
+        .unwrap();
+    assert_eq!(encoded["values"], json!([[1, 0, 0], [0, 0, 1]]));
+    assert_eq!(
+        d.ask("metadata_numeric", &json!({"column":"scan"}))
+            .unwrap()["how"]["method"],
+        "numeric"
+    );
+    assert!(d
+        .ask(
+            "metadata_numeric",
+            &json!({"column":"scan","method":"hash"})
+        )
+        .is_err());
+    for options in [
+        json!({"column":"site","values":[0,0,0,0,0,0]}),
+        json!({"column":"w","values":[0]}),
+    ] {
+        assert!(d.change("add_metadata_column", options).is_err());
+    }
+    assert!(d
+        .change("update_metadata", json!({"column":"site","values":["X"]}))
+        .is_err());
+    d.change(
+        "update_metadata",
+        json!({"column":"site","values":["X","Y"],"selector":{"partition":"test"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        d.ask("metadata", &json!({})).unwrap()["site"],
+        json!(["A", "A", "B", "B", "X", "Y"])
+    );
+}
+
+#[test]
+fn repetition_groups_identities_and_effective_columns() {
+    let mut d = wheat();
+    d.change("declare", json!({"repetition":"site"})).unwrap();
+    let repetitions = d.ask("repetitions", &json!({})).unwrap();
+    assert_eq!(
+        repetitions["groups"],
+        json!([["A", [0, 1, 4]], ["B", [2, 3]], ["C", [5]]])
+    );
+    assert_eq!(repetitions["stats"]["mean"], 2.);
+    assert!((repetitions["stats"]["std"].as_f64().unwrap() - 0.8165).abs() < 0.0001);
+    assert_eq!(d.ask("summary", &json!({})).unwrap()["aggregate"], "site");
+    d.change(
+        "declare",
+        json!({"repetition":false,"identity":{"sample_id":"site","group_id":"scan"}}),
+    )
+    .unwrap();
+    let summary = d.ask("summary", &json!({})).unwrap();
+    assert_eq!(summary["repetition"], "site");
+    assert_eq!(summary["groups_column"], "scan");
+    assert_eq!(summary["partitions"], json!({"train":4,"test":2}));
+    for fields in [
+        json!({"identity":{"group_id":"farm"}}),
+        json!({"independent_unit_ids":"farm"}),
+        json!({"aggregate":{"method":"sum"}}),
+        json!({"aggregate":{"exclude_outliers":true,"threshold":0.5}}),
+    ] {
+        assert!(d.change("declare", fields).is_err());
+    }
+}
+
+#[test]
+fn folds_and_declarations_reach_the_record_but_tags_stay_local() {
+    let mut d = wheat();
+    d.change("declare",json!({"aggregate":{"column":"site","method":"median","exclude_outliers":true},"independent_unit_ids":"site"})).unwrap();
+    d.change("set_folds", json!({"folds":[[[0,1],[2,3]]]}))
+        .unwrap();
+    d.change(
+        "set_tag",
+        json!({"name":"marked","sample":[0,1],"values":true}),
+    )
+    .unwrap();
+    let item = d.declared().clone().record().unwrap().item;
+    assert_eq!(item["repetition"], "site");
+    assert_eq!(item["aggregate"]["method"], "median");
+    assert_eq!(
+        item["folds"][0]["validation_sample_ids"],
+        json!(["s2", "s3"])
+    );
+    assert!(item["dataset"]["dataset"]["metadata"]
+        .get("marked")
+        .is_none());
+}
+
+#[test]
+fn an_empty_dataset_has_no_task_or_folds() {
+    let d = DatasetView::default();
+    let info = d.ask("summary", &json!({})).unwrap();
+    assert_eq!(info["num_samples"], 0);
+    assert_eq!(info["n_sources"], 0);
+    assert!(info["task_type"].is_null());
+    assert_eq!(info["folds"], json!([]));
+    assert!(d.ask("bands", &json!({})).is_err());
+    assert!(d.ask("index_column", &json!({"name":"absent"})).is_err());
+    assert!(d.indices("y", &json!({"selector":{"y":"scaled"}})).is_err());
+}
+
+#[test]
+fn host_ids_survive_an_edit_and_match_the_record() {
+    use nirs4all_io_core::dataset_item::{declared_rows, editable_dataset};
+    use nirs4all_io_core::dataset_view::dataset_view;
+    for fields in [json!({}), json!({"metadata":{"sample_id":["oak","ash"]}})] {
+        let read = declared_rows(
+            fields.as_object().unwrap().clone(),
+            vec![vec![vec![Some(1.)], vec![Some(2.)]]],
+        )
+        .unwrap();
+        let item = editable_dataset(read).unwrap().item;
+        let ids = &item["dataset"]["dataset"]["sample_ids"];
+        let changed=dataset_view(json!({"view":item["view"],"change":"set_tag","options":{"name":"keep","sample":ids,"values":true}})).unwrap();
+        let rows = dataset_view(
+            json!({"view":changed["view"],"ask":"rows","options":{"selector":{"keep":true}}}),
+        )
+        .unwrap();
+        assert_eq!(&rows["answer"]["sample"], ids);
+        assert!(!changed["view"].as_str().unwrap().contains("matrices"));
+    }
+}
+
+#[test]
+fn a_change_to_one_aggregate_setting_keeps_the_others() {
+    let mut d = wheat();
+    for fields in [
+        json!({"column":"site"}),
+        json!({"method":"median"}),
+        json!({"exclude_outliers":true}),
+    ] {
+        d.change("declare", json!({"aggregate_fields":fields}))
+            .unwrap();
+    }
+    let summary = d.ask("summary", &json!({})).unwrap();
+    assert_eq!(
+        summary["settings"]["aggregate"],
+        json!({"column":"site","method":"median","exclude_outliers":true})
+    );
+    assert_eq!(summary["repetition"], "site");
+    d.change("declare", json!({"aggregate_fields":{"method":null}}))
+        .unwrap();
+    assert!(d.ask("summary", &json!({})).unwrap()["settings"]["aggregate"]["method"].is_null());
+    assert!(d
+        .change("declare", json!({"aggregate_fields":{"method":"sum"}}))
+        .is_err());
+    assert!(d.change("declare", json!({"repetition":"farm"})).unwrap()["warning"].is_string());
+}
+
+#[test]
+fn each_copy_has_its_own_marks_and_the_values_of_its_original() {
+    let mut d = wheat();
+    let ids=d.change("augment_samples",json!({"shapes":[[3,3]],"selector":{"sample":[0,1]},"augmentation":"noise","count":[1,2]})).unwrap();
+    assert_eq!(ids, json!([6, 7, 8]));
+    d.change(
+        "set_tag",
+        json!({"name":"marked","sample":[7],"values":true}),
+    )
+    .unwrap();
+    assert_eq!(
+        d.ask(
+            "index_column",
+            &json!({"name":"origin","selector":{"marked":true}})
+        )
+        .unwrap(),
+        json!([1])
+    );
+    assert_eq!(
+        d.indices("metadata", &json!({"selector":{"partition":"train"}}))
+            .unwrap(),
+        [0, 1, 2, 3, 0, 1, 1]
+    );
+    assert_eq!(
+        d.indices("x", &json!({"include_augmented":false})).unwrap(),
+        [0, 1, 2, 3, 4, 5]
+    );
+    assert!(d.change("add_samples", json!({"shapes":[[1,3]]})).is_err());
+    let record = d.declared().clone().record().unwrap().item;
+    assert_eq!(
+        record["dataset"]["copy_of"],
+        json!([null, null, null, null, null, null, "s0", "s1", "s1"])
+    );
+    assert_eq!(
+        record["dataset"]["dataset"]["y"]["values"],
+        json!([1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 1.5, 2.5, 2.5])
+    );
+}

@@ -2,6 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
+- `DatasetView` selects positions, edits rows and reports the settings that apply to a dataset while the host keeps the spectra.
+
 - Selecting rows keeps their original positions and row numbers aligned with the spectra, including across sources.
 - Repeated `sample_id` values in metadata keep scans of the same specimen together in folds, scores and calibration. Explicit `sample_ids` take precedence.
 - Text targets such as `"01"` stay text in arrays and NumPy files. In Python a rectangular list of numeric rows is a single matrix.
