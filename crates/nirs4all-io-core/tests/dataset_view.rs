@@ -161,6 +161,8 @@ fn refused_rows_do_not_change_any_source() {
     let mut d = wheat();
     let before = json!(d);
     for options in [
+        json!({"shapes":[[1,3]],"group":[1]}),
+        json!({"shapes":[[1,3]],"feature_names":["x","y","z"],"wavelengths":[1,2,3]}),
         json!({"shapes":[[1,4]]}),
         json!({"shapes":[[1,3],[1,2]]}),
         json!({"shapes":[[1,3]],"sample":[0]}),
@@ -923,4 +925,31 @@ fn declaration_sources_match_even_when_their_names_are_numbered() {
         train["dataset"]["sources"][0]["array"]["values"][1],
         json!([10.])
     );
+}
+
+#[test]
+fn selectors_give_a_callback_only_the_cells_with_values() {
+    let mut d = wheat();
+    let cells = |d: &DatasetView, name| d.ask("selector_cells", &json!({"name":name})).unwrap();
+    assert_eq!(cells(&d, "scan")["positions"], json!([0, 1, 2, 3, 4]));
+    d.change(
+        "set_tag",
+        json!({"name":"flag","sample":[0,1],"values":[true,false]}),
+    )
+    .unwrap();
+    assert_eq!(cells(&d, "flag")["values"], json!([true, false]));
+    assert_eq!(cells(&d, "partition")["values"][4], "test");
+}
+
+#[test]
+fn a_view_accepts_the_short_and_long_task_names() {
+    for (alias, name) in [
+        ("reg", "regression"),
+        ("binary_classification", "binary"),
+        ("multiclass_classification", "multiclass"),
+    ] {
+        let mut d = wheat();
+        d.change("declare", json!({"task_type":alias})).unwrap();
+        assert_eq!(d.ask("summary", &json!({})).unwrap()["task_type"], name);
+    }
 }

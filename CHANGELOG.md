@@ -2,6 +2,7 @@
 
 ## [0.8.0] - Unreleased
 
+- Dataset records keep measured numbers beside class labels and store booleans as 0 or 1. Numeric table headings give wavelengths in nm. Creation and append check names and exact sample IDs.
 - IO reads YAML configurations and fold files for Python too. Dataset names keep leading zeros, repeated YAML keys are refused and `skiprows: 01` skips one row.
 
 - Dataset selectors and folds use the sample names in metadata. Added targets and test rows follow column names, including their missing values. Reading targets refuses extra rows.
