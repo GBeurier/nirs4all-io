@@ -54,6 +54,33 @@ pub fn rows_of_shapes(
     mut rows: Map<String, Value>,
     shapes: &[(usize, usize)],
 ) -> Result<DatasetRows> {
+    let wavelengths = rows.remove("wavelengths").filter(|v| !v.is_null());
+    let names = rows.remove("feature_names").filter(|v| !v.is_null());
+    if wavelengths.is_some() && names.is_some() {
+        return Err("Give `wavelengths` or `feature_names`.".into());
+    }
+    let unit = rows.remove("unit").unwrap_or(json!("nm"));
+    let headers = wavelengths.as_ref().or(names.as_ref());
+    let per_source = |values: &Value| {
+        if values
+            .as_array()
+            .is_some_and(|items| items.len() != shapes.len())
+        {
+            return Err(format!(
+                "{} sources need one list of names or one unit each",
+                shapes.len()
+            ));
+        }
+        Ok(())
+    };
+    let nested = headers.is_some_and(|v| {
+        v.get(0)
+            .is_some_and(|first| first.is_array() || first.is_null())
+    });
+    if let Some(labels) = headers.filter(|_| nested) {
+        per_source(labels)?;
+    }
+    per_source(&unit)?;
     let sources = rows.entry("sources").or_insert(Value::Null);
     if sources.is_null() {
         *sources = shapes.iter().map(|_| json!({})).collect();
@@ -69,6 +96,25 @@ pub fn rows_of_shapes(
     for (number, (source, shape)) in sources.iter_mut().zip(shapes).enumerate() {
         let source = source.as_object_mut();
         let source = source.ok_or("a source is an object with its `name` and its `headers`")?;
+        let columns = source.remove("columns").filter(|v| !v.is_null());
+        let given = headers.map(|values| if nested { &values[number] } else { values });
+        if let Some(labels) = given.filter(|v| !v.is_null()) {
+            source.insert("headers".into(), labels.clone());
+            if wavelengths.is_some() {
+                source.insert("unit".into(), unit.get(number).unwrap_or(&unit).clone());
+            }
+        } else if let Some(columns) = columns {
+            let labels: Vec<String> = columns
+                .as_array()
+                .ok_or("Give the column names as a list")?
+                .iter()
+                .map(crate::pyfmt::py_str_scalar)
+                .collect();
+            if crate::bands::band_positions(&labels).is_some() {
+                source.insert("unit".into(), json!("nm"));
+            }
+            source.insert("headers".into(), json!(labels));
+        }
         let headers = source.get("headers").and_then(Value::as_array);
         if let Some(headers) = headers.filter(|headers| headers.len() != shape.1) {
             return Err(format!(
@@ -124,7 +170,10 @@ pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result
     if declared.is_empty() {
         return Ok(());
     }
-    if declared.contains_key("sources") {
+    if ["sources", "wavelengths", "feature_names"]
+        .iter()
+        .any(|key| declared.contains_key(*key))
+    {
         return Err(
             "the files give the `sources`: write the names and the units in the configuration"
                 .into(),

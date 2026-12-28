@@ -189,3 +189,100 @@ fn a_refusal_names_what_is_wrong() {
         assert!(found.contains(expected), "{found}");
     }
 }
+
+#[test]
+fn measured_targets_keep_their_values_beside_classes() {
+    let rows = json!({"targets": [[2.5, 1.25, 4.0], ["z", "a", null]]});
+    let made = data(rows, json!([X]));
+    assert_eq!(made["y"]["dtype"], "object");
+    assert_eq!(
+        made["y"]["values"],
+        json!([[2.5, "z"], [1.25, "a"], [4.0, ""]])
+    );
+    let view = crate::dataset_view::DatasetView::new(
+        serde_json::from_value(json!({
+            "sources":[{"shape":[3,2]}],"targets":[[2.5,1.25,4.0],["z","a",null]]
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+    .0;
+    assert_eq!(
+        view.ask("y", &json!({})).unwrap(),
+        json!([[2.5, 1.0], [1.25, 0.0], [4.0, null]])
+    );
+    assert_eq!(made["target_mask"]["values"][2], json!([true, false]));
+}
+
+#[test]
+fn sample_names_need_exact_whole_numbers_or_text() {
+    for id in [json!(2.5), json!(true), json!(9007199254740992.0)] {
+        let rows = json!({"sample_ids": [id, 1, "two"]});
+        assert!(read(rows, json!([X])).unwrap_err().contains("sample_ids"));
+    }
+    let rows = json!({"sample_ids": [9007199254740993_u64, 1.0, "two"]});
+    assert_eq!(
+        data(rows, json!([X]))["sample_ids"],
+        json!(["9007199254740993", "1", "two"])
+    );
+}
+
+#[test]
+fn table_columns_and_explicit_names_describe_the_same_bands() {
+    let source = |rows| data(rows, json!([X]))["sources"][0].take();
+    let table = json!({"sources":[{"columns":["1200","1300"]}]});
+    assert_eq!(
+        source(table.clone()),
+        source(json!({"wavelengths":[1200,1300]}))
+    );
+    let mut renamed = table.clone();
+    renamed["feature_names"] = json!(["low", "high"]);
+    assert_eq!(source(renamed)["feature_names"], json!(["low", "high"]));
+    let mut both = table;
+    both["feature_names"] = json!(["low", "high"]);
+    both["wavelengths"] = json!([1200, 1300]);
+    assert!(read(both, json!([X]))
+        .unwrap_err()
+        .contains("feature_names"));
+    let rows = json!({"wavelengths":[[1200,1300],["fat","ash"]],"unit":["nm",null]});
+    let sources = data(rows, json!([X, X]))["sources"].take();
+    assert_eq!(sources[0]["axis_units"]["feature"], "nm");
+    assert_eq!(sources[1]["feature_names"], json!(["fat", "ash"]));
+}
+
+#[test]
+fn one_group_name_still_names_a_column() {
+    let groups = |given| {
+        data(
+            json!({"metadata":{"lot":["A"]},"groups":given}),
+            json!([[[1]]]),
+        )["groups"]["values"]
+            .take()
+    };
+    assert_eq!(groups(json!("lot")), json!(["A"]));
+    assert_eq!(groups(json!(["lot"])), json!(["lot"]));
+}
+
+#[test]
+fn current_names_must_cover_the_sources() {
+    let rows = serde_json::from_value(json!({"sources":[{"shape":[3,2]}]})).unwrap();
+    let mut view = crate::dataset_view::DatasetView::new(rows).unwrap().0;
+    let more = json!({"shapes":[[1,2]], "current_names":["left","right"]});
+    assert!(view
+        .change("add_samples", more)
+        .unwrap_err()
+        .contains("one name"));
+}
+
+#[test]
+fn an_unnamed_row_does_not_repeat_an_integer_name() {
+    let rows = serde_json::from_value(
+        json!({"sources":[{"shape":[2,1]}],"sample_ids":[9007199254740993_u64,2]}),
+    )
+    .unwrap();
+    let mut view = crate::dataset_view::DatasetView::new(rows).unwrap().0;
+    let added = view
+        .change("add_samples", json!({"shapes":[[1,1]]}))
+        .unwrap();
+    assert_eq!(added["sample"], json!(["s2"]));
+}
