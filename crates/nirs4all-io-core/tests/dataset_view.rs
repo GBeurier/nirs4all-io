@@ -1048,10 +1048,34 @@ fn dataset_view_edits_keep_the_labels_of_existing_rows() {
             json!({"column":"scan","selector":{"sample":2},"values":[9]}),
         )
         .unwrap();
-    assert_eq!(
-        numeric.ask("repetitions", &json!({})).unwrap()["groups"],
-        groups
-    );
+    let corrected = numeric.ask("repetitions", &json!({})).unwrap()["groups"].clone();
+    assert_eq!(corrected[0], json!([1, [0, 4]]));
+    assert_eq!(corrected[2], json!([9, [2]]));
+    // Later rows can turn whole numbers into decimal ones: 1 and 1.0 name one sample.
+    let rows = |shapes: &[[usize; 2]]| json!({ "shapes": shapes });
+    let mut counted = DatasetView::default();
+    let mut scan = |rows: Value, ids: Value| {
+        let told = counted.change("add_samples", rows).unwrap();
+        counted
+            .change("add_metadata", json!({"columns":{"sample_id":ids}}))
+            .unwrap();
+        told["warning"].clone()
+    };
+    scan(rows(&[[4, 2]]), json!([1, 2, 1, 2]));
+    assert_eq!(scan(rows(&[[2, 2]]), json!([1.0, 2.5])), Value::Null);
+    let groups = counted.ask("repetitions", &json!({})).unwrap()["groups"].clone();
+    assert_eq!(groups, json!([[1.0, [0, 2, 4]], [2.0, [1, 3]], [2.5, [5]]]));
+    // Without a declared column nobody knows the sample of a new scan.
+    counted
+        .change("declare", json!({"name":"counted"}))
+        .unwrap();
+    let made = record(&counted);
+    let full = with_values(&made);
+    let options = json!({"record":full,"metadata":{"pear":["a","b","a","b","a","c"]}});
+    let mut lost = reopen(&counted.ask("selected_record", &options).unwrap());
+    let told = lost.change("add_samples", rows(&[[1, 2]])).unwrap();
+    let told = told["warning"].as_str().unwrap();
+    assert!(told.contains("Declare `repetition`"), "{told}");
     let fruit = json!(["a", "b", "c", "d", "a", "b", "c", "d"]);
     let scans = json!(["A", "B", "C", "D", "E", "F", "G", "H"]);
     let lots = json!(["p", "p", "q", "q", "p", "p", "q", "q"]);
@@ -1194,6 +1218,26 @@ fn dataset_view_edits_keep_the_labels_of_existing_rows() {
                     ]);
                     let mut expected = before.clone();
                     expected["dataset"]["metadata"] = changed["dataset"]["metadata"].clone();
+                    // A corrected column names its samples, units and groups again.
+                    let parent = |i: usize| {
+                        let ids = ids.as_array().unwrap();
+                        ids.iter().position(|id| before["copy_of"][i] == *id)
+                    };
+                    let labels = (0..n).map(|i| lots[parent(i).unwrap_or(i)].clone());
+                    let labels = json!(labels.collect::<Vec<_>>());
+                    let identity = &fields["identity"];
+                    let scans_only = fields.get("sample_ids").is_none() && column == "sample_id";
+                    if [&fields["repetition"], &identity["sample_id"]].contains(&&json!(column))
+                        || scans_only
+                    {
+                        expected["origin_ids"] = labels.clone();
+                    }
+                    if fields["independent_unit_ids"] == *column {
+                        expected["dataset"]["independent_unit_ids"] = labels.clone();
+                    }
+                    if [&fields["groups"], &identity["group_id"]].contains(&&json!(column)) {
+                        expected["dataset"]["groups"]["values"] = labels;
+                    }
                     assert_eq!(changed, expected, "{column} {fields}");
                 }
                 let changed = edit(&[("declare", json!({"repetition":"lot","groups":"lot"}))]);

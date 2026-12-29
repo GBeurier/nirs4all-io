@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
-use crate::public_dataset::{name_samples, row_numbers, DECLARED_COLUMNS, NUMBERED};
+use crate::public_dataset::{metadata_text, name_samples, row_numbers, DECLARED_COLUMNS, NUMBERED};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::targets::{read_targets, ReadTargets, TargetColumn};
@@ -275,10 +275,11 @@ pub fn block_labels(
     partitions: &[&str],
     alone: Option<&[String]>,
 ) -> (Vec<String>, Option<String>) {
-    let label = |(row, cell): (usize, &Value)| match (cell, alone) {
-        (Value::Null, Some(names)) => format!("{} without {name}", names[row]),
-        (Value::Null, None) => format!("{} rows without {name}", partitions[row]),
-        _ => py_str_scalar(cell),
+    let label = |(row, cell): (usize, &Value)| {
+        metadata_text(cell).unwrap_or_else(|| match alone {
+            Some(names) => format!("{} without {name}", names[row]),
+            None => format!("{} rows without {name}", partitions[row]),
+        })
     };
     let labels = cells.iter().enumerate().map(label).collect();
     let training = cells.iter().zip(partitions);
@@ -940,6 +941,20 @@ impl DatasetRows {
                 json!({"dtype": "float64", "shape": [ids.len(), columns], "values": null});
         }
         sources
+    }
+
+    /// A corrected column names its samples, units and groups again.
+    pub(crate) fn forget_labels(&mut self, column: &str) {
+        let names = |declared: Option<&String>| declared.is_some_and(|name| name == column);
+        if names(self.sample_column()) || names(self.identity.sample_id.as_ref()) {
+            self.origin_ids = None;
+        }
+        if names(self.independent_unit_ids.as_ref()) {
+            self.unit_ids = None;
+        }
+        if names(self.group_column()) {
+            self.group_ids = None;
+        }
     }
 
     /// Keep the labels before `start`. A new declaration clears just its own labels.

@@ -476,7 +476,9 @@ impl DatasetView {
             let labels = self.rows.origin_ids.as_deref().unwrap_or_default();
             for (i, key) in labels.iter().take(self.originals()).enumerate() {
                 let (_, rows) = groups.entry(key).or_insert_with(|| {
-                    let cell = cells.get(i).filter(|v| py_str_scalar(v) == *key);
+                    let cell = cells
+                        .get(i)
+                        .filter(|v| metadata_text(v).as_ref() == Some(key));
                     (cell.cloned().unwrap_or_else(|| json!(key)), Vec::new())
                 });
                 rows.push(i);
@@ -985,6 +987,11 @@ impl DatasetView {
             self.name_rows()?;
         }
         self.labels(self.originals().min(start))?;
+        let labels = self.rows.origin_ids.iter().flatten().take(start);
+        let known = labels.clone().collect::<HashSet<_>>().len();
+        if !copies && known < start.min(labels.count()) && self.rows.sample_column().is_none() {
+            warnings.push("No metadata column says which scans are of one sample, so each new row is a sample of its own. Declare `repetition` with the name of that column first.".into());
+        }
         let new = (start..start + count)
             .map(|i| self.id(i))
             .collect::<Vec<_>>();
@@ -1116,6 +1123,8 @@ impl DatasetView {
             cells
         };
         self.set_column(name.into(), cells);
+        self.rows.forget_labels(name);
+        self.labels(self.originals())?;
         Ok(json!({"column":self.rows.metadata[name],"position":positions}))
     }
 
