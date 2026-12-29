@@ -541,6 +541,12 @@ fn folds_have_the_names_of_the_record() {
             {"fold_id": "fold1", "train_sample_ids": ["s2"], "validation_sample_ids": ["s0"]},
         ])
     );
+    let left = "1 of 3 folds attached to the dataset have no validation rows and are left out.";
+    assert!(
+        read.warnings.iter().any(|warning| warning == left),
+        "{:?}",
+        read.warnings
+    );
     let named = folds(json!([[["a"], ["b"]]]), json!(["a", "b", "c"])).unwrap();
     assert_eq!(
         named.item["folds"][0]["validation_sample_ids"],

@@ -43,6 +43,15 @@ pub fn parse_fold_str(text: &str, fmt: &str) -> Result<Vec<Fold>, SpecError> {
     Ok(folds)
 }
 
+/// A CSV value without its spaces and quotes: `, "x"` keeps both in the csv crate.
+fn cell(value: &str) -> String {
+    let value = value.trim();
+    let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+    inner.unwrap_or(value).trim().to_string()
+}
+
+const SAMPLE_COLUMNS: [&str; 4] = ["sample_id", "id", "index", "sample"];
+
 fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(false)
@@ -50,13 +59,13 @@ fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
         .from_reader(text.as_bytes());
     let mut records = rdr.records();
     let headers: Vec<String> = match records.next() {
-        Some(Ok(r)) => r.iter().map(|name| name.trim().to_string()).collect(),
+        Some(Ok(r)) => r.iter().map(cell).collect(),
         Some(Err(e)) => return Err(SpecError::new(format!("fold CSV: {e}"))),
         None => return Ok(vec![]),
     };
     let rows: Vec<Vec<String>> = records
         .map(|r| {
-            r.map(|r| r.iter().map(str::to_string).collect())
+            r.map(|r| r.iter().map(cell).collect())
                 .map_err(|e| SpecError::new(format!("fold CSV: {e}")))
         })
         .collect::<Result<_, _>>()?;
@@ -71,8 +80,18 @@ fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
     }
     let lower: Vec<String> = headers.iter().map(|h| h.to_lowercase()).collect();
     if headers.iter().all(|h| h.starts_with("fold_")) {
-        csv_nirs4all(&headers, &rows)
-    } else if lower.iter().any(|h| h == "fold") {
+        return csv_nirs4all(&headers, &rows);
+    }
+    let fold = lower.iter().any(|h| h == "fold");
+    let sample = lower.iter().any(|h| SAMPLE_COLUMNS.contains(&h.as_str()));
+    // One of the two columns under another name would give folds by row position.
+    if fold != sample && headers.len() > 1 {
+        return Err(SpecError::new(format!(
+            "a fold CSV with one row for each sample needs the columns fold and sample_id; it has {}",
+            headers.join(", ")
+        )));
+    }
+    if fold {
         csv_assignment(&headers, &rows)
     } else {
         csv_nirs4all(&headers, &rows)
@@ -112,7 +131,7 @@ fn csv_nirs4all(headers: &[String], rows: &[Vec<String>]) -> Result<Vec<Fold>, S
 fn csv_assignment(headers: &[String], rows: &[Vec<String>]) -> Result<Vec<Fold>, SpecError> {
     let lower: Vec<String> = headers.iter().map(|h| h.to_lowercase()).collect();
     let fold_col = lower.iter().position(|h| h == "fold").unwrap();
-    let sample_col = ["sample_id", "id", "index", "sample"]
+    let sample_col = SAMPLE_COLUMNS
         .iter()
         .find_map(|c| lower.iter().position(|h| h == c));
     let mut fold_to_samples: std::collections::BTreeMap<i64, Vec<i64>> =
@@ -172,7 +191,10 @@ pub(crate) fn parse_json(data: &Value) -> Result<Vec<Fold>, SpecError> {
             let m = obj.as_object().ok_or_else(|| {
                 SpecError::new("each fold entry must be a mapping with 'train' and 'val'/'test'")
             })?;
-            let sides = m.get("train").zip(m.get("val").or_else(|| m.get("test")));
+            let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
+            let val = m.get("val").filter(|val| !empty(val));
+            let held = val.or_else(|| m.get("test")).or_else(|| m.get("val"));
+            let sides = m.get("train").zip(held);
             let (train, val) = sides.ok_or_else(|| {
                 let keys = m.keys().map(|key| format!("'{key}'")).collect::<Vec<_>>();
                 SpecError::new(format!(
@@ -271,6 +293,19 @@ mod tests {
         assert_eq!(parse_fold_str(text, "csv").unwrap(), expected);
         let text = format!("\u{feff}{text}");
         assert_eq!(parse_fold_str(&text, "csv").unwrap(), expected);
+        let text = "\"fold\", \"sample_id\"\n0, \"0\"\n0, 2\n1, 1\n1, 3\n";
+        assert_eq!(parse_fold_str(text, "csv").unwrap(), expected);
+    }
+
+    #[test]
+    fn csv_rows_of_samples_need_both_columns() {
+        for text in ["fold_id,sample_id\n0,2\n1,1\n", "fold,site\n0,2\n1,1\n"] {
+            let error = parse_fold_str(text, "csv").unwrap_err().to_string();
+            assert!(
+                error.contains("needs the columns fold and sample_id"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -293,6 +328,10 @@ mod tests {
     fn json_test_is_another_name_of_val() {
         let folds = parse_fold_str(r#"[{"train":[0,1],"test":[2]}]"#, "json").unwrap();
         assert_eq!(folds, vec![(vec![0, 1], vec![2])]);
+        for val in ["[]", "null"] {
+            let text = format!(r#"[{{"train":[0,1],"val":{val},"test":[2]}}]"#);
+            assert_eq!(parse_fold_str(&text, "json").unwrap(), folds);
+        }
     }
 
     #[test]

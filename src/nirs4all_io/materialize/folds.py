@@ -46,9 +46,12 @@ def _parse_fold_file(path: Path, fmt: str) -> list[Fold]:
     raise SpecError(f"unsupported fold-file format: {fmt!r}")
 
 
+_SAMPLE_COLUMNS = ("sample_id", "id", "index", "sample")
+
+
 def _parse_csv(path: Path) -> list[Fold]:
     with path.open(newline="", encoding="utf-8-sig") as fh:
-        reader = csv.reader(fh, strict=True)
+        reader = csv.reader(fh, strict=True, skipinitialspace=True)
         headers = [name.strip() for name in next(reader, [])]
         rows = list(reader)
     for row in rows:
@@ -56,9 +59,11 @@ def _parse_csv(path: Path) -> list[Fold]:
             raise SpecError(f"a row of the fold CSV has {len(row)} values for {len(headers)} columns: {','.join(row)}")
     if all(h.startswith("fold_") for h in headers):
         return _csv_nirs4all(headers, rows)
-    if "fold" in [h.lower() for h in headers]:
-        return _csv_assignment(headers, rows)
-    return _csv_nirs4all(headers, rows)
+    lower = {h.lower() for h in headers}
+    fold, sample = "fold" in lower, not lower.isdisjoint(_SAMPLE_COLUMNS)
+    if fold != sample and len(headers) > 1:
+        raise SpecError(f"a fold CSV with one row for each sample needs the columns fold and sample_id; it has {', '.join(headers)}")
+    return _csv_assignment(headers, rows) if fold else _csv_nirs4all(headers, rows)
 
 
 def _csv_nirs4all(headers: list[str], rows: list[list[str]]) -> list[Fold]:
@@ -78,7 +83,7 @@ def _csv_nirs4all(headers: list[str], rows: list[list[str]]) -> list[Fold]:
 def _csv_assignment(headers: list[str], rows: list[list[str]]) -> list[Fold]:
     lower = [h.lower() for h in headers]
     fold_col = lower.index("fold")
-    sample_col = next((lower.index(c) for c in ("sample_id", "id", "index", "sample") if c in lower), None)
+    sample_col = next((lower.index(c) for c in _SAMPLE_COLUMNS if c in lower), None)
     fold_to_samples: dict[int, list[int]] = {}
     for row_idx, row in enumerate(rows):
         fold_value = int(row[fold_col].strip())
@@ -95,7 +100,7 @@ def _parse_json(data: object) -> list[Fold]:
     for obj in data:
         if not isinstance(obj, dict):
             raise SpecError("each fold entry must be a mapping with 'train' and 'val'/'test'")
-        side = "val" if "val" in obj else "test"
+        side = "val" if obj.get("val") or "test" not in obj else "test"
         if "train" not in obj or side not in obj:
             keys = ", ".join(f"'{key}'" for key in obj)
             raise SpecError(f"a fold needs 'train' and 'val' (or 'test'); this one has {keys}")

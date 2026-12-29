@@ -1186,6 +1186,13 @@ impl DatasetRows {
         }
         let origins = take(origins, &rows);
         let folds = self.write_folds(&rows, &ids, numbered)?;
+        let (count, kept) = (self.folds.len(), folds.len());
+        if kept < count {
+            warnings.push(format!(
+                "{} of {count} folds attached to the dataset have no validation rows and are left out.",
+                count - kept
+            ));
+        }
         let fold_ids = match &self.fold_ids {
             Some(labels) => take(labels, &rows),
             None => vec![None; ids.len()],
