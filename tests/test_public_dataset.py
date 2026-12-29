@@ -92,6 +92,7 @@ def test_metadata_columns_match_the_shared_record_and_package() -> None:
     blocks = matrix_dataset_package(record, "spectra").to_assembled().blocks
     for partition, columns in shared["package_columns"].items():
         frame = blocks[partition].metadata
+        assert frame is not None
         for name, cells in columns.items():
             assert [None if cell is None or cell != cell else cell for cell in frame[name]] == cells
         assert [name for name in frame if name in columns] == sorted(columns)

@@ -61,7 +61,7 @@ def multimodal_runtime_input(value: Any) -> dict[str, Any]:
     plan = {"id": f"plan.{cohort.name}", "steps": steps, "output_representation": "feature_block_set", "issues": []}
     rows = []
     for i, sample_id in enumerate(cohort.sample_ids):
-        metadata: dict[str, str | None] = {"input_origin_id": ds.origin_ids[i]}
+        metadata: dict[str, str | float | bool | None] = {"input_origin_id": ds.origin_ids[i]}
         if cohort.independent_unit_ids is not None:
             metadata["independent_unit_id"] = cohort.independent_unit_ids[i]
         if cohort.repetition_ids is not None:

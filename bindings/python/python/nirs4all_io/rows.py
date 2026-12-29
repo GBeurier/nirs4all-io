@@ -14,8 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from ._native import check_infinite, domain_names
-from ._native import class_labels, dataset_record, header_unit, place_rows, prediction_names, sample_column
+from ._native import check_infinite, class_labels, dataset_record, domain_names, header_unit, place_rows, prediction_names, sample_column
 from .multimodal import metadata_cells
 from .targets import target_cells
 

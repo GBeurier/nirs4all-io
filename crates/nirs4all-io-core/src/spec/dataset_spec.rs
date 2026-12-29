@@ -178,7 +178,7 @@ impl NaConfig {
             policy,
             fill_method,
             fill_value: fill.get("fill_value").cloned().unwrap_or(Value::Null),
-            fill_per_column: bool_default(&fill, "per_column", true)?,
+            fill_per_column: bool_default(fill, "per_column", true)?,
         })
     }
 

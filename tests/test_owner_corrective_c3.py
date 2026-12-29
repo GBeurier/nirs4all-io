@@ -219,6 +219,7 @@ def test_classification_is_fixed_over_original_rows_and_survivors_keep_their_typ
     _same(values, held)
     if role == "id":
         selected = [next(iter(package.partitions.values())).source_ids[0]]
+        assert ids is not None
         _same(ids, package.executed_projection(selected).identity.sample_ids)
 
 

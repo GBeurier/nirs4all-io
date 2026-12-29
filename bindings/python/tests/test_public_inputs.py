@@ -403,7 +403,7 @@ def test_source_memory_declared_spec_keeps_four_partitions_ids_and_folds(package
     assert len(ds.metadata) == len(ds.targets) == 1
     assert ds.metadata[0]["sid"].tolist() == [part + suffix for part in ["train", "val", "test", "predict"] for suffix in ["0", "1"]]
     np.testing.assert_equal(ds.targets[0].reshape(-1), [.25, np.nan, 20.25, np.nan, 10.25, np.nan, 30.25, np.nan])
-    for index, (part, values) in enumerate(ds.samples):
+    for index, (_, values) in enumerate(ds.samples):
         assert values.dtype == np.float64 and values[0, 0] == 1 + 10 * [0, 2, 1, 3][index]
         assert np.signbit(values[0, 1]) and np.isnan(values[1, 1])
     assert ds.targets[0].dtype == np.float64

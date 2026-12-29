@@ -14,6 +14,7 @@ def test_packed_source_identity():
 
 def test_python_nonfinite_content_cannot_become_json_null():
     import pytest
+
     from nirs4all_io import DataProvider
 
     with pytest.raises(ValueError, match="finite"):

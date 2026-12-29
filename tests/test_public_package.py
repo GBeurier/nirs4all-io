@@ -178,7 +178,7 @@ def test_text_classes_share_one_codebook_and_the_package_bytes_of_rust() -> None
     fixture = json.loads((Path(__file__).parent / "fixtures" / "public-text-classes.json").read_text(encoding="utf-8"))
     package, _ = nio.masked_matrix_dataset_package(fixture["record"], "nir")
     for name, block in package.to_assembled().blocks.items():
-        assert block.y_categorical == {"cereal": {"categories": fixture["classes"]}}
+        assert block.y is not None and block.y_categorical == {"cereal": {"categories": fixture["classes"]}}
         assert [None if np.isnan(code) else int(code) for code in block.y[:, 0]] == fixture["codes"][name]
     assert package.manifest().root == fixture["manifest_root"]
     assert _digests(package)[0].target_content_fingerprint == fixture["target_content_fingerprint"]
@@ -209,7 +209,7 @@ def test_each_text_target_has_its_own_codebook_and_numbers_as_text_stay_text() -
     package, _ = nio.masked_matrix_dataset_package(_dataset(y=y, target_names=["n", "l"], task_type="classification"), "nir")
     block = package.to_assembled().blocks["train"]
     assert block.y_categorical == {"n": {"categories": ["1", "10", "2"]}, "l": {"categories": ["a", "b", "c"]}}
-    assert block.y.tolist() == [[1, 1], [2, 0], [0, 1]]
+    assert block.y is not None and block.y.tolist() == [[1, 1], [2, 0], [0, 1]]
 
 
 def test_unsupported_public_shapes_and_types_refuse() -> None:

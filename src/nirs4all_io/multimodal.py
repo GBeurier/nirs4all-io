@@ -742,8 +742,8 @@ class MultimodalDataset:
         return self._repetition_ids
 
     @property
-    def metadata(self) -> Mapping[str, tuple[str | None, ...]] | None:
-        """Named text columns in the order of the sample IDs."""
+    def metadata(self) -> Mapping[str, tuple[str | float | bool | None, ...]] | None:
+        """Named columns in the order of the sample IDs."""
         return self._metadata
 
     def __reduce__(self) -> tuple[Any, tuple[Any, ...]]:

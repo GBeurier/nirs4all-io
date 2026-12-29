@@ -938,7 +938,8 @@ mod tests {
 
     #[test]
     fn target_column_rules() {
-        let cases: &[(&[&str], &[&str], Option<&[usize]>)] = &[
+        type Case<'a> = (&'a [&'a str], &'a [&'a str], Option<&'a [usize]>);
+        let cases: &[Case] = &[
             (&["a", "b"], &["a", "b"], Some(&[0, 1])),
             (&["a", "b"], &["b", "a"], Some(&[1, 0])),
             (&["a", "b"], &["b", "a", "c"], Some(&[1, 0])),

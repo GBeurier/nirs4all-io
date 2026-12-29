@@ -28,6 +28,7 @@ def test_generated_source_keeps_specimens_repetitions_and_metadata():
 
 def test_left_join_keeps_missing_measurement_and_absent_row_distinct():
     import json
+
     import numpy as np
 
     source = TensorSource([[np.nan]], ["a"], representation_id="signal_1d")
@@ -62,6 +63,7 @@ def test_provider_and_sklearn_resume_in_the_selected_order():
 def test_ragged_missing_point_in_an_absent_series():
     import numpy as np
     import pytest
+
     from nirs4all_io import RaggedSeriesSource
 
     data = np.array([[1.0], [np.nan]])
