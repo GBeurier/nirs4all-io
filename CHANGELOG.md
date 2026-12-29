@@ -2,6 +2,9 @@
 
 ## [0.8.0] - Unreleased
 
+- Editing a reopened dataset keeps the origins, independent units, repetitions, groups and folds of its rows.
+- IO refuses missing files and unrecognized names in an explicit file list. A folder scan still skips unrelated files.
+
 - Dataset requests can read named bytes on a page. IO reads JCAMP-DX spectra through Formats and opens saved tables for row queries and edits.
 - `feature_names` and the header of a file in a configuration give their unit when every name writes it, as in `5000 cm-1`.
 - `repetition: false` warns when several rows have the same `sample_id`: they stay in one part of each fold.

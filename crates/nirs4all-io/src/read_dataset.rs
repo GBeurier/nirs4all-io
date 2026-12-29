@@ -185,6 +185,8 @@ impl DatasetRequest {
 }
 
 /// The dataset of a run from a request.
+/// Set `rows.name` when moving a dataset between a page and a program because the inferred name
+/// includes the folder when available and is part of the training identity.
 ///
 /// # Errors
 /// When the files or the arrays give no dataset with paired rows.

@@ -986,7 +986,12 @@ fn to_spec_paths(
     budget: &ReadBudget,
 ) -> Result<(DatasetSpec, PathBuf), SpecError> {
     let limits = budget.limits;
-    let iset = crate::resolve::resolve_list(paths, false)?;
+    let iset = crate::resolve::resolve_paths(paths, &budget.supplied)?;
+    if let Some(missing) = iset.origin.get("missing") {
+        return Err(SpecError::new(format!(
+            "No file found for {missing}. Check the paths in the list."
+        )));
+    }
     let conv = conv_refs(conventions);
     let conv_ref: Vec<&str> = conv.iter().map(String::as_str).collect();
     let profiles = resolve_profiles(&conv_ref)?;
@@ -996,6 +1001,17 @@ fn to_spec_paths(
     let result = match_items(&names, &profiles, None, None);
     if let Some(conflict) = &result.held_out_conflict {
         return Err(SpecError::new(conflict.clone()));
+    }
+    for file in &result.unmatched {
+        // A pattern can also pick up unrelated files, just like a folder.
+        if paths
+            .iter()
+            .any(|path| Path::new(path).file_name() == Some(file.as_ref()))
+        {
+            return Err(SpecError::new(format!(
+                "No role found for `{file}`. Use names such as Xcal.csv, Ycal.csv, Xtest.csv or folds.csv, or give each file a role in a dataset configuration."
+            )));
+        }
     }
     let mut spec_dict = assignments_to_spec_dict(&result, name.unwrap_or("dataset"));
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;

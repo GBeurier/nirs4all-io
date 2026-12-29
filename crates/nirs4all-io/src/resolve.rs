@@ -252,23 +252,26 @@ fn resolve_dir(path: &Path, recursive: bool) -> Result<InputSet, SpecError> {
     Ok(InputSet { items, origin })
 }
 
-fn resolve_paths(paths: &[String], recursive: bool) -> Result<InputSet, SpecError> {
-    let mut expanded: Vec<PathBuf> = Vec::new();
+pub(crate) fn resolve_paths(
+    paths: &[String],
+    supplied: &HashMap<PathBuf, Vec<u8>>,
+) -> Result<InputSet, SpecError> {
+    let mut files = Vec::new();
+    let mut missing = Vec::new();
     for raw in paths {
-        if Path::new(raw).is_file() {
-            expanded.push(PathBuf::from(raw));
-        } else if is_glob(raw) {
+        let path = Path::new(raw);
+        let before = files.len();
+        if supplied.contains_key(path) || supplied.is_empty() && path.is_file() {
+            files.push(path.to_owned());
+        } else if supplied.is_empty() && is_glob(raw) {
             if let Ok(globbed) = glob::glob(raw) {
-                expanded.extend(globbed.filter_map(Result::ok));
+                files.extend(globbed.filter_map(Result::ok).filter(|p| p.is_file()));
             }
-        } else {
-            expanded.push(PathBuf::from(raw));
+        }
+        if files.len() == before {
+            missing.push(Value::from(raw.clone()));
         }
     }
-    let mut files: Vec<PathBuf> = expanded
-        .into_iter()
-        .filter(|p| cfg!(target_arch = "wasm32") || p.is_file())
-        .collect();
     sort_by_lower_abspath(&mut files);
     let sidecar_map = group_sidecars(&files);
     let attached: HashSet<String> = sidecar_map.values().flatten().cloned().collect();
@@ -277,11 +280,6 @@ fn resolve_paths(paths: &[String], recursive: bool) -> Result<InputSet, SpecErro
         .filter(|p| !attached.contains(&canonical_string(p)))
         .map(|p| file_item(p, &sidecar_map, None))
         .collect::<Result<Vec<_>, _>>()?;
-    let missing: Vec<Value> = paths
-        .iter()
-        .filter(|raw| !is_glob(raw) && !Path::new(raw).exists())
-        .map(|raw| Value::from(raw.clone()))
-        .collect();
     let mut origin = Map::new();
     origin.insert("kind".into(), Value::from("files"));
     origin.insert(
@@ -291,7 +289,6 @@ fn resolve_paths(paths: &[String], recursive: bool) -> Result<InputSet, SpecErro
     if !missing.is_empty() {
         origin.insert("missing".into(), Value::Array(missing));
     }
-    let _ = recursive;
     Ok(InputSet { items, origin })
 }
 
@@ -301,13 +298,13 @@ pub fn resolve_path(input: &str, recursive: bool) -> Result<InputSet, SpecError>
     if path.is_dir() {
         resolve_dir(path, recursive)
     } else {
-        resolve_paths(&[input.to_string()], recursive)
+        resolve_list(&[input.to_string()], recursive)
     }
 }
 
 /// Resolve a list of paths/globs into an `InputSet`.
-pub fn resolve_list(paths: &[String], recursive: bool) -> Result<InputSet, SpecError> {
-    resolve_paths(paths, recursive)
+pub fn resolve_list(paths: &[String], _recursive: bool) -> Result<InputSet, SpecError> {
+    resolve_paths(paths, &HashMap::new())
 }
 
 pub(crate) type FileReferences = HashMap<String, InputItem>;

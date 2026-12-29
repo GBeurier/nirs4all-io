@@ -33,6 +33,15 @@ pub struct DatasetRows {
     pub partitions: Partitions,
     /// The name of each row, copies included.
     pub sample_ids: Option<Vec<Value>>,
+    // A saved record gives the labels themselves, without the names of their metadata columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repetition_ids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold_ids: Option<Vec<Option<String>>>,
     /// The cells of each target. The last partitions can have none.
     pub targets: Vec<Vec<Value>>,
     /// The type of the target numbers that the user has. The record keeps `float32`, and measured
@@ -693,6 +702,21 @@ impl DatasetRows {
     /// Those of [`partition_rows`], and when the targets or the metadata have other rows than the matrices.
     pub fn place(&mut self) -> Result<Option<Vec<usize>>> {
         let count = self.count()?;
+        for size in [
+            self.origin_ids.as_ref().map(Vec::len),
+            self.unit_ids.as_ref().map(Vec::len),
+            self.repetition_ids.as_ref().map(Vec::len),
+            self.fold_ids.as_ref().map(Vec::len),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if size != count {
+                return Err(format!(
+                    "The saved labels have {size} rows for {count} samples"
+                ));
+            }
+        }
         let chosen = match &self.partitions {
             Partitions::Named(names) if names.len() == count => return Ok(None),
             Partitions::Named(names) if names.len() == 1 => {
@@ -739,6 +763,19 @@ impl DatasetRows {
                 return Err(unpaired_groups(groups.len(), count));
             }
             *groups = take(groups, &rows);
+        }
+        for labels in [
+            &mut self.origin_ids,
+            &mut self.unit_ids,
+            &mut self.repetition_ids,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *labels = take(labels, &rows);
+        }
+        if let Some(folds) = &mut self.fold_ids {
+            *folds = take(folds, &rows);
         }
         Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
     }
@@ -954,7 +991,7 @@ impl DatasetRows {
             .map(|part| fold_partition(part))
             .collect::<Vec<_>>();
         let mut origins = match &repetition {
-            None => None,
+            None => self.origin_ids.take(),
             Some(name) => Some(block_labels(column(name)?, name, &parts, Some(&ids)).0),
         };
         if let (None, Some(name)) = (&repetition, self.sample_name_column()) {
@@ -977,7 +1014,7 @@ impl DatasetRows {
         };
         let mut units = match &self.independent_unit_ids {
             Some(name) => Some(labels(column(name)?, name, Some(&ids))),
-            None => None,
+            None => self.unit_ids.take(),
         };
 
         // A transfer method names the rows of another partition. No fold and no score has them.
@@ -1087,7 +1124,11 @@ impl DatasetRows {
         }
         if let Some(units) = units {
             data["independent_unit_ids"] = json!(units);
-            data["repetition_ids"] = json!(ids);
+            if let Some(repetitions) = &self.repetition_ids {
+                data["repetition_ids"] = json!(take(repetitions, &rows));
+            } else if self.independent_unit_ids.is_some() {
+                data["repetition_ids"] = json!(ids);
+            }
         }
         if !metadata.is_empty() {
             data["metadata"] = Value::Object(metadata);
@@ -1098,10 +1139,14 @@ impl DatasetRows {
                 .collect()
         });
         let folds = self.write_folds(&rows, &ids, numbered)?;
+        let fold_ids = match &self.fold_ids {
+            Some(labels) => take(labels, &rows),
+            None => vec![None; ids.len()],
+        };
         data["sample_ids"] = json!(ids);
         let mut record = json!({
             "schema": format!("nirs4all.dataset.v{version}"), "schema_version": version, "dataset": data,
-            "origin_ids": origins, "fold_ids": vec![Value::Null; ids.len()],
+            "origin_ids": origins, "fold_ids": fold_ids,
         });
         if !self.copies.is_empty() {
             record["copy_of"] = json!(copy_of);
@@ -1141,6 +1186,11 @@ impl DatasetRows {
             target_warning: read.and_then(|read| read.warning),
             warnings,
         })
+    }
+
+    pub(crate) fn set_folds(&mut self, folds: Vec<RowFold>) {
+        self.fold_ids = None;
+        self.folds = folds;
     }
 
     /// The declared folds with the names of the record. A fold without validation rows is left out.

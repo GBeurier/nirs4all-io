@@ -125,11 +125,45 @@ impl DatasetView {
         let mut rows = record_rows(record)?;
         rows.name = read(data["name"].clone())?;
         rows.task_type = read(data["task_type"].clone())?;
-        rows.groups = read(data["groups"]["values"].clone())?;
-        let mut measured = data["sample_ids"].as_array().unwrap().len();
+        // A record carries labels, not column names. Only a unique match can name new rows too.
+        let column = |labels: &Value| {
+            let labels = labels.as_array()?;
+            let mut matching = rows.metadata.iter().filter(|(_, cells)| {
+                cells.as_array().is_some_and(|cells| {
+                    cells
+                        .iter()
+                        .zip(labels)
+                        .all(|(cell, label)| !cell.is_null() && label == &py_str_scalar(cell))
+                })
+            });
+            let (name, _) = matching.next()?;
+            matching.next().is_none().then(|| name.clone())
+        };
+        let groups = &data["groups"]["values"];
+        rows.groups = match column(groups) {
+            Some(name) => Some(Groups::Column(name)),
+            None => read(groups.clone())?,
+        };
+        let ids = &data["sample_ids"];
+        if record["origin_ids"] != *ids {
+            match column(&record["origin_ids"]) {
+                Some(name) => rows.repetition = Some(Declared::As(name)),
+                None => rows.origin_ids = read(record["origin_ids"].clone())?,
+            }
+        }
+        let units = &data["independent_unit_ids"];
+        if data["repetition_ids"] == *ids {
+            rows.independent_unit_ids = column(units);
+        }
+        if rows.independent_unit_ids.is_none() {
+            rows.unit_ids = read(units.clone())?;
+            rows.repetition_ids = read(data["repetition_ids"].clone())?;
+        }
+        rows.fold_ids = read(record["fold_ids"].clone())?;
+        let mut measured = ids.as_array().unwrap().len();
         if let Some(copies) = record["copy_of"].as_array() {
             measured = copies.iter().take_while(|v| v.is_null()).count();
-            let ids: Vec<String> = read(data["sample_ids"].clone())?;
+            let ids: Vec<String> = read(ids.clone())?;
             let originals = copies[measured..]
                 .iter()
                 .map(|v| {
@@ -139,6 +173,14 @@ impl DatasetView {
                 })
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             rows.copies = crate::public_dataset::selected_rows(&ids[..measured], &originals)?;
+        }
+        if record[crate::public_dataset::NUMBERED] == true
+            && ids.as_array().unwrap()[..measured]
+                .iter()
+                .enumerate()
+                .all(|(i, id)| id == &format!("s{i}"))
+        {
+            rows.sample_ids = None;
         }
         for cells in rows.metadata.values_mut().filter_map(Value::as_array_mut) {
             cells.truncate(measured);
@@ -247,20 +289,22 @@ impl DatasetView {
         if let Some(ids) = &self.rows.sample_ids {
             return ids[row].clone();
         }
-        if let Some(names) = &self.inferred {
-            let copy = row.checked_sub(names.len());
-            let copied = copy.and_then(|copy| Some((copy, *self.rows.copies.get(copy)?)));
-            if let Some(name) = names.get(row) {
-                return json!(name);
-            } else if let Some((copy, origin)) = copied {
-                return copy_name(&names[origin], copy).into();
+        if self.positions_as_ids && self.inferred.is_none() {
+            return json!(row);
+        }
+        let name = |row: usize| {
+            self.inferred
+                .as_ref()
+                .and_then(|names| names.get(row))
+                .cloned()
+                .unwrap_or_else(|| format!("s{row}"))
+        };
+        if let Some(copy) = row.checked_sub(self.originals()) {
+            if let Some(&origin) = self.rows.copies.get(copy) {
+                return copy_name(&name(origin), copy).into();
             }
         }
-        if self.positions_as_ids {
-            json!(row)
-        } else {
-            json!(format!("s{row}"))
-        }
+        name(row).into()
     }
 
     fn places(&self, ids: &Value) -> Result<Vec<usize>> {
@@ -902,7 +946,7 @@ impl DatasetView {
         let mut known: HashSet<_> = (0..start).map(|i| py_str_scalar(&self.id(i))).collect();
         let mut new = ids.unwrap_or_else(|| {
             // A copy of a named row has the name that the record gives it.
-            if copies && (!implicit || self.inferred.is_some()) {
+            if copies && (!implicit || self.inferred.is_some() || !self.positions_as_ids) {
                 let numbered = (self.rows.copies.len()..).zip(&origins);
                 let name = |(number, &row)| copy_name(&py_str_scalar(&self.id(row)), number);
                 return numbered.map(name).map(Value::from).collect();
@@ -954,6 +998,34 @@ impl DatasetView {
         }
         for tag in self.tags.values_mut() {
             tag.resize(start + count, Value::Null);
+        }
+        if !copies {
+            if let Some(Groups::Rows(groups)) = &mut self.rows.groups {
+                if groups.len() == start {
+                    groups.resize(start + count, Value::Null);
+                }
+            }
+        }
+        for labels in [&mut self.rows.origin_ids, &mut self.rows.unit_ids]
+            .into_iter()
+            .flatten()
+        {
+            if copies {
+                for &row in &origins {
+                    labels.push(labels[row].clone());
+                }
+            } else {
+                labels.extend(new.iter().map(py_str_scalar));
+            }
+        }
+        if let Some(ids) = &mut self.rows.repetition_ids {
+            ids.extend(new.iter().map(py_str_scalar));
+        }
+        if let Some(folds) = &mut self.rows.fold_ids {
+            for &row in &origins {
+                folds.push(folds[row].clone());
+            }
+            folds.resize(start + count, None);
         }
         self.rows.copies.extend(origins);
         if copies {
@@ -1081,7 +1153,7 @@ impl DatasetView {
                     self.rows.target_names = read(value.take())?;
                     crate::dataset_rows::check_target_names(&self.rows.target_names,self.rows.targets.len())?;
                 }
-                "folds" => self.rows.folds = read(value.take())?,
+                "folds" => self.rows.set_folds(read(value.take())?),
                 "src" | "forced" | "threshold" | "confidence" => (),
                 "identity" => {
                     for (role, col) in value.as_object().into_iter().flatten() {
@@ -1111,10 +1183,15 @@ impl DatasetView {
                     if key == "groups" {
                         self.rows.groups = read(value.take())?
                     } else {
+                        self.rows.unit_ids = None;
+                        self.rows.repetition_ids = None;
                         self.rows.independent_unit_ids = read(value.take())?
                     }
                 }
-                "repetition" => self.rows.repetition = read(value.take())?,
+                "repetition" => {
+                    self.rows.origin_ids = None;
+                    self.rows.repetition = read(value.take())?;
+                }
                 "aggregate" | "aggregate_fields" => {
                     if key == "aggregate_fields" {
                         let mut how = json!(self
@@ -1230,7 +1307,7 @@ impl DatasetView {
                 Ok(Value::Null)
             }
             "set_folds" => {
-                self.rows.folds = read(options["folds"].take())?;
+                self.rows.set_folds(read(options["folds"].take())?);
                 Ok(Value::Null)
             }
             "declare" | "add_targets" => {
