@@ -207,9 +207,11 @@ impl DatasetView {
             };
             view.set_column(name, cells);
         }
-        view.named = view.originals();
         view.name_rows()?;
-        view.labels(view.named)?;
+        if !view.rows.numbered_rows {
+            view.named = view.originals();
+        }
+        view.labels(view.originals())?;
         view.detected = view.targets()?.map(|found| found.task.into());
         Ok((view, order))
     }

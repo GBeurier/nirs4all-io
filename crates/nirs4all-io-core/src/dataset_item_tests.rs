@@ -275,6 +275,26 @@ fn current_names_must_cover_the_sources() {
 }
 
 #[test]
+fn added_metadata_can_name_numbered_rows_only() {
+    let columns = json!({"sample_id": [3, 2, 1]});
+    for (given, expected) in [
+        (Value::Null, json!(["3", "2", "1"])),
+        (json!(["a", "b", "c"]), json!(["a", "b", "c"])),
+    ] {
+        let rows = json!({"sample_ids":given, "sources":[{"shape":[3,2]}]});
+        let mut view = crate::dataset_view::DatasetView::new(serde_json::from_value(rows).unwrap())
+            .unwrap()
+            .0;
+        view.change("add_metadata", json!({"columns":columns}))
+            .unwrap();
+        let rows = view.declared();
+        assert_eq!(json!(rows.sample_ids), expected);
+        assert_eq!(json!(rows.origin_ids), expected);
+        assert!(!rows.numbered_rows);
+    }
+}
+
+#[test]
 fn an_unnamed_row_does_not_repeat_an_integer_name() {
     let rows = serde_json::from_value(
         json!({"sources":[{"shape":[2,1]}],"sample_ids":[9007199254740993_u64,2]}),

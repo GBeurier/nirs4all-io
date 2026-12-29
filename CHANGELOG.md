@@ -25,6 +25,7 @@
 
 ### Dataset object
 
+- The first metadata table can name numbered rows through `sample_id` in every language. Python keeps masked labels when reading and writing a v1 dataset.
 - Rust `read_dataset` accepts a file, folder, configuration or host matrices. `load_rows` and `dataset_item` separate row declarations from measurements.
 - `nirs4all.dataset.v1`, `nirs4all.dataset.v2` and `nirs4all.dataset.v3` accept `metadata` columns of text, numbers, booleans or nulls.
 - Floating-point sources can contain missing cells. JSON uses `null` and Python uses NaN, separately from a missing source row.

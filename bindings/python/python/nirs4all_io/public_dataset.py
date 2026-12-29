@@ -175,7 +175,8 @@ class Dataset:
                 values[~tensor.presence_mask] = _native.missing_cell(str(values.dtype), False)
                 source["array"] = _array_to_dict(values)
             source["axis_units"] = {axis: unit for axis, unit in source["axis_units"].items() if unit is not None}
-        if self.multimodal.target_mask is not None and not self.multimodal.target_mask.all():
+        # A v1 record keeps the stored label even when its mask excludes it.
+        if self.schema_version == 2 and self.multimodal.target_mask is not None and not self.multimodal.target_mask.all():
             target = np.array(self.multimodal.y, copy=True)
             target[~self.multimodal.target_mask] = _native.missing_cell(str(target.dtype), True)
             raw["y"]["values"] = target.tolist()

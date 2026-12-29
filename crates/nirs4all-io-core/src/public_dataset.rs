@@ -1377,6 +1377,11 @@ pub(crate) fn default_targets(width: usize) -> Vec<String> {
     }
 }
 
+/// Whether the targets of a raw or normalized table have only their positions for names.
+pub fn unnamed_targets(raw: &Value) -> bool {
+    raw[UNNAMED_TARGETS] == true || (raw["target_names"].is_null() && !raw["y"].is_null())
+}
+
 fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
     if !raw["task_type"].is_null()
         && raw["task_type"] != "regression"
@@ -1386,7 +1391,7 @@ fn target_names(raw: &mut Value, size: usize) -> DatasetResult<()> {
     }
     if raw["target_names"].is_null() {
         let width = raw["y"]["shape"][1].as_u64().unwrap_or(1) as usize;
-        if !raw["y"].is_null() {
+        if unnamed_targets(raw) {
             raw[UNNAMED_TARGETS] = json!(true);
         }
         raw["target_names"] = json!(default_targets(if raw["y"].is_null() { 0 } else { width }));

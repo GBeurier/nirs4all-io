@@ -195,6 +195,13 @@ def test_categorical_codebook_preserves_missing_targets():
     assert np.isnan(restored[1, 0])
 
 
+def test_masked_class_keeps_the_storage_of_the_record():
+    record = nio.dataset({"spectra": np.arange(6.).reshape(3, 2)}, sample_ids=["a", "b", "c"],
+                         y=["oat", "barley", "rye"], target_names=["grade"], task_type="classification").to_dict()
+    record["dataset"]["target_mask"]["values"][1] = False
+    assert nio.dataset(record).to_dict() == record
+
+
 def test_public_v2_ragged_masked_transport_and_matrix_projection():
     import json
     from pathlib import Path
