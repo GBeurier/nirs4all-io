@@ -636,7 +636,9 @@ fn glob_match(pattern: &str, text: &str) -> bool {
                             }
                         }
                     }
-                    c if c == t[ti] => {
+                    // File expansion normalizes names to '/', while the scoped
+                    // pattern can still contain native Windows separators.
+                    c if c == t[ti] || matches!((c, t[ti]), ('/', '\\') | ('\\', '/')) => {
                         pi += 1;
                         ti += 1;
                         continue;

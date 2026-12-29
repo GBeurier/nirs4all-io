@@ -499,6 +499,15 @@ fn glob_match_basics() {
     assert!(!glob_match("f[0-9].csv", "fa.csv"));
 }
 
+#[test]
+fn scoped_globs_keep_the_directory_when_separators_differ() {
+    let pattern = r"D:\lot[[]1[]]\spectra\Xc*.csv";
+    assert!(glob_match(pattern, "D:/lot[1]/spectra/Xcal.csv"));
+    assert!(glob_match("spectra/Xc*.csv", r"spectra\Xcal.csv"));
+    assert!(!glob_match(pattern, "D:/lot[2]/spectra/Xcal.csv"));
+    assert!(!glob_match(pattern, "D:/lot[1]/meta/Xcal.csv"));
+}
+
 /// The columns of a variation are those of its parent, however their numbers are written.
 #[test]
 fn a_variation_follows_the_numbers_of_its_parent() {
