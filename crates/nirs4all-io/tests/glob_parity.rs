@@ -108,3 +108,41 @@ fn ambiguous_stem_input_is_an_error() {
         err.message
     );
 }
+
+#[test]
+fn training_globs_never_pick_up_nested_test_features_or_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sources = Vec::new();
+    for (name, csv) in [
+        ("spectra/X.csv", "1000;1005\n1;2\n"),
+        ("spectra/test/X.csv", "1000;1005\n91;92\n"),
+        ("targets/Y.csv", "y\n3.3\n"),
+        ("targets/test/Y.csv", "y\n93.3\n"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, csv).unwrap();
+        sources.push(InMemorySource {
+            name: name.into(),
+            payload: SourcePayload::Bytes(csv.as_bytes().to_vec()),
+        });
+    }
+    let check = |data: &nirs4all_io::core::materialize::AssembledDataset| {
+        assert_eq!(data.blocks["train"].x[0].data, [1.0, 2.0]);
+        assert_eq!(data.blocks["train"].y.as_ref().unwrap().data, [3.3]);
+        assert_eq!(data.blocks["test"].x[0].data, [91.0, 92.0]);
+        assert_eq!(data.blocks["test"].y.as_ref().unwrap().data, [93.3]);
+    };
+    for separator in ["/", "\\"] {
+        let spec = build_spec(&json!({"name":"scoped", "sources":[
+            {"id":"train_x","role":"features","partition":"train","input":format!("spectra{separator}*.csv"),"merge":"concat_samples"},
+            {"id":"train_y","role":"targets","partition":"train","input":format!("targets{separator}*.csv"),"merge":"concat_samples"},
+            {"id":"test_x","role":"features","partition":"test","input":"spectra/test/X.csv"},
+            {"id":"test_y","role":"targets","partition":"test","input":"targets/test/Y.csv"}
+        ]}));
+        check(&assemble_in_memory(&spec, &sources, &Default::default(), None).unwrap());
+        if separator == "/" || cfg!(windows) {
+            check(&assemble(&spec, dir.path()).unwrap());
+        }
+    }
+}

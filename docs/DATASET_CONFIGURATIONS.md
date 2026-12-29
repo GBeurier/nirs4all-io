@@ -160,6 +160,11 @@ The loader **materializes** `key` by stripping `strip_suffix` from `from`
 
 A source declares one input and how its columns map to roles.
 
+File patterns match one directory level at a time. For example, `spectra/*.csv`
+includes `spectra/X.csv` and excludes `spectra/test/X.csv`. A bare `*.csv`
+matches files at the base level. A whole `**` component includes nested
+directories. Keep held-out data outside any recursive training pattern.
+
 ```yaml
 sources:
   - id: measurements          # required, unique

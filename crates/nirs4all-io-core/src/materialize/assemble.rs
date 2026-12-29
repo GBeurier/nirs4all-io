@@ -608,8 +608,40 @@ fn basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
-/// Pure glob match (`*`, `?`, `[...]`) of `pattern` against `text`.
+/// Only a full `**` component may span directories. File expansion normalizes
+/// names to '/', while the pattern can still contain Windows separators.
 fn glob_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<_> = pattern.split(['/', '\\']).collect();
+    let path: Vec<_> = text.split(['/', '\\']).collect();
+    let (mut pi, mut ti) = (0, 0);
+    let mut recursive = None;
+    while ti < path.len() {
+        match pattern.get(pi) {
+            Some(&"**") => {
+                pi += 1;
+                recursive = Some((pi, ti));
+            }
+            Some(part) if component_matches(part, path[ti]) => {
+                pi += 1;
+                ti += 1;
+            }
+            _ => {
+                let Some((resume, consumed)) = recursive else {
+                    return false;
+                };
+                pi = resume;
+                ti = consumed + 1;
+                recursive = Some((pi, ti));
+            }
+        }
+    }
+    pattern[pi..].iter().all(|part| *part == "**")
+}
+
+fn component_matches(pattern: &str, text: &str) -> bool {
+    if !is_glob(pattern) {
+        return pattern == text;
+    }
     fn matches(p: &[char], t: &[char]) -> bool {
         let mut pi = 0;
         let mut ti = 0;
@@ -636,9 +668,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
                             }
                         }
                     }
-                    // File expansion normalizes names to '/', while the scoped
-                    // pattern can still contain native Windows separators.
-                    c if c == t[ti] || matches!((c, t[ti]), ('/', '\\') | ('\\', '/')) => {
+                    c if c == t[ti] => {
                         pi += 1;
                         ti += 1;
                         continue;
@@ -695,11 +725,9 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 ///
 /// Match exact names first. Without an exact name, patterns use glob matching
 /// and non-patterns use the existing unique file-stem fallback:
-/// - A glob whose pattern contains a path separator matches against the full
-///   source name; a separator-free glob matches against the source basename. This
-///   mirrors the native `glob(base_dir.join(text))` path-scoping, so a feature
-///   `spectra/*.csv` no longer also matches a sibling `meta.csv`. Glob matches are
-///   deduped by resolved name (path), and sorted for stable order.
+/// - Globs match the full logical path, including for files directly under
+///   the base directory. A separately supplied test directory must not add
+///   rows to a nonrecursive training glob. Matches are deduped and sorted.
 /// - Exact-name and file-stem fallbacks error on ambiguous duplicates instead of
 ///   silently picking the first source supplied.
 fn resolve_inputs_mem<'a>(
@@ -719,16 +747,9 @@ fn resolve_inputs_mem<'a>(
                 out.push(s);
             }
         } else if is_glob(text) {
-            let path_scoped = text.contains(['/', '\\']);
             let mut matched: Vec<&InMemorySource> = sources
                 .iter()
-                .filter(|s| {
-                    if path_scoped {
-                        glob_match(text, &s.name)
-                    } else {
-                        glob_match(text, basename(&s.name))
-                    }
-                })
+                .filter(|s| glob_match(text, &s.name))
                 .collect();
             matched.sort_by(|a, b| a.name.cmp(&b.name));
             for s in matched {

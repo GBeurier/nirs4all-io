@@ -4,6 +4,8 @@
 
 ### Files
 
+- Training file patterns now respect directory boundaries on all hosts. Previously, a nonrecursive pattern such as `spectra/*.csv` could also include files from a separately declared `spectra/test/` partition. Recheck affected runs. Use `**` as a directory component only when you intend to include subdirectories.
+- Directory scans accept canonical Windows paths, and file patterns accept either separator when matching logical source names.
 - IO reads `.npy`, `.npz` and `.mat` files. Use `key` or `variable` to choose an array and a configuration to declare the role of a vector.
 - IO reads `.xls`, `.bz2`, `.xz` and tar archives, including `.tar.gz`, `.tar.bz2` and `.tar.xz`.
 - `member` selects a ZIP or tar entry by path or position. Sources can read different entries of one archive.

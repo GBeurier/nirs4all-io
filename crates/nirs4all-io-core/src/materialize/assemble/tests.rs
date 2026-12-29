@@ -506,6 +506,16 @@ fn scoped_globs_keep_the_directory_when_separators_differ() {
     assert!(glob_match("spectra/Xc*.csv", r"spectra\Xcal.csv"));
     assert!(!glob_match(pattern, "D:/lot[2]/spectra/Xcal.csv"));
     assert!(!glob_match(pattern, "D:/lot[1]/meta/Xcal.csv"));
+    assert!(!glob_match("*.csv", "test/X.csv"));
+    assert!(!glob_match("spectra/*.csv", "spectra/test/X.csv"));
+    assert!(!glob_match("spectra?X.csv", "spectra/X.csv"));
+    assert!(!glob_match("spectra[!a]X.csv", "spectra/X.csv"));
+    assert!(glob_match("spectra/**/*.csv", "spectra/X.csv"));
+    assert!(glob_match(r"spectra\**\*.csv", "spectra/a/b/X.csv"));
+    assert!(!glob_match(
+        "spectra/**/train/*.csv",
+        "spectra/a/test/X.csv"
+    ));
 }
 
 /// The columns of a variation are those of its parent, however their numbers are written.

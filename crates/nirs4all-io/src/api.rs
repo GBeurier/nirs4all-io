@@ -1212,7 +1212,10 @@ fn admit_automatic_input(input: &Input, limits: LoadLimits) -> Result<(), SpecEr
             return Ok(())
         }
         Input::Path(path) | Input::PathBeside(path, _) if Path::new(path).is_dir() => {
-            vec![format!("{}/*", glob::Pattern::escape(path))]
+            vec![format!(
+                "{}/*",
+                crate::resolve::escape_glob_base(Path::new(path))
+            )]
         }
         Input::Path(path) | Input::PathBeside(path, _) => vec![path.clone()],
         Input::Paths(paths) => paths.clone(),

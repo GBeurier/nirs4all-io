@@ -120,6 +120,15 @@ fn strip_windows_verbatim_prefix(text: &str) -> String {
     text.to_string()
 }
 
+/// Escape directory names without treating the question mark in a canonical
+/// Windows path prefix as a glob metacharacter.
+pub(crate) fn escape_glob_base(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    let text = strip_windows_verbatim_prefix(&text);
+    glob::Pattern::escape(&text)
+}
+
 /// Python `Path.stem`: filename minus the final suffix.
 fn path_stem(name: &str) -> String {
     match name.rfind('.') {
@@ -201,6 +210,8 @@ fn file_item(
 }
 
 pub(crate) fn logical_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    let path = PathBuf::from(strip_windows_verbatim_prefix(&path.to_string_lossy()));
     path.components()
         .filter(|component| !matches!(component, Component::CurDir))
         .collect()
@@ -224,11 +235,7 @@ fn sort_by_lower_abspath(paths: &mut [PathBuf]) {
 
 fn resolve_dir(path: &Path, recursive: bool) -> Result<InputSet, SpecError> {
     let pattern = if recursive { "**/*" } else { "*" };
-    let glob_pat = format!(
-        "{}/{}",
-        glob::Pattern::escape(&path.to_string_lossy()),
-        pattern
-    );
+    let glob_pat = format!("{}/{}", escape_glob_base(path), pattern);
     let mut files: Vec<PathBuf> = glob::glob(&glob_pat)
         .map_err(|error| SpecError::new(error.to_string()))?
         .map(|entry| entry.map_err(|error| SpecError::new(error.to_string())))
@@ -421,6 +428,9 @@ mod tests {
         write(tmp.path(), "Xcal.csv", "1000\n0.4\n");
         let iset = resolve_path(&tmp.path().to_string_lossy(), false).expect("resolve directory");
         assert_eq!(iset.names(), vec!["Xcal.csv", "Ycal.csv"]); // lower-abspath order
+        let canonical = tmp.path().canonicalize().unwrap();
+        let again = resolve_path(&canonical.to_string_lossy(), false).unwrap();
+        assert_eq!(again.names(), iset.names());
         assert_eq!(iset.origin["kind"], "directory");
         assert!(iset.items[0].content_hash.is_some());
         assert_eq!(iset.items[0].extension.as_deref(), Some(".csv"));

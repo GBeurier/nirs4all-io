@@ -58,7 +58,7 @@ pub(crate) fn scoped_pattern(text: &str, base_dir: &Path) -> String {
     if Path::new(text).is_absolute() {
         text.to_string()
     } else {
-        let escaped = glob::Pattern::escape(&base_dir.to_string_lossy());
+        let escaped = crate::resolve::escape_glob_base(base_dir);
         Path::new(&escaped)
             .join(text)
             .to_string_lossy()
