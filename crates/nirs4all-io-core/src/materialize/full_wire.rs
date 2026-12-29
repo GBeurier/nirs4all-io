@@ -129,10 +129,8 @@ fn read_axis(axis: &Value) -> Result<Value> {
         Some("numeric") => {
             let encoded = coordinates["data_bytes_hex"].as_str().unwrap_or_default();
             let bytes = decode_hex(encoded, encoded.len() / 2)?;
-            let numbers = bytes
-                .chunks_exact(8)
-                .map(|cell| f64::from_le_bytes(cell.try_into().expect("eight bytes")));
-            json!(numbers.collect::<Vec<_>>())
+            let numbers = bytes.as_chunks().0.iter().copied();
+            json!(numbers.map(f64::from_le_bytes).collect::<Vec<_>>())
         }
         Some(_) => coordinates["values"].clone(),
         None => Value::Null,

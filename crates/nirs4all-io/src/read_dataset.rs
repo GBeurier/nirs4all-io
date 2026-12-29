@@ -101,8 +101,8 @@ pub fn float_table(
     let mut columns = Vec::with_capacity(width);
     for (index, label) in names.iter().enumerate() {
         let mut cells = Vec::with_capacity(data.len() / (width * 8));
-        for bytes in data.chunks_exact(8).skip(index).step_by(width) {
-            let value = f64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+        for bytes in data.as_chunks::<8>().0.iter().skip(index).step_by(width) {
+            let value = f64::from_le_bytes(*bytes);
             if value.is_infinite() {
                 return Err(SpecError::new(
                     "infinite array values cannot be represented by the dataset wire",
