@@ -1034,7 +1034,8 @@ fn dataset_view_edits_keep_the_labels_of_existing_rows() {
     for mut view in [blank, reopen(&numbered)] {
         view.change("add_metadata", json!({"columns":{"sample_id":["a","a"]}}))
             .unwrap();
-        assert_eq!(record(&view)["origin_ids"], numbered["origin_ids"]);
+        // Rows without a name take the first one that they are given.
+        assert_eq!(record(&view)["origin_ids"], json!(["a", "a"]));
     }
     let mut numeric = wheat();
     numeric
@@ -1285,7 +1286,12 @@ fn dataset_view_edits_keep_the_labels_of_existing_rows() {
                             .change("add_metadata", json!({"columns":{"sample_id":lots}}))
                             .unwrap();
                         let updated = record(&changed);
-                        assert_eq!(updated["origin_ids"], projected["origin_ids"]);
+                        // Only rows without a name take this one.
+                        let expected = match projected["numbered_rows"] == true {
+                            true => json!(&lots.as_array().unwrap()[..8]),
+                            false => projected["origin_ids"].clone(),
+                        };
+                        assert_eq!(updated["origin_ids"], expected, "{fields}");
                         results.push(updated);
                         continue;
                     }

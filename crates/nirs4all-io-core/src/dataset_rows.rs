@@ -976,24 +976,31 @@ impl DatasetRows {
         let group = self.group_column().cloned();
         let fill = |saved: &mut Option<Vec<String>>, name: Option<&String>, alone: bool| {
             let mut missing = None;
-            let from = if saved.is_some() { start } else { 0 };
+            let from = if saved.is_some() { start.min(n) } else { 0 };
             let labels = saved.get_or_insert_with(Vec::new);
-            if from < n {
-                labels.truncate(from);
-                if name.is_none() && alone {
+            if name.is_none() && alone {
+                if from < n {
+                    labels.truncate(from);
                     labels.extend_from_slice(&ids[from..]);
-                } else {
-                    let mut cells = match (name, &self.groups) {
-                        (Some(key), _) => column(&self.metadata, key)?.to_vec(),
-                        (_, Some(Groups::Rows(values))) => metadata_column(values),
-                        _ => Vec::new(),
-                    };
-                    cells.resize(n, Value::Null);
-                    let key = name.map_or("groups", String::as_str);
-                    let own = alone.then_some(&ids[from..]);
-                    let (new, warning) = block_labels(&cells[from..], key, &parts[from..], own);
-                    missing = warning;
-                    labels.extend(new);
+                }
+            } else {
+                let cells = match (name, &self.groups) {
+                    (Some(key), _) if from == n && !self.metadata.contains_key(key) => None,
+                    (Some(key), _) => Some(column(&self.metadata, key)?.to_vec()),
+                    (_, Some(Groups::Rows(values))) => Some(metadata_column(values)),
+                    _ => None,
+                };
+                // The warning also counts the rows whose labels are saved.
+                let first = if cells.is_some() { 0 } else { from };
+                let mut cells = cells.unwrap_or_default();
+                cells.resize(n, Value::Null);
+                let key = name.map_or("groups", String::as_str);
+                let own = alone.then_some(&ids[first..]);
+                let (new, warning) = block_labels(&cells[first..], key, &parts[first..], own);
+                missing = warning;
+                if from < n {
+                    labels.truncate(from);
+                    labels.extend(new.into_iter().skip(from - first));
                 }
             }
             for &row in self.copies.iter().skip(labels.len() - n) {

@@ -365,3 +365,27 @@ fn array_tables_number_unnamed_targets_in_packages() {
         json!(["y0"])
     );
 }
+
+#[test]
+fn a_view_tells_the_training_rows_without_a_group() {
+    let rows = json!({
+        "sources": [{"shape": [4, 2]}], "partitions": ["train", "train", "train", "test"],
+        "metadata": {"plot": ["a", null, null, null]}, "groups": "plot",
+    });
+    let view = |value: Value| {
+        let rows = serde_json::from_value(value).unwrap();
+        crate::dataset_view::DatasetView::new(rows).unwrap().0
+    };
+    let mut view = view(rows);
+    let told = |view: &crate::dataset_view::DatasetView| {
+        let made = view.declared().clone().record().unwrap();
+        made.warnings
+            .into_iter()
+            .find(|text| text.contains("have no label in 'plot'"))
+    };
+    let text = told(&view).unwrap();
+    assert!(text.starts_with("2 of 3 training rows"), "{text}");
+    let groups = json!({"column": "plot", "values": ["a", "b", "b", null]});
+    view.change("update_metadata", groups).unwrap();
+    assert_eq!(told(&view), None);
+}
