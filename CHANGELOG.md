@@ -38,6 +38,8 @@
 ### Partitions, folds and identities
 
 - `val_x`, `val_y` and `val_group` declare validation separately from test. Python `load((X, y, split))` accepts `val` labels.
+- A CSV fold file can have spaces around its column names and a byte order mark. `fold, sample_id` was read by row position.
+- A fold file without folds is refused, and so are a CSV row with more values than the header and declared folds without any validation row.
 - A fold without `train` or without `val` (or `test`) is refused with its keys. A list of such folds was left out without a message.
 - Fold files accept YAML. Python exposes `parse_fold_file` and `fold_file_format`.
 - Sample, observation, group and repetition names accept 1 to 128 characters, including spaces and Unicode. Blank names and control characters are refused.

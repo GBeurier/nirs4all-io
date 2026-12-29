@@ -21,7 +21,8 @@ pub type Fold = (Vec<i64>, Vec<i64>);
 /// Parse fold-file `text` with an already-resolved `fmt` (`csv`/`json`/`txt`/
 /// `yaml`). `auto` is resolved by the caller from the file extension.
 pub fn parse_fold_str(text: &str, fmt: &str) -> Result<Vec<Fold>, SpecError> {
-    match fmt {
+    let text = text.trim_start_matches('\u{feff}');
+    let folds = match fmt {
         "csv" => parse_csv(text),
         "json" => parse_json(
             &crate::canonical_json::parse_json_value(text)
@@ -35,7 +36,11 @@ pub fn parse_fold_str(text: &str, fmt: &str) -> Result<Vec<Fold>, SpecError> {
         other => Err(SpecError::new(format!(
             "unsupported fold-file format: {other:?}"
         ))),
+    }?;
+    if folds.is_empty() {
+        return Err(SpecError::new("the fold file has no folds"));
     }
+    Ok(folds)
 }
 
 fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
@@ -45,7 +50,7 @@ fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
         .from_reader(text.as_bytes());
     let mut records = rdr.records();
     let headers: Vec<String> = match records.next() {
-        Some(Ok(r)) => r.iter().map(str::to_string).collect(),
+        Some(Ok(r)) => r.iter().map(|name| name.trim().to_string()).collect(),
         Some(Err(e)) => return Err(SpecError::new(format!("fold CSV: {e}"))),
         None => return Ok(vec![]),
     };
@@ -55,6 +60,15 @@ fn parse_csv(text: &str) -> Result<Vec<Fold>, SpecError> {
                 .map_err(|e| SpecError::new(format!("fold CSV: {e}")))
         })
         .collect::<Result<_, _>>()?;
+    let extra = |row: &Vec<String>| row.iter().skip(headers.len()).any(|v| !v.trim().is_empty());
+    if let Some(row) = rows.iter().find(|row| extra(row)) {
+        return Err(SpecError::new(format!(
+            "a row of the fold CSV has {} values for {} columns: {}",
+            row.len(),
+            headers.len(),
+            row.join(",")
+        )));
+    }
     let lower: Vec<String> = headers.iter().map(|h| h.to_lowercase()).collect();
     if headers.iter().all(|h| h.starts_with("fold_")) {
         csv_nirs4all(&headers, &rows)
@@ -248,6 +262,31 @@ mod tests {
             parse_fold_str("fold\n1\n0\n1\n", "csv").unwrap(),
             vec![(vec![0, 2], vec![1]), (vec![1], vec![0, 2])]
         );
+    }
+
+    #[test]
+    fn csv_names_can_have_spaces_and_a_byte_order_mark() {
+        let text = "fold, sample_id\n0,0\n0,2\n1,1\n1,3\n";
+        let expected = vec![(vec![1, 3], vec![0, 2]), (vec![0, 2], vec![1, 3])];
+        assert_eq!(parse_fold_str(text, "csv").unwrap(), expected);
+        let text = format!("\u{feff}{text}");
+        assert_eq!(parse_fold_str(&text, "csv").unwrap(), expected);
+    }
+
+    #[test]
+    fn a_file_without_folds_or_with_too_many_values_is_refused() {
+        for (fmt, text, message) in [
+            ("csv", "", "no folds"),
+            ("csv", "sample_id,fold\n", "no folds"),
+            (
+                "csv",
+                "fold_0,fold_1\n0,1,2\n",
+                "3 values for 2 columns: 0,1,2",
+            ),
+        ] {
+            let error = parse_fold_str(text, fmt).unwrap_err().to_string();
+            assert!(error.contains(message), "{text}: {error}");
+        }
     }
 
     #[test]

@@ -22,7 +22,13 @@ _EXT_FORMAT = {".csv": "csv", ".json": "json", ".yaml": "yaml", ".yml": "yaml", 
 
 
 def parse_fold_file(path: str | Path, fmt: str = "auto") -> list[Fold]:
-    path = Path(path)
+    folds = _parse_fold_file(Path(path), fmt)
+    if not folds:
+        raise SpecError("the fold file has no folds")
+    return folds
+
+
+def _parse_fold_file(path: Path, fmt: str) -> list[Fold]:
     if not path.exists():
         raise SpecError(f"fold file not found: {path}")
     if fmt in (None, "auto"):
@@ -32,19 +38,22 @@ def parse_fold_file(path: str | Path, fmt: str = "auto") -> list[Fold]:
     if fmt == "csv":
         return _parse_csv(path)
     if fmt == "json":
-        return _parse_json(strict_json.loads(path.read_text(encoding="utf-8")))
+        return _parse_json(strict_json.loads(path.read_text(encoding="utf-8-sig")))
     if fmt in ("yaml", "yml"):
-        return _parse_json(strict_json.check_numbers(yaml.safe_load(path.read_text(encoding="utf-8"))))
+        return _parse_json(strict_json.check_numbers(yaml.safe_load(path.read_text(encoding="utf-8-sig"))))
     if fmt == "txt":
         return _parse_txt(path)
     raise SpecError(f"unsupported fold-file format: {fmt!r}")
 
 
 def _parse_csv(path: Path) -> list[Fold]:
-    with path.open(newline="", encoding="utf-8") as fh:
+    with path.open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.reader(fh, strict=True)
-        headers = next(reader, [])
+        headers = [name.strip() for name in next(reader, [])]
         rows = list(reader)
+    for row in rows:
+        if any(value.strip() for value in row[len(headers):]):
+            raise SpecError(f"a row of the fold CSV has {len(row)} values for {len(headers)} columns: {','.join(row)}")
     if all(h.startswith("fold_") for h in headers):
         return _csv_nirs4all(headers, rows)
     if "fold" in [h.lower() for h in headers]:
@@ -57,7 +66,7 @@ def _csv_nirs4all(headers: list[str], rows: list[list[str]]) -> list[Fold]:
     fold_train: list[list[int]] = [[] for _ in range(n_folds)]
     for row in rows:
         for i, value in enumerate(row):
-            if i < n_folds and value.strip():
+            if value.strip():
                 try:
                     fold_train[i].append(int(value.strip()))
                 except ValueError as error:
@@ -101,7 +110,7 @@ def _parse_json(data: object) -> list[Fold]:
 
 
 def _parse_txt(path: Path) -> list[Fold]:
-    lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in path.read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
     if len(lines) % 2 != 0:
         raise SpecError("TXT fold file must have an even number of non-empty lines (train/val pairs)")
     folds: list[Fold] = []

@@ -546,6 +546,11 @@ fn folds_have_the_names_of_the_record() {
         named.item["folds"][0]["validation_sample_ids"],
         json!(["b"])
     );
+    let empty = folds(json!([[[0, 1, 2], []]]), Value::Null).unwrap_err();
+    assert!(
+        empty.contains("None of the 1 folds attached to the dataset has validation rows"),
+        "{empty}"
+    );
     let lost = folds(json!([[[0], [77, 78]]]), Value::Null).unwrap_err();
     assert!(
         lost.contains(

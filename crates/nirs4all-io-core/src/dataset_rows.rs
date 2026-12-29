@@ -1260,6 +1260,12 @@ impl DatasetRows {
                 validation_sample_ids,
             } => (fold_id.as_ref(), train_sample_ids, validation_sample_ids),
         });
+        if !self.folds.is_empty() && sides.clone().all(|(_, _, held)| held.is_empty()) {
+            let count = self.folds.len();
+            return Err(format!(
+                "None of the {count} folds attached to the dataset has validation rows."
+            ));
+        }
         let folds = sides.filter(|(_, _, held)| !held.is_empty()).enumerate();
         let folds = folds.map(|(number, (name, train, held))| {
             let name = name.cloned().unwrap_or_else(|| format!("fold{number}"));
