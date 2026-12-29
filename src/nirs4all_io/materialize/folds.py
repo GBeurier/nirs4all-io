@@ -86,15 +86,17 @@ def _parse_json(data: object) -> list[Fold]:
     for obj in data:
         if not isinstance(obj, dict):
             raise SpecError("each fold entry must be a mapping with 'train' and 'val'/'test'")
+        side = "val" if "val" in obj else "test"
+        if "train" not in obj or side not in obj:
+            keys = ", ".join(f"'{key}'" for key in obj)
+            raise SpecError(f"a fold needs 'train' and 'val' (or 'test'); this one has {keys}")
         def indices(value: object) -> list[int]:
             if not isinstance(value, list):
                 raise SpecError("fold sides must be arrays of integer indices")
             if any(type(index) is not int for index in value):
                 raise SpecError("fold indices must be integers (not bool, float or string)")
             return list(value)
-        train = indices(obj.get("train", []))
-        val = indices(obj.get("val", obj.get("test", [])))
-        folds.append((train, val))
+        folds.append((indices(obj["train"]), indices(obj[side])))
     return folds
 
 

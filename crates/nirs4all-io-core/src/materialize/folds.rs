@@ -140,10 +140,7 @@ pub(crate) fn parse_json(data: &Value) -> Result<Vec<Fold>, SpecError> {
     let arr = data
         .as_array()
         .ok_or_else(|| SpecError::new("fold JSON/YAML must be a list of {train, val} objects"))?;
-    let int_list = |v: Option<&Value>| -> Result<Vec<i64>, SpecError> {
-        let Some(value) = v else {
-            return Ok(vec![]);
-        };
+    let int_list = |value: &Value| -> Result<Vec<i64>, SpecError> {
         let values = value
             .as_array()
             .ok_or_else(|| SpecError::new("fold sides must be arrays of integer indices"))?;
@@ -161,10 +158,15 @@ pub(crate) fn parse_json(data: &Value) -> Result<Vec<Fold>, SpecError> {
             let m = obj.as_object().ok_or_else(|| {
                 SpecError::new("each fold entry must be a mapping with 'train' and 'val'/'test'")
             })?;
-            Ok((
-                int_list(m.get("train"))?,
-                int_list(m.get("val").or_else(|| m.get("test")))?,
-            ))
+            let sides = m.get("train").zip(m.get("val").or_else(|| m.get("test")));
+            let (train, val) = sides.ok_or_else(|| {
+                let keys = m.keys().map(|key| format!("'{key}'")).collect::<Vec<_>>();
+                SpecError::new(format!(
+                    "a fold needs 'train' and 'val' (or 'test'); this one has {}",
+                    keys.join(", ")
+                ))
+            })?;
+            Ok((int_list(train)?, int_list(val)?))
         })
         .collect()
 }
@@ -202,6 +204,17 @@ fn parse_txt(text: &str) -> Result<Vec<Fold>, SpecError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fold_with_other_keys_is_refused() {
+        for text in [
+            r#"[{"train": [0, 1], "validation": [2, 3]}]"#,
+            r#"[{"val": [0, 1]}]"#,
+        ] {
+            let error = parse_fold_str(text, "json").unwrap_err().to_string();
+            assert!(error.contains("a fold needs 'train' and 'val'"), "{error}");
+        }
+    }
 
     #[test]
     fn csv_nirs4all_train_columns() {
