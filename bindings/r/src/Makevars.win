@@ -62,6 +62,12 @@ PKG_CPPFLAGS = -I$(CURDIR)
 # AFTER the archive (mingw ld is order-sensitive).
 PKG_LIBS = $(STATLIB) \
   -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization $(if $(filter %-gnullvm,$(TARGET)),-lunwind,-lgcc)
+ifeq ($(TARGET),x86_64-pc-windows-gnu)
+# Rtools45 GNU ld relocates Rust 1.101 native TLS offsets when the DLL is
+# rebased. Rust's bundled LLD keeps them relative to the thread-local block.
+RUST_LLD_DIR := $(subst \,/,$(shell rustc --print target-libdir))/../bin/gcc-ld
+PKG_LIBS += -B"$(RUST_LLD_DIR)/" -fuse-ld=lld
+endif
 
 # Build-local cargo registry/cache (CRAN Policy: no writes to %USERPROFILE%\.cargo
 # at install time). On Windows cargo also defaults CARGO_HOME to

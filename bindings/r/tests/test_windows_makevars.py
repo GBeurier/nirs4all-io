@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -49,7 +50,13 @@ def prepare(tmp_path: Path, *, service: bool, win: str, target: str, fail: bool 
     cargo.write_text("#!/bin/sh\necho unexpected-service-shim >&2\nexit 91\n" if service else host.read_text())
     cargo.chmod(0o755)
     rustc = bin_dir / "rustc"
-    rustc.write_text("#!/bin/sh\necho 'rustc 1.88.0'\n")
+    rustc.write_text(r"""#!/bin/sh
+if [ "$1" = "--print" ] && [ "$2" = "target-libdir" ]; then
+    printf '%s\n' 'C:\Rust Tools\lib'
+else
+    echo 'rustc 1.101.0'
+fi
+""")
     rustc.chmod(0o755)
     # Exercise the installed, vendored (offline) branch, rather than a dev fallback.
     vendor = tmp_path / "vendor"
@@ -101,14 +108,17 @@ def test_r_link_uses_the_runtime_for_its_target(tmp_path: Path, target: str, nee
     source, env, _ = prepare(tmp_path, service=True, win="", target=target)
     makefile = source / "link.mk"
     makefile.write_text(
-        f'include {MAKEVARS}\n.PHONY: link-witness\nlink-witness:\n\t@printf "%s\\n" "$(PKG_LIBS)"\n'
+        f'include {MAKEVARS}\n.PHONY: link-witness\nlink-witness:\n\t@printf "%s\\n" \'$(PKG_LIBS)\'\n'
     )
     result = subprocess.run(
         ["make", "--no-print-directory", "-f", str(makefile), "link-witness"],
         cwd=source, env=env, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    libraries = result.stdout.split()
+    libraries = shlex.split(result.stdout)
+    needs_lld = target == "x86_64-pc-windows-gnu"
+    assert ("-fuse-ld=lld" in libraries) is needs_lld
+    assert ("-BC:/Rust Tools/lib/../bin/gcc-ld/" in libraries) is needs_lld
     assert ("-lgcc" in libraries) is needs_gcc
     assert ("-lunwind" in libraries) is not needs_gcc
     assert all(library in libraries for library in ["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lsynchronization"])
