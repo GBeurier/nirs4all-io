@@ -33,7 +33,12 @@ pub struct DatasetRows {
     pub partitions: Partitions,
     /// The name of each row, copies included.
     pub sample_ids: Option<Vec<Value>>,
-    // Labels supplied directly in a record, without a metadata column.
+    /// Generated names stay with their rows when the rows move.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub numbered_rows: bool,
+    // These labels belong to the rows. Columns supply labels only for new rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,29 +116,6 @@ pub enum RowFold {
         train_sample_ids: Vec<Value>,
         validation_sample_ids: Vec<Value>,
     },
-}
-
-impl RowFold {
-    fn sides(&self) -> (&[Value], &[Value]) {
-        match self {
-            Self::Pair(train, held) => (train, held),
-            Self::Named {
-                train_sample_ids: train,
-                validation_sample_ids: held,
-                ..
-            } => (train, held),
-        }
-    }
-
-    fn name(&self, number: usize) -> String {
-        match self {
-            Self::Named {
-                fold_id: Some(name),
-                ..
-            } => name.clone(),
-            _ => format!("fold{number}"),
-        }
-    }
 }
 
 /// The groups of the rows.
@@ -605,6 +587,28 @@ pub fn prediction_names(request: &Value) -> Result<Value> {
     Ok(json!({"sample_ids":names}))
 }
 
+pub(crate) fn keep_columns(record: &mut Value, columns: Value) {
+    if let Value::Object(mut columns) = columns {
+        let metadata = &record["dataset"]["metadata"];
+        columns.retain(|_, v| v.as_str().is_some_and(|name| metadata.get(name).is_some()));
+        if !columns.is_empty() {
+            record[DECLARED_COLUMNS] = columns.into();
+        }
+    }
+}
+
+pub(crate) fn column<'a>(metadata: &'a Map<String, Value>, name: &str) -> Result<&'a [Value]> {
+    metadata
+        .get(name)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| {
+            let known = metadata.keys().cloned().collect::<Vec<_>>().join(", ");
+            let known = if known.is_empty() { "none" } else { &known };
+            format!("The dataset has no metadata column `{name}`. Its columns: {known}.")
+        })
+}
+
 impl DatasetRows {
     pub(crate) fn target_labels(&self) -> Vec<String> {
         if self.target_names.is_empty() {
@@ -622,7 +626,7 @@ impl DatasetRows {
         }
     }
 
-    fn sample_name_column(&self) -> Option<&String> {
+    pub(crate) fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
             let (name, _) = self.metadata.get_key_value("sample_id")?;
             self.sample_ids.is_none().then_some(name)
@@ -639,15 +643,21 @@ impl DatasetRows {
         let Partitions::Named(partitions) = &self.partitions else {
             return None;
         };
-        let mut seen = BTreeSet::new();
-        let mut cells = self
-            .metadata
-            .get(column)?
-            .as_array()?
-            .iter()
-            .zip(partitions);
-        let repeated =
-            cells.any(|(cell, part)| !cell.is_null() && !seen.insert((part, cell.to_string())));
+        let repeated = if let Some(origins) = &self.origin_ids {
+            let mut seen = BTreeSet::new();
+            let measured = partitions.len().saturating_sub(self.copies.len());
+            origins
+                .iter()
+                .zip(&partitions[..measured])
+                .any(|pair| !seen.insert(pair))
+        } else {
+            let mut seen = BTreeSet::new();
+            let cells = self.metadata.get(column)?.as_array()?;
+            cells
+                .iter()
+                .zip(partitions)
+                .any(|(cell, part)| !cell.is_null() && !seen.insert((part, cell.to_string())))
+        };
         (self.identity.observation_id.is_some() || repeated).then_some(column)
     }
 
@@ -661,14 +671,14 @@ impl DatasetRows {
         metadata: &mut Map<String, Value>,
         measured: usize,
     ) -> Result<(Option<Vec<String>>, Vec<String>)> {
-        let identity = [&self.identity.observation_id, &self.identity.sample_id];
-        let identity = identity.into_iter().flatten().cloned();
-        let identity = identity.chain(["sample_id".into()]).collect::<Vec<_>>();
-        let (names, reserved) = name_samples(metadata, &identity, measured);
         let count = measured + self.copies.len();
         let Some(own) = &self.sample_ids else {
-            return Ok((names, reserved));
+            let identity = [&self.identity.observation_id, &self.identity.sample_id];
+            let mut columns = identity.into_iter().flatten().cloned().collect::<Vec<_>>();
+            columns.push("sample_id".into());
+            return Ok(name_samples(metadata, &columns, measured));
         };
+        let (_, reserved) = name_samples(metadata, &[], measured);
         if own.len() != count {
             return Err(unnamed_rows(count, own.len()));
         }
@@ -689,11 +699,7 @@ impl DatasetRows {
 
     /// The number of rows of the matrices, which all have the same.
     fn count(&self) -> Result<usize> {
-        let counts = self
-            .sources
-            .iter()
-            .map(|source| source.shape.0)
-            .collect::<Vec<_>>();
+        let counts: Vec<_> = self.sources.iter().map(|s| s.shape.0).collect();
         match counts.first() {
             None => Err("No features available: add samples first".into()),
             Some(first) if counts.iter().all(|count| count == first) => Ok(*first),
@@ -710,55 +716,80 @@ impl DatasetRows {
     /// Those of [`partition_rows`], and when the targets or the metadata have other rows than the matrices.
     pub fn place(&mut self) -> Result<Option<Vec<usize>>> {
         let count = self.count()?;
-        for size in [
-            self.origin_ids.as_ref().map(Vec::len),
-            self.unit_ids.as_ref().map(Vec::len),
-            self.repetition_ids.as_ref().map(Vec::len),
-            self.fold_ids.as_ref().map(Vec::len),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if size != count {
-                return Err(format!(
-                    "The saved labels have {size} rows for {count} samples"
-                ));
+        let measured = count
+            .checked_sub(self.copies.len())
+            .ok_or("The dataset has more copies than rows")?;
+        for (number, &row) in self.copies.iter().enumerate() {
+            if row >= measured {
+                return Err(format!("The copy {number} copies the row {row}, and the last row that is no copy is {}",measured.saturating_sub(1)));
             }
         }
-        let chosen = match &self.partitions {
-            Partitions::Named(names) if names.len() == count => return Ok(None),
-            Partitions::Named(names) if names.len() == 1 => {
-                self.partitions = Partitions::Named(vec![names[0].clone(); count]);
-                return Ok(None);
+        if let Some(Groups::Rows(groups)) = &self.groups {
+            if groups.len() != measured {
+                return Err(unpaired_groups(groups.len(), measured));
             }
+        }
+        let labels = [
+            &mut self.group_ids,
+            &mut self.origin_ids,
+            &mut self.unit_ids,
+            &mut self.repetition_ids,
+        ];
+        let sizes = labels.iter().filter_map(|v| v.as_ref().map(Vec::len));
+        if let Some(size) = sizes
+            .chain(self.fold_ids.iter().map(Vec::len))
+            .find(|&n| n != count)
+        {
+            return Err(format!(
+                "The saved labels have {size} rows for {count} samples"
+            ));
+        }
+        let chosen = match &mut self.partitions {
             Partitions::Named(names) => {
-                return Err(format!(
-                    "{count} samples need one partition each, got {}",
-                    names.len()
-                ));
+                if names.len() == 1 {
+                    names.resize(count, names[0].clone());
+                }
+                if names.len() != count {
+                    return Err(format!(
+                        "{count} samples need one partition each, got {}",
+                        names.len()
+                    ));
+                }
+                return Ok(None);
             }
             Partitions::Chosen(chosen) => partition_rows(chosen, count, !self.targets.is_empty())?,
         };
-        if self.targets.iter().any(|cells| cells.len() != count) {
-            return Err("X and y must have the same number of rows".into());
-        }
-        if let Some((name, _)) = self
-            .metadata
-            .iter()
-            .find(|(_, cells)| cells.as_array().map(Vec::len) != Some(count))
-        {
-            return Err(format!("the metadata column '{name}' must hold one value for each of the {count} rows of X"));
-        }
         let rows = chosen.values().flatten().copied().collect::<Vec<_>>();
         let names = chosen
             .iter()
             .flat_map(|(name, rows)| std::iter::repeat_n(name.clone(), rows.len()));
         self.partitions = Partitions::Named(names.collect());
-        for cells in &mut self.targets {
-            *cells = take(cells, &rows);
+        let end = rows.iter().take_while(|&&i| i < measured).count();
+        let originals = &rows[..end];
+        if !self.copies.is_empty() {
+            let places: HashMap<_, _> = originals.iter().copied().zip(0..).collect();
+            let copies = std::mem::take(&mut self.copies);
+            for &i in &rows[end..] {
+                let at = i
+                    .checked_sub(measured)
+                    .ok_or("Copies must follow the measured rows")?;
+                let row = places
+                    .get(&copies[at])
+                    .ok_or("Select each copy with its original row")?;
+                self.copies.push(*row);
+            }
         }
-        for cells in self.metadata.values_mut().filter_map(Value::as_array_mut) {
-            *cells = take(cells, &rows);
+        for cells in &mut self.targets {
+            if cells.len() != measured {
+                return Err("X and y must have the same number of rows".into());
+            }
+            *cells = take(cells, originals);
+        }
+        for (name, cells) in &mut self.metadata {
+            let Some(cells) = cells.as_array_mut().filter(|v| v.len() == measured) else {
+                return Err(format!("the metadata column '{name}' must hold one value for each of the {measured} rows of X"));
+            };
+            *cells = take(cells, originals);
         }
         if let Some(names) = &mut self.sample_ids {
             if names.len() != count {
@@ -767,19 +798,9 @@ impl DatasetRows {
             *names = take(names, &rows);
         }
         if let Some(Groups::Rows(groups)) = &mut self.groups {
-            if groups.len() != count {
-                return Err(unpaired_groups(groups.len(), count));
-            }
-            *groups = take(groups, &rows);
+            *groups = take(groups, originals);
         }
-        for labels in [
-            &mut self.origin_ids,
-            &mut self.unit_ids,
-            &mut self.repetition_ids,
-        ]
-        .into_iter()
-        .flatten()
-        {
+        for labels in labels.into_iter().flatten() {
             *labels = take(labels, &rows);
         }
         if let Some(folds) = &mut self.fold_ids {
@@ -921,6 +942,62 @@ impl DatasetRows {
         sources
     }
 
+    /// Keep the labels before `start`. A new declaration clears just its own labels.
+    pub(crate) fn label_rows(&mut self, start: usize, ids: &[String]) -> Result<Vec<String>> {
+        let n = ids.len();
+        let Partitions::Named(parts) = &self.partitions else {
+            return Ok(vec![]);
+        };
+        let parts = parts[..n]
+            .iter()
+            .map(|p| fold_partition(p))
+            .collect::<Vec<_>>();
+        // The next scan may be the first repeat of a named sample.
+        let sample = self.identity.sample_id.as_ref();
+        let repetition = self
+            .sample_column()
+            .or(sample.filter(|_| self.origin_ids.is_some()))
+            .cloned();
+        let group = self.group_column().cloned();
+        let fill = |saved: &mut Option<Vec<String>>, name: Option<&String>, alone: bool| {
+            let mut missing = None;
+            let from = if saved.is_some() { start } else { 0 };
+            let labels = saved.get_or_insert_with(Vec::new);
+            if from < n {
+                labels.truncate(from);
+                if name.is_none() && alone {
+                    labels.extend_from_slice(&ids[from..]);
+                } else {
+                    let mut cells = match (name, &self.groups) {
+                        (Some(key), _) => column(&self.metadata, key)?.to_vec(),
+                        (_, Some(Groups::Rows(values))) => metadata_column(values),
+                        _ => Vec::new(),
+                    };
+                    cells.resize(n, Value::Null);
+                    let key = name.map_or("groups", String::as_str);
+                    let own = alone.then_some(&ids[from..]);
+                    let (new, warning) = block_labels(&cells[from..], key, &parts[from..], own);
+                    missing = warning;
+                    labels.extend(new);
+                }
+            }
+            for &row in self.copies.iter().skip(labels.len() - n) {
+                labels.push(labels[row].clone());
+            }
+            Ok::<_, String>(missing)
+        };
+        fill(&mut self.origin_ids, repetition.as_ref(), true)?;
+        let mut warnings = Vec::new();
+        if self.unit_ids.is_some() || self.independent_unit_ids.is_some() {
+            let units = self.independent_unit_ids.as_ref();
+            warnings.extend(fill(&mut self.unit_ids, units, true)?);
+        }
+        if self.group_ids.is_some() || self.groups.is_some() || group.is_some() {
+            warnings.extend(fill(&mut self.group_ids, group.as_ref(), false)?);
+        }
+        Ok(warnings)
+    }
+
     /// The record of these rows.
     ///
     /// # Errors
@@ -929,21 +1006,19 @@ impl DatasetRows {
     /// and [`read_targets`].
     pub fn record(mut self) -> Result<DatasetRecord> {
         let mut order = self.place()?;
-        for cells in self.metadata.values_mut() {
-            *cells = json!(metadata_column(
-                cells
-                    .as_array()
-                    .ok_or("A metadata column is a list of cells")?
-            ));
+        for column in self.metadata.values_mut() {
+            let Value::Array(cells) = column else {
+                return Err("A metadata column is a list of cells".into());
+            };
+            *cells = metadata_column(cells);
         }
         let settled = self.settle();
         let refused = self.refused_repetition();
         let repetition = self.sample_column().cloned();
-        let Partitions::Named(mut partitions) = std::mem::take(&mut self.partitions) else {
+        let Partitions::Named(mut partitions) = self.partitions.clone() else {
             return Err("One partition for each row required".into());
         };
-        let measured = partitions.len().checked_sub(self.copies.len());
-        let measured = measured.ok_or("The dataset has more copies than rows")?;
+        let measured = partitions.len() - self.copies.len();
         partitions.truncate(measured);
 
         let mut data = json!({
@@ -951,78 +1026,37 @@ impl DatasetRows {
             "name": self.name, "groups": null, "y": null, "target_names": [], "target_mask": null,
         });
         let read = self.write_targets(&mut data, &partitions)?;
-        for cells in self.metadata.values_mut() {
-            let cells = cells
-                .as_array_mut()
-                .ok_or("A metadata column is a list of cells")?;
+        for cells in self.metadata.values_mut().filter_map(Value::as_array_mut) {
             Self::complete(cells, "metadata", &partitions)?;
         }
         let mut metadata = self.metadata.clone();
         let (given, reserved) = self.names(&mut metadata, measured)?;
-        let numbered = given.is_none();
+        let numbered = self.numbered_rows || given.is_none();
         let ids = given.unwrap_or_else(|| row_numbers(measured));
-        let reserved = reserved.iter();
-        let reserved = reserved.map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
-        let mut warnings = settled
-            .into_iter()
-            .chain(refused)
-            .chain(reserved)
-            .collect::<Vec<_>>();
+        let reserved = reserved.iter().map(|column| format!("The metadata column `{column}` is left out: the dataset record keeps this name for itself. Rename the column to read it."));
+        let mut warnings: Vec<_> = settled.into_iter().chain(refused).chain(reserved).collect();
 
         // A binding can give the names as a column so they follow the rows through filtering.
         let explicit = match self.identity.sample_id.as_deref() {
-            Some("sample_ids") => self
-                .metadata
-                .get("sample_ids")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice),
-            _ => self.sample_ids.as_deref(),
+            Some("sample_ids") => self.metadata.get("sample_ids").and_then(Value::as_array),
+            None if !self.numbered_rows => self.sample_ids.as_ref(),
+            _ => None,
         };
-        let column = self.metadata.get("sample_id").and_then(Value::as_array);
-        if let (Some(names), Some(cells)) = (explicit, column) {
+        let sample_ids = self.metadata.get("sample_id").and_then(Value::as_array);
+        if let (Some(names), Some(cells)) = (explicit, sample_ids) {
             let names = names.iter().take(measured).map(py_str_scalar);
             if names.ne(cells.iter().map(py_str_scalar)) {
                 warnings.push("The names in `sample_ids` take precedence over the metadata column `sample_id`.".into());
             }
         }
 
-        let column = |name: &String| {
-            let cells = self.metadata.get(name).and_then(Value::as_array);
-            cells.ok_or_else(|| {
-                let known = self.metadata.keys().cloned().collect::<Vec<_>>().join(", ");
-                let known = if known.is_empty() { "none" } else { &known };
-                format!("The dataset has no metadata column `{name}`. Its columns: {known}.")
-            })
-        };
-        let parts = partitions
-            .iter()
-            .map(|part| fold_partition(part))
-            .collect::<Vec<_>>();
-        let mut origins = match &repetition {
-            None => self.origin_ids.take(),
-            Some(name) => Some(block_labels(column(name)?, name, &parts, Some(&ids)).0),
-        };
         if let (None, Some(name)) = (&repetition, self.sample_name_column()) {
-            warnings.extend(shared_names(column(name)?, name, &partitions));
+            let cells = column(&self.metadata, name)?;
+            warnings.extend(shared_names(cells, name, &partitions));
         }
-        let mut labels = |cells: &[Value], name: &str, alone: Option<&[String]>| {
-            let (labels, warning) = block_labels(cells, name, &parts, alone);
-            warnings.extend(warning);
-            labels
-        };
-        let group = self.group_column().cloned();
-        let mut groups = match (&self.groups, &group) {
-            (Some(Groups::Rows(cells)), _) if cells.len() != measured => {
-                return Err(unpaired_groups(cells.len(), measured));
-            }
-            (Some(Groups::Rows(cells)), _) => Some(labels(&metadata_column(cells), "groups", None)),
-            (_, Some(name)) => Some(labels(column(name)?, name, None)),
-            _ => None,
-        };
-        let mut units = match &self.independent_unit_ids {
-            Some(name) => Some(labels(column(name)?, name, Some(&ids))),
-            None => self.unit_ids.take(),
-        };
+        let saved = self.origin_ids.is_some();
+        warnings.extend(self.label_rows(measured, &ids)?);
+        let origins = self.origin_ids.as_ref().unwrap();
 
         // A transfer method names the rows of another partition. No fold and no score has them.
         let mut apart = BTreeMap::<String, Vec<usize>>::new();
@@ -1035,14 +1069,14 @@ impl DatasetRows {
         }
         let mut copy_of = vec![Value::Null; kept.len()];
         let mut names = take(&ids, &kept);
-        let known = names.iter().cloned().collect::<BTreeSet<_>>();
+        let mut known = names.iter().cloned().collect::<BTreeSet<_>>();
         let mut every = kept.clone();
         for (number, row) in self.copies.iter().enumerate() {
-            if *row >= measured {
-                return Err(format!("The copy {number} copies the row {row}, and the last row that is no copy is {}", measured.saturating_sub(1)));
-            }
-            let name = crate::dataset_view::copy_name(&ids[*row], number);
-            if known.contains(&name) {
+            let name = match &self.sample_ids {
+                Some(ids) if saved => sample_name(&ids[measured + number])?,
+                _ => crate::dataset_view::copy_name(&ids[*row], number),
+            };
+            if !known.insert(name.clone()) {
                 return Err(format!(
                     "The sample name {} is the one that a copy of a row gets: write another one.",
                     py_repr_str(&name)
@@ -1055,49 +1089,35 @@ impl DatasetRows {
         // The sample of each row apart: a transfer method refuses those that the run has too. A
         // declared sample id names the sample of a single scan too, and the run can have it under
         // the number of its row.
-        let samples = match (&origins, self.sample_name_column()) {
-            (None, Some(name)) if !apart.is_empty() => column(name)?.clone(),
-            _ => Vec::new(),
+        let samples = match (&repetition, self.sample_name_column()) {
+            (None, Some(name)) if !apart.is_empty() => column(&self.metadata, name)?,
+            _ => &[][..],
         };
-        let sample = |row: usize| match (&origins, samples.get(row)) {
-            (Some(origins), _) => &origins[row],
-            (None, Some(sample)) if !sample.is_null() => {
+        let sample = |row: usize| match samples.get(row) {
+            Some(sample) if !sample.is_null() => {
                 let same = |known: &&usize| samples[**known] == *sample;
                 &ids[*kept.iter().find(same).unwrap_or(&row)]
             }
-            _ => &ids[row],
+            _ => &origins[row],
         };
         let mut domains = Map::new();
         for (part, places) in &apart {
             let names = (0..).map(|number| format!("{part}:{number}"));
             let samples = places.iter().map(|row| json!(sample(*row)));
             let origins = names.zip(samples).collect::<Map<_, _>>();
-            domains.insert(
-                part.clone(),
-                json!({"mode": "partition", "origins": origins}),
-            );
+            let domain = json!({"mode":"partition","origins":origins});
+            domains.insert(part.clone(), domain);
         }
         let ids = names;
         if !apart.is_empty() || !self.copies.is_empty() {
             partitions = take(&partitions, &every);
-            for labels in [&mut origins, &mut groups, &mut units]
-                .into_iter()
-                .flatten()
-            {
-                *labels = take(labels, &every);
-            }
-            for cells in metadata.values_mut().filter_map(Value::as_array_mut) {
-                *cells = take(cells, &every);
-            }
-            for cells in &mut self.targets {
+            let columns = metadata.values_mut().filter_map(Value::as_array_mut);
+            for cells in columns.chain(&mut self.targets) {
                 *cells = take(cells, &every);
             }
         }
-        let rows = kept
-            .iter()
-            .copied()
-            .chain(measured..measured + self.copies.len());
-        let rows = rows.collect::<Vec<_>>();
+        let mut rows = kept;
+        rows.extend(measured..measured + self.copies.len());
         order = match order {
             Some(order) => Some(take(&order, &rows)),
             None => (!apart.is_empty()).then(|| rows.clone()),
@@ -1126,11 +1146,11 @@ impl DatasetRows {
             data["source_alignment"] = json!("left");
         }
         data["partitions"] = text_array(&partitions);
-        if let Some(groups) = groups {
-            data["groups"] = text_array(&groups);
+        if let Some(groups) = &self.group_ids {
+            data["groups"] = text_array(&take(groups, &rows));
         }
-        if let Some(units) = units {
-            data["independent_unit_ids"] = json!(units);
+        if let Some(units) = &self.unit_ids {
+            data["independent_unit_ids"] = json!(take(units, &rows));
             if let Some(repetitions) = &self.repetition_ids {
                 data["repetition_ids"] = json!(take(repetitions, &rows));
             } else if self.independent_unit_ids.is_some() {
@@ -1140,11 +1160,7 @@ impl DatasetRows {
         if !metadata.is_empty() {
             data["metadata"] = Value::Object(metadata);
         }
-        let origins = origins.unwrap_or_else(|| {
-            let own = ids.iter().zip(&copy_of);
-            own.map(|(name, row)| row.as_str().unwrap_or(name).to_string())
-                .collect()
-        });
+        let origins = take(origins, &rows);
         let folds = self.write_folds(&rows, &ids, numbered)?;
         let fold_ids = match &self.fold_ids {
             Some(labels) => take(labels, &rows),
@@ -1161,33 +1177,12 @@ impl DatasetRows {
         if numbered {
             record[NUMBERED] = json!(true);
         }
-        // With explicit row names, the sample column supplies only the origins.
-        let (sample, observation, scans) = if self.sample_ids.is_some() {
-            (None, None, repetition.as_ref())
-        } else {
-            (
-                self.sample_name_column(),
-                self.identity.observation_id.as_ref(),
-                self.repetition.as_ref().and_then(Declared::given),
-            )
-        };
-        let mut columns = Map::new();
-        for (role, name) in [
-            ("repetition", scans),
-            ("sample_id", sample),
-            ("observation_id", observation),
-            ("groups", group.as_ref()),
-            ("independent_unit_ids", self.independent_unit_ids.as_ref()),
-        ] {
-            if let Some(name) =
-                name.filter(|name| record["dataset"]["metadata"].get(name).is_some())
-            {
-                columns.insert(role.into(), json!(name));
-            }
-        }
-        if !columns.is_empty() {
-            record[DECLARED_COLUMNS] = columns.into();
-        }
+        let columns = json!({
+            "repetition": self.repetition.as_ref().and_then(Declared::given),
+            "sample_id": self.sample_name_column(), "observation_id":self.identity.observation_id,
+            "groups":self.group_column(), "independent_unit_ids":self.independent_unit_ids,
+        });
+        keep_columns(&mut record, columns);
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {
             item["row_numbers"] = json!(rows);
@@ -1233,13 +1228,17 @@ impl DatasetRows {
         if numbered {
             names.extend(rows.iter().map(usize::to_string).zip(ids));
         }
-        let folds = self
-            .folds
-            .iter()
-            .filter(|fold| !fold.sides().1.is_empty())
-            .enumerate();
-        let folds = folds.map(|(number, fold)| {
-            let (train, held) = fold.sides();
+        let sides = self.folds.iter().map(|fold| match fold {
+            RowFold::Pair(train, held) => (None, train, held),
+            RowFold::Named {
+                fold_id,
+                train_sample_ids,
+                validation_sample_ids,
+            } => (fold_id.as_ref(), train_sample_ids, validation_sample_ids),
+        });
+        let folds = sides.filter(|(_, _, held)| !held.is_empty()).enumerate();
+        let folds = folds.map(|(number, (name, train, held))| {
+            let name = name.cloned().unwrap_or_else(|| format!("fold{number}"));
             let known = |row: &Value| names.get(&py_str_scalar(row));
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
             if let Some(first) = lost.peek().map(|row| py_str_scalar(row)) {
@@ -1247,7 +1246,7 @@ impl DatasetRows {
                 return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: write the names of its samples, or their numbers when they have no names."));
             }
             let named = |rows: &[Value]| rows.iter().filter_map(known).collect::<Vec<_>>();
-            Ok(json!({"fold_id": fold.name(number), "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
+            Ok(json!({"fold_id": name, "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
         });
         folds.collect()
     }

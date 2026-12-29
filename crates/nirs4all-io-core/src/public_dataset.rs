@@ -976,9 +976,9 @@ fn normalize_dataset_record(
             ],
         )?;
         for name in columns.as_object().unwrap().values() {
-            if !name
+            if name
                 .as_str()
-                .is_some_and(|name| out["dataset"]["metadata"].get(name).is_some())
+                .is_none_or(|name| out["dataset"]["metadata"].get(name).is_none())
             {
                 return Err(format!("No metadata column {name} in the dataset"));
             }

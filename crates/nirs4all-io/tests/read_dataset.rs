@@ -1140,7 +1140,7 @@ fn files_supplied_beside_a_list_need_no_role() {
 }
 
 #[test]
-fn reopened_scans_keep_their_labels_after_edits() {
+fn editable_requests_return_the_same_rows_for_matrices_and_records() {
     use nirs4all_io::core::dataset_view::DatasetView;
     let fresh = read(json!({
         "editable": true, "matrices": [[[0],[1],[2],[3],[4],[5],[6],[7]]],
@@ -1156,85 +1156,6 @@ fn reopened_scans_keep_their_labels_after_edits() {
     let view = |item: &DatasetItem| -> DatasetView {
         serde_json::from_str(item.item["view"].as_str().unwrap()).unwrap()
     };
-    let (mut original, mut saved) = (view(&fresh), view(&reopened));
-    let record =
-        |view: &DatasetView| view.declared().clone().record().unwrap().item["dataset"].clone();
-    for (operation, options) in [
-        (
-            "add_metadata_column",
-            json!({"column":"site","values":[1,1,1,1,1,1,1,1]}),
-        ),
-        (
-            "add_targets",
-            json!({"columns":[[10,20,30,40,10,20,30,40]]}),
-        ),
-        (
-            "set_tag",
-            json!({"name":"excluded","sample":["s2","s6"],"values":true}),
-        ),
-        ("add_samples", json!({"shapes":[[1,1]],"partition":"test"})),
-        (
-            "add_metadata",
-            json!({"columns":{"fruit":["e"],"site":[2]}}),
-        ),
-        ("add_targets", json!({"columns":[[50]]})),
-    ] {
-        original.change(operation, options.clone()).unwrap();
-        saved.change(operation, options).unwrap();
-        assert_eq!(record(&original), record(&saved), "{operation}");
-    }
-    let selected = |view: &DatasetView, parts: Value| {
-        let mut rows = view.declared().clone();
-        rows.partitions = serde_json::from_value(parts).unwrap();
-        rows.record().unwrap().item["dataset"].clone()
-    };
-    for parts in [
-        json!({"train":[0,1,3,4,5,7],"test":[8]}),
-        json!({"train":[7,6,5,4,3,2,1,0],"test":[8]}),
-        json!({"train":[0,1,4,5],"unused":[2,3,6,7],"test":[8]}),
-    ] {
-        assert_eq!(selected(&original, parts.clone()), selected(&saved, parts));
-    }
-    let copy = json!({"shapes":[[1,1]],"selector":{"sample":"s0"}});
-    original.change("augment_samples", copy.clone()).unwrap();
-    saved.change("augment_samples", copy).unwrap();
-    let copied = record(&original);
-    assert_eq!(copied, record(&saved));
-    let again = DatasetView::from_record(&copied).unwrap();
-    assert_eq!(
-        again.ask("rows", &json!({})).unwrap()["sample"],
-        copied["dataset"]["sample_ids"]
-    );
-    assert_eq!(record(&again), copied);
-}
-
-#[test]
-fn saved_labels_need_no_metadata_column() {
-    use nirs4all_io::core::dataset_view::DatasetView;
-    let mut record = read(json!({"matrices":[[[1],[2],[3],[4]]]})).unwrap().item["dataset"].take();
-    record["origin_ids"] = json!(["a", "b", "a", "b"]);
-    record["fold_ids"] = json!(["north", "south", "north", "south"]);
-    record["dataset"]["independent_unit_ids"] = json!(["p", "q", "p", "q"]);
-    record["dataset"]["repetition_ids"] = json!(["one", "one", "two", "two"]);
-    let reopened = read(json!({"editable":true,"input":record})).unwrap();
-    let mut view: DatasetView =
-        serde_json::from_str(reopened.item["view"].as_str().unwrap()).unwrap();
-    view.change(
-        "set_tag",
-        json!({"name":"mark","sample":"s0","values":true}),
-    )
-    .unwrap();
-    let mut rows = view.declared().clone();
-    rows.partitions = serde_json::from_value(json!({"train":[3,0,2],"test":[]})).unwrap();
-    let made = rows.record().unwrap().item["dataset"].take();
-    assert_eq!(made["origin_ids"], json!(["b", "a", "a"]));
-    assert_eq!(made["fold_ids"], json!(["south", "north", "north"]));
-    assert_eq!(
-        made["dataset"]["independent_unit_ids"],
-        json!(["q", "p", "p"])
-    );
-    assert_eq!(
-        made["dataset"]["repetition_ids"],
-        json!(["two", "one", "two"])
-    );
+    let record = |item| view(item).declared().clone().record().unwrap().item;
+    assert_eq!(record(&fresh), record(&reopened));
 }

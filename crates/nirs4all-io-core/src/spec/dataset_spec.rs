@@ -334,17 +334,15 @@ pub struct LoadingParams {
 impl LoadingParams {
     pub fn from_value(d: Option<&Value>) -> Result<Self, SpecError> {
         // R writes an empty `list()` as `[]`: it takes the defaults, like `{}`.
-        if d.and_then(Value::as_array).is_some_and(|d| !d.is_empty()) {
-            return Err(SpecError::new(
-                "params must be a mapping, or a list with one mapping for each feature file",
-            ));
-        }
-        let Some(Value::Object(d)) = d else {
-            return Ok(Self::default());
-        };
-        if d.is_empty() {
-            return Ok(Self::default());
-        }
+        let d =
+            match d {
+                None | Some(Value::Null) => return Ok(Self::default()),
+                Some(Value::Array(list)) if list.is_empty() => return Ok(Self::default()),
+                Some(Value::Object(d)) => d,
+                _ => return Err(SpecError::new(
+                    "params must be a mapping, or a list with one mapping for each feature file",
+                )),
+            };
         refuse_unknown_keys("params", d, LOADING_KEYS, INERT_KEYS)?;
         let format = FormatParams::from_params(d);
         refuse_unknown_keys(

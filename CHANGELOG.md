@@ -19,7 +19,7 @@
 - `sheet_name` selects a worksheet. IO warns when it uses the first of several sheets by default.
 - `train_x_params` and `test_x_params` can supply one mapping per file.
 - `na_values` adds missing markers. Set `keep_default_na` to `false` to use only those markers and empty cells.
-- `load` reports removed columns, unexpected text and possible header errors in `findings`.
+- In Python, `load(..., target="dataset_package").findings` reports removed columns, unexpected text and possible header errors.
 - `signal_type` accepts `log(1/T)`, `preprocessed` and `unknown`. Python exposes `normalize_signal_type`.
 - `band_positions` reads coordinates from column names and `bands_in` converts between `nm` and `cm-1`.
 
@@ -40,7 +40,7 @@
 - Fold files accept YAML. Python exposes `parse_fold_file` and `fold_file_format`.
 - Sample, observation, group and repetition names accept 1 to 128 characters, including spaces and Unicode. Blank names and control characters are refused.
 - `numbered_rows` distinguishes generated row numbers from declared names such as `s0`. Appending rows preserves declared names.
-- `declared_columns` preserves the choice of sample, group and unit columns when editing a reopened dataset.
+- Selecting rows, editing metadata and reopening a dataset keep each row’s name, origin, group, unit and fold. Retained columns in `declared_columns` name new rows.
 - For unnamed rows, `Dataset.take` records the original dataset and row positions in `parent`.
 - A multimodal test set may share groups with training, with a warning. Training folds must keep each group together.
 - `repetition` and `aggregate` can supply each other's column when only one is given. Use `false` to disable either setting explicitly.

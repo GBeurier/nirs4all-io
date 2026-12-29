@@ -586,36 +586,6 @@ fn dataset_view_inferred_and_aggregate_groups_count_scans() {
 }
 
 #[test]
-fn dataset_view_only_inferred_ids_follow_edits() {
-    for ids in [json!(null), json!(["one", "two"])] {
-        let rows = rows_of_shapes(
-            json!({"metadata":{"sample_id":["one","two"]},"sample_ids":ids})
-                .as_object()
-                .unwrap()
-                .clone(),
-            &[(2, 1)],
-        )
-        .unwrap();
-        let mut d = DatasetView::new(rows).unwrap().0;
-        d.change(
-            "update_metadata",
-            json!({"column":"sample_id","values":["a","a"]}),
-        )
-        .unwrap();
-        let expected = if ids.is_null() {
-            json!(["s0", "s1"])
-        } else {
-            ids
-        };
-        assert_eq!(d.ask("rows", &json!({})).unwrap()["sample"], expected);
-        assert_eq!(
-            d.declared().clone().record().unwrap().item["dataset"]["dataset"]["sample_ids"],
-            expected
-        );
-    }
-}
-
-#[test]
 fn dataset_view_aligns_sources_and_bands_for_rows_and_copies() {
     let rows = rows_of_shapes(
         json!({"sources":[{"name":"A","headers":[1000,1010]},{"name":"B"}]})
@@ -725,6 +695,10 @@ fn dataset_view_records_match_a_single_declaration() {
                 if step != "add_targets" || start < target_rows {
                     d.change(step, options).unwrap();
                 }
+            }
+            if start == 0 && kind == 0 {
+                d.change("declare", json!({"identity":{"sample_id":"sample_id"}}))
+                    .unwrap();
             }
             start = end;
         }
@@ -1024,95 +998,287 @@ fn signal_request_keeps_the_requested_confidence() {
 }
 
 #[test]
-fn dataset_view_edits_give_the_same_record_after_reopening() {
+fn dataset_view_edits_keep_the_labels_of_existing_rows() {
+    fn record(view: &DatasetView) -> Value {
+        view.declared().clone().record().unwrap().item["dataset"].take()
+    }
+    fn with_values(record: &Value) -> Value {
+        let mut full = record.clone();
+        for source in full["dataset"]["sources"].as_array_mut().unwrap() {
+            let [n, width]: [usize; 2] =
+                serde_json::from_value(source["array"]["shape"].clone()).unwrap();
+            source["array"]["values"] = json!(vec![vec![0.; width]; n]);
+        }
+        nirs4all_io_core::public_dataset::normalize_dataset(&full).unwrap()
+    }
+    fn reopen(record: &Value) -> DatasetView {
+        let view = DatasetView::from_record(&with_values(record)).unwrap();
+        serde_json::from_value(json!(view)).unwrap()
+    }
+    fn select(view: &DatasetView, order: &[usize]) -> DatasetView {
+        let mut rows = view.declared().clone();
+        let copies = rows
+            .copies
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| order.contains(r))
+            .map(|(i, _)| 8 + i);
+        let train = order.iter().copied().chain(copies).collect::<Vec<_>>();
+        rows.partitions = serde_json::from_value(json!({"train":train,"test":[]})).unwrap();
+        DatasetView::new(rows).unwrap().0
+    }
+
+    let blank = rows_of_shapes(Default::default(), &[(2, 1)]).unwrap();
+    let blank = DatasetView::new(blank).unwrap().0;
+    let numbered = record(&blank);
+    for mut view in [blank, reopen(&numbered)] {
+        view.change("add_metadata", json!({"columns":{"sample_id":["a","a"]}}))
+            .unwrap();
+        assert_eq!(record(&view)["origin_ids"], numbered["origin_ids"]);
+    }
+    let mut numeric = wheat();
+    numeric
+        .change("declare", json!({"repetition":"scan"}))
+        .unwrap();
+    let groups = numeric.ask("repetitions", &json!({})).unwrap()["groups"].clone();
+    assert_eq!(groups[0], json!([1, [0, 2, 4]]));
+    numeric
+        .change(
+            "update_metadata",
+            json!({"column":"scan","selector":{"sample":2},"values":[9]}),
+        )
+        .unwrap();
+    assert_eq!(
+        numeric.ask("repetitions", &json!({})).unwrap()["groups"],
+        groups
+    );
     let fruit = json!(["a", "b", "c", "d", "a", "b", "c", "d"]);
+    let scans = json!(["A", "B", "C", "D", "E", "F", "G", "H"]);
+    let lots = json!(["p", "p", "q", "q", "p", "p", "q", "q"]);
+    let order = [1, 2, 0, 3, 5, 6, 4, 7];
     for mut fields in [
         json!({}),
+        json!({"metadata":{"sample_id":scans}}),
+        json!({"sample_ids":scans,"metadata":{"sample_id":scans}}),
+        json!({"sample_ids":[10,20,30,40,50,60,70,80]}),
+        json!({"sample_ids":["s0","s1","s2","s3","s4","s5","s6","s7"]}),
         json!({"identity":{"sample_id":"fruit","group_id":"barcode"}}),
+        json!({"identity":{"sample_id":"fruit","observation_id":"scan"}}),
+        json!({"identity":{"sample_id":"scan"}}),
         json!({"repetition":"fruit"}),
-        json!({"independent_unit_ids":"fruit","groups":"barcode"}),
-        json!({"repetition":"fruit","independent_unit_ids":"fruit","groups":"barcode"}),
+        json!({"groups":lots}),
+        json!({"groups":"barcode","independent_unit_ids":"fruit"}),
+        json!({"repetition":"fruit","independent_unit_ids":"fruit","groups":"barcode","copies":[0,1]}),
+        json!({"repetition":"fruit","partitions":{"train":[0,1,4,5],"val":[2,3,6,7]}}),
+        json!({"origin_ids":fruit,"unit_ids":fruit,"repetition_ids":scans,"fold_ids":lots,
+               "numbered_rows":true,"sample_ids":["s0","s1","s2","s3","s4","s5","s6","s7"]}),
     ] {
-        fields["metadata"] = json!({"fruit":fruit,"barcode":fruit,"lot":[1,1,2,2,1,1,2,2]});
+        let mut metadata = json!({"fruit":fruit,"barcode":fruit,"lot":lots,"scan":scans});
+        if let Some(extra) = fields["metadata"].as_object() {
+            metadata.as_object_mut().unwrap().extend(extra.clone());
+        }
+        fields["metadata"] = metadata;
+        if fields.get("origin_ids").is_some() {
+            fields["metadata"]["sample_id"] = json!(["a", "a", "b", "b", "c", "c", "d", "d"]);
+        }
         fields["targets"] = json!([[10, 20, 30, 40, 10, 20, 30, 40]]);
         fields["task_type"] = json!("regression");
-        let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(8, 2)]).unwrap();
+        let n = 8 + fields["copies"].as_array().map_or(0, Vec::len);
+        let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(n, 2), (n, 1)]).unwrap();
         let fresh = DatasetView::new(rows).unwrap().0;
-        let record = fresh.declared().clone().record().unwrap().item;
-        let reopened = DatasetView::from_record(&record["dataset"]).unwrap();
-        for train in [json!([7, 6, 5, 4, 3, 2, 1, 0]), json!([0, 1, 3, 4, 5, 7])] {
-            let select = |view: &DatasetView| {
-                let mut rows = view.declared().clone();
-                rows.partitions = serde_json::from_value(json!({"train":train,"test":[]})).unwrap();
-                rows.record().unwrap().item
-            };
-            assert_eq!(select(&fresh), select(&reopened), "{train} {fields}");
+        let original = record(&fresh);
+        if fields.get("origin_ids").is_some() {
+            assert!(original.get("declared_columns").is_none());
+            assert_eq!(original["origin_ids"], fruit);
         }
-        let check = |changes: &[(&str, Value)]| {
-            let apply = |mut view: DatasetView| {
-                for (operation, options) in changes {
-                    view.change(operation, options.clone()).unwrap();
-                }
-                view.declared().clone().record().unwrap().item
-            };
+        let reordered = select(&fresh, &order);
+        let chosen = record(&reordered);
+        let ids = &original["dataset"]["sample_ids"];
+        let old = &chosen["dataset"]["sample_ids"];
+        for (i, &j) in order.iter().enumerate() {
+            assert_eq!(old[i], ids[j]);
+            assert_eq!(chosen["origin_ids"][i], original["origin_ids"][j]);
+            assert_eq!(chosen["fold_ids"][i], original["fold_ids"][j]);
+            for name in ["independent_unit_ids", "repetition_ids"] {
+                assert_eq!(chosen["dataset"][name][i], original["dataset"][name][j]);
+            }
             assert_eq!(
-                apply(fresh.clone()),
-                apply(reopened.clone()),
-                "{changes:?} {fields}"
+                chosen["dataset"]["groups"]["values"][i],
+                original["dataset"]["groups"]["values"][j]
             );
-        };
-        let more = json!({"fruit":["a","b"],"barcode":["x","y"],"lot":[1,1]});
-        check(&[
-            ("add_samples", json!({"shapes":[[2,2]],"partition":"train"})),
-            ("add_targets", json!({"columns":[[10,20]]})),
-            ("add_metadata", json!({"columns":more})),
-        ]);
-        let copies = json!({"shapes":[[2,2]],"selector":{"sample":["s0","s1"]}});
-        check(&[("augment_samples", copies)]);
-        check(&[("declare", json!({"repetition":"lot"}))]);
-        check(&[
-            ("set_folds", json!({"folds":[[[0,1,4,5],[2,3,6,7]]]})),
-            ("set_folds", json!({"folds":[[[2,3,6,7],[0,1,4,5]]]})),
-        ]);
+        }
+        if n > 8 {
+            assert_eq!(chosen["copy_of"], original["copy_of"]);
+        }
+        for base in [fresh, reordered] {
+            let before = record(&base);
+            let once = reopen(&before);
+            let twice = reopen(&record(&once));
+            let ids = &before["dataset"]["sample_ids"];
+            let edits = |view: &DatasetView| {
+                assert_eq!(record(view), before);
+                assert_eq!(
+                    view.indices("places", &json!({"sample":ids})).unwrap(),
+                    (0..n).collect::<Vec<_>>()
+                );
+                let mut results = Vec::new();
+                let mut edit = |steps: &[(&str, Value)]| {
+                    let mut changed = view.clone();
+                    for (operation, options) in steps {
+                        changed.change(operation, options.clone()).unwrap();
+                    }
+                    let made = changed.declared().clone().record().unwrap().item;
+                    results.push(made.clone());
+                    made["dataset"].clone()
+                };
+                let more = json!({"shapes":[[2,2],[2,1]]});
+                let targets = ("add_targets", json!({"columns":[[10,20]]}));
+                let metadata = (
+                    "add_metadata",
+                    json!({"columns":{"fruit":["a","b"],"barcode":["x","y"],"lot":["p","p"],"scan":["I","J"]}}),
+                );
+                if n == 8 {
+                    let added = edit(&[
+                        ("add_samples", more.clone()),
+                        targets.clone(),
+                        metadata.clone(),
+                    ]);
+                    assert_eq!(
+                        &added["origin_ids"].as_array().unwrap()[..8],
+                        before["origin_ids"].as_array().unwrap()
+                    );
+                    if fields["repetition"] == "fruit" || fields["identity"]["sample_id"] == "fruit"
+                    {
+                        assert_eq!(added["origin_ids"][8], "a");
+                    }
+                    if fields["identity"]["observation_id"] == "scan"
+                        || fields["identity"]["sample_id"] == "scan"
+                    {
+                        assert_eq!(added["dataset"]["sample_ids"][8], "I");
+                    }
+                    edit(&[(
+                        "add_samples",
+                        json!({"shapes":[[2,2],[2,1]],"partition":"test"}),
+                    )]);
+                    let mut repeated = metadata.clone();
+                    repeated.1["columns"]["scan"] = json!(["A", "B"]);
+                    let again = edit(&[("add_samples", more.clone()), targets.clone(), repeated]);
+                    if fields["identity"]["sample_id"] == "scan" {
+                        assert_eq!(again["origin_ids"][8], "A");
+                        assert_ne!(again["dataset"]["sample_ids"][8], "A");
+                    }
+                } else {
+                    assert!(view.clone().change("add_samples", more.clone()).is_err());
+                }
+                let tag = (
+                    "set_tag",
+                    json!({"name":"keep","sample":ids[0],"values":true}),
+                );
+                assert_eq!(edit(&[tag]), before);
+                let copies = edit(&[(
+                    "augment_samples",
+                    json!({"shapes":[[2,2],[2,1]],"selector":{"sample":[ids[0],ids[1]]}}),
+                )]);
+                assert_eq!(copies["copy_of"][n], ids[0]);
+                let add = (
+                    "add_metadata_column",
+                    json!({"column":"site","values":lots}),
+                );
+                for column in fields["metadata"].as_object().unwrap().keys() {
+                    let changed = edit(&[
+                        add.clone(),
+                        (
+                            "update_metadata",
+                            json!({"column":column,"values":lots,"include_augmented":false}),
+                        ),
+                    ]);
+                    let mut expected = before.clone();
+                    expected["dataset"]["metadata"] = changed["dataset"]["metadata"].clone();
+                    assert_eq!(changed, expected, "{column} {fields}");
+                }
+                let changed = edit(&[("declare", json!({"repetition":"lot","groups":"lot"}))]);
+                assert_eq!(changed["origin_ids"], before["dataset"]["metadata"]["lot"]);
+                assert_eq!(
+                    changed["dataset"]["groups"]["values"],
+                    changed["origin_ids"]
+                );
+                let train = json!([ids[0], ids[1], ids[4], ids[5]]);
+                let held = json!([ids[2], ids[3], ids[6], ids[7]]);
+                let folds = edit(&[
+                    ("set_folds", json!({"folds":[[train,held]]})),
+                    ("set_folds", json!({"folds":[[held,train]]})),
+                ]);
+                assert_eq!(folds["fold_ids"], json!(vec![Value::Null; n]));
+                let full = with_values(&before);
+                let replaced = view
+                    .ask(
+                        "selected_record",
+                        &json!({"record":full,"metadata":{"fruit":lots}}),
+                    )
+                    .unwrap();
+                let updated = record(&reopen(&replaced));
+                assert_eq!(updated["origin_ids"], replaced["origin_ids"]);
+                results.push(updated);
+                let renamed = view
+                    .ask(
+                        "selected_record",
+                        &json!({"record":full,"sample_ids":scans}),
+                    )
+                    .unwrap();
+                assert_eq!(record(&reopen(&renamed))["dataset"]["sample_ids"], scans);
+                for keep in [json!(["fruit"]), json!(["lot"]), json!([])] {
+                    let projected = view
+                        .ask(
+                            "selected_record",
+                            &json!({"record":full,"metadata_columns":keep}),
+                        )
+                        .unwrap();
+                    let mut changed = reopen(&projected);
+                    if keep == json!([]) {
+                        assert!(projected.get("declared_columns").is_none());
+                        assert_eq!(record(&changed)["origin_ids"], projected["origin_ids"]);
+                        changed
+                            .change("add_metadata", json!({"columns":{"sample_id":lots}}))
+                            .unwrap();
+                        let updated = record(&changed);
+                        assert_eq!(updated["origin_ids"], projected["origin_ids"]);
+                        results.push(updated);
+                        continue;
+                    }
+                    if fields["repetition"] == "fruit" && keep[0] == "fruit" {
+                        assert_eq!(projected["declared_columns"]["repetition"], "fruit");
+                    }
+                    changed.change("add_samples", more.clone()).unwrap();
+                    for (op, options) in [targets.clone(), metadata.clone()] {
+                        changed.change(op, options).unwrap();
+                    }
+                    let appended = record(&changed);
+                    if fields["repetition"] == "fruit" {
+                        assert_eq!(
+                            appended["origin_ids"][8],
+                            if keep[0] == "fruit" { "a" } else { "s8" }
+                        );
+                    }
+                    results.push(appended);
+                }
+                if n == 8 {
+                    let mut rows = view.declared().clone();
+                    rows.partitions = serde_json::from_value(
+                        json!({"train":[0,1,4,5],"unused":[2,3,6,7],"test":[]}),
+                    )
+                    .unwrap();
+                    results.push(rows.record().unwrap().item);
+                }
+                results.push(record(&select(view, &[0, 1, 3, 4, 5, 7])));
+                results.push(record(&select(view, &order)));
+                results
+            };
+            let expected = edits(&base);
+            for view in [once, twice] {
+                for (i, (left, right)) in edits(&view).iter().zip(&expected).enumerate() {
+                    assert_eq!(left, right, "edit {i} {fields}");
+                }
+            }
+        }
     }
-}
-
-#[test]
-fn matching_values_do_not_declare_a_column() {
-    let labels = json!(["a", "b", "a", "b"]);
-    let fields = json!({"metadata":{"lot":labels},"groups":labels});
-    let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(4, 1)]).unwrap();
-    let mut record = rows.record().unwrap().item["dataset"].take();
-    assert!(record.get("declared_columns").is_none());
-    record["origin_ids"] = labels.clone();
-    record["dataset"]["independent_unit_ids"] = labels.clone();
-    record["dataset"]["repetition_ids"] = record["dataset"]["sample_ids"].clone();
-    let mut view = DatasetView::from_record(&record).unwrap();
-    view.change(
-        "update_metadata",
-        json!({"column":"lot","values":[1,2,3,4]}),
-    )
-    .unwrap();
-    record["dataset"]["metadata"]["lot"] = json!([1, 2, 3, 4]);
-    assert_eq!(
-        view.declared().clone().record().unwrap().item["dataset"],
-        record
-    );
-}
-
-#[test]
-fn the_first_repeated_sample_can_arrive_after_reopening() {
-    let fields = json!({"identity":{"sample_id":"fruit"},"metadata":{"fruit":["a","b"]}});
-    let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(2, 1)]).unwrap();
-    let mut fresh = DatasetView::new(rows).unwrap().0;
-    let record = fresh.declared().clone().record().unwrap().item;
-    let mut reopened = DatasetView::from_record(&record["dataset"]).unwrap();
-    for view in [&mut fresh, &mut reopened] {
-        view.change("add_samples", json!({"shapes":[[1,1]]}))
-            .unwrap();
-        view.change("add_metadata", json!({"columns":{"fruit":["a"]}}))
-            .unwrap();
-    }
-    let record = |view: DatasetView| view.declared().clone().record().unwrap().item;
-    assert_eq!(record(fresh), record(reopened));
 }

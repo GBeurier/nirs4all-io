@@ -108,3 +108,22 @@ fn two_sources_cannot_have_one_name() {
         "{error}"
     );
 }
+
+#[test]
+fn source_params_need_a_mapping() {
+    let source = json!({"id":"x","input":"a.csv","role":"features"});
+    for value in [json!("header"), json!(1), json!(false)] {
+        let mut own = source.clone();
+        own["params"] = value.clone();
+        for config in [
+            json!({"sources":[own]}),
+            json!({"sources":[source],"params":value}),
+        ] {
+            let error = read(config).unwrap_err();
+            assert!(
+                error.message.contains("params must be a mapping"),
+                "{error}"
+            );
+        }
+    }
+}
