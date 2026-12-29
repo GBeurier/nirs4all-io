@@ -399,6 +399,9 @@ fn a_row_without_an_independent_unit_counts_alone() {
     );
     assert_eq!(data["repetition_ids"], json!(["s0", "s1", "s2"]));
     assert_eq!(read.warnings.len(), 1);
+    // A column that gives the units and the groups is told once.
+    let both = json!({"targets": [[1.5, 2.5, 3.5]], "metadata": {"plot": ["p", null, "p"]}, "independent_unit_ids": "plot", "groups": "plot"});
+    assert_eq!(self::read(both).unwrap().warnings, read.warnings);
 }
 
 #[test]

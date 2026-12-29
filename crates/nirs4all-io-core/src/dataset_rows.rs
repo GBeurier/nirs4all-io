@@ -1017,6 +1017,8 @@ impl DatasetRows {
         if self.group_ids.is_some() || self.groups.is_some() || group.is_some() {
             warnings.extend(fill(&mut self.group_ids, group.as_ref(), false)?);
         }
+        // One column can give the units and the groups.
+        warnings.dedup();
         Ok(warnings)
     }
 
