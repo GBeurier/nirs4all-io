@@ -51,7 +51,11 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `glob` | `MIT OR Apache-2.0` | https://github.com/rust-lang/glob |
 | `flate2` | `MIT OR Apache-2.0` | https://github.com/rust-lang/flate2-rs |
 | `zip` | `MIT` | https://github.com/zip-rs/zip2 |
-| `calamine`, `quick-xml` (through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
+| `calamine`, `quick-xml` (also through Formats) | `MIT` | https://github.com/tafia/calamine, https://github.com/tafia/quick-xml |
+| `bzip2` | `MIT OR Apache-2.0` | https://github.com/trifectatechfoundation/bzip2-rs |
+| `libbz2-rs-sys` (through `bzip2`) | `bzip2-1.0.6` | https://github.com/trifectatechfoundation/libbzip2-rs |
+| `lzma-rs` | `MIT` | https://github.com/gendx/lzma-rs |
+| `crc`, `crc-catalog` (through `lzma-rs`) | `MIT OR Apache-2.0` | https://github.com/mrhooray/crc-rs, https://github.com/akhilles/crc-catalog |
 | `nirs4all-hdf5-reader`, `hdf5-core` (through Formats) | `MIT OR Apache-2.0` | https://github.com/GBeurier/nirs4all-formats, https://github.com/roteiro-gis/netcdf-rust |
 | `lru` (through Formats) | `MIT` | https://crates.io |
 | `ndarray`, `parking_lot`, `memmap2` (through Formats) | `MIT OR Apache-2.0` | https://crates.io |
