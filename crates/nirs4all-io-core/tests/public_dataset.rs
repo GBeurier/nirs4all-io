@@ -790,6 +790,30 @@ fn the_mark_of_the_rows_without_a_name_stays_in_the_record() {
     assert!(normalize_dataset(&record).is_err());
 }
 
+#[test]
+fn declared_columns_are_checked_but_do_not_change_the_content() {
+    let mut record = input();
+    record["dataset"]["metadata"] =
+        json!({"fruit":record["origin_ids"], "barcode":record["origin_ids"]});
+    let content = dataset_content_bytes(&record).unwrap();
+    for column in ["fruit", "barcode"] {
+        record["declared_columns"] = json!({"repetition":column});
+        assert_eq!(
+            normalize_dataset(&record).unwrap()["declared_columns"]["repetition"],
+            column
+        );
+        assert_eq!(dataset_content_bytes(&record).unwrap(), content);
+    }
+    for invalid in [
+        json!({"groups":"absent"}),
+        json!({"repetition":3}),
+        json!({"typo":"fruit"}),
+    ] {
+        record["declared_columns"] = invalid;
+        assert!(normalize_dataset(&record).is_err());
+    }
+}
+
 /// The rows of a dataset are the same with other names, metadata and partitions, and others with other
 /// targets. A part of it says which ones it has, whatever it changed of them.
 #[test]

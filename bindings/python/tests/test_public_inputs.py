@@ -214,6 +214,18 @@ def test_public_v2_ragged_masked_transport_and_matrix_projection():
     assert projected["target_mask"] == expected["dataset"]["target_mask"]["values"]
 
 
+def test_a_dataset_keeps_the_declared_columns():
+    rows = {"name": "rows", "sources": [{"shape": [3, 2]}], "targets": [[1., 2., 1.]],
+            "metadata": {"fruit": ["a", "b", "a"]}, "repetition": "fruit",
+            "groups": "fruit", "independent_unit_ids": "fruit"}
+    item = nio.dataset_item(rows, [np.arange(6.).reshape(3, 2)])
+    record = json.loads(json.dumps(item["dataset"], default=lambda cells: cells.tolist()))
+    expected = {"repetition": "fruit", "groups": "fruit", "independent_unit_ids": "fruit"}
+    data = nio.Dataset(record)
+    assert data.to_dict()["declared_columns"] == expected
+    assert data.take(["s2", "s0"]).to_dict()["declared_columns"] == expected
+
+
 def test_a_dataset_keeps_the_mark_of_the_rows_that_nobody_named():
     x = np.arange(6.).reshape(3, 2)
     rows = {"name": "rows", "sources": [{"name": "nir", "shape": [3, 2]}], "targets": [[1., 2., 3.]]}

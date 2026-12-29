@@ -55,7 +55,7 @@ fn to_spec_cases_match_goldens() {
             basenames.sort();
             let profiles = resolve_profiles(&["nirs4all-classic"]).unwrap();
             let result = match_items(&basenames, &profiles, None, None);
-            emit(&assignments_to_spec_dict(&result, dir_name))
+            emit(&assignments_to_spec_dict(&result, dir_name).unwrap())
         } else {
             // config-file cases need facade file IO; covered at SYNC #1.
             continue;

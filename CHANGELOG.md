@@ -2,7 +2,8 @@
 
 ## [0.8.0] - Unreleased
 
-- Editing a reopened dataset keeps the origins, independent units, repetitions, groups and folds of its rows.
+- Reopened datasets use the declared sample, group and unit columns for new rows even when other columns have identical values.
+- IO names the conflicting files when a dataset has more than one folds file or vendor reference table.
 - IO refuses missing files and unrecognized names in an explicit file list. A folder scan still skips unrelated files.
 
 - Dataset requests can read named bytes on a page. IO reads JCAMP-DX spectra through Formats and opens saved tables for row queries and edits.

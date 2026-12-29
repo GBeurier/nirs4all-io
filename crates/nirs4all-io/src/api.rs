@@ -949,7 +949,7 @@ fn spec_from_directory(
     if let Some(conflict) = &result.held_out_conflict {
         return Err(SpecError::new(conflict.clone()));
     }
-    let mut spec_dict = assignments_to_spec_dict(&result, name);
+    let mut spec_dict = assignments_to_spec_dict(&result, name)?;
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
     let samples = discovery_samples(&spec_dict, &refs, &ReadBudget::new(limits)?)?;
     propose_source_delimiters(&mut spec_dict, &refs, &samples)?;
@@ -1013,7 +1013,7 @@ fn to_spec_paths(
             )));
         }
     }
-    let mut spec_dict = assignments_to_spec_dict(&result, name.unwrap_or("dataset"));
+    let mut spec_dict = assignments_to_spec_dict(&result, name.unwrap_or("dataset"))?;
     let refs = crate::resolve::used_file_references(&iset, &spec_dict)?;
     let samples = discovery_samples(&spec_dict, &refs, budget)?;
     propose_source_delimiters(&mut spec_dict, &refs, &samples)?;

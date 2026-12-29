@@ -5,6 +5,7 @@ use crate::dataset_item::rows_of_shapes;
 use crate::dataset_rows::{
     check_paired, metadata_column, DatasetRows, Groups, Partitions, RowSource,
 };
+use crate::public_dataset::{DECLARED_COLUMNS, NUMBERED};
 use crate::pyfmt::{nanmean, nanstd, py_repr, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::spec::enums::{HeaderUnit, SignalType};
@@ -125,38 +126,22 @@ impl DatasetView {
         let mut rows = record_rows(record)?;
         rows.name = read(data["name"].clone())?;
         rows.task_type = read(data["task_type"].clone())?;
-        // A record carries labels, not column names. Only a unique match can name new rows too.
-        let column = |labels: &Value| {
-            let labels = labels.as_array()?;
-            let mut matching = rows.metadata.iter().filter(|(_, cells)| {
-                cells.as_array().is_some_and(|cells| {
-                    cells
-                        .iter()
-                        .zip(labels)
-                        .all(|(cell, label)| !cell.is_null() && label == &py_str_scalar(cell))
-                })
-            });
-            let (name, _) = matching.next()?;
-            matching.next().is_none().then(|| name.clone())
-        };
-        let groups = &data["groups"]["values"];
-        rows.groups = match column(groups) {
-            Some(name) => Some(Groups::Column(name)),
-            None => read(groups.clone())?,
-        };
+        let columns = &record[DECLARED_COLUMNS];
+        let groups = columns.get("groups").unwrap_or(&data["groups"]["values"]);
+        rows.groups = read(groups.clone())?;
+        rows.repetition = read(columns["repetition"].clone())?;
+        rows.identity.sample_id = read(columns["sample_id"].clone())?;
+        rows.identity.observation_id = read(columns["observation_id"].clone())?;
         let ids = &data["sample_ids"];
-        if record["origin_ids"] != *ids {
-            match column(&record["origin_ids"]) {
-                Some(name) => rows.repetition = Some(Declared::As(name)),
-                None => rows.origin_ids = read(record["origin_ids"].clone())?,
-            }
+        if rows.repetition.is_none()
+            && rows.identity.sample_id.is_none()
+            && record["origin_ids"] != *ids
+        {
+            rows.origin_ids = read(record["origin_ids"].clone())?;
         }
-        let units = &data["independent_unit_ids"];
-        if data["repetition_ids"] == *ids {
-            rows.independent_unit_ids = column(units);
-        }
+        rows.independent_unit_ids = read(columns["independent_unit_ids"].clone())?;
         if rows.independent_unit_ids.is_none() {
-            rows.unit_ids = read(units.clone())?;
+            rows.unit_ids = read(data["independent_unit_ids"].clone())?;
             rows.repetition_ids = read(data["repetition_ids"].clone())?;
         }
         rows.fold_ids = read(record["fold_ids"].clone())?;
@@ -174,12 +159,12 @@ impl DatasetView {
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             rows.copies = crate::public_dataset::selected_rows(&ids[..measured], &originals)?;
         }
-        if record[crate::public_dataset::NUMBERED] == true
+        let numbered = record[NUMBERED] == true
             && ids.as_array().unwrap()[..measured]
                 .iter()
                 .enumerate()
-                .all(|(i, id)| id == &format!("s{i}"))
-        {
+                .all(|(i, id)| id == &format!("s{i}"));
+        if numbered || rows.identity.sample_id.is_some() || rows.identity.observation_id.is_some() {
             rows.sample_ids = None;
         }
         for cells in rows.metadata.values_mut().filter_map(Value::as_array_mut) {
@@ -473,11 +458,6 @@ impl DatasetView {
                 .len()
         });
         let widths = r.sources.iter().map(|s| s.shape.1).collect::<Vec<_>>();
-        let groups = match &r.groups {
-            Some(Groups::Column(name)) => Some(name),
-            None => r.identity.group_id.as_ref(),
-            _ => None,
-        };
         let how = r.aggregate.as_ref().and_then(Declared::given);
         let repetition = r.sample_column();
         let aggregate = match &r.aggregate {
@@ -500,7 +480,7 @@ impl DatasetView {
             "task_type_declared": r.task_type.is_some(), "num_classes": classes,
             "metadata_columns": r.metadata.keys().collect::<Vec<_>>(),
             "tags": self.tags.keys().collect::<Vec<_>>(), "folds": r.folds,
-            "groups_column": groups, "independent_unit_ids": r.independent_unit_ids,
+            "groups_column": r.group_column(), "independent_unit_ids": r.independent_unit_ids,
             "identity": r.identity, "repetition": repetition, "aggregate": aggregate,
             "settings": {
                 "task_type": r.task_type, "aggregate": r.aggregate, "repetition": r.repetition
@@ -623,14 +603,20 @@ impl DatasetView {
                     );
                     record.as_object_mut().unwrap().remove("numbered_rows");
                 }
-                let data = &mut record["dataset"];
                 if let Some(groups) = options.get("groups").or_else(|| selected.get("groups")) {
-                    data["groups"] =
+                    record["dataset"]["groups"] =
                         json!({"dtype":"object","shape":[known.len()],"values":groups});
+                    if let Some(columns) = record
+                        .get_mut(DECLARED_COLUMNS)
+                        .and_then(Value::as_object_mut)
+                    {
+                        columns.remove("groups");
+                    }
                 }
                 if let Some(columns) = options.get("metadata").or_else(|| selected.get("metadata"))
                 {
-                    data["metadata"] = columns.clone();
+                    record.as_object_mut().unwrap().remove(DECLARED_COLUMNS);
+                    record["dataset"]["metadata"] = columns.clone();
                 }
                 Ok(record)
             }

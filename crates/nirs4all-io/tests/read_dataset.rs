@@ -1089,6 +1089,32 @@ fn explicit_files_must_exist_and_have_a_role() {
 }
 
 #[test]
+fn two_fold_files_name_both_in_the_error() {
+    let folds = "fold_0,fold_1\n0,2\n1,\n";
+    let (_dir, folder) = corn(&[("FoLDs.CsV", folds), ("folds.csv", folds)]);
+    let files = json!(["Xcal.csv", "Ycal.csv", "FoLDs.CsV", "folds.csv"]);
+    let error = read(json!({"base_dir":folder,"input":files})).unwrap_err();
+    assert!(
+        error.contains("FoLDs.CsV") && error.contains("folds.csv"),
+        "{error}"
+    );
+}
+
+#[test]
+fn two_vendor_references_name_both_in_the_error() {
+    let (_dir, folder) = corn(&[
+        ("a.spc", ""),
+        ("ref.csv", FILES[1].1),
+        ("labels.csv", FILES[1].1),
+    ]);
+    let error = read(json!({"base_dir":folder,"input":["a.spc","ref.csv","labels.csv"],"conventions":["vendor-corpus"]})).unwrap_err();
+    assert!(
+        error.contains("ref.csv") && error.contains("labels.csv"),
+        "{error}"
+    );
+}
+
+#[test]
 fn files_supplied_beside_a_list_need_no_role() {
     let files = [
         FILES[0],

@@ -1022,3 +1022,97 @@ fn signal_request_keeps_the_requested_confidence() {
         );
     }
 }
+
+#[test]
+fn dataset_view_edits_give_the_same_record_after_reopening() {
+    let fruit = json!(["a", "b", "c", "d", "a", "b", "c", "d"]);
+    for mut fields in [
+        json!({}),
+        json!({"identity":{"sample_id":"fruit","group_id":"barcode"}}),
+        json!({"repetition":"fruit"}),
+        json!({"independent_unit_ids":"fruit","groups":"barcode"}),
+        json!({"repetition":"fruit","independent_unit_ids":"fruit","groups":"barcode"}),
+    ] {
+        fields["metadata"] = json!({"fruit":fruit,"barcode":fruit,"lot":[1,1,2,2,1,1,2,2]});
+        fields["targets"] = json!([[10, 20, 30, 40, 10, 20, 30, 40]]);
+        fields["task_type"] = json!("regression");
+        let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(8, 2)]).unwrap();
+        let fresh = DatasetView::new(rows).unwrap().0;
+        let record = fresh.declared().clone().record().unwrap().item;
+        let reopened = DatasetView::from_record(&record["dataset"]).unwrap();
+        for train in [json!([7, 6, 5, 4, 3, 2, 1, 0]), json!([0, 1, 3, 4, 5, 7])] {
+            let select = |view: &DatasetView| {
+                let mut rows = view.declared().clone();
+                rows.partitions = serde_json::from_value(json!({"train":train,"test":[]})).unwrap();
+                rows.record().unwrap().item
+            };
+            assert_eq!(select(&fresh), select(&reopened), "{train} {fields}");
+        }
+        let check = |changes: &[(&str, Value)]| {
+            let apply = |mut view: DatasetView| {
+                for (operation, options) in changes {
+                    view.change(operation, options.clone()).unwrap();
+                }
+                view.declared().clone().record().unwrap().item
+            };
+            assert_eq!(
+                apply(fresh.clone()),
+                apply(reopened.clone()),
+                "{changes:?} {fields}"
+            );
+        };
+        let more = json!({"fruit":["a","b"],"barcode":["x","y"],"lot":[1,1]});
+        check(&[
+            ("add_samples", json!({"shapes":[[2,2]],"partition":"train"})),
+            ("add_targets", json!({"columns":[[10,20]]})),
+            ("add_metadata", json!({"columns":more})),
+        ]);
+        let copies = json!({"shapes":[[2,2]],"selector":{"sample":["s0","s1"]}});
+        check(&[("augment_samples", copies)]);
+        check(&[("declare", json!({"repetition":"lot"}))]);
+        check(&[
+            ("set_folds", json!({"folds":[[[0,1,4,5],[2,3,6,7]]]})),
+            ("set_folds", json!({"folds":[[[2,3,6,7],[0,1,4,5]]]})),
+        ]);
+    }
+}
+
+#[test]
+fn matching_values_do_not_declare_a_column() {
+    let labels = json!(["a", "b", "a", "b"]);
+    let fields = json!({"metadata":{"lot":labels},"groups":labels});
+    let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(4, 1)]).unwrap();
+    let mut record = rows.record().unwrap().item["dataset"].take();
+    assert!(record.get("declared_columns").is_none());
+    record["origin_ids"] = labels.clone();
+    record["dataset"]["independent_unit_ids"] = labels.clone();
+    record["dataset"]["repetition_ids"] = record["dataset"]["sample_ids"].clone();
+    let mut view = DatasetView::from_record(&record).unwrap();
+    view.change(
+        "update_metadata",
+        json!({"column":"lot","values":[1,2,3,4]}),
+    )
+    .unwrap();
+    record["dataset"]["metadata"]["lot"] = json!([1, 2, 3, 4]);
+    assert_eq!(
+        view.declared().clone().record().unwrap().item["dataset"],
+        record
+    );
+}
+
+#[test]
+fn the_first_repeated_sample_can_arrive_after_reopening() {
+    let fields = json!({"identity":{"sample_id":"fruit"},"metadata":{"fruit":["a","b"]}});
+    let rows = rows_of_shapes(fields.as_object().unwrap().clone(), &[(2, 1)]).unwrap();
+    let mut fresh = DatasetView::new(rows).unwrap().0;
+    let record = fresh.declared().clone().record().unwrap().item;
+    let mut reopened = DatasetView::from_record(&record["dataset"]).unwrap();
+    for view in [&mut fresh, &mut reopened] {
+        view.change("add_samples", json!({"shapes":[[1,1]]}))
+            .unwrap();
+        view.change("add_metadata", json!({"columns":{"fruit":["a"]}}))
+            .unwrap();
+    }
+    let record = |view: DatasetView| view.declared().clone().record().unwrap().item;
+    assert_eq!(record(fresh), record(reopened));
+}

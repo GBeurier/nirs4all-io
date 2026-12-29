@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
-use crate::public_dataset::{name_samples, row_numbers, NUMBERED};
+use crate::public_dataset::{name_samples, row_numbers, DECLARED_COLUMNS, NUMBERED};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
 use crate::row_settings::Declared;
 use crate::targets::{read_targets, ReadTargets, TargetColumn};
@@ -33,7 +33,7 @@ pub struct DatasetRows {
     pub partitions: Partitions,
     /// The name of each row, copies included.
     pub sample_ids: Option<Vec<Value>>,
-    // A saved record gives the labels themselves, without the names of their metadata columns.
+    // Labels supplied directly in a record, without a metadata column.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -614,6 +614,14 @@ impl DatasetRows {
         }
     }
 
+    pub(crate) fn group_column(&self) -> Option<&String> {
+        match &self.groups {
+            Some(Groups::Column(name)) => Some(name),
+            Some(Groups::Rows(_)) => None,
+            None => self.identity.group_id.as_ref(),
+        }
+    }
+
     fn sample_name_column(&self) -> Option<&String> {
         self.identity.sample_id.as_ref().or_else(|| {
             let (name, _) = self.metadata.get_key_value("sample_id")?;
@@ -1002,15 +1010,14 @@ impl DatasetRows {
             warnings.extend(warning);
             labels
         };
-        let mut groups = match (&self.groups, &self.identity.group_id) {
+        let group = self.group_column().cloned();
+        let mut groups = match (&self.groups, &group) {
             (Some(Groups::Rows(cells)), _) if cells.len() != measured => {
                 return Err(unpaired_groups(cells.len(), measured));
             }
             (Some(Groups::Rows(cells)), _) => Some(labels(&metadata_column(cells), "groups", None)),
-            (Some(Groups::Column(name)), _) | (None, Some(name)) => {
-                Some(labels(column(name)?, name, None))
-            }
-            (None, None) => None,
+            (_, Some(name)) => Some(labels(column(name)?, name, None)),
+            _ => None,
         };
         let mut units = match &self.independent_unit_ids {
             Some(name) => Some(labels(column(name)?, name, Some(&ids))),
@@ -1153,6 +1160,33 @@ impl DatasetRows {
         }
         if numbered {
             record[NUMBERED] = json!(true);
+        }
+        // With explicit row names, the sample column supplies only the origins.
+        let (sample, observation, scans) = if self.sample_ids.is_some() {
+            (None, None, repetition.as_ref())
+        } else {
+            (
+                self.sample_name_column(),
+                self.identity.observation_id.as_ref(),
+                self.repetition.as_ref().and_then(Declared::given),
+            )
+        };
+        let mut columns = Map::new();
+        for (role, name) in [
+            ("repetition", scans),
+            ("sample_id", sample),
+            ("observation_id", observation),
+            ("groups", group.as_ref()),
+            ("independent_unit_ids", self.independent_unit_ids.as_ref()),
+        ] {
+            if let Some(name) =
+                name.filter(|name| record["dataset"]["metadata"].get(name).is_some())
+            {
+                columns.insert(role.into(), json!(name));
+            }
+        }
+        if !columns.is_empty() {
+            record[DECLARED_COLUMNS] = columns.into();
         }
         let mut item = json!({"dataset": record});
         if !apart.is_empty() && !rows.iter().copied().eq(0..rows.len()) {

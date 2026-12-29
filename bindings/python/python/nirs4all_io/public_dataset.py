@@ -66,6 +66,7 @@ class Dataset:
     copy_of: tuple[str | None, ...] | None
     numbered_rows: bool | list[str] = False
     """Whether nobody named the rows, so that `s0`, `s1` are their numbers, or the names that nobody gave."""
+    declared_columns: Mapping[str, str] | None = None
     parent: Mapping[str, Any] | None = None
     """Where these rows of another dataset come from: its identity in `dataset`, and the place of each one in `rows`."""
     _whole: Dataset | None = None
@@ -81,6 +82,7 @@ class Dataset:
                 raise ValueError("Dataset options cannot override an envelope")
             parsed = type(self).from_dict(definition)
             self.multimodal, self.origin_ids, self.fold_ids, self.copy_of = parsed.multimodal, parsed.origin_ids, parsed.fold_ids, parsed.copy_of
+            self.declared_columns = parsed.declared_columns
             self.schema_version, self.numbered_rows, self.parent = parsed.schema_version, parsed.numbered_rows, parsed.parent
             return
         self.multimodal = definition if isinstance(definition, MultimodalDataset) else MultimodalDataset.from_dict(definition)
@@ -158,6 +160,7 @@ class Dataset:
         result.origin_ids = tuple(value["origin_ids"])
         result.fold_ids = tuple(value["fold_ids"])
         result.copy_of = None if "copy_of" not in value else tuple(value["copy_of"])
+        result.declared_columns = value.get("declared_columns")
         result.schema_version, result.numbered_rows, result.parent = value["schema_version"], value.get("numbered_rows") or False, value.get("parent")
         return result
 
@@ -178,7 +181,7 @@ class Dataset:
             raw["y"]["values"] = target.tolist()
         copies = {} if self.copy_of is None else {"copy_of": list(self.copy_of)}
         parent = self.parent if self._whole is None else parent_of_rows(self._whole.to_dict(), list(self.sample_ids))
-        told = {name: mark for name, mark in (("numbered_rows", self.numbered_rows), ("parent", parent)) if mark}
+        told = {name: mark for name, mark in (("numbered_rows", self.numbered_rows), ("declared_columns", self.declared_columns), ("parent", parent)) if mark}
         return {"schema": _native.DATASET_SCHEMAS[self.schema_version - 1], "schema_version": self.schema_version,
                 "dataset": _missing_cells(raw, {"nonfinite": "nan"}, None), "origin_ids": list(self.origin_ids), "fold_ids": list(self.fold_ids), **copies, **told}
 
@@ -190,6 +193,7 @@ class Dataset:
                             fold_ids=[self.fold_ids[index] for index in positions],
                             copy_of=None if self.copy_of is None else [self.copy_of[index] for index in positions])
         result.schema_version, result.numbered_rows = self.schema_version, self.numbered_rows
+        result.declared_columns = self.declared_columns
         result._whole = self if self.numbered_rows else None  # A name that the user gave needs no place.
         return result
 

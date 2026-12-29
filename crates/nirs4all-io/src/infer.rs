@@ -121,7 +121,7 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
                 v.reference.len()
             )],
         ));
-        assignments_to_spec_dict(&result, "dataset")
+        assignments_to_spec_dict(&result, "dataset")?
     } else if !result.assignments.is_empty() {
         let (kind, score) = structure_kind(&result);
         plan.structure = Some(Decision::new(
@@ -146,7 +146,7 @@ fn infer_inputset(iset: InputSet, options: &InferOptions) -> Result<DatasetPlan,
                 })
             })
             .collect();
-        assignments_to_spec_dict(&result, "dataset")
+        assignments_to_spec_dict(&result, "dataset")?
     } else if file_items.len() == 1 && is_array_path(Path::new(&file_items[0].identity)) {
         let (path, logical_name) = (&file_items[0].identity, &file_items[0].ref_);
         let params = options.effective_file_params(logical_name)?;

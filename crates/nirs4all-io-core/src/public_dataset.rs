@@ -125,6 +125,8 @@ pub fn row_numbers(rows: usize) -> Vec<String> {
 /// The member of a record that says which of its names nobody gave: `true` for all of them, or
 /// their list beside rows that have a name. It is not in the content identity of the dataset.
 pub const NUMBERED: &str = "numbered_rows";
+/// Metadata columns that supply the labels of edited rows. Only the labels enter the content identity.
+pub const DECLARED_COLUMNS: &str = "declared_columns";
 /// The member of a record with some rows of another dataset: what [`row_parent`] says of them.
 pub const PARENT: &str = "parent";
 /// Which rows a record has: the identity of the `dataset` that they come from, by its spectra and its
@@ -959,8 +961,29 @@ fn normalize_dataset_record(
             "origin_ids",
             "fold_ids",
         ],
-        &["copy_of", NUMBERED, PARENT],
+        &["copy_of", NUMBERED, DECLARED_COLUMNS, PARENT],
     )?;
+    if let Some(columns) = out.get(DECLARED_COLUMNS) {
+        closed(
+            columns,
+            &[],
+            &[
+                "repetition",
+                "sample_id",
+                "observation_id",
+                "groups",
+                "independent_unit_ids",
+            ],
+        )?;
+        for name in columns.as_object().unwrap().values() {
+            if !name
+                .as_str()
+                .is_some_and(|name| out["dataset"]["metadata"].get(name).is_some())
+            {
+                return Err(format!("No metadata column {name} in the dataset"));
+            }
+        }
+    }
     if !out[PARENT].is_null() {
         closed(&out[PARENT], &["dataset", "rows"], &[])?;
     }
@@ -1844,7 +1867,7 @@ fn logical_content(mut normalized: Value) -> DatasetResult<Value> {
     normalized
         .as_object_mut()
         .unwrap()
-        .retain(|key, _| key != NUMBERED && key != PARENT);
+        .retain(|key, _| !matches!(key.as_str(), NUMBERED | DECLARED_COLUMNS | PARENT));
     let raw = &mut normalized["dataset"];
     raw.as_object_mut().unwrap().remove(UNNAMED_TARGETS);
     raw.as_object_mut().unwrap().remove("counted_targets");
@@ -3060,7 +3083,11 @@ pub fn materialize_spectral_projection(
     if let Some(copies) = normalized.get("copy_of") {
         output["copy_of"] = subset(copies);
     }
-    output[NUMBERED] = normalized[NUMBERED].clone();
+    for key in [NUMBERED, DECLARED_COLUMNS] {
+        if let Some(mark) = normalized.get(key) {
+            output[key] = mark.clone();
+        }
+    }
     let out = &mut output["dataset"];
     for key in [UNNAMED_TARGETS, "counted_targets"] {
         if let Some(mark) = raw.get(key) {

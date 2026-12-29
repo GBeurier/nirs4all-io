@@ -10,14 +10,25 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
 use super::engine::{Assignment, ConventionResult};
-use crate::spec::enums::{Partition, Role};
+use crate::spec::enums::{Partition, Role, SpecError};
 
 fn part_value(p: Option<Partition>) -> Option<&'static str> {
     p.map(|p| p.value())
 }
 
+fn single_file<'a>(files: &'a [String], role: &str) -> Result<Option<&'a str>, SpecError> {
+    match files {
+        [] => Ok(None),
+        [file] => Ok(Some(file)),
+        _ => Err(SpecError::new(format!(
+            "Give only one {role} file. Found {}",
+            files.join(", ")
+        ))),
+    }
+}
+
 /// Build a DatasetSpec dict from a convention match.
-pub fn assignments_to_spec_dict(result: &ConventionResult, name: &str) -> Value {
+pub fn assignments_to_spec_dict(result: &ConventionResult, name: &str) -> Result<Value, SpecError> {
     if let Some(vendor) = &result.vendor {
         if !vendor.spectra.is_empty() {
             return vendor_spec(result, name);
@@ -108,16 +119,16 @@ pub fn assignments_to_spec_dict(result: &ConventionResult, name: &str) -> Value 
     let mut spec = Map::new();
     spec.insert("name".into(), Value::from(name));
     spec.insert("sources".into(), Value::Array(sources));
-    if !result.fold_files.is_empty() {
+    if let Some(file) = single_file(&result.fold_files, "folds")? {
         spec.insert(
             "folds".into(),
-            serde_json::json!({"file": result.fold_files[0], "format": "auto"}),
+            serde_json::json!({"file": file, "format": "auto"}),
         );
     }
-    Value::Object(spec)
+    Ok(Value::Object(spec))
 }
 
-fn vendor_spec(result: &ConventionResult, name: &str) -> Value {
+fn vendor_spec(result: &ConventionResult, name: &str) -> Result<Value, SpecError> {
     let vendor = result.vendor.as_ref().expect("vendor present");
     let mut sources: Vec<Value> = Vec::new();
 
@@ -130,7 +141,7 @@ fn vendor_spec(result: &ConventionResult, name: &str) -> Value {
         "merge": "concat_samples",
     }));
 
-    if !vendor.reference.is_empty() {
+    if let Some(file) = single_file(&vendor.reference, "reference")? {
         let on = vendor
             .join
             .get("sample_key")
@@ -149,15 +160,15 @@ fn vendor_spec(result: &ConventionResult, name: &str) -> Value {
         sources.push(serde_json::json!({
             "id": "ref",
             "kind": "lookup",
-            "input": vendor.reference[0],
+            "input": file,
             "columns": [{"role": "targets", "select": "rest"}],
             "join": {"to": "spectra", "on": on, "how": "m:1", "coverage": coverage},
         }));
     }
 
-    serde_json::json!({
+    Ok(serde_json::json!({
         "name": name,
         "conventions": ["vendor-corpus"],
         "sources": sources,
-    })
+    }))
 }

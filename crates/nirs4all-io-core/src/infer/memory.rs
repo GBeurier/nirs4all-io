@@ -257,7 +257,7 @@ pub fn infer_named_bytes(
                 v.reference.len()
             )],
         ));
-        assignments_to_spec_dict(&result, "dataset")
+        assignments_to_spec_dict(&result, "dataset")?
     } else if !result.assignments.is_empty() {
         let (kind, score) = structure_kind(&result);
         plan.structure = Some(Decision::new(
@@ -282,7 +282,7 @@ pub fn infer_named_bytes(
                 })
             })
             .collect();
-        assignments_to_spec_dict(&result, "dataset")
+        assignments_to_spec_dict(&result, "dataset")?
     } else if files.len() == 1 && ArrayFormat::of(Path::new(&files[0].name)).is_some() {
         let params = options.effective_file_params(&files[0].name)?;
         single_matrix(&files[0].name, params, &mut plan)

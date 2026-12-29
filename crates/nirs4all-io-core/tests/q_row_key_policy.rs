@@ -144,7 +144,7 @@ fn literal_byte_owner_vectors_and_package() {
                 let names: Vec<_> = inputs.iter().map(|f| f.name.clone()).collect();
                 let profiles = resolve_profiles(&["nirs4all-classic"]).unwrap();
                 let matched = match_items(&names, &profiles, None, None);
-                let mut value = assignments_to_spec_dict(&matched, "literal");
+                let mut value = assignments_to_spec_dict(&matched, "literal").unwrap();
                 configure_generated_keys(
                     &mut value,
                     &mut DatasetPlan::default(),
