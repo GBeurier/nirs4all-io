@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-capi"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "cbindgen",
  "nirs4all-io",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-cli"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "csv",
  "indexmap",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-dagml"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "clap",

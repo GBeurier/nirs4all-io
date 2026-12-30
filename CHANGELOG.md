@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.8.1] - 2026-12-31
+
+- Multimodal cohorts accept `cube_hwb` hyperspectral cubes, `variant_matrix` int8 marker calls, `dosage_matrix` float32 dosages and `text_raw` Unicode strings. These representations preserve sample alignment and describe their own axes. Cube band coordinates, when supplied, must be strictly monotonic.
+
 ## [0.8.0] - 2026-12-30
 
 ### Files
