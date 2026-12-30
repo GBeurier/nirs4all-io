@@ -176,188 +176,6 @@ enum GroupKey {
     Na,
 }
 
-#[cfg(test)]
-mod identity_tests {
-    use super::*;
-
-    #[test]
-    fn typed_nonfinite_keys_keep_bits_and_never_fabricate_text_lexemes() {
-        for value in [f64::INFINITY, f64::NEG_INFINITY] {
-            let key = Cell::Float(value).join_key();
-            assert_eq!(key, Some(JoinKey::Num(value.to_bits())));
-            assert_eq!(key, Cell::Float(value).join_key());
-            assert_ne!(key, Some(JoinKey::Lexeme(value.to_string())));
-        }
-        assert_ne!(
-            Cell::Float(f64::INFINITY).join_key(),
-            Cell::Float(f64::NEG_INFINITY).join_key()
-        );
-        assert_eq!(Cell::Float(f64::NAN).join_key(), None);
-        assert_eq!(
-            Cell::Float(f64::from_bits(0x7ff8000000000001)).join_key(),
-            None
-        );
-        assert_eq!(Cell::Na.join_key(), None);
-    }
-
-    #[test]
-    fn integer_identity_is_exact_at_float_and_i64_boundaries() {
-        for integer in [
-            i64::MIN,
-            i64::MIN + 1,
-            -(1_i64 << 53) - 1,
-            (1_i64 << 53) - 1,
-            1_i64 << 53,
-            i64::MAX - 1,
-        ] {
-            assert_ne!(
-                Cell::Int(integer).join_key(),
-                Cell::Int(integer + 1).join_key()
-            );
-            assert_ne!(
-                Cell::Int(integer).group_key(),
-                Cell::Int(integer + 1).group_key()
-            );
-        }
-        assert_ne!(
-            Cell::Int(i64::MAX).join_key(),
-            Cell::Float(i64::MAX as f64).join_key()
-        );
-        assert_ne!(
-            Cell::Int((1_i64 << 53) + 1).join_key(),
-            Cell::Float((1_i64 << 53) as f64).join_key()
-        );
-    }
-
-    #[test]
-    fn exactly_equal_numeric_keys_unify_without_losing_other_types() {
-        for integer in [i64::MIN, -(1_i64 << 53), -1, 0, 1, 1_i64 << 53] {
-            assert_eq!(
-                Cell::Int(integer).join_key(),
-                Cell::Float(integer as f64).join_key()
-            );
-            assert_eq!(
-                Cell::Int(integer).group_key(),
-                Cell::Float(integer as f64).group_key()
-            );
-        }
-        assert_eq!(Cell::Float(-0.0).join_key(), Cell::Float(0.0).join_key());
-        assert_ne!(Cell::Float(1.5).join_key(), Cell::Int(1).join_key());
-        assert_ne!(
-            Cell::Float(f64::INFINITY).join_key(),
-            Cell::Int(i64::MAX).join_key()
-        );
-        assert_ne!(Cell::Str("1".into()).join_key(), Cell::Int(1).join_key());
-        assert_ne!(Cell::Bool(true).join_key(), Cell::Int(1).join_key());
-        assert_eq!(Cell::Float(f64::NAN).join_key(), None);
-        assert_eq!(Cell::Na.join_key(), None);
-        assert_eq!(Cell::Float(f64::NAN).group_key(), Cell::Na.group_key());
-    }
-
-    #[test]
-    fn column_authority_keeps_unsigned_integer_lexeme_and_text_keys_distinct() {
-        let mut numeric = Column::from_cells(
-            "k",
-            vec![
-                Cell::Str("18446744073709549568".into()),
-                Cell::Str("9223372036854775808".into()),
-                Cell::Str("1e999".into()),
-                Cell::Str(" 1e999".into()),
-                Cell::Int(9_007_199_254_740_993),
-                Cell::Float(9_007_199_254_740_993.0),
-            ],
-        );
-        numeric.dtype = ColDtype::Numeric;
-        assert_eq!(
-            numeric.join_key_at(0),
-            Cell::Float(18_446_744_073_709_549_568.0).join_key()
-        );
-        assert_eq!(
-            numeric.join_key_at(1),
-            Cell::Float(9_223_372_036_854_775_808.0).join_key()
-        );
-        assert_eq!(
-            numeric.join_key_at(2),
-            Some(JoinKey::Lexeme("1e999".into()))
-        );
-        assert_ne!(numeric.join_key_at(2), numeric.join_key_at(3));
-        assert_ne!(numeric.join_key_at(4), numeric.join_key_at(5));
-        assert_ne!(
-            numeric.join_key_at(0),
-            Cell::Str("18446744073709549568".into()).join_key()
-        );
-        let missing = Frame::from_columns(
-            vec![Column::from_cells("k", vec![Cell::Na, Cell::Na])],
-            "text",
-        );
-        assert_eq!(missing.join_key_tuples(&["k".into()]), vec![None, None]);
-        assert!(missing.has_duplicate_keys(&["k".into()]));
-    }
-
-    #[test]
-    fn numeric_view_changes_only_requested_text_and_uses_existing_storage() {
-        let text = Cell::Str("0:12345678901234567".into());
-        assert!(text.to_numeric_checked().unwrap().is_nan());
-        assert_eq!(
-            text.to_numeric_with_decimal(super::super::numeric::NumericStorage::Float64, None, ':')
-                .unwrap()
-                .to_bits(),
-            0x3fbf9add3746f65e
-        );
-        assert_eq!(text, Cell::Str("0:12345678901234567".into()));
-        let typed = Cell::Float(-0.0);
-        assert_eq!(
-            typed
-                .to_numeric_with_decimal(super::super::numeric::NumericStorage::Float64, None, ':')
-                .unwrap()
-                .to_bits(),
-            (-0.0_f64).to_bits()
-        );
-        let frame = Frame::from_columns(
-            vec![Column::from_cells(
-                "x",
-                vec![Cell::Str("1:5".into()), Cell::Str("abc".into())],
-            )],
-            "text",
-        );
-        let matrix = frame
-            .coerce_numeric_with_decimal(&["x".into()], None, |_, _| ':')
-            .unwrap();
-        assert_eq!(matrix.data[0].to_bits(), 1.5_f64.to_bits());
-        assert_eq!(matrix.validity, vec![true, false]);
-        assert_eq!(
-            frame
-                .feature_matrix_f32_with_decimal(&["x".into()], |_, _| ':')
-                .0[0],
-            1.5
-        );
-    }
-
-    #[test]
-    fn empty_alignment_keeps_loaded_cell_class() {
-        let mut retained = Column::from_cells(
-            "k",
-            vec![Cell::Str("18446744073709551615".into()), Cell::Int(5)],
-        );
-        retained.dtype = ColDtype::Numeric;
-        retained.numeric_kind = NumericKind::NonFloatNumeric;
-        let empty = retained.aligned_cells("k", vec![], vec![]);
-        assert_eq!(empty.dtype, ColDtype::String);
-        assert_eq!(empty.numeric_kind, NumericKind::NonNumeric);
-        assert!(empty.values.is_empty());
-        let integer = Column::from_cells("k", vec![Cell::Int(5)]);
-        assert_eq!(
-            integer.aligned_cells("k", vec![], vec![]).dtype,
-            ColDtype::Numeric
-        );
-        let text = Column::from_cells("k", vec![Cell::Str("five".into())]);
-        assert_eq!(
-            text.aligned_cells("k", vec![], vec![]).dtype,
-            ColDtype::String
-        );
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
     pub source_dtype: Option<String>,
@@ -1081,5 +899,187 @@ impl Matrix {
             n_cols: 1,
             precision: self.precision.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn typed_nonfinite_keys_keep_bits_and_never_fabricate_text_lexemes() {
+        for value in [f64::INFINITY, f64::NEG_INFINITY] {
+            let key = Cell::Float(value).join_key();
+            assert_eq!(key, Some(JoinKey::Num(value.to_bits())));
+            assert_eq!(key, Cell::Float(value).join_key());
+            assert_ne!(key, Some(JoinKey::Lexeme(value.to_string())));
+        }
+        assert_ne!(
+            Cell::Float(f64::INFINITY).join_key(),
+            Cell::Float(f64::NEG_INFINITY).join_key()
+        );
+        assert_eq!(Cell::Float(f64::NAN).join_key(), None);
+        assert_eq!(
+            Cell::Float(f64::from_bits(0x7ff8000000000001)).join_key(),
+            None
+        );
+        assert_eq!(Cell::Na.join_key(), None);
+    }
+
+    #[test]
+    fn integer_identity_is_exact_at_float_and_i64_boundaries() {
+        for integer in [
+            i64::MIN,
+            i64::MIN + 1,
+            -(1_i64 << 53) - 1,
+            (1_i64 << 53) - 1,
+            1_i64 << 53,
+            i64::MAX - 1,
+        ] {
+            assert_ne!(
+                Cell::Int(integer).join_key(),
+                Cell::Int(integer + 1).join_key()
+            );
+            assert_ne!(
+                Cell::Int(integer).group_key(),
+                Cell::Int(integer + 1).group_key()
+            );
+        }
+        assert_ne!(
+            Cell::Int(i64::MAX).join_key(),
+            Cell::Float(i64::MAX as f64).join_key()
+        );
+        assert_ne!(
+            Cell::Int((1_i64 << 53) + 1).join_key(),
+            Cell::Float((1_i64 << 53) as f64).join_key()
+        );
+    }
+
+    #[test]
+    fn exactly_equal_numeric_keys_unify_without_losing_other_types() {
+        for integer in [i64::MIN, -(1_i64 << 53), -1, 0, 1, 1_i64 << 53] {
+            assert_eq!(
+                Cell::Int(integer).join_key(),
+                Cell::Float(integer as f64).join_key()
+            );
+            assert_eq!(
+                Cell::Int(integer).group_key(),
+                Cell::Float(integer as f64).group_key()
+            );
+        }
+        assert_eq!(Cell::Float(-0.0).join_key(), Cell::Float(0.0).join_key());
+        assert_ne!(Cell::Float(1.5).join_key(), Cell::Int(1).join_key());
+        assert_ne!(
+            Cell::Float(f64::INFINITY).join_key(),
+            Cell::Int(i64::MAX).join_key()
+        );
+        assert_ne!(Cell::Str("1".into()).join_key(), Cell::Int(1).join_key());
+        assert_ne!(Cell::Bool(true).join_key(), Cell::Int(1).join_key());
+        assert_eq!(Cell::Float(f64::NAN).join_key(), None);
+        assert_eq!(Cell::Na.join_key(), None);
+        assert_eq!(Cell::Float(f64::NAN).group_key(), Cell::Na.group_key());
+    }
+
+    #[test]
+    fn column_authority_keeps_unsigned_integer_lexeme_and_text_keys_distinct() {
+        let mut numeric = Column::from_cells(
+            "k",
+            vec![
+                Cell::Str("18446744073709549568".into()),
+                Cell::Str("9223372036854775808".into()),
+                Cell::Str("1e999".into()),
+                Cell::Str(" 1e999".into()),
+                Cell::Int(9_007_199_254_740_993),
+                Cell::Float(9_007_199_254_740_993.0),
+            ],
+        );
+        numeric.dtype = ColDtype::Numeric;
+        assert_eq!(
+            numeric.join_key_at(0),
+            Cell::Float(18_446_744_073_709_549_568.0).join_key()
+        );
+        assert_eq!(
+            numeric.join_key_at(1),
+            Cell::Float(9_223_372_036_854_775_808.0).join_key()
+        );
+        assert_eq!(
+            numeric.join_key_at(2),
+            Some(JoinKey::Lexeme("1e999".into()))
+        );
+        assert_ne!(numeric.join_key_at(2), numeric.join_key_at(3));
+        assert_ne!(numeric.join_key_at(4), numeric.join_key_at(5));
+        assert_ne!(
+            numeric.join_key_at(0),
+            Cell::Str("18446744073709549568".into()).join_key()
+        );
+        let missing = Frame::from_columns(
+            vec![Column::from_cells("k", vec![Cell::Na, Cell::Na])],
+            "text",
+        );
+        assert_eq!(missing.join_key_tuples(&["k".into()]), vec![None, None]);
+        assert!(missing.has_duplicate_keys(&["k".into()]));
+    }
+
+    #[test]
+    fn numeric_view_changes_only_requested_text_and_uses_existing_storage() {
+        let text = Cell::Str("0:12345678901234567".into());
+        assert!(text.to_numeric_checked().unwrap().is_nan());
+        assert_eq!(
+            text.to_numeric_with_decimal(super::super::numeric::NumericStorage::Float64, None, ':')
+                .unwrap()
+                .to_bits(),
+            0x3fbf9add3746f65e
+        );
+        assert_eq!(text, Cell::Str("0:12345678901234567".into()));
+        let typed = Cell::Float(-0.0);
+        assert_eq!(
+            typed
+                .to_numeric_with_decimal(super::super::numeric::NumericStorage::Float64, None, ':')
+                .unwrap()
+                .to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        let frame = Frame::from_columns(
+            vec![Column::from_cells(
+                "x",
+                vec![Cell::Str("1:5".into()), Cell::Str("abc".into())],
+            )],
+            "text",
+        );
+        let matrix = frame
+            .coerce_numeric_with_decimal(&["x".into()], None, |_, _| ':')
+            .unwrap();
+        assert_eq!(matrix.data[0].to_bits(), 1.5_f64.to_bits());
+        assert_eq!(matrix.validity, vec![true, false]);
+        assert_eq!(
+            frame
+                .feature_matrix_f32_with_decimal(&["x".into()], |_, _| ':')
+                .0[0],
+            1.5
+        );
+    }
+
+    #[test]
+    fn empty_alignment_keeps_loaded_cell_class() {
+        let mut retained = Column::from_cells(
+            "k",
+            vec![Cell::Str("18446744073709551615".into()), Cell::Int(5)],
+        );
+        retained.dtype = ColDtype::Numeric;
+        retained.numeric_kind = NumericKind::NonFloatNumeric;
+        let empty = retained.aligned_cells("k", vec![], vec![]);
+        assert_eq!(empty.dtype, ColDtype::String);
+        assert_eq!(empty.numeric_kind, NumericKind::NonNumeric);
+        assert!(empty.values.is_empty());
+        let integer = Column::from_cells("k", vec![Cell::Int(5)]);
+        assert_eq!(
+            integer.aligned_cells("k", vec![], vec![]).dtype,
+            ColDtype::Numeric
+        );
+        let text = Column::from_cells("k", vec![Cell::Str("five".into())]);
+        assert_eq!(
+            text.aligned_cells("k", vec![], vec![]).dtype,
+            ColDtype::String
+        );
     }
 }
