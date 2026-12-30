@@ -1591,3 +1591,41 @@ fn a_table_beside_images_and_series_can_lack_a_sample() {
     table["presence_mask"]["values"][1] = json!(false);
     assert_ne!(dataset_content_bytes(&value).unwrap(), whole);
 }
+
+#[test]
+fn cube_and_marker_sources_keep_their_own_axis_contracts() {
+    use nirs4all_io_core::public_dataset::{tensor_descriptor, tensor_layout};
+    let mut cube = json!({
+        "name":"leaf","representation_id":"cube_hwb","rows":2,
+        "array":{"shape":[2,1,2,3],"dtype":"float32"},
+        "axis_units":{"band":"nm"},"axis_coordinates":{"band":[980,910,870]}
+    });
+    assert_eq!(
+        tensor_layout(&cube).unwrap(),
+        json!(["sample", "height", "width", "band"])
+    );
+    let descriptor = tensor_descriptor(&cube, false).unwrap();
+    assert_eq!(
+        descriptor["native_representation"]["axes"][3]["kind"],
+        "wavelength"
+    );
+    cube["axis_coordinates"]["band"] = json!([980, 870, 910]);
+    assert!(tensor_layout(&cube).is_err());
+    for (name, dtype) in [("variant_matrix", "int8"), ("dosage_matrix", "float32")] {
+        let mut source = json!({
+            "name":"markers","representation_id":name,"rows":2,
+            "array":{"shape":[2,2],"dtype":dtype},
+            "axis_units":{},"axis_coordinates":{"variant":["m1","m2"]}
+        });
+        assert_eq!(
+            tensor_layout(&source).unwrap(),
+            json!(["sample", "variant"])
+        );
+        assert_eq!(
+            tensor_descriptor(&source, false).unwrap()["type_id"],
+            "genotype_matrix"
+        );
+        source["axis_coordinates"]["variant"] = json!(["m1", "m1"]);
+        assert!(tensor_layout(&source).is_err());
+    }
+}

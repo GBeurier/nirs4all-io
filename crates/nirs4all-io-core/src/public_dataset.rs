@@ -462,6 +462,15 @@ fn axes(
             "multichannel_image",
             "image",
         ),
+        "text_raw" => (&["sample"], "text", "text"),
+        "cube_hwb" => (
+            &["sample", "height", "width", "band"],
+            "hyperspectral_cube",
+            "hyperspectral",
+        ),
+        "variant_matrix" | "dosage_matrix" => {
+            (&["sample", "variant"], "genotype_matrix", "genotype")
+        }
         SERIES_REPRESENTATION => (SERIES_AXES, "time_series", "time_series"),
         _ => return fail("Unsupported fixed-size representation"),
     })
@@ -519,7 +528,16 @@ fn tensor_axes(source: &Value, shape: &[usize]) -> DatasetResult<&'static [&'sta
         .as_str()
         .ok_or("Dtype required")?
         .to_owned();
-    if !MIXED_TABLES.contains(&repr) && (dtype == "object" || dtype.starts_with("<U")) {
+    if (repr == "variant_matrix" && dtype != "int8")
+        || (repr == "dosage_matrix" && dtype != "float32")
+    {
+        return fail("Marker calls require int8 and dosages require float32");
+    }
+    if repr == "text_raw" {
+        if !dtype.starts_with("<U") {
+            return fail("Raw text requires a Unicode string vector");
+        }
+    } else if !MIXED_TABLES.contains(&repr) && (dtype == "object" || dtype.starts_with("<U")) {
         return fail("Numeric representation requires numeric dtype");
     }
     if !source["feature_names"].is_null()
@@ -575,7 +593,7 @@ fn tensor_axes(source: &Value, shape: &[usize]) -> DatasetResult<&'static [&'sta
                 coords[at]
             ));
         }
-        if axis == "time" || axis == "wavelength" {
+        if axis == "time" || axis == "wavelength" || (repr == "cube_hwb" && axis == "band") {
             let numbers: Vec<f64> = coords
                 .iter()
                 .map(|x| {
@@ -1352,7 +1370,7 @@ pub fn tensor_descriptor(source: &Value, schema: bool) -> DatasetResult<Value> {
     let dtype = &source["array"]["dtype"];
     let ragged = source.get("time_coordinates").is_some();
     let native_axes:Vec<_>=names.iter().enumerate().map(|(i,axis)|json!({
-        "name":axis,"kind":match *axis {"column"|"field"|"variable"=>"feature","band"=>"channel",s=>s},
+        "name":axis,"kind":match *axis {"column"|"field"|"variable"=>"feature","band" if repr=="cube_hwb"=>"wavelength","band"=>"channel",s=>s},
         "unit":source["axis_units"][*axis],"size":shape[i],"variable":ragged && i==1
     })).collect();
     let mut descriptor = json!({"source_id":source["name"],"representation_id":repr,"type_id":type_id,"modality":modality,
@@ -1361,6 +1379,12 @@ pub fn tensor_descriptor(source: &Value, schema: bool) -> DatasetResult<Value> {
             "id":repr,"type_id":type_id,"rank":names.len(),"axes":native_axes,"container":if ragged{"ragged_array"}else{"ndarray"},
             "dtype":if dtype=="object"||dtype.as_str().is_some_and(|s|s.starts_with("<U")||s.starts_with("|S")){&Value::Null}else{dtype},
             "sparse":false,"ragged":ragged}});
+    if repr == "text_raw" {
+        let native = &mut descriptor["native_representation"];
+        native["container"] = json!("list");
+        native["dtype"] = json!("string");
+        native["ragged"] = json!(true);
+    }
     if ragged {
         descriptor["time_coordinates"] = source["time_coordinates"].as_str().map_or(
             Value::Null,

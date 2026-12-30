@@ -238,7 +238,8 @@ class TensorSource:
 
     ``values`` may be a NumPy array or an array-compatible table. Mixed tables
     retain strings and numeric objects for fold-scoped encoding by the runtime.
-    Numeric tensors retain their rank and dtype. Ragged arrays are not accepted.
+    Numeric tensors retain their rank and dtype. Raw text uses one Unicode
+    string per sample. Ragged arrays are not accepted.
     Input buffers are copied and marked read-only to isolate assembly from the
     caller's subsequent mutations.
 
@@ -291,6 +292,9 @@ class TensorSource:
             # NumPy otherwise promotes [[20.0, "cultivar-a"]] to strings,
             # silently losing the numeric column before the pipeline sees it.
             raw_values = np.asarray(raw_values, dtype=object)
+        if self.representation_id == "text_raw" and isinstance(raw_values, (list, tuple)):
+            if not all(isinstance(value, str) for value in raw_values):
+                raise ValueError("Raw text requires one string per sample")
         values = _readonly(raw_values)
         presence = _presence(self.presence_mask, len(ids))
         if self.representation_id in _MIXED:
@@ -300,6 +304,9 @@ class TensorSource:
                 value is not None and not isinstance(value, (str, bool, int, float, np.integer, np.floating, np.bool_)) for value in values.flat
             ):
                 raise ValueError("Mixed table cells must contain numeric, string, boolean or null scalars")
+        elif self.representation_id == "text_raw":
+            if values.dtype.kind != "U":
+                raise ValueError("Raw text requires one string per sample")
         elif values.dtype.kind not in "biuf":
             raise ValueError(f"{self.representation_id} requires a real numeric tensor, got dtype {values.dtype}")
         names = None if self.feature_names is None else _identities(self.feature_names, "feature_names")

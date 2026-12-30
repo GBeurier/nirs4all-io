@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 """The rows of a generated source keep the base cohort's annotations."""
 
+import json
+
+import numpy as np
+import pytest
+
 from nirs4all_io import DataProvider, Dataset, MultimodalDataset, TensorSource
 
 
@@ -75,3 +80,33 @@ def test_ragged_missing_point_in_an_absent_series():
     assert source.stored_values().tolist() == [[1.0], [0.0]]
     cohort = MultimodalDataset({"series": source}, sample_ids=["a", "b"], y=[1.0, 2.0])
     assert Dataset(cohort).multimodal.sources["series"].presence_mask.tolist() == [True, False]
+
+
+def test_cube_and_marker_alignment_roundtrip():
+    ids = ("p1", "p2")
+    cube = np.arange(24, dtype=np.float32).reshape(2, 2, 2, 3)
+    data = MultimodalDataset({
+        "scene": TensorSource(cube, ids[::-1], representation_id="cube_hwb",
+                              axis_coordinates={"band": [840, 810, 790]}, axis_units={"band": "nm"}),
+        "calls": TensorSource(np.array([[0, 1], [1, 2]], dtype=np.int8), ids,
+                              representation_id="variant_matrix", axis_coordinates={"variant": ["v1", "v2"]}),
+        "dosage": TensorSource(np.array([[0.2], [1.5]], dtype=np.float32), ids, representation_id="dosage_matrix"),
+    }, sample_ids=ids)
+    restored = MultimodalDataset.from_dict(json.loads(json.dumps(data.to_dict())))
+    np.testing.assert_array_equal(restored.sources["scene"].values, cube[::-1])
+    assert restored.descriptors() == data.descriptors()
+    assert [d["modality"] for d in restored.descriptors()] == ["hyperspectral", "genotype", "genotype"]
+    with pytest.raises(ValueError):
+        TensorSource(cube, ids, representation_id="cube_hwb", axis_coordinates={"band": [790, 840, 810]})
+
+
+def test_text_preserves_variable_lengths_and_never_promotes_numbers():
+    source = TensorSource(["sample text", "q"], ["a", "b"], representation_id="text_raw")
+    data = MultimodalDataset({"notes": source}, sample_ids=["b", "a"])
+    restored = MultimodalDataset.from_dict(data.to_dict())
+    assert restored.sources["notes"].values.tolist() == ["q", "sample text"]
+    assert restored.descriptors()[0]["native_representation"]["dtype"] == "string"
+    with pytest.raises(ValueError):
+        TensorSource(["item", 1], ["a", "b"], representation_id="text_raw")
+    with pytest.raises(ValueError):
+        TensorSource([[0.5]], ["a"], representation_id="variant_matrix")
