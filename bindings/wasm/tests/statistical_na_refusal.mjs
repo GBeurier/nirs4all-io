@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const wasm = require(process.argv[2] ?? '../pkg-node/nirs4all_io_wasm.js');
+const wasm = require(process.argv[2] ?? '../pkg/nirs4all_io_wasm.js');
 const A = 'Sample_ID;set;1100;target\nS_missing;train;;1.0\nS_finite;train;2.0;2.0\nS_test;test;10.0;3.0\n';
 const B = 'Sample_ID;set;1100;target\nS_missing;train;;1.0\nS_finite;train;2.0;2.0\nS_test;test;30.0;3.0\n';
 const files = text => [{ name: 'literal.csv', bytes: new TextEncoder().encode(text) }];

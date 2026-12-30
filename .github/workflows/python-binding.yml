@@ -26,7 +26,7 @@ jobs:
           # clean gate validates the self-contained wheel and its adapter seam.
           N4IO_TEST_WHEEL=$(python -c 'from pathlib import Path; wheels = list(Path("dist").glob("nirs4all_io-*.whl")); assert len(wheels) == 1, wheels; print(wheels[0].resolve().as_posix())')
           export N4IO_TEST_WHEEL
-          pip install pytest pyarrow scipy h5py "$N4IO_TEST_WHEEL"
+          pip install pytest pyarrow scipy h5py openpyxl "$N4IO_TEST_WHEEL"
           python -m pytest bindings/python/tests -q
 
   candidate-wheels:
@@ -59,7 +59,7 @@ jobs:
         run: |
           N4IO_TEST_WHEEL=$(python -c 'from pathlib import Path; wheels = list(Path("dist").glob("nirs4all_io-*.whl")); assert len(wheels) == 1, wheels; print(wheels[0].resolve().as_posix())')
           export N4IO_TEST_WHEEL
-          python -m pip install pytest pyarrow scipy h5py "$N4IO_TEST_WHEEL"
+          python -m pip install pytest pyarrow scipy h5py openpyxl "$N4IO_TEST_WHEEL"
           python -m pytest bindings/python/tests -q
       - uses: actions/upload-artifact@v7.0.1
         with:
