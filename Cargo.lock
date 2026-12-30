@@ -578,6 +578,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-data"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "163c6e24b6105ddd1dde1c371b4537fea05be48e4b3e57c2fd65e5addbf1753a"
 dependencies = [
  "dag-ml-data-core",
 ]
@@ -585,6 +587,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-data-core"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71bd3947814b938a02fe85af2942b88c80980207dfd76a3262945034bc599323"
 dependencies = [
  "serde",
  "serde_json",
@@ -595,6 +599,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-data-provider"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d781c10a549297555f65ac9f44f2bdc024879aa99ca869377ab677dab6d7ca4d"
 dependencies = [
  "dag-ml-data-core",
  "serde",
@@ -1096,6 +1102,8 @@ dependencies = [
 [[package]]
 name = "nirs4all-formats"
 version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cce8b70f7c0124289bd284ce3a8e263732bf24d08711d93df183144d4716b677"
 dependencies = [
  "calamine",
  "cfb",
@@ -1112,6 +1120,8 @@ dependencies = [
 [[package]]
 name = "nirs4all-formats-core"
 version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d147d25d07dfea301405e78ba9b403ffdd9f9e25cd7a899ed42f19bfbc7dabd"
 dependencies = [
  "serde",
  "serde_json",
@@ -1122,6 +1132,8 @@ dependencies = [
 [[package]]
 name = "nirs4all-hdf5-reader"
 version = "0.9.3-nirs4all.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21f56011f29ea2220ce437eca23f038f6750556c471b7c0af171918c781a6260"
 dependencies = [
  "flate2",
  "hdf5-core",
