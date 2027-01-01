@@ -38,7 +38,7 @@ named `none` or `Na`.
 - A repeated wavelength is `1000#1` in every reader. It was `1000.1`, another wavelength. A first sample with equal values is still recognised when a file without a header is read with one.
 - Rust: `parse_fold_file` and `parse_fold_str` return a `FoldFile`, with the names of the samples
   when the file has them. Python: `parse_fold_file` gives these names.
-- IO requires Formats 0.7.
+- IO requires Formats 0.8. Its readers give other values, axes or units for some files. Recheck the runs on packed NetCDF, MATLAB, HDF5, Excel, SPC and ENVI files.
 
 ### Added
 
