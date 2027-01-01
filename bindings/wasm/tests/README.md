@@ -11,7 +11,7 @@ explicit user-confirmed target identity witness. Without that witness, both
 engines must refuse the unkeyed three-target/twelve-observation join. No fitting
 or inferred physical scan identity is part of this gate.
 
-For the named Node24.16/IO0.3 profile, run from the repository root:
+Run from the repository root:
 
 ```sh
 node bindings/wasm/tests/assert_ingestion.mjs --binding "$IO_NODE_BINDING"
@@ -20,7 +20,7 @@ node bindings/wasm/tests/assert_ingestion.mjs --binding "$IO_NODE_BINDING" --nat
 ```
 
 `IO_NODE_BINDING` is the binding directory containing `pkg/nirs4all_io_wasm.js`.
-`IO_INSTALLED_PYTHON` must use the installed native IO0.3 wheel, not the Python
+`IO_INSTALLED_PYTHON` must use the installed native IO wheel of the same version, not the Python
 parity oracle; its site-packages module path and digest are recorded by the
 dumper. `NEW_FIXTURE_OUTPUT` must not exist. Choose either the literal-only Node
 command or the installed-native dump plus comparison, depending on the intended

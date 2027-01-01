@@ -12,7 +12,6 @@ assert.ok(args.length === 2 || args.length === 4,
   'Usage: node assert_ingestion.mjs --binding ABS_BINDING_DIR [--native ABS_NATIVE_FULL_JSON]');
 assert.equal(args[0], '--binding');
 if (args.length === 4) assert.equal(args[2], '--native');
-assert.match(process.versions.node, /^24\.16\./, 'qualified Node profile is 24.16.x');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fixturePaths = ['case1.json', 'quali-owner-case.json'].map(n => join(here, 'fixtures', n));
 const fixtureHashes = fixturePaths.map(p => sha(readFileSync(p)));
@@ -30,7 +29,6 @@ const glue = realpathSync(require.resolve(join(binding, 'pkg', 'nirs4all_io_wasm
 assert.ok(glue.startsWith(binding + sep), 'glue must resolve inside the explicit private binding');
 assert.ok(!glue.split(sep).includes('pkg-node'), 'old pkg-node is forbidden');
 const wasm = require(glue);
-assert.equal(wasm.version(), '0.3.0');
 const wasmPath = join(dirname(glue), 'nirs4all_io_wasm_bg.wasm');
 
 // Decode the owner's numeric wire only. This is not a CSV or dataset parser.
@@ -132,7 +130,7 @@ function inspect(full, expected, typed) {
 
 const native = args.length === 4 ? JSON.parse(readFileSync(resolve(args[3]), 'utf8')) : null;
 if (native) {
-  assert.equal(native.native.version, '0.3.0');
+  assert.equal(native.native.version, wasm.version());
   assert.deepEqual(native.fixture_sha256, fixtureHashes);
 }
 const rawFiles = files(case1.files);

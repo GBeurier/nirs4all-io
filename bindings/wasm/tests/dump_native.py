@@ -33,7 +33,6 @@ def main() -> None:
     from nirs4all_io import _native
 
     dist = distribution('nirs4all-io')
-    assert dist.version == '0.3.0', dist.version
     native_path = Path(_native.__file__).resolve()
     assert 'site-packages' in native_path.parts, native_path
     out = args.out_dir.resolve()

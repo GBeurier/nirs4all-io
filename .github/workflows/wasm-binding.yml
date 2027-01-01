@@ -46,5 +46,9 @@ jobs:
         run: node --test bindings/wasm/tests/assembled-wire.mjs
       - name: NumPy and MATLAB files from bytes
         run: node --test bindings/wasm/tests/array_files.mjs
+      - name: CSV ingestion contracts
+        run: node bindings/wasm/tests/assert_ingestion.mjs --binding "$PWD/bindings/wasm"
+      - name: ENVI regions, with the vendored Formats bundle
+        run: node bindings/wasm/tests/envi-recipe.mjs
       - name: Public dataset record
         run: node --test bindings/wasm/tests/public-content.mjs bindings/wasm/tests/public-dataset-v2.mjs bindings/wasm/tests/representations.mjs

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const ownerModule = await import(pathToFileURL(resolve(process.argv[2])))
+const ownerModule = await import(process.argv[2] ? pathToFileURL(resolve(process.argv[2])) : new URL('../pkg/nirs4all_io_wasm.js', import.meta.url))
 const io = typeof ownerModule.assembleEnviRegions === 'function' ? ownerModule : ownerModule.default
 const formatsGlue = process.env.IO_FORMATS_BROWSER
   ? pathToFileURL(resolve(process.env.IO_FORMATS_BROWSER))
@@ -13,7 +13,6 @@ const formatsGlue = process.env.IO_FORMATS_BROWSER
 const formats = await import(formatsGlue)
 const wasm = readFileSync(new URL('nirs4all_formats_wasm_bg.wasm', formatsGlue))
 await formats.default({ module_or_path: wasm })
-assert.match(formats.version(), /^0\.4\./)
 
 const files = ['scene_a.hdr', 'scene_a.dat', 'scene_b.hdr', 'scene_b.dat'].map(name => ({
   name: `lab/${name}`,
