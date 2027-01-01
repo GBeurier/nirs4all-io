@@ -368,6 +368,44 @@ fn a_repetition_column_beside_the_targets_is_metadata() {
     }
 }
 
+/// The record takes the names of the samples from the target.
+#[test]
+fn a_repetition_column_that_is_the_target_groups_the_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    put("x.csv", "1000;1010\n1;2\n3;4\n5;6\n");
+    put("y.csv", "sample_id;plant\n7;1\n8;1\n9;2\n");
+    put(
+        "t.csv",
+        "sample_id;1000;1010;plant\n7;1;2;P1\n8;3;4;P1\n9;5;6;P2\n",
+    );
+    let read = |input: Value| {
+        let request = json!({"input": input, "base_dir": dir.path()});
+        read_dataset(serde_json::from_value(request).unwrap())
+            .unwrap()
+            .item["dataset"]
+            .clone()
+    };
+    let record = read(
+        json!({"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}}),
+    );
+    assert_eq!(record["dataset"]["target_names"], json!(["plant"]));
+    assert_eq!(record["dataset"]["y"]["values"], json!([1.0, 1.0, 2.0]));
+    assert_eq!(record["origin_ids"], json!(["1", "1", "2"]));
+    // The test data has the column in its metadata, and the training data in its targets.
+    put("m.csv", "plant\n3\n3\n4\n");
+    let record = read(
+        json!({"train_x": "x.csv", "train_y": "y.csv", "test_x": "x.csv", "test_group": "m.csv", "repetition": "plant", "params": {"delimiter": ";"}}),
+    );
+    assert_eq!(record["origin_ids"], json!(["1", "1", "2", "3", "3", "4"]));
+    let columns =
+        json!([{"role": "targets", "select": ["plant"]}, {"role": "features", "select": "rest"}]);
+    let record = read(json!({"repetition": "plant", "params": {"delimiter": ";"},
+        "sources": [{"id": "t", "role": "mixed", "input": "t.csv", "key": "sample_id", "columns": columns}]}));
+    assert_eq!(record["dataset"]["target_names"], json!(["plant"]));
+    assert_eq!(record["origin_ids"], json!(["P1", "P1", "P2"]));
+}
+
 /// A policy can remove the column of a key that has a missing cell.
 #[test]
 fn a_removed_key_is_refused() {
