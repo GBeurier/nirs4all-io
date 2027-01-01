@@ -137,9 +137,6 @@ fn parse_csv(text: &str) -> Result<FoldFile, SpecError> {
         )));
     }
     let lower: Vec<String> = headers.iter().map(|h| h.to_lowercase()).collect();
-    if headers.iter().all(|h| h.starts_with("fold_")) {
-        return Ok(csv_nirs4all(&headers, &rows)?.into());
-    }
     let fold = lower.iter().any(|h| h == "fold");
     let sample = lower.iter().any(|h| SAMPLE_COLUMNS.contains(&h.as_str()));
     // One of the two columns under another name would give folds by row position.
@@ -150,10 +147,16 @@ fn parse_csv(text: &str) -> Result<FoldFile, SpecError> {
         )));
     }
     if fold {
-        csv_assignment(&headers, &rows)
-    } else {
-        Ok(csv_nirs4all(&headers, &rows)?.into())
+        return csv_assignment(&headers, &rows);
     }
+    // `train,val` is not two folds.
+    if !lower.iter().all(|h| h.starts_with("fold")) {
+        return Err(SpecError::new(format!(
+            "a fold CSV has the columns fold and sample_id, or one column for each fold with its training rows, named fold_0, fold_1 and so on; it has {}",
+            headers.join(", ")
+        )));
+    }
+    Ok(csv_nirs4all(&headers, &rows)?.into())
 }
 
 fn csv_nirs4all(headers: &[String], rows: &[Vec<String>]) -> Result<Vec<Fold>, SpecError> {

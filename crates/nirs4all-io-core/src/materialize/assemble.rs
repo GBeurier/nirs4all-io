@@ -906,38 +906,7 @@ fn load_source_frame_mem(
             audits.push(serde_json::json!({"source": source.id, "na": report}));
         }
     }
-    let mut raw_axis: Option<&Value> = None;
-    for input in &matched {
-        let SourcePayload::Records(records) = read_payload(input, &params)? else {
-            continue;
-        };
-        let name = select_signal(records, &params, &input.name)?;
-        let signal = |record| record_signal(record, name.as_deref());
-        for signal in records.iter().filter_map(signal) {
-            let axis = &signal["axis"];
-            let values = &axis["values"];
-            let coordinates = values.as_array().into_iter().flatten();
-            for coordinate in coordinates.filter(|v| v.is_number()) {
-                super::numeric::exact_json_number_f64(coordinate).map_err(SpecError::new)?;
-            }
-            if let Some(old) = raw_axis {
-                let same = |(a, b): (&Value, &Value)| match (a.as_f64(), b.as_f64()) {
-                    (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
-                    _ => a == b,
-                };
-                let equal = match (&old["values"], values) {
-                    (Value::Array(a), Value::Array(b)) => {
-                        a.len() == b.len() && a.iter().zip(b).all(same)
-                    }
-                    (a, b) => a == b,
-                };
-                if old["unit"] != axis["unit"] || !equal {
-                    return Err(SpecError::new("Decoded feature axes differ across records"));
-                }
-            }
-            raw_axis = Some(axis);
-        }
-    }
+    let raw_axis = common_axis(&matched, &params)?;
     let keys = key_list(&source.key).unwrap_or_default();
     let header = frames.iter().find(|frame| !frame.numbered);
     let counted = header.is_none();
@@ -1573,6 +1542,46 @@ fn read_beside_spectra(
     Ok(table)
 }
 
+/// The axis of the decoded signals of a source, which is the same in all its records.
+fn common_axis<'a>(
+    matched: &[&'a InMemorySource],
+    params: &LoadingParams,
+) -> Result<Option<&'a Value>, SpecError> {
+    let mut raw_axis: Option<&Value> = None;
+    for input in matched {
+        let SourcePayload::Records(records) = read_payload(input, params)? else {
+            continue;
+        };
+        let name = select_signal(records, params, &input.name)?;
+        let signal = |record| record_signal(record, name.as_deref());
+        for signal in records.iter().filter_map(signal) {
+            let axis = &signal["axis"];
+            let values = &axis["values"];
+            let coordinates = values.as_array().into_iter().flatten();
+            for coordinate in coordinates.filter(|v| v.is_number()) {
+                super::numeric::exact_json_number_f64(coordinate).map_err(SpecError::new)?;
+            }
+            if let Some(old) = raw_axis {
+                let same = |(a, b): (&Value, &Value)| match (a.as_f64(), b.as_f64()) {
+                    (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
+                    _ => a == b,
+                };
+                let equal = match (&old["values"], values) {
+                    (Value::Array(a), Value::Array(b)) => {
+                        a.len() == b.len() && a.iter().zip(b).all(same)
+                    }
+                    (a, b) => a == b,
+                };
+                if old["unit"] != axis["unit"] || !equal {
+                    return Err(SpecError::new("Decoded feature axes differ across records"));
+                }
+            }
+            raw_axis = Some(axis);
+        }
+    }
+    Ok(raw_axis)
+}
+
 fn read_variation_frame_mem(
     variation: &VariationSpec,
     spec: &DatasetSpec,
@@ -1598,6 +1607,7 @@ fn read_variation_frame_mem(
         .iter()
         .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
         .collect::<Result<_, _>>()?;
+    common_axis(&matched, &params)?;
     warnings.extend(super::join::align_samples(
         &mut frames,
         source.role,
@@ -1908,7 +1918,9 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             assembled.blocks.insert("train".into(), block);
         } else {
             let warnings = &mut assembled.warnings;
-            for (part, mask) in split_partition_mask(&combined, spec, index_lists, warnings)? {
+            let sources: Vec<_> = tables.values().collect();
+            let masks = split_partition_mask(&combined, spec, &sources, index_lists, warnings)?;
+            for (part, mask) in masks {
                 if part == "train" {
                     train_rows = Some(
                         mask.iter()

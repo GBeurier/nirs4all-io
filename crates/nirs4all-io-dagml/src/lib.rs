@@ -274,6 +274,8 @@ struct IdentityRow {
     sample_id: String,
     observation_id: String,
     group_id: Option<String>,
+    /// The sample of the scan that `repetition` names.
+    scanned: Option<String>,
     repetition_id: Option<String>,
     source_ids: Vec<String>,
     metadata: BTreeMap<String, Value>,
@@ -427,6 +429,33 @@ fn cell_value(cell: &Cell) -> Value {
     }
 }
 
+/// The column of `repetition` when it is another one than that of the samples.
+fn scanned_column(assembled: &AssembledDataset) -> Option<&str> {
+    let column = assembled.repetition.as_deref()?;
+    let known = |block: &PartitionBlock| {
+        let metadata = block.metadata.as_ref();
+        metadata.is_some_and(|frame| frame.has_column(column))
+    };
+    let other = assembled.identity.sample_id.as_deref() != Some(column);
+    (other && assembled.blocks.values().any(known)).then_some(column)
+}
+
+/// The sample of the scan in a row, if the row names one.
+fn scanned_sample(
+    assembled: &AssembledDataset,
+    block: &PartitionBlock,
+    row: usize,
+) -> Option<String> {
+    let column = block
+        .metadata
+        .as_ref()?
+        .column(scanned_column(assembled)?)?;
+    let cell = column.values.get(row)?;
+    let known = !matches!(cell, Cell::Na) && !matches!(cell, Cell::Float(v) if v.is_nan());
+    let name = cell.to_str_scalar();
+    (known && !name.trim().is_empty()).then_some(name)
+}
+
 fn identity_value(
     block: &PartitionBlock,
     column: &str,
@@ -546,12 +575,14 @@ fn collect_identity_rows(
                 None => sample_id.clone(),
             };
             ensure_name("observation id", &observation_id)?;
+            let scanned = scanned_sample(assembled, block, row);
             let group_id = assembled
                 .identity
                 .group_id
                 .as_deref()
                 .map(|column| identity_value(block, column, partition, row))
-                .transpose()?;
+                .transpose()?
+                .or_else(|| scanned.clone());
             if let Some(value) = &group_id {
                 ensure_name("group id", value)?;
             }
@@ -602,6 +633,7 @@ fn collect_identity_rows(
                 sample_id,
                 observation_id,
                 group_id,
+                scanned,
                 repetition_id,
                 source_ids: block.source_ids.clone(),
                 metadata,
@@ -1115,7 +1147,10 @@ fn fold_specs(
         .map(|row| {
             (
                 row.observation_id.as_str(),
-                (row.sample_id.as_str(), row.group_id.as_deref()),
+                (
+                    row.sample_id.as_str(),
+                    [row.group_id.as_deref(), row.scanned.as_deref()],
+                ),
             )
         })
         .collect::<BTreeMap<_, _>>();
@@ -1167,19 +1202,17 @@ fn fold_specs(
                     sample_id: sample_id.to_string(),
                 });
             }
-            let train_groups = train
-                .iter()
-                .filter_map(|observation| observations[observation.as_str()].1.map(str::to_string))
-                .collect::<BTreeSet<_>>();
-            if let Some(group_id) = validation
-                .iter()
-                .filter_map(|observation| observations[observation.as_str()].1)
-                .find(|group_id| train_groups.contains(*group_id))
-            {
-                return Err(DagMlPreflightError::FoldGroupLeakage {
-                    fold: fold_index,
-                    group_id: group_id.to_string(),
-                });
+            // The declared group of a row, and the sample that it scans.
+            for kind in 0..2 {
+                let group = |observation: &String| observations[observation.as_str()].1[kind];
+                let train_groups: BTreeSet<_> = train.iter().filter_map(group).collect();
+                let mut held = validation.iter().filter_map(group);
+                if let Some(group_id) = held.find(|group| train_groups.contains(group)) {
+                    return Err(DagMlPreflightError::FoldGroupLeakage {
+                        fold: fold_index,
+                        group_id: group_id.to_string(),
+                    });
+                }
             }
             let mut metadata = BTreeMap::new();
             metadata.insert(
@@ -1372,15 +1405,14 @@ fn build_dag_ml_data_parts(
         })
         .collect::<Result<Vec<_>, SpecError>>()?;
 
-    let groups = assembled
-        .identity
-        .group_id
-        .as_ref()
+    let declared = assembled.identity.group_id.as_deref();
+    let groups = declared
+        .or_else(|| scanned_column(assembled))
         .map(|column| {
             Ok(GroupSpec {
                 id: GroupId::new("io.sample_group").map_err(err)?,
                 kind: GroupKind::Custom,
-                column: column.clone(),
+                column: column.to_string(),
                 source_id: None,
                 strict: true,
                 metadata: BTreeMap::new(),
@@ -1481,7 +1513,7 @@ fn envelope_from_parts(
             "sample_id_column": &assembled.identity.sample_id,
             "observation_id_column": &assembled.identity.observation_id,
             "repetition_id_column": &assembled.identity.repetition_id,
-            "group_id_column": &assembled.identity.group_id,
+            "group_id_column": assembled.identity.group_id.as_deref().or_else(|| scanned_column(assembled)),
             "source_ids": &assembled.identity.source_ids,
             "origin_id": Value::Null,
             "fold_assignments": "schema.folds[].metadata.io.*_observation_ids",
@@ -3154,6 +3186,42 @@ mod tests {
         );
         let error = to_dag_ml_data(&assembled).unwrap_err();
         assert!(error.message.contains("leaks sample 'S1'"));
+    }
+
+    /// Two scans of one sample, whose rows have their own sample ids.
+    #[test]
+    fn the_samples_of_repetition_are_a_group_of_the_folds() {
+        let mut assembled = assembled_with_block(base_block());
+        let set = |assembled: &mut AssembledDataset, column: &str, names: [&str; 2]| {
+            let block = assembled.blocks.get_mut("train").unwrap();
+            let columns = &mut block.metadata.as_mut().unwrap().columns;
+            let column = columns.iter_mut().find(|one| one.name == column).unwrap();
+            column.values = names.map(|name| Cell::Str(name.into())).to_vec();
+        };
+        assembled.folds = vec![(vec![0], vec![1])];
+        assembled.fold_provenance = vec![nirs4all_io_core::materialize::FoldProvenance {
+            train_observation_ids: vec!["O1".into()],
+            validation_observation_ids: vec!["O2".into()],
+        }];
+        assembled.repetition = assembled.identity.group_id.take();
+        set(&mut assembled, "batch", ["leaf", "leaf"]);
+        let leak = DagMlPreflightError::FoldGroupLeakage {
+            fold: 0,
+            group_id: "leaf".into(),
+        };
+        assert_eq!(preflight_identity(&assembled), Err(leak));
+
+        set(&mut assembled, "batch", ["leaf", "stem"]);
+        let (schema, _, relations) = build_dag_ml_data_parts(&assembled).unwrap();
+        assert_eq!(schema.groups[0].column, "batch");
+        assert_eq!(
+            relations.unwrap().rows[0]
+                .group_id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "leaf"
+        );
     }
 
     #[test]

@@ -998,7 +998,21 @@ fn apply_task_lock(spec_val: &mut Value, lock: &ConfirmedLock) -> LockOutcome {
     let obj = spec_val.as_object_mut().unwrap();
     obj.insert("task_type".into(), json!(task));
     if matches!(task, "binary" | "multiclass") {
-        obj.insert("aggregate".into(), json!({"method": "vote"}));
+        let aggregate = obj.entry("aggregate").or_insert_with(|| json!({}));
+        if let Some(aggregate) = aggregate.as_object_mut() {
+            aggregate.insert("method".into(), json!("vote"));
+        }
+    } else if obj
+        .get("aggregate")
+        .is_some_and(|aggregate| aggregate["method"] == "vote")
+    {
+        // The vote came with the classes of the proposal: numbers are averaged.
+        let aggregate = obj.get_mut("aggregate").and_then(Value::as_object_mut);
+        let aggregate = aggregate.expect("it has a method");
+        aggregate.remove("method");
+        if aggregate.is_empty() {
+            obj.remove("aggregate");
+        }
     }
     LockOutcome::Applied
 }

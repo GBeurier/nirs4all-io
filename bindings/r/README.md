@@ -35,7 +35,7 @@ internally with `jsonlite` and the result is parsed back into a typed S3 object.
 |---|---|---|
 | `nio_to_spec` | `nio_to_spec(input, conventions = NULL)` | an `n4io_spec` (parsed canonical `DatasetSpec`) |
 | `nio_infer` | `nio_infer(input, conventions = NULL, params = NULL, file_params = NULL)` | an `n4io_plan` (parsed scored `DatasetPlan`) |
-| `nio_load` | `nio_load(input, conventions = NULL)` | the parsed assembled structural summary as a list |
+| `nio_load` | `nio_load(input, conventions = NULL, limits = NULL)` | the parsed assembled structural summary as a list |
 | `nio_validate` | `nio_validate(spec)` | invisibly `TRUE`; informative error if invalid. Accepts an `n4io_spec`, a `list`, or a JSON string |
 | `nio_resolved_spec` | `nio_resolved_spec(plan)` | the editable `n4io_spec` carried in `plan$resolved_spec` |
 
@@ -48,7 +48,7 @@ a character vector of convention names.
 an existing `nirs4allformats_dataset`. It returns a dense spectral matrix and
 the optional selected target, preserving sample order, spectral axes and
 per-record metadata and provenance. It requires the optional
-`nirs4allformats` package (0.6.0 or later in the 0.6 series). Files use the existing Formats reader and its R
+`nirs4allformats` package (0.6.0 or later). Files use the existing Formats reader and its R
 projection for signal selection and rectangularity. IO's R adapter validates
 sample and axis identities and selects the target. An equivalent full-precision
 projection for decoded spectral records in the native IO API is still pending.
@@ -59,7 +59,7 @@ projection for decoded spectral records in the native IO API is still pending.
 |---|---|---|
 | `n4io_to_spec` | `n4io_to_spec(input_json, conventions_json = NULL)` | canonical `DatasetSpec` as a JSON string |
 | `n4io_infer` | `n4io_infer(input_json, options_json = NULL)` | scored `DatasetPlan` as a JSON string |
-| `n4io_load_summary` | `n4io_load_summary(input_json, conventions_json = NULL)` | assembled structural summary as a JSON string |
+| `n4io_load_summary` | `n4io_load_summary(input_json, conventions_json = NULL, limits_json = NULL)` | assembled structural summary as a JSON string |
 | `n4io_validate` | `n4io_validate(spec_json)` | `invisible(NULL)`; raises an R error if the spec is invalid |
 | `n4io_abi_version` | `n4io_abi_version()` | the C ABI version string |
 

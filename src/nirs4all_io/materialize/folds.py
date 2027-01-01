@@ -88,13 +88,18 @@ def _parse_csv(path: Path) -> FoldFile | list[Fold]:
     for row in rows:
         if any(value.strip() for value in row[len(headers):]):
             raise SpecError(f"a row of the fold CSV has {len(row)} values for {len(headers)} columns: {','.join(row)}")
-    if all(h.startswith("fold_") for h in headers):
-        return _csv_nirs4all(headers, rows)
     lower = {h.lower() for h in headers}
     fold, sample = "fold" in lower, not lower.isdisjoint(_SAMPLE_COLUMNS)
     if fold != sample and len(headers) > 1:
         raise SpecError(f"a fold CSV with one row for each sample needs the columns fold and sample_id; it has {', '.join(headers)}")
-    return _csv_assignment(headers, rows) if fold else _csv_nirs4all(headers, rows)
+    if fold:
+        return _csv_assignment(headers, rows)
+    if not all(h.lower().startswith("fold") for h in headers):  # `train,val` is not two folds
+        raise SpecError(
+            "a fold CSV has the columns fold and sample_id, or one column for each fold with its training rows, "
+            f"named fold_0, fold_1 and so on; it has {', '.join(headers)}"
+        )
+    return _csv_nirs4all(headers, rows)
 
 
 def _csv_nirs4all(headers: list[str], rows: list[list[str]]) -> list[Fold]:

@@ -443,6 +443,7 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
                 .iter()
                 .map(|(train, held)| RowFold::Pair(numbers(train), numbers(held)))
                 .collect(),
+            folds_by_row: !package.folds.is_empty(),
             task_type: Some(package.task_type.clone())
                 .filter(|task| !task.is_empty() && task != "auto"),
             identity: IdentityColumns {

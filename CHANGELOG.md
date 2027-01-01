@@ -2,8 +2,9 @@
 
 ## [Unreleased]
 
-Recheck the runs that used a fold file with a `sample_id` column, fold numbers after rows were
-removed, a target file with an identifier, or a class named `none` or `Na`.
+Recheck the runs that used a fold file with a `sample_id` column, fold or partition numbers after rows
+were removed, a fold CSV with the columns `train,val`, a target file with an identifier, or a class
+named `none` or `Na`.
 
 ### Changed
 
@@ -12,6 +13,24 @@ removed, a target file with an identifier, or a class named `none` or `Na`.
   column `index` for row numbers. An unknown name is refused.
 - A fold number counts the rows of the features file. It counted the rows left after the removal of
   those with a missing value, so each fold after such a row held the wrong samples.
+- The folds of a file keep their rows when the dataset has sample names. `read_dataset` read their
+  row numbers as names: with the samples `3, 0, 2, 1`, the folds held other samples, and with names
+  such as `a`, they were refused. The record has `folds_by_row` for these folds.
+- The indices of `partitions` count the rows of the features file too. After the removal of a row,
+  a declared test row could enter the training.
+- A fold CSV without the columns `fold_0`, `fold_1` and so on, or `fold`, is refused. The columns
+  `train,val` gave two folds, and the second one was inverted.
+- Inference gives `observation_id` only when each row has its own name. In a browser, the scans of a
+  partly repeated sample could be on both sides of a fold. Repeated names give the same warning
+  everywhere, and one combined file proposes its repetitions as a folder does.
+- A task confirmed as `regression` no longer keeps the vote of the classes that inference proposed.
+- DMD export: the column of `repetition` is a group of the folds. Two scans of one sample on both
+  sides of a fold are refused.
+- The records of a variation must have one axis, like those of a source. A row without a match in a
+  source has no variation there; it took the one of the first sample.
+- `nrows` of a worksheet without a header no longer keeps one more sample.
+- `encoding` is applied. Rust ignored it. An unknown encoding is refused.
+- `delimiter` is one ASCII character. Another one is refused, and `§` stopped the program.
 - A column that names samples, such as `sample_id`, in a target file without declared columns is
   metadata, with a warning. It was one more target, and the reported score could be its own.
 - Among other texts, `none`, `Na` or `na` are labels again. Since 0.7 they were missing cells, and the rows
@@ -26,6 +45,12 @@ removed, a target file with an identifier, or a class named `none` or `Na`.
 - Parquet: dates, timestamps and categories are read.
 - Warnings give the number of rows whose partition label is not declared, the samples that leave the
   folds, and the names that several training rows share when `repetition` is not declared.
+- Inference describes `.csv.gz`, `.csv.zip` and the other compressed files by their content, and a
+  browser reads a table like the loader: Latin-1, `skiprows`, `nrows` and `na_values`.
+- Inference knows the names `scan_id`, `replicate_id`, `specimen_id` and their like.
+- R: `nio_load`, `nio_validate` and `nio_to_spec` take the edits of a specification. They used the
+  specification before the edits. A specification with several files prints.
+- WASM: `assembleDataset` and `loadSummary` validate the specification, as the other hosts do.
 - A warning says when some rows have no sample name, because every row then has a number in place of its name.
 
 ## [0.8.1] - 2026-12-31

@@ -496,6 +496,7 @@ fn assemble_from_js(
     let value: Value = canonical_json::parse_json_value(spec)
         .map_err(|e| JsError::new(&format!("spec JSON: {e}")))?;
     let spec = DatasetSpec::from_value(&value).map_err(|e| JsError::new(&e.message))?;
+    nirs4all_io_core::spec::validate_spec(&spec).map_err(|e| JsError::new(&e.message))?;
 
     let mut sources: Vec<InMemorySource> = Vec::with_capacity(files.len() + record_sets.len());
     for f in files {

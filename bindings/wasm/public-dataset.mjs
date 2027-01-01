@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 // IO owns alignment; host wrappers only marshal this record to Methods.
-const AXES = {signal_1d:['sample','wavelength'],tabular_numeric:['sample','feature'],tabular_mixed:['sample','column'],sample_metadata:['sample','field'],gray_image:['sample','height','width'],rgb_image:['sample','height','width','channel'],mc_image:['sample','height','width','channel'],multispectral_image:['sample','height','width','band'],series_mv:['sample','time','variable']};
-const TYPES = {signal_1d:['dense_signal','nirs'],tabular_numeric:['table','tabular'],tabular_mixed:['table','tabular'],sample_metadata:['metadata','metadata'],gray_image:['gray_image','image'],rgb_image:['image_rgb','image'],mc_image:['multichannel_image','image'],multispectral_image:['multichannel_image','image'],series_mv:['time_series','time_series']};
+const AXES = {signal_1d:['sample','wavelength'],tabular_numeric:['sample','feature'],tabular_mixed:['sample','column'],sample_metadata:['sample','field'],gray_image:['sample','height','width'],rgb_image:['sample','height','width','channel'],mc_image:['sample','height','width','channel'],multispectral_image:['sample','height','width','band'],cube_hwb:['sample','height','width','band'],text_raw:['sample'],variant_matrix:['sample','variant'],dosage_matrix:['sample','variant'],series_mv:['sample','time','variable']};
+const TYPES = {signal_1d:['dense_signal','nirs'],tabular_numeric:['table','tabular'],tabular_mixed:['table','tabular'],sample_metadata:['metadata','metadata'],gray_image:['gray_image','image'],rgb_image:['image_rgb','image'],mc_image:['multichannel_image','image'],multispectral_image:['multichannel_image','image'],cube_hwb:['hyperspectral_cube','hyperspectral'],text_raw:['text','text'],variant_matrix:['genotype_matrix','genotype'],dosage_matrix:['genotype_matrix','genotype'],series_mv:['time_series','time_series']};
+// The representations that have one dtype only.
+const DTYPES = {variant_matrix:'int8',dosage_matrix:'float32'};
 const error = message => {throw new TypeError(message);};
 const equal = (a,b) => JSON.stringify(stable(a))===JSON.stringify(stable(b));
 const stable = x => Array.isArray(x) ? x.map(stable) : x!==null && typeof x==='object' ? Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])) : x;
@@ -18,7 +20,7 @@ export function canonicalContentTree(value) {
 export const canonicalContentBytes=value=>new TextEncoder().encode(JSON.stringify(canonicalContentTree(value)));
 export function metadataNumber(value){if(typeof value==='string'){value=value.replace(/^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g,'');if(!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(value))error('Metadata numeric column requires finite decimal numbers');}else if(typeof value!=='number')error('Metadata numeric column requires finite decimal numbers');const number=Number(value);if(!Number.isFinite(number))error('Metadata numeric column requires finite decimal numbers');return number;}
 export function canonicalSourceSchema(schema){const value=structuredClone(schema),identity=JSON.parse(value.identity);identity.axis_units=Object.fromEntries(Object.entries(identity.axis_units).filter(([,unit])=>unit!==null));if(value.representation_id==='tabular_mixed'){value.dtype='object';identity.dtype='object';}value.identity=JSON.stringify(stable(identity));return value;}
-export function datasetContentBytes(input){const {numbered_rows:_,parent:__,declared_columns:___,...record}=dataset(input).record,raw=record.dataset,u07=equal(raw.sources.map(source=>source.name),['nir','image','series','metadata']);for(const source of raw.sources)if(source.representation_id==='tabular_mixed'){source.array.dtype='object';if(u07)for(const row of source.array.values)row[0]=metadataNumber(row[0]);}for(const field of ['partitions','groups','y'])if(raw[field]?.dtype.startsWith('<U')||(raw[field]?.dtype==='object'&&raw[field].values.flat(Infinity).every(value=>typeof value==='string')))raw[field].dtype='string';return canonicalContentBytes(record);}
+export function datasetContentBytes(input){const {numbered_rows:_,parent:__,declared_columns:___,...record}=dataset(input).record,raw=record.dataset,u07=equal(raw.sources.map(source=>source.name),['nir','image','series','metadata']);for(const source of raw.sources)if(source.representation_id==='tabular_mixed'){source.array.dtype='object';if(u07)source.array.values.forEach((row,at)=>{if(source.presence_mask.values[at])row[0]=metadataNumber(row[0]);});}for(const field of ['partitions','groups','y'])if(raw[field]?.dtype.startsWith('<U')||(raw[field]?.dtype==='object'&&raw[field].values.flat(Infinity).every(value=>typeof value==='string')))raw[field].dtype='string';return canonicalContentBytes(record);}
 function closed(x, required, optional=[]) {
   if (x===null || Array.isArray(x) || typeof x!=='object' || required.some(k=>!Object.hasOwn(x,k)) || Object.keys(x).some(k=>!required.includes(k)&&!optional.includes(k))) error('Invalid dataset fields');
 }
@@ -89,7 +91,9 @@ export function normalizeDataset(input) {
     if(typeof s.name!=='string'||!s.name.trim()||names.has(s.name))error('Duplicate or empty source name');names.add(s.name);
     const axes=AXES[s.representation_id],shape=array(s.array),sourceIds=ids(s.sample_ids);
     if(!axes||!equal(s.axes,axes)||shape.length!==axes.length||shape.slice(1).some(n=>!n)||(s.representation_id==='rgb_image'&&shape.at(-1)!==3))error('Source representation/axes/shape mismatch');
-    if(!['tabular_mixed','sample_metadata'].includes(s.representation_id)&&(s.array.dtype==='object'||s.array.dtype.startsWith('<U')))error('Numeric representation needs numeric dtype');
+    if(DTYPES[s.representation_id]&&s.array.dtype!==DTYPES[s.representation_id])error('Marker calls require int8 and dosages require float32');
+    if(s.representation_id==='text_raw'){if(!s.array.dtype.startsWith('<U'))error('Raw text requires a Unicode string vector');}
+    else if(!['tabular_mixed','sample_metadata'].includes(s.representation_id)&&(s.array.dtype==='object'||s.array.dtype.startsWith('<U')))error('Numeric representation needs numeric dtype');
     if(shape[0]!==sourceIds.length||sourceIds.some(id=>!samples.includes(id))||(raw.source_alignment==='strict'&&sourceIds.length!==samples.length))error('Source identity alignment mismatch');
     if(s.feature_names!==null&&(shape.length!==2||ids(s.feature_names).length!==shape[1]))error('Feature names mismatch');
     closed(s.axis_units,[],Object.keys(s.axis_units));closed(s.axis_coordinates,[],Object.keys(s.axis_coordinates));
@@ -100,7 +104,7 @@ export function normalizeDataset(input) {
       if(coords.some(v=>typeof v==='number'&&Number.isInteger(v)&&!Number.isSafeInteger(v)))error('Axis coordinates must be exactly representable in JavaScript');
       if(coords.some(v=>typeof v==='string')&&coords.some(v=>typeof v!=='string'))error('Coordinates cannot mix numeric and string labels');
       const index=axes.indexOf(axis);if(index<1||!Array.isArray(coords)||coords.length!==shape[index]||coords.some(v=>!(typeof v==='string'||typeof v==='number'&&Number.isFinite(v)))||new Set(coords).size!==coords.length)error('Invalid axis coordinates');
-      if(['time','wavelength'].includes(axis)){if(coords.some(v=>typeof v!=='number'))error('Numeric time/wavelength coordinates required');const up=coords.every((v,i)=>!i||v>coords[i-1]),down=coords.every((v,i)=>!i||v<coords[i-1]);if(!up&&(axis==='time'||!down))error('Coordinates must be strictly monotonic');}
+      if(['time','wavelength'].includes(axis)||(s.representation_id==='cube_hwb'&&axis==='band')){if(coords.some(v=>typeof v!=='number'))error('Numeric time/wavelength coordinates required');const up=coords.every((v,i)=>!i||v>coords[i-1]),down=coords.every((v,i)=>!i||v<coords[i-1]);if(!up&&(axis==='time'||!down))error('Coordinates must be strictly monotonic');}
     }
     let mask=sourceIds.map(()=>true);if(s.presence_mask!==undefined){if(!equal(array(s.presence_mask),[sourceIds.length])||s.presence_mask.dtype!=='bool')error('Invalid presence mask');mask=s.presence_mask.values;}
     const lookup=new Map(sourceIds.map((id,i)=>[id,i]));
@@ -141,7 +145,9 @@ export class Dataset {
       if(values?.source_kind==='ragged_series')return {...structuredClone(values),name};
       const representation=options.representations?.[name]??reprs[name]??'tabular_numeric',shape=shapeOf(values),axes=AXES[representation];
       if(!axes)error('Explicit supported representation required');
-      return {name,sample_ids:[...samples],representation_id:representation,axes,feature_names:options.featureNames?.[name]??null,axis_units:options.axisUnits?.[name]??{},axis_coordinates:options.axisCoordinates?.[name]??{},array:{dtype:representation==='tabular_mixed'||representation==='sample_metadata'?'object':'float64',shape,values}};
+      const width=representation==='text_raw'&&Math.max(1,...values.map(text=>[...String(text)].length));
+      const dtype=width?`<U${width}`:DTYPES[representation]??(['tabular_mixed','sample_metadata'].includes(representation)?'object':'float64');
+      return {name,sample_ids:[...samples],representation_id:representation,axes,feature_names:options.featureNames?.[name]??null,axis_units:options.axisUnits?.[name]??{},axis_coordinates:options.axisCoordinates?.[name]??{},array:{dtype,shape,values}};
     });
     const y=options.y??null,names=y===null?[]:y.flat(Infinity).filter(cell=>typeof cell==='string');
     // The width of a text dtype counts code points. IO sorts the class names, never the host.

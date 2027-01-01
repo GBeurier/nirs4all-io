@@ -332,7 +332,7 @@ params:
   has_header: true
   header_unit: cm-1            # nm | cm-1 | none | text | index
   signal_type: auto
-  encoding: utf-8
+  encoding: utf-8              # utf-8 (then latin-1 for a file that is not in UTF-8), latin-1, cp1250, cp1252 and the other WHATWG names
   na:
     policy: auto               # auto(=abort) | abort | remove_sample | remove_feature | replace | ignore
     fill: { method: value, fill_value: 0, per_column: true }   # method: value|forward_fill|backward_fill
@@ -558,6 +558,11 @@ partitions:
   predict_file: predict.txt
 ```
 
+An index counts the rows of the first features source from 0, as they are in its
+files, like the index of a fold (§8). A row that left the dataset, for a missing
+value or without a match in a join, leaves its partition with a warning, and the
+indices of the other rows keep their meaning.
+
 Partition keys are closed: `by`, `column`, `train_values`, `test_values`,
 `val_values`, `predict_values`, `unknown_policy`, `train`, `test`, `val`,
 `predict`, `train_file`, `test_file`, `val_file`, `predict_file`.
@@ -633,9 +638,9 @@ side. Folds require a train block and never admit retained test, val or predict
 rows.
 
 A CSV file with a `fold` column can name the samples instead, in a column
-`sample_id`, `id` or `sample`. IO looks for these names in the declared identity
-of the dataset, or else in its column of the same name. A name stands for all
-scans of the sample. A name that the dataset does not have is refused. In a
+`sample_id`, `id` or `sample`. IO looks for these names in the column of the
+dataset that has the same name, or else in `sample_index.key`, or else in
+`sample_index.observation_id`. A name stands for all scans of the sample. A name that the dataset does not have is refused. In a
 dataset without such names, the column must hold row numbers. Name the column
 `index` to give row numbers in every case.
 
@@ -651,7 +656,7 @@ Exactly one of `inline` / `file` / `column`. Fold-file formats (`format:`):
 
 | format | Status | Structure |
 |---|---|---|
-| `csv` (nirs4all) | ✅ | one column per fold = that fold's **train** ids; val = complement |
+| `csv` (nirs4all) | ✅ | one column per fold, `fold_0`, `fold_1` and so on = that fold's **train** rows; val = complement. Other names, such as `train,val`, are refused |
 | `csv` (assignment) | ✅ | a `fold` column = the **val** fold of a sample; train = complement. The samples are named in `sample_id`, `id` or `sample`, or numbered in `index`; without such a column, the lines follow the rows |
 | `json` / `yaml` | ✅ | `[{train: [...], val|test: [...]}, ...]` |
 | `txt` | ✅ | even lines, alternating train/val (comma-separated ints) |

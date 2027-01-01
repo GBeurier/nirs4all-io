@@ -23,12 +23,23 @@
 # attribute by .nio_parse), or NULL for anything else.
 .nio_json <- function(x) attr(x, ".json", exact = TRUE)
 
+# The JSON of a typed object: the original string, which keeps each byte, as long
+# as the user has not edited the object.
+.nio_current_json <- function(x) {
+  json <- .nio_json(x)
+  content <- as.list(x)
+  if (!is.null(json) && identical(content, jsonlite::fromJSON(json, simplifyVector = FALSE))) {
+    return(json)
+  }
+  .nio_to_json(content)
+}
+
 # Encode a native R input (a path scalar, a character vector of files, or a
 # config list/spec) into the single JSON value n4io_to_spec / n4io_infer accept:
 # a quoted string (path), a JSON array (file list), or a JSON object (spec).
 .nio_input_json <- function(input) {
   if (inherits(input, "n4io_spec")) {
-    return(.nio_json(input) %||% .nio_to_json(unclass(input)))
+    return(.nio_current_json(input))
   }
   if (is.character(input)) {
     if (length(input) == 1L) {
@@ -188,7 +199,7 @@ nio_load <- function(input, conventions = NULL, limits = NULL) {
 #' @export
 nio_validate <- function(spec) {
   json <- if (inherits(spec, "n4io_spec")) {
-    .nio_json(spec) %||% .nio_to_json(unclass(spec))
+    .nio_current_json(spec)
   } else if (is.character(spec) && length(spec) == 1L) {
     spec
   } else if (is.list(spec)) {
@@ -313,7 +324,8 @@ format.n4io_spec <- function(x, ...) {
     vapply(sources, function(s) {
       sprintf(
         "  %-10s role=%-9s partition=%-8s input=%s",
-        s$id %||% "?", s$role %||% "?", s$partition %||% "-", s$input %||% "?"
+        s$id %||% "?", s$role %||% "?", s$partition %||% "-",
+        paste(unlist(s$input %||% "?"), collapse = ", ")
       )
     }, character(1))
   )

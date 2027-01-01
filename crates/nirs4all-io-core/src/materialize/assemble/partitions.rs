@@ -79,10 +79,31 @@ fn partition_declared_keys(values: &[Value], float32: bool) -> HashSet<Partition
 pub(super) fn split_partition_mask(
     df: &Frame,
     spec: &DatasetSpec,
+    tables: &[&SourceTable],
     index_lists: &HashMap<String, Vec<i64>>,
     warnings: &mut Vec<String>,
 ) -> Result<IndexMap<String, Vec<bool>>, SpecError> {
     let n = df.n_rows;
+    let mut numbered = |lists: &[(&str, &Value)], source: &str| {
+        let Some((rows, read)) = numbered_rows(df, tables) else {
+            return mask_from_index_lists(lists, n, source);
+        };
+        let mut lost = Vec::new();
+        let masks = mask_from_index_lists(lists, read, source)?.into_iter();
+        let masks = masks.map(|(part, listed)| {
+            let mut mask = vec![false; n];
+            for (number, _) in (0..).zip(listed).filter(|(_, listed)| *listed) {
+                match rows.get(&number) {
+                    Some(row) => mask[*row as usize] = true,
+                    None => lost.push(number),
+                }
+            }
+            (part, mask)
+        });
+        let masks = masks.collect();
+        warn_lost_rows("partitions", &lost, "rows", warnings);
+        Ok(masks)
+    };
     let p = match &spec.partitions {
         Some(p) if p.by.is_some() => p,
         _ => {
@@ -252,14 +273,13 @@ pub(super) fn split_partition_mask(
                 .filter(|(_, m)| m.iter().any(|&b| b))
                 .collect())
         }
-        PartitionBy::Index => mask_from_index_lists(
+        PartitionBy::Index => numbered(
             &[
                 ("train", &p.train),
                 ("test", &p.test),
                 ("val", &p.val),
                 ("predict", &p.predict),
             ],
-            n,
             "partitions",
         ),
         PartitionBy::IndexFile => {
@@ -281,14 +301,13 @@ pub(super) fn split_partition_mask(
             let test = load("test", &p.test_file)?;
             let val = load("val", &p.val_file)?;
             let predict = load("predict", &p.predict_file)?;
-            mask_from_index_lists(
+            numbered(
                 &[
                     ("train", &train),
                     ("test", &test),
                     ("val", &val),
                     ("predict", &predict),
                 ],
-                n,
                 "index file",
             )
         }
@@ -361,6 +380,25 @@ pub(super) fn mask_from_index_lists(
     Ok(masks)
 }
 
+/// The row of the joined table for each number of a partition or of a fold, and how many rows there
+/// were. A number counts the rows of the first spectra as they were read: rows that left the dataset
+/// since do not move the next ones. None when it is a row of the joined table, because a join
+/// repeats the rows of the spectra.
+fn numbered_rows(frame: &Frame, tables: &[&SourceTable]) -> Option<(HashMap<i64, i64>, usize)> {
+    let mut tables = tables.iter();
+    let spectra = tables.find(|table| {
+        table.kind != SourceKind::Lookup.value() && super::has_role(table, "features")
+    })?;
+    let numbers = frame.numeric_column_f64(&super::row_idx_col(&spectra.source_id));
+    let mut rows = HashMap::new();
+    for (row, number) in (0_i64..).zip(numbers) {
+        if !number.is_nan() && rows.insert(number as i64, row).is_some() {
+            return None;
+        }
+    }
+    Some((rows, spectra.df.n_rows))
+}
+
 /// The training rows, for the folds that name or number them.
 pub(super) struct FoldRows<'a> {
     /// The joined table of these rows, and their places in it.
@@ -389,13 +427,14 @@ impl FoldRows<'_> {
         }
     }
 
-    /// The column that names the samples: the one that the specification declares, else the one
-    /// that has the name of the column of the file.
+    /// The column that names the samples: the one that has the name of the column of the file,
+    /// else the one that the specification declares for the samples, else for the observations.
     fn name_column(&self, spec: &DatasetSpec, given: &str) -> Option<String> {
-        let declared = identity_column(spec).filter(|name| self.frame.column(name).is_some());
         let mut names = self.frame.columns.iter().map(|column| &column.name);
-        let mut same = || names.find(|name| name.eq_ignore_ascii_case(given));
-        declared.map(String::from).or_else(|| same().cloned())
+        let same = names.find(|name| name.eq_ignore_ascii_case(given));
+        let declared = sample_column(spec).into_iter().chain(identity_column(spec));
+        let mut known = declared.filter(|name| self.frame.column(name).is_some());
+        same.cloned().or_else(|| known.next().map(String::from))
     }
 
     /// Each name stands for all rows of its sample.
@@ -441,46 +480,30 @@ impl FoldRows<'_> {
                 first_five(&unknown)
             )));
         }
-        warn_lost_fold_rows(&lost, "samples", warnings);
+        warn_lost_rows("folds", &lost, "samples", warnings);
         Ok(file.numbered(|place| rows[place].clone()))
     }
 
-    /// A number counts the rows of the first spectra as they were read: rows that left the
-    /// dataset since do not move the next ones.
     fn of_numbers(
         &self,
         folds: Vec<Fold>,
         warnings: &mut Vec<String>,
     ) -> Result<Vec<Fold>, SpecError> {
-        let Some(spectra) = self.tables.iter().find(|table| {
-            table.kind != SourceKind::Lookup.value() && super::has_role(table, "features")
-        }) else {
+        let Some((rows, n_rows)) = numbered_rows(self.frame, &self.tables) else {
             return Ok(folds);
         };
-        let numbers = self
-            .frame
-            .numeric_column_f64(&super::row_idx_col(&spectra.source_id));
-        let numbers = (0_i64..).zip(numbers);
-        let mut rows = HashMap::new();
-        for (row, number) in numbers.filter(|(_, number)| !number.is_nan()) {
-            if rows.insert(number as i64, row).is_some() {
-                // A join repeats the rows of the spectra: a number is a row of the joined table.
-                return Ok(folds);
-            }
-        }
         let mut lost = BTreeSet::new();
         let mut kept = |name: &str, side: Vec<i64>| -> Result<Vec<i64>, SpecError> {
             let mut found = Vec::with_capacity(side.len());
             for number in side {
                 match rows.get(&number) {
                     Some(row) => found.push(*row),
-                    None if (0..spectra.df.n_rows as i64).contains(&number) => {
+                    None if (0..n_rows as i64).contains(&number) => {
                         lost.insert(number);
                     }
                     None => {
                         return Err(SpecError::new(format!(
-                            "folds.{name}: index out of range for {} rows",
-                            spectra.df.n_rows
+                            "folds.{name}: index out of range for {n_rows} rows"
                         )))
                     }
                 }
@@ -491,7 +514,7 @@ impl FoldRows<'_> {
             .into_iter()
             .map(|(train, val)| Ok((kept("train", train)?, kept("val", val)?)))
             .collect::<Result<_, SpecError>>()?;
-        warn_lost_fold_rows(&lost.iter().collect::<Vec<_>>(), "rows", warnings);
+        warn_lost_rows("folds", &Vec::from_iter(lost), "rows", warnings);
         Ok(folds)
     }
 }
@@ -502,23 +525,26 @@ fn first_five<T: ToString>(all: &[T]) -> String {
     format!("{}{more}", first.join(", "))
 }
 
-fn warn_lost_fold_rows<T: ToString>(lost: &[T], what: &str, warnings: &mut Vec<String>) {
+fn warn_lost_rows<T: ToString>(of: &str, lost: &[T], what: &str, warnings: &mut Vec<String>) {
     if !lost.is_empty() {
         warnings.push(format!(
-            "folds: {} {what} of the folds are no longer in the dataset, because of a missing value or without a match in another source, and leave the folds: {}",
+            "{of}: {} {what} of the {of} are no longer in the dataset, because of a missing value or without a match in another source, and leave the {of}: {}",
             lost.len(),
             first_five(lost)
         ));
     }
 }
 
+/// The column that the specification declares as the name of each sample.
+fn sample_column(spec: &DatasetSpec) -> Option<&str> {
+    let index = &spec.sample_index;
+    index.key.as_str().filter(|_| index.by.value() == "id")
+}
+
 /// The column that the specification declares as the name of each observation, else of each sample.
 fn identity_column(spec: &DatasetSpec) -> Option<&str> {
-    spec.sample_index.observation_id.as_deref().or_else(|| {
-        (spec.sample_index.by.value() == "id")
-            .then(|| spec.sample_index.key.as_str())
-            .flatten()
-    })
+    let observation = spec.sample_index.observation_id.as_deref();
+    observation.or_else(|| sample_column(spec))
 }
 
 pub(super) fn attach_folds(

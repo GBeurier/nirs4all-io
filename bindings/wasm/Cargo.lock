@@ -539,6 +539,7 @@ name = "nirs4all-io-core"
 version = "0.9.0"
 dependencies = [
  "csv",
+ "encoding_rs",
  "indexmap",
  "nirs4all-formats-core",
  "regex",

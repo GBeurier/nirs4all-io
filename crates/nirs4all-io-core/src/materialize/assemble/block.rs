@@ -247,31 +247,30 @@ pub(super) fn assemble_block(
         let mut src_proc: Vec<(String, Matrix)> = Vec::new();
         if !ft.variations.is_empty() {
             let idx_col = row_idx_col(&ft.source_id);
-            let row_idx: Vec<usize> = combined
+            // A row without a match in this source has no number, and no variation.
+            let row_idx: Vec<Option<usize>> = combined
                 .numeric_column_f64(&idx_col)
                 .iter()
-                .map(|&v| v as usize)
+                .map(|&v| (!v.is_nan()).then_some(v as usize))
                 .collect();
             for (name, arr) in &ft.variations {
-                let data: Vec<f64> = row_idx
-                    .iter()
-                    .flat_map(|&r| {
-                        arr.data[r * arr.n_cols..(r + 1) * arr.n_cols]
-                            .iter()
-                            .copied()
-                    })
-                    .collect();
+                let (mut data, mut validity) = (Vec::new(), Vec::new());
+                for row in &row_idx {
+                    match row.map(|row| row * arr.n_cols..(row + 1) * arr.n_cols) {
+                        Some(cells) => {
+                            data.extend_from_slice(&arr.data[cells.clone()]);
+                            validity.extend_from_slice(&arr.validity[cells]);
+                        }
+                        None => {
+                            data.resize(data.len() + arr.n_cols, f64::NAN);
+                            validity.resize(validity.len() + arr.n_cols, false);
+                        }
+                    }
+                }
                 src_proc.push((
                     name.clone(),
                     Matrix {
-                        validity: row_idx
-                            .iter()
-                            .flat_map(|&r| {
-                                arr.validity[r * arr.n_cols..(r + 1) * arr.n_cols]
-                                    .iter()
-                                    .copied()
-                            })
-                            .collect(),
+                        validity,
                         precision: arr.precision.clone(),
                         data,
                         n_rows: row_idx.len(),

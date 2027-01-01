@@ -18,9 +18,9 @@ use crate::conventions::ConventionResult;
 use crate::spec::enums::{Partition, Role};
 
 // Mirrors engine.py `_BAND_RE`: `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`.
-// A repeated name ends in `.1`.
+// A repeated name ends in `#1`, or in `.1` in the files that pandas writes.
 static BAND_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*$")
+    Regex::new(r"(?i)^\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:[#.][0-9]+)?\s*$")
         .unwrap()
 });
 
@@ -47,10 +47,14 @@ pub(super) fn band_names<'a>(headers: &[&'a str]) -> Vec<&'a str> {
     }
     let longest = runs.values().map(Vec::len).max().unwrap_or(0);
     runs.retain(|_, run| {
-        let turn = |w: &&[(&str, f64)]| (w[1].1 - w[0].1) * (w[2].1 - w[1].1) <= 0.0;
+        // The same wavelength twice is no turn.
+        let steps = run.windows(2).map(|pair| pair[1].1 - pair[0].1);
+        let steps: Vec<f64> = steps.filter(|step| *step != 0.0).collect();
+        let turns = steps.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
         run.len() >= 3
             && (run.len() == longest || run.len() >= 10.max(longest.div_ceil(10)))
-            && run.windows(3).filter(turn).count() * 10 <= run.len()
+            && !steps.is_empty()
+            && turns * 10 <= run.len()
             && run.iter().all(|b| (100.0..=15000.0).contains(&b.1))
     });
     runs.into_values().flatten().map(|band| band.0).collect()

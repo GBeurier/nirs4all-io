@@ -288,6 +288,9 @@ pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result
     let Value::Object(mut rows) = rows else {
         return Err("the rows of a file are an object".into());
     };
+    if declared.contains_key("folds") {
+        rows.remove("folds_by_row");
+    }
     for (name, value) in declared {
         match (rows.get_mut(&name), value) {
             (Some(Value::Object(columns)), Value::Object(more)) if name == "metadata" => {

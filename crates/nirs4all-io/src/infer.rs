@@ -32,7 +32,7 @@ use serde_json::{json, Map, Value};
 
 use crate::api::refuse_lone_vector;
 use crate::materialize::limits::{LoadLimits, ReadBudget};
-use crate::materialize::loaders::{is_array_path, read_table, LoadedTable};
+use crate::materialize::loaders::{is_array_path, is_packed, read_table, table_bytes, LoadedTable};
 use crate::resolve::{
     absolutize_file_references, resolve_list, resolve_path, used_file_references, FileReferences,
     InputSet,
@@ -54,11 +54,21 @@ static WL_STRIP_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Facade `describe`: read bytes → UTF-8 (lossy, matching `errors="replace"`) →
-/// pure `describe_text`.
+/// pure `describe_text`. A compressed file is described by its content.
 pub fn describe(path: &Path) -> FileDescription {
-    let bytes = std::fs::read(path).unwrap_or_default();
+    let bytes = match is_packed(path) {
+        true => unpacked_bytes(path),
+        false => std::fs::read(path).ok(),
+    };
+    let bytes = bytes.unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes).into_owned();
     describe_text(&text, 50)
+}
+
+fn unpacked_bytes(path: &Path) -> Option<Vec<u8>> {
+    let mut budget = ReadBudget::new(LoadLimits::default()).ok()?;
+    let read = table_bytes(path, &LoadingParams::default(), &mut budget);
+    read.ok().map(|(_, bytes)| bytes)
 }
 
 fn params_from(src: &Value, global: Option<&Value>) -> LoadingParams {
@@ -311,7 +321,10 @@ fn infer_single_file(
     if let Some(id_col) = &id_col {
         source.insert("key".into(), json!(id_col));
         spec.insert("sample_index".into(), json!({"by": "id", "key": id_col}));
-        // repetition handling (apply_repetition) is exercised by non-corpus cases.
+        if let Some(column) = profile.column(id_col) {
+            let rows = column.str_values.len();
+            apply_repetition(&mut spec, plan, id_col, rows, column.nunique_with_na);
+        }
     }
     spec.insert("sources".into(), Value::Array(vec![Value::Object(source)]));
     Ok(Value::Object(spec))
@@ -348,7 +361,7 @@ fn enrich_params(spec_dict: &mut Value, refs: &FileReferences, plan: &mut Datase
         let path = resolve_input_path(&first, refs);
         let ext_ok = matches!(
             refs[&first].extension.as_deref(),
-            Some(".csv" | ".tsv" | ".txt")
+            Some(".csv" | ".tsv" | ".txt" | ".csv.gz" | ".csv.zip")
         );
         if !path.exists() || !ext_ok {
             continue;
@@ -570,11 +583,16 @@ fn first_target_values(
 /// The start of a file, which shows its columns.
 fn first_bytes(input: &str, refs: &FileReferences) -> Option<Vec<u8>> {
     use std::io::Read;
-    let file = std::fs::File::open(resolve_input_path(input, refs)).ok()?;
+    const SAMPLE: usize = nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES;
+    let path = resolve_input_path(input, refs);
+    if is_packed(&path) {
+        let mut bytes = unpacked_bytes(&path)?;
+        bytes.truncate(SAMPLE);
+        return Some(bytes);
+    }
+    let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.take(nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    file.take(SAMPLE as u64).read_to_end(&mut bytes).ok()?;
     Some(bytes)
 }
 
@@ -629,13 +647,9 @@ fn infer_identity_and_alignment(
     if !path.exists() {
         return Ok(());
     }
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(&path)
-        .map_err(|e| SpecError::new(e.to_string()))?
-        .take(nirs4all_io_core::materialize::loaders::DELIMITER_SAMPLE_BYTES as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| SpecError::new(e.to_string()))?;
+    let Some(bytes) = first_bytes(&first, refs) else {
+        return Err(SpecError::new(format!("{} cannot be read", path.display())));
+    };
     let Some(table) = nirs4all_io_core::materialize::loaders::discovery_table(
         &bytes,
         &params_from(feature_src, spec_dict.get("params")),
@@ -713,10 +727,7 @@ fn apply_repetition(
         plan.recommendations.push(format!(
             "repeated measurements detected -> set repetition='{id_col}' + aggregate by it (method default 'median')"
         ));
-    } else if profile.n_unique < profile.n_rows {
-        plan.warnings.push(format!(
-            "sample id '{id_col}' has {} duplicate value(s) (not unique per row, not a clean repetition pattern)",
-            profile.n_rows - profile.n_unique
-        ));
+    } else {
+        plan.warnings.extend(profile.duplicates(id_col));
     }
 }

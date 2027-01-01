@@ -5,7 +5,7 @@ use serde_json::json;
 fn matching_rows(column: Column, values: Value) -> Vec<usize> {
     let frame = Frame::from_columns(vec![column], "text");
     let spec = DatasetSpec::from_value(&json!({"sources":[{"id":"d","input":"d.csv","role":"features"}],"partitions":{"by":"column","column":"set","test_values":values,"unknown_policy":"drop"}})).unwrap();
-    split_partition_mask(&frame, &spec, &HashMap::new(), &mut vec![])
+    split_partition_mask(&frame, &spec, &[], &HashMap::new(), &mut vec![])
         .unwrap()
         .get("test")
         .into_iter()
@@ -34,7 +34,7 @@ fn numeric_aliases_missing_default_policy_and_no_missing_integers() {
     assert_eq!(matching_rows(integers, json!([1.0])), vec![0, 3]);
     let frame = Frame::from_columns(vec![floats(&[1., 2., f64::NAN, 1., 2.])], "text");
     let spec = DatasetSpec::from_value(&json!({"sources":[{"id":"d","input":"d.csv","role":"features"}],"partitions":{"by":"column","column":"set","test_values":[2]}})).unwrap();
-    let masks = split_partition_mask(&frame, &spec, &HashMap::new(), &mut vec![]).unwrap();
+    let masks = split_partition_mask(&frame, &spec, &[], &HashMap::new(), &mut vec![]).unwrap();
     assert_eq!(masks["train"], vec![true, false, true, true, false]);
     assert_eq!(masks["test"], vec![false, true, false, false, true]);
     assert_eq!(
@@ -215,7 +215,7 @@ fn runtime_numeric_overlap_refuses_all_six_pairs_but_text_and_absence_pass() {
             .unwrap();
         let numeric = Frame::from_columns(vec![floats(&[1., 2., f64::NAN])], "text");
         let error =
-            split_partition_mask(&numeric, &spec, &HashMap::new(), &mut vec![]).unwrap_err();
+            split_partition_mask(&numeric, &spec, &[], &HashMap::new(), &mut vec![]).unwrap_err();
         assert!(
             error.message.contains("set")
                 && error.message.contains(left)
@@ -228,11 +228,11 @@ fn runtime_numeric_overlap_refuses_all_six_pairs_but_text_and_absence_pass() {
             )],
             "text",
         );
-        let masks = split_partition_mask(&text, &spec, &HashMap::new(), &mut vec![]).unwrap();
+        let masks = split_partition_mask(&text, &spec, &[], &HashMap::new(), &mut vec![]).unwrap();
         assert_eq!(masks.len(), 2);
         let absent = Frame::from_columns(vec![floats(&[2., 3., f64::NAN])], "text");
         assert!(
-            split_partition_mask(&absent, &spec, &HashMap::new(), &mut vec![])
+            split_partition_mask(&absent, &spec, &[], &HashMap::new(), &mut vec![])
                 .unwrap()
                 .is_empty()
         );

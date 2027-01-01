@@ -34,7 +34,7 @@ fn missing_variants_never_match_any_list_and_follow_all_policies() {
     for part in ["train", "test", "val", "predict"] {
         for policy in ["default", "train", "test", "drop", "error"] {
             let spec = spec(part, json!(["nan"]), policy);
-            let result = split_partition_mask(&frame, &spec, &HashMap::new(), &mut vec![]);
+            let result = split_partition_mask(&frame, &spec, &[], &HashMap::new(), &mut vec![]);
             if policy == "error" {
                 assert!(result.unwrap_err().message.contains("'set'"));
                 continue;
@@ -87,6 +87,7 @@ fn literal_none_empty_and_unicode_keys_are_observed_not_missing() {
             json!(["none", "", "σας", "i\u{0307}", "ss"]),
             "default",
         ),
+        &[],
         &HashMap::new(),
         &mut vec![],
     )
@@ -107,6 +108,7 @@ fn literal_none_empty_and_unicode_keys_are_observed_not_missing() {
         assert!(split_partition_mask(
             &frame,
             &spec("test", json!(["none"]), "drop"),
+            &[],
             &HashMap::new(),
             &mut vec![]
         )
@@ -129,6 +131,7 @@ fn invalid_label_declarations_refuse_at_direct_mask_boundary() {
             let error = split_partition_mask(
                 &frame,
                 &spec(part, json!([bad]), "drop"),
+                &[],
                 &HashMap::new(),
                 &mut vec![],
             )

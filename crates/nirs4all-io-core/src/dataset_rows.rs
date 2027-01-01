@@ -61,6 +61,9 @@ pub struct DatasetRows {
     pub copies: Vec<usize>,
     /// The rows of each fold, by their `sample_ids`, or by the names of the record.
     pub folds: Vec<RowFold>,
+    /// The folds have the numbers of the rows, counted from 0, as those of a file, and not their names.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub folds_by_row: bool,
     /// `regression`, `binary`, `multiclass` or `classification`. Without it, the models decide.
     pub task_type: Option<String>,
     /// Refuse a text among the numbers of a regression, instead of reading it as a missing value.
@@ -1298,13 +1301,17 @@ impl DatasetRows {
 
     pub(crate) fn set_folds(&mut self, folds: Vec<RowFold>) {
         self.fold_ids = None;
+        self.folds_by_row = false;
         self.folds = folds;
     }
 
     /// The declared folds with the names of the record. A fold without validation rows is left out.
     fn write_folds(&self, rows: &[usize], ids: &[String], numbered: bool) -> Result<Vec<Value>> {
-        let mut names = ids.iter().cloned().zip(ids).collect::<HashMap<_, _>>();
-        if numbered {
+        let mut names = HashMap::new();
+        if !self.folds_by_row {
+            names.extend(ids.iter().cloned().zip(ids));
+        }
+        if numbered || self.folds_by_row {
             names.extend(rows.iter().map(usize::to_string).zip(ids));
         }
         let sides = self.folds.iter().map(|fold| match fold {

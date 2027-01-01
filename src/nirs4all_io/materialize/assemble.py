@@ -11,6 +11,7 @@ the same IR to ``dag-ml-data``.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import struct
@@ -774,7 +775,7 @@ def _partition_declared_keys(values: list[Any], float32: bool) -> set[tuple]:
     return keys
 
 
-def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, warnings: list[str]) -> dict[str, np.ndarray]:
+def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, tables: list[SourceTable], warnings: list[str]) -> dict[str, np.ndarray]:
     """Return a {partition -> boolean row mask} for a single combined frame.
 
     Only deterministic-by-construction modes are supported (no shuffling at load
@@ -844,7 +845,7 @@ def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, w
             masks["predict"] = predict_mask
         return {k: v for k, v in masks.items() if v.any()}
     if p.by is PartitionBy.INDEX:
-        return _mask_from_index_lists({"train": p.train, "test": p.test, "val": p.val, "predict": p.predict}, n, source="partitions")
+        return _masks_of_numbers({"train": p.train, "test": p.test, "val": p.val, "predict": p.predict}, df, tables, "partitions", warnings)
     if p.by is PartitionBy.INDEX_FILE:
         loaded = {
             "train": _read_index_file(base_dir / p.train_file) if p.train_file else None,
@@ -852,8 +853,39 @@ def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, w
             "val": _read_index_file(base_dir / p.val_file) if p.val_file else None,
             "predict": _read_index_file(base_dir / p.predict_file) if p.predict_file else None,
         }
-        return _mask_from_index_lists(loaded, n, source="index file")
+        return _masks_of_numbers(loaded, df, tables, "index file", warnings)
     raise SpecError(f"partitions.by={p.by.value} is not supported by the assembler")
+
+
+def _numbered_rows(frame: pd.DataFrame, tables: list[SourceTable]) -> tuple[dict[int, int], int] | None:
+    """The row of the joined table for each number of a partition or of a fold, and how many rows there were.
+
+    A number counts the rows of the first spectra as they were read: rows that left the dataset since do not move the next ones.
+    None when it is a row of the joined table, because a join repeats the rows of the spectra.
+    """
+    spectra = next((table for table in tables if table.kind != SourceKind.LOOKUP.value and _has_role(table, "features")), None)
+    if spectra is None:
+        return None
+    numbers = [(row, int(number)) for row, number in enumerate(frame[_row_idx_col(spectra.source_id)]) if not pd.isna(number)]
+    rows = {number: row for row, number in numbers}
+    return (rows, len(spectra.df)) if len(rows) == len(numbers) else None
+
+
+def _masks_of_numbers(by_part: dict[str, Any], frame: pd.DataFrame, tables: list[SourceTable], source: str, warnings: list[str]) -> dict[str, np.ndarray]:
+    numbered = _numbered_rows(frame, tables)
+    if numbered is None:
+        return _mask_from_index_lists(by_part, len(frame), source=source)
+    rows, count = numbered
+    masks, lost = {}, []
+    for part, listed in _mask_from_index_lists(by_part, count, source=source).items():
+        masks[part] = np.zeros(len(frame), dtype=bool)
+        for number in np.flatnonzero(listed).tolist():
+            if number in rows:
+                masks[part][rows[number]] = True
+            else:
+                lost.append(number)
+    _warn_lost_rows("partitions", lost, "rows", warnings)
+    return masks
 
 
 def _mask_from_index_lists(by_part: dict[str, Any], n: int, *, source: str) -> dict[str, np.ndarray]:
@@ -977,7 +1009,7 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
             train_rows = list(range(len(combined_df)))
         else:
             # split on the FINAL (post-join) frame so masks line up with the assembled rows
-            for part, mask in _split_partition_mask(combined_df, spec, base_dir, assembled.warnings).items():
+            for part, mask in _split_partition_mask(combined_df, spec, base_dir, list(tables.values()), assembled.warnings).items():
                 assembled.blocks[part] = _slice_block(block, mask)
                 if part == "train":
                     train_rows = np.flatnonzero(mask).tolist()
@@ -1153,9 +1185,14 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
             idx_col = _row_idx_col(ft.source_id)
             if idx_col not in combined.columns:
                 raise SpecError(f"source '{ft.source_id}': row-index column '{idx_col}' lost during assembly; variations cannot be aligned")
-            row_idx = combined[idx_col].to_numpy(dtype=np.int64)
+            numbers = combined[idx_col].to_numpy(dtype=np.float64)
+            unmatched = np.isnan(numbers)
+            row_idx = np.where(unmatched, 0, numbers).astype(np.int64)
             for name, arr in ft.variations:
-                src_processings.append((name, arr[row_idx, :]))
+                aligned = arr[row_idx, :]
+                if unmatched.any():  # a row without a match in this source has no variation
+                    aligned[unmatched] = np.nan
+                src_processings.append((name, aligned))
         block.processings.append(src_processings)
 
     target_cols = [c for c in combined.columns if c in role_cols and role_cols[c][0] == "targets"]
@@ -1340,16 +1377,21 @@ def _slice_block(block: PartitionBlock, mask: np.ndarray) -> PartitionBlock:
     return out
 
 
+def _sample_column(spec: DatasetSpec) -> str | None:
+    """The column that the specification declares as the name of each sample."""
+    return spec.sample_index.key if spec.sample_index.by.value == "id" and isinstance(spec.sample_index.key, str) else None
+
+
 def _identity_column(spec: DatasetSpec) -> str | None:
     """The column that the specification declares as the name of each observation, else of each sample."""
-    return spec.sample_index.observation_id or (spec.sample_index.key if spec.sample_index.by.value == "id" and isinstance(spec.sample_index.key, str) else None)
+    return spec.sample_index.observation_id or _sample_column(spec)
 
 
-def _warn_lost_fold_rows(lost: list[Any], what: str, warnings: list[str]) -> None:
+def _warn_lost_rows(of: str, lost: list[Any], what: str, warnings: list[str]) -> None:
     if lost:
         shown = ", ".join(str(one) for one in lost[:5]) + (", ..." if len(lost) > 5 else "")
         warnings.append(
-            f"folds: {len(lost)} {what} of the folds are no longer in the dataset, because of a missing value or without a match in another source, and leave the folds: {shown}"
+            f"{of}: {len(lost)} {what} of the {of} are no longer in the dataset, because of a missing value or without a match in another source, and leave the {of}: {shown}"
         )
 
 
@@ -1383,20 +1425,15 @@ def _folds_of_samples(file: FoldFile, column: str, frame: pd.DataFrame, tables: 
             f"folds: the column '{file.column}' of the file names {len(unknown)} of {len(names)} samples that the column '{column}' of the dataset does not have: {shown}; "
             "to give the numbers of the rows, counted from 0, name this column 'index'"
         )
-    _warn_lost_fold_rows(lost, "samples", warnings)
+    _warn_lost_rows("folds", lost, "samples", warnings)
     return file.numbered(rows)
 
 
 def _folds_of_numbers(folds: list[Fold], frame: pd.DataFrame, tables: list[SourceTable], warnings: list[str]) -> list[Fold]:
-    """A number counts the rows of the first spectra as they were read: rows that left the dataset since do not move the next ones."""
-    spectra = next((table for table in tables if table.kind != SourceKind.LOOKUP.value and _has_role(table, "features")), None)
-    if spectra is None or any(type(index) is not int for fold in folds for side in fold for index in side):
+    numbered = _numbered_rows(frame, tables)
+    if numbered is None or any(type(index) is not int for fold in folds for side in fold for index in side):
         return folds
-    numbers = [(row, int(number)) for row, number in enumerate(frame[_row_idx_col(spectra.source_id)]) if not pd.isna(number)]
-    rows = {number: row for row, number in numbers}
-    if len(rows) < len(numbers):
-        return folds  # a join repeats the rows of the spectra: a number is a row of the joined table
-    count = len(spectra.df)
+    rows, count = numbered
     lost: set[int] = set()
 
     def kept(name: str, side: list[int]) -> list[int]:
@@ -1407,15 +1444,17 @@ def _folds_of_numbers(folds: list[Fold], frame: pd.DataFrame, tables: list[Sourc
         return [rows[number] for number in side if number in rows]
 
     found = [(kept("train", train), kept("val", val)) for train, val in folds]
-    _warn_lost_fold_rows(sorted(lost), "rows", warnings)
+    _warn_lost_rows("folds", sorted(lost), "rows", warnings)
     return found
 
 
 def _folds_of_file(spec: DatasetSpec, file: FoldFile, frame: pd.DataFrame, tables: list[SourceTable], warnings: list[str]) -> list[Fold]:
     if file.samples is None or file.column is None:
         return _folds_of_numbers(file.folds, frame, tables, warnings)
-    given, declared = file.column.lower(), _identity_column(spec)
-    column = declared if declared in frame.columns else next((name for name in frame.columns if name.lower() == given), None)
+    given = file.column.lower()
+    same = (name for name in frame.columns if name.lower() == given)
+    declared = (name for name in (_sample_column(spec), _identity_column(spec)) if name in frame.columns)
+    column = next(itertools.chain(same, declared), None)
     if column is None:
         return _folds_of_numbers(file.by_row_number(), frame, tables, warnings)
     return _folds_of_samples(file, column, frame, tables, warnings)

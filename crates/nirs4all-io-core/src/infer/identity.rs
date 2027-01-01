@@ -89,6 +89,22 @@ pub struct RepetitionProfile {
     pub is_repetition: bool,
 }
 
+impl RepetitionProfile {
+    /// Whether each row has its own name. A name on several rows is the one of a sample, and not of
+    /// an observation.
+    pub fn names_rows(&self) -> bool {
+        self.n_unique == self.n_rows
+    }
+
+    /// What to say of a few names on several rows.
+    pub fn duplicates(&self, column: &str) -> Option<String> {
+        (!self.is_repetition && self.n_unique < self.n_rows).then(|| format!(
+            "sample id '{column}' has {} duplicate value(s) (not unique per row, not a clean repetition pattern)",
+            self.n_rows - self.n_unique
+        ))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReplicateGrouping {
     pub pattern: String,

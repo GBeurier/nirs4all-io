@@ -19,19 +19,17 @@ use crate::infer::describe::{
     describe_text, record_description, select_description_params, warn_inferred_header,
     FileDescription,
 };
-use crate::infer::detectors::{
-    detect_signal_type, detect_target_task, detect_task_type, TargetCell,
-};
+use crate::infer::detectors::{detect_signal_type, detect_target_task, TargetCell};
 use crate::infer::identity::{
     configure_generated_keys, detect_sample_id, propose_biological_samples, repetition_profile,
 };
 use crate::infer::plan::{DatasetPlan, Decision};
-use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
 use crate::infer::InferOptions;
 use crate::materialize::assemble::{is_record_metadata_column, record_signal, select_signal};
-use crate::materialize::loaders::{is_na, is_na_text, unique_names};
-use crate::pyfmt::{py_round, py_str_scalar};
+use crate::materialize::frame::Frame;
+use crate::pyfmt::py_round;
 use crate::spec::dataset_spec::LoadingParams;
+use crate::spec::enums::NaPolicy;
 use crate::spec::selectors::Selector;
 use crate::spec::{DatasetSpec, SpecError};
 
@@ -390,7 +388,8 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
 
     let mut columns = Vec::new();
     let mut spec_sources = Vec::new();
-    let mut all_target_values = Vec::new();
+    let mut target_values: BTreeMap<String, Vec<TargetCell>> = BTreeMap::new();
+    let mut decoded_keys = BTreeSet::new();
     let mut sample_ids = Vec::new();
     let mut signal_matrix = Vec::new();
     let mut signal_ncols = 0usize;
@@ -481,13 +480,10 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
             if let Some(targets) = record.get("targets").and_then(Value::as_object) {
                 for (key, value) in targets {
                     target_keys.insert(key.clone());
-                    if let Some(v) = value.as_f64() {
-                        all_target_values.push(v);
-                    } else if let Some(s) = value.as_str() {
-                        if let Ok(v) = s.trim().parse::<f64>() {
-                            all_target_values.push(v);
-                        }
-                    }
+                    let text = value_string(value);
+                    let number = text.as_ref().and_then(|text| text.trim().parse().ok());
+                    let cells = target_values.entry(key.clone()).or_default();
+                    cells.push((number.unwrap_or(f64::NAN), text));
                 }
             }
             let Some(signals) = record.get("signals").and_then(Value::as_object) else {
@@ -553,8 +549,9 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
             source.insert("role".into(), json!("mixed"));
         }
         source.insert("columns".into(), Value::Array(source_columns));
-        if let Some(id_key) = &identity_key {
+        if let Some(id_key) = identity_key {
             source.insert("key".into(), json!(id_key));
+            decoded_keys.insert(id_key);
         }
         spec_sources.push(Value::Object(source));
 
@@ -586,14 +583,14 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
     }
     if !sample_ids.is_empty() {
         let unique = sample_ids.iter().collect::<BTreeSet<_>>().len() == sample_ids.len();
+        let key = decoded_keys.first().map_or("sample_id", String::as_str);
+        let values = if unique { "unique" } else { "repeated" };
         plan.identity = Some(Decision {
-            value: json!("metadata.sample_id"),
+            value: json!(format!("metadata.{key}")),
             score: if unique { 0.88 } else { 0.62 },
-            evidence: vec![if unique {
-                "decoded records expose unique metadata.sample_id values".into()
-            } else {
-                "decoded records expose repeated metadata.sample_id values".into()
-            }],
+            evidence: vec![format!(
+                "decoded records expose {values} metadata.{key} values"
+            )],
             alternatives: vec![],
             ambiguous: !unique,
         });
@@ -613,8 +610,13 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
             ambiguous: sig == "unknown",
         });
     }
-    if !all_target_values.is_empty() {
-        let (task, score) = detect_task_type(&all_target_values, super::detectors::TASK_THRESHOLD);
+    let tasks = target_values
+        .values()
+        .map(|cells| detect_target_task(cells));
+    let tasks: Vec<_> = tasks.collect();
+    // Targets with different tasks have no common one.
+    let same = tasks.iter().all(|(task, _)| *task == tasks[0].0);
+    if let Some((task, score)) = tasks.into_iter().next().filter(|_| same) {
         plan.task_type = Some(Decision::new(
             task,
             score,
@@ -625,18 +627,11 @@ pub fn infer_decoded_records(record_sets: &[DecodedRecordSet]) -> Result<Dataset
     let mut spec_dict = Map::new();
     spec_dict.insert("name".into(), json!("decoded-spectra-dataset"));
     spec_dict.insert("sources".into(), Value::Array(spec_sources));
-    if let Some(identity) = &plan.identity {
-        if identity.value.as_str() == Some("metadata.sample_id") {
-            spec_dict.insert(
-                "sample_index".into(),
-                // Decoded-record metadata is flattened into ordinary frame
-                // columns by the materializer. Keep the diagnostic decision
-                // path namespaced above, but emit the executable column name
-                // into DatasetSpec so identity is retained as metadata rather
-                // than silently disappearing during assembly.
-                json!({"by": "id", "key": "sample_id"}),
-            );
-        }
+    // Decoded-record metadata is flattened into ordinary frame columns by the
+    // materializer. The plan keeps the path in the record, and the specification
+    // names the column. Sources with different keys have no common one.
+    if let (1, Some(key)) = (decoded_keys.len(), decoded_keys.first()) {
+        spec_dict.insert("sample_index".into(), json!({"by": "id", "key": key}));
     }
     infer_decoded_repetition(&metadata_values, total_records, &mut spec_dict, &mut plan);
     if let Some(task) = &plan.task_type {
@@ -839,21 +834,7 @@ fn infer_single_file(
         source.insert("key".into(), json!(id_col));
         spec.insert("sample_index".into(), json!({"by": "id", "key": id_col}));
     }
-    if let Some((observation_col, repetition_col, params)) =
-        infer_table_repetition(&table, id_col.as_deref())
-    {
-        let repeats = !params["avg_reps"].is_null();
-        apply_repetition_fields(
-            &mut spec,
-            observation_col.as_deref(),
-            repetition_col.as_deref(),
-            repeats,
-        );
-        plan.params
-            .as_object_mut()
-            .unwrap()
-            .insert("repetition".into(), params);
-    }
+    infer_table_repetition(&table, id_col.as_deref(), &mut spec, plan);
     spec.insert("sources".into(), Value::Array(vec![Value::Object(source)]));
     Ok(Value::Object(spec))
 }
@@ -1408,7 +1389,7 @@ fn infer_decoded_repetition(
     }
     let sample_key = preferred_key(
         metadata_values.keys().map(String::as_str),
-        &["sample_id", "sampleid", "sample", "id", "specimen_id"],
+        &["sample_id", "sample", "id", "specimen_id"],
     );
     let repetition_key = preferred_key(
         metadata_values.keys().map(String::as_str),
@@ -1429,7 +1410,7 @@ fn infer_decoded_repetition(
     );
     let Some(sample_key) = sample_key else {
         if let Some(rep_key) = repetition_key {
-            apply_repetition_fields(spec_dict, None, Some(&rep_key), false);
+            apply_repetition_fields(spec_dict, None, Some(&rep_key), None);
             plan.params.as_object_mut().unwrap().insert(
                 "repetition".into(),
                 json!({
@@ -1447,35 +1428,36 @@ fn infer_decoded_repetition(
         .unwrap_or_default();
     let unique = sample_values.iter().collect::<BTreeSet<_>>().len();
     let profile = repetition_profile(sample_values.len(), unique);
+    plan.warnings.extend(profile.duplicates(&sample_key));
     // `records_to_frame` flattens record.metadata into frame columns. These
     // references are part of the executable DatasetSpec and therefore name
     // the materialized columns, not their input JSON paths.
-    let observation_ref = sample_key.clone();
-    let repetition_ref = repetition_key;
+    let observation_ref = profile.names_rows().then(|| sample_key.clone());
 
-    if profile.is_repetition || repetition_ref.is_some() {
+    if profile.is_repetition || repetition_key.is_some() {
         apply_repetition_fields(
             spec_dict,
-            Some(&observation_ref),
-            repetition_ref.as_deref(),
-            profile.is_repetition,
+            observation_ref.as_deref(),
+            repetition_key.as_deref(),
+            profile.is_repetition.then_some(&sample_key),
         );
         let mut evidence = vec![if profile.is_repetition {
             format!(
-                "decoded metadata '{sample_key}' groups {} records into {} observation(s), avg {} reps",
+                "decoded metadata '{sample_key}' groups {} records into {} sample(s), avg {} reps",
                 profile.n_rows, profile.n_unique, profile.avg_reps
             )
         } else {
-            format!("decoded metadata key '{sample_key}' is the observation id")
+            format!("decoded metadata key '{sample_key}' is the sample id")
         }];
-        if let Some(rep) = &repetition_ref {
+        if let Some(rep) = &repetition_key {
             evidence.push(format!("decoded metadata '{rep}' is the repetition id"));
         }
         plan.params.as_object_mut().unwrap().insert(
             "repetition".into(),
             json!({
+                "sample_id": sample_key,
                 "observation_id": observation_ref,
-                "repetition_id": repetition_ref,
+                "repetition_id": repetition_key,
                 "avg_reps": profile.avg_reps,
                 "evidence": evidence,
             }),
@@ -1484,9 +1466,11 @@ fn infer_decoded_repetition(
 }
 
 fn infer_table_repetition(
-    table: &MemTable,
+    table: &Frame,
     sample_col: Option<&str>,
-) -> Option<(Option<String>, Option<String>, Value)> {
+    spec: &mut Map<String, Value>,
+    plan: &mut DatasetPlan,
+) {
     let repetition_col = preferred_key(
         table.column_names().iter().map(String::as_str),
         &[
@@ -1506,58 +1490,51 @@ fn infer_table_repetition(
     )
     .filter(|col| Some(col.as_str()) != sample_col);
 
-    let mut observation_col = sample_col.map(str::to_string);
+    let mut observation_col = None;
     let mut avg_reps = None;
     let mut evidence = Vec::new();
-    if let Some(sample_col) = sample_col {
-        if let Some(col) = table.column(sample_col) {
-            let unique = col
-                .values
-                .iter()
-                .map(Cell::group_key)
-                .collect::<BTreeSet<_>>()
-                .len();
-            let profile = repetition_profile(table.n_rows, unique);
-            if profile.is_repetition {
-                observation_col = Some(sample_col.to_string());
-                avg_reps = Some(profile.avg_reps);
-                evidence.push(format!(
-                    "column '{sample_col}' groups {} rows into {} observation(s), avg {} reps",
-                    profile.n_rows, profile.n_unique, profile.avg_reps
-                ));
-            }
+    if let Some((name, column)) = sample_col.and_then(|name| Some((name, table.column(name)?))) {
+        let profile = repetition_profile(table.n_rows, column.nunique_with_na());
+        plan.warnings.extend(profile.duplicates(name));
+        observation_col = profile.names_rows().then_some(name);
+        if profile.is_repetition {
+            avg_reps = Some(profile.avg_reps);
+            evidence.push(format!(
+                "column '{name}' groups {} rows into {} sample(s), avg {} reps",
+                profile.n_rows, profile.n_unique, profile.avg_reps
+            ));
         }
     }
     if let Some(rep_col) = &repetition_col {
         evidence.push(format!("column '{rep_col}' looks like a repetition id"));
     }
-    if observation_col.is_some() || repetition_col.is_some() {
-        Some((
-            observation_col.clone(),
-            repetition_col.clone(),
-            json!({
-                "observation_id": observation_col,
-                "repetition_id": repetition_col,
-                "avg_reps": avg_reps,
-                "evidence": evidence,
-            }),
-        ))
-    } else {
-        None
+    if observation_col.is_none() && repetition_col.is_none() && avg_reps.is_none() {
+        return;
     }
+    let repeated = sample_col.filter(|_| avg_reps.is_some());
+    apply_repetition_fields(spec, observation_col, repetition_col.as_deref(), repeated);
+    let found = json!({
+        "sample_id": sample_col,
+        "observation_id": observation_col,
+        "repetition_id": repetition_col,
+        "avg_reps": avg_reps,
+        "evidence": evidence,
+    });
+    let params = plan.params.as_object_mut().unwrap();
+    params.insert("repetition".into(), found);
 }
 
 /// Record the inferred identity columns. `repetition_id` is the per-scan index
 /// (`rep`, `scan_id`, ...): it stays an identity column and never becomes the
 /// top-level `repetition`, which names the column whose equal values are
 /// repeated measurements of one physical sample (nirs4all `set_repetition`).
-/// That grouping is only proposed when the observation id systematically
-/// repeats, as the native inference does.
+/// That grouping is only proposed when the names of the samples repeat
+/// systematically, as the native inference does.
 fn apply_repetition_fields(
     spec_dict: &mut Map<String, Value>,
     observation_id: Option<&str>,
     repetition_id: Option<&str>,
-    repeats: bool,
+    repeated: Option<&str>,
 ) {
     let si = spec_dict
         .entry("sample_index")
@@ -1572,15 +1549,16 @@ fn apply_repetition_fields(
     if let Some(repetition_id) = repetition_id {
         si.insert("repetition_id".into(), json!(repetition_id));
     }
-    if let (true, Some(observation_id)) = (repeats, observation_id) {
-        spec_dict.insert("repetition".into(), json!(observation_id));
+    if let Some(sample) = repeated {
+        spec_dict.insert("repetition".into(), json!(sample));
     }
 }
 
 fn preferred_key<'a>(keys: impl Iterator<Item = &'a str>, preferred: &[&str]) -> Option<String> {
     let keys = keys.collect::<Vec<_>>();
     for wanted in preferred {
-        if let Some(key) = keys.iter().find(|key| normalized_key(key) == *wanted) {
+        let wanted = normalized_key(wanted);
+        if let Some(key) = keys.iter().find(|key| normalized_key(key) == wanted) {
             return Some((*key).to_string());
         }
     }
@@ -1674,7 +1652,7 @@ fn enrich_params(
 /// wide feature table is decoded once per inference.
 #[derive(Default)]
 struct TableCache {
-    entries: Vec<(String, Value, Option<MemTable>)>,
+    entries: Vec<(String, Value, Option<Frame>)>,
 }
 
 impl TableCache {
@@ -1683,7 +1661,7 @@ impl TableCache {
         file: &NamedBytes,
         source: &Value,
         global: Option<&Value>,
-    ) -> Option<&MemTable> {
+    ) -> Option<&Frame> {
         let effective = params_from(source, global);
         let params = effective.to_value();
         let index = match self
@@ -1784,21 +1762,7 @@ fn infer_identity_and_alignment(
                 "sample_index".into(),
                 json!({"by": "id", "key": id_guess.column.clone()}),
             );
-            if let Some((observation_col, repetition_col, params)) =
-                infer_table_repetition(&table, Some(id_guess.column.as_str()))
-            {
-                let repeats = !params["avg_reps"].is_null();
-                apply_repetition_fields(
-                    spec,
-                    observation_col.as_deref(),
-                    repetition_col.as_deref(),
-                    repeats,
-                );
-                plan.params
-                    .as_object_mut()
-                    .unwrap()
-                    .insert("repetition".into(), params);
-            }
+            infer_table_repetition(&table, Some(&id_guess.column), spec, plan);
         }
     }
     configure_generated_keys(
@@ -1909,7 +1873,7 @@ fn infer_signal_and_task(
 fn first_target_values(
     sources: &[Value],
     feature_src: &Value,
-    feature_table: &MemTable,
+    feature_table: &Frame,
     by_name: &HashMap<String, &NamedBytes>,
     global: Option<&Value>,
 ) -> Option<(Vec<TargetCell>, String)> {
@@ -1964,7 +1928,7 @@ fn first_target_values(
     None
 }
 
-fn resolve_role_columns(src: &Value, table: &MemTable, role: &str) -> Vec<String> {
+fn resolve_role_columns(src: &Value, table: &Frame, role: &str) -> Vec<String> {
     let Some(cols_spec) = src.get("columns") else {
         return vec![];
     };
@@ -1996,293 +1960,11 @@ fn resolve_role_columns(src: &Value, table: &MemTable, role: &str) -> Vec<String
     out
 }
 
-#[derive(Debug, Clone)]
-enum Cell {
-    Int(i64),
-    Float(f64),
-    Str(String),
-    Na,
-}
-
-impl Cell {
-    fn to_numeric(&self) -> f64 {
-        match self {
-            Cell::Int(i) => *i as f64,
-            Cell::Float(f) => *f,
-            Cell::Str(s) => s.trim().parse::<f64>().unwrap_or(f64::NAN),
-            Cell::Na => f64::NAN,
-        }
-    }
-
-    fn to_str_scalar(&self) -> String {
-        match self {
-            Cell::Int(i) => i.to_string(),
-            Cell::Float(f) => py_str_scalar(&Value::from(*f)),
-            Cell::Str(s) => s.clone(),
-            Cell::Na => "nan".to_string(),
-        }
-    }
-
-    fn group_key(&self) -> String {
-        match self {
-            Cell::Int(i) => format!("i:{i}"),
-            Cell::Float(f) if f.is_nan() => "na".to_string(),
-            Cell::Float(f) => format!("f:{}", f.to_bits()),
-            Cell::Str(s) => format!("s:{s}"),
-            Cell::Na => "na".to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct MemColumn {
-    name: String,
-    dtype: ColDtype,
-    numeric_kind: NumericKind,
-    values: Vec<Cell>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct MemTable {
-    columns: Vec<MemColumn>,
-    pub(crate) n_rows: usize,
-}
-
-impl MemTable {
-    fn column_names(&self) -> Vec<String> {
-        self.columns.iter().map(|c| c.name.clone()).collect()
-    }
-
-    fn dtype_labels(&self) -> Vec<String> {
-        self.columns
-            .iter()
-            .map(|c| c.dtype.label().to_string())
-            .collect()
-    }
-
-    fn column(&self, name: &str) -> Option<&MemColumn> {
-        self.columns.iter().find(|c| c.name == name)
-    }
-
-    fn has_column(&self, name: &str) -> bool {
-        self.column(name).is_some()
-    }
-
-    pub(crate) fn to_table_profile(&self) -> TableProfile {
-        TableProfile {
-            n_rows: self.n_rows,
-            columns: self
-                .columns
-                .iter()
-                .map(|c| {
-                    let nunique = c
-                        .values
-                        .iter()
-                        .map(Cell::group_key)
-                        .collect::<BTreeSet<_>>()
-                        .len();
-                    ColumnProfile {
-                        name: c.name.clone(),
-                        dtype: c.dtype,
-                        numeric_kind: c.numeric_kind,
-                        nunique_with_na: nunique,
-                        is_unique: nunique == self.n_rows,
-                        str_values: c.values.iter().map(Cell::to_str_scalar).collect(),
-                        numeric_values: c.values.iter().map(Cell::to_numeric).collect(),
-                    }
-                })
-                .collect(),
-        }
-    }
-
-    fn target_cells(&self, name: &str) -> Vec<TargetCell> {
-        let cells = self.column(name).map(|c| c.values.as_slice());
-        cells
-            .unwrap_or_default()
-            .iter()
-            .map(|cell| {
-                let missing =
-                    matches!(cell, Cell::Na) || matches!(cell, Cell::Float(f) if f.is_nan());
-                (cell.to_numeric(), (!missing).then(|| cell.to_str_scalar()))
-            })
-            .collect()
-    }
-
-    fn feature_matrix_f32(&self, cols: &[String]) -> (Vec<f64>, usize) {
-        // Resolve each column once: a per-cell name lookup is quadratic in the
-        // column count, which dominates wide spectral tables.
-        let columns: Vec<_> = cols.iter().map(|name| self.column(name)).collect();
-        let mut data = Vec::with_capacity(self.n_rows * cols.len());
-        for row in 0..self.n_rows {
-            for column in &columns {
-                let v = column
-                    .map(|c| c.values[row].to_numeric())
-                    .unwrap_or(f64::NAN);
-                data.push(v as f32 as f64);
-            }
-        }
-        (data, cols.len())
-    }
-}
-
-pub(crate) fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Option<MemTable> {
-    let delimiter = params
-        .delimiter
-        .as_deref()
-        .unwrap_or(";")
-        .chars()
-        .next()
-        .unwrap_or(';');
-    let decimal = params
-        .decimal_separator
-        .as_deref()
-        .unwrap_or(".")
-        .chars()
-        .next()
-        .unwrap_or('.');
-    let has_header = params.has_header.unwrap_or(true);
-    let text = String::from_utf8_lossy(bytes);
-    let mut rdr = csv::ReaderBuilder::new()
-        .has_headers(false)
-        .flexible(true)
-        .delimiter(delimiter as u8)
-        .from_reader(text.as_bytes());
-    let mut records: Vec<Vec<String>> = Vec::new();
-    for rec in rdr.records() {
-        let Ok(rec) = rec else {
-            return None;
-        };
-        if rec.iter().all(|c| c.is_empty()) {
-            continue;
-        }
-        records.push(rec.iter().map(str::to_string).collect());
-    }
-    if records.is_empty() {
-        return Some(MemTable {
-            columns: vec![],
-            n_rows: 0,
-        });
-    }
-    let ncols = records.iter().map(|r| r.len()).max().unwrap_or(0);
-    let (header, data_start) = if has_header {
-        // A blank name reads as in the loader that executes the plan.
-        let name = |(i, name): (usize, &String)| match name.is_empty() {
-            true => format!("Unnamed: {i}"),
-            false => name.clone(),
-        };
-        (
-            records[0].iter().enumerate().map(name).collect::<Vec<_>>(),
-            1,
-        )
-    } else {
-        ((0..ncols).map(|i| i.to_string()).collect(), 0)
-    };
-    let names = unique_names(&header, ncols);
-    let columns = names
-        .iter()
-        .enumerate()
-        .map(|(j, name)| {
-            let raw: Vec<String> = records[data_start..]
-                .iter()
-                .map(|r| r.get(j).cloned().unwrap_or_default())
-                .collect();
-            infer_column(name, &raw, decimal)
-        })
-        .collect();
-    Some(MemTable {
-        columns,
-        n_rows: records.len().saturating_sub(data_start),
-    })
-}
-
-fn infer_column(name: &str, raw: &[String], decimal: char) -> MemColumn {
-    let norm = |c: &str| -> String {
-        if decimal == ',' {
-            c.replace(',', ".")
-        } else {
-            c.to_string()
-        }
-    };
-    let mut has_na = false;
-    let mut all_int = true;
-    let mut all_numeric = true;
-    for cell in raw {
-        if is_na(cell) {
-            has_na = true;
-            continue;
-        }
-        let n = norm(cell);
-        if parse_int_literal(&n).is_none() {
-            all_int = false;
-        }
-        if parse_float(&n).is_none() {
-            all_numeric = false;
-        }
-    }
-    if all_numeric && all_int && !has_na {
-        MemColumn {
-            name: name.into(),
-            dtype: ColDtype::Numeric,
-            numeric_kind: NumericKind::NonFloatNumeric,
-            values: raw
-                .iter()
-                .map(|c| Cell::Int(parse_int_literal(&norm(c)).unwrap()))
-                .collect(),
-        }
-    } else if all_numeric {
-        MemColumn {
-            name: name.into(),
-            dtype: ColDtype::Numeric,
-            numeric_kind: NumericKind::Float,
-            values: raw
-                .iter()
-                .map(|c| {
-                    if is_na(c) {
-                        Cell::Float(f64::NAN)
-                    } else {
-                        Cell::Float(parse_float(&norm(c)).unwrap())
-                    }
-                })
-                .collect(),
-        }
-    } else {
-        MemColumn {
-            name: name.into(),
-            dtype: ColDtype::String,
-            numeric_kind: NumericKind::NonNumeric,
-            values: raw
-                .iter()
-                .map(|c| {
-                    if is_na_text(c) {
-                        Cell::Na
-                    } else {
-                        Cell::Str(c.clone())
-                    }
-                })
-                .collect(),
-        }
-    }
-}
-
-fn parse_int_literal(s: &str) -> Option<i64> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
-    }
-    let body = t.strip_prefix(['+', '-']).unwrap_or(t);
-    if !body.is_empty() && body.bytes().all(|b| b.is_ascii_digit()) {
-        t.parse::<i64>().ok()
-    } else {
-        None
-    }
-}
-
-fn parse_float(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
-    }
-    t.parse::<f64>().ok()
+/// The table of a file, read as the loader that executes the plan reads it, with its missing values.
+pub(crate) fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Option<Frame> {
+    let mut params = params.clone();
+    params.na.policy = NaPolicy::Ignore;
+    crate::materialize::loaders::read_table_bytes(bytes, &params).ok()
 }
 
 pub(crate) fn looks_tabular(name: &str) -> bool {
@@ -2680,7 +2362,7 @@ mod tests {
         );
         let spec = plan.resolved_spec.as_ref().unwrap().to_value();
         assert_eq!(spec["sample_index"]["key"], json!("sample_id"));
-        assert_eq!(spec["sample_index"]["observation_id"], json!("sample_id"));
+        assert_eq!(spec["sample_index"]["observation_id"], Value::Null);
         assert_eq!(spec["sample_index"]["repetition_id"], json!("replicate"));
         // The per-scan index stays an identity column; the grouping key for
         // repeated measurements is the sample id.
@@ -2710,7 +2392,7 @@ mod tests {
     }
 
     #[test]
-    fn decoded_records_infer_observation_and_repetition_ids() {
+    fn decoded_records_infer_the_sample_and_the_repetition_ids() {
         let record_sets = vec![DecodedRecordSet {
             source: "replicates.asd".into(),
             format: Some("asd-fieldspec".into()),
@@ -2732,7 +2414,7 @@ mod tests {
 
         let plan = infer_decoded_records(&record_sets).unwrap();
         let spec = plan.resolved_spec.unwrap().to_value();
-        assert_eq!(spec["sample_index"]["observation_id"], json!("sample_id"));
+        assert_eq!(spec["sample_index"]["observation_id"], Value::Null);
         assert_eq!(spec["sample_index"]["repetition_id"], json!("replicate"));
         assert_eq!(spec["repetition"], json!("sample_id"));
         assert_eq!(plan.params["repetition"]["avg_reps"], json!(1.5));

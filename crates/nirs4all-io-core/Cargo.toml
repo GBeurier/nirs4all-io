@@ -21,6 +21,7 @@ toml.workspace = true
 yaml_serde.workspace = true
 indexmap.workspace = true
 csv.workspace = true
+encoding_rs.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]

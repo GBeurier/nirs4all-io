@@ -11,6 +11,7 @@
 //! then delegates here, so the same decoder backs both the native (path) and the
 //! in-memory paths.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::slice;
 use std::sync::LazyLock;
@@ -779,7 +780,10 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
         )));
     };
     let missing = MissingMarkers::declared(params);
-    let records = &kept_rows(records, params)?;
+    let first = row_count(params, "skiprows")?
+        .unwrap_or(0)
+        .min(records.len());
+    let records = &records[first..];
     let numbers = |cell: &C| sheet_cell_text(&cell.clone().into());
     let first: Vec<Vec<String>> = records
         .iter()
@@ -789,6 +793,9 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
     let decimal = params.decimal_separator.as_deref().unwrap_or(".");
     let decimal = decimal.chars().next().unwrap_or('.');
     let has_header = reads_header(params, &first, decimal) && !records.is_empty();
+    let rows =
+        row_count(params, "nrows")?.map_or(usize::MAX, |n| n.saturating_add(has_header.into()));
+    let records = &records[..rows.min(records.len())];
     let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
     if let Some(limits) = limits {
@@ -938,17 +945,6 @@ fn without_skipped_lines<'a>(
         rest = &rest[end + 1 + usize::from(crlf)..];
     }
     Ok(rest.into())
-}
-
-/// The rows of a worksheet that `skiprows` and `nrows` keep, with the header.
-fn kept_rows<C: Clone>(
-    records: &[Vec<C>],
-    params: &LoadingParams,
-) -> Result<Vec<Vec<C>>, SpecError> {
-    let first = row_count(params, "skiprows")?.unwrap_or(0);
-    let header = usize::from(params.has_header.unwrap_or(true));
-    let count = row_count(params, "nrows")?.map_or(usize::MAX, |n| n.saturating_add(header));
-    Ok(records.iter().skip(first).take(count).cloned().collect())
 }
 
 fn first_records(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<String>>, SpecError> {
@@ -1347,12 +1343,7 @@ pub fn discovery_prefix(bytes: &[u8], params: &LoadingParams) -> Option<Vec<u8>>
     {
         return None;
     }
-    let delimiter = params
-        .delimiter
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(";")
-        .as_bytes()[0];
+    let delimiter = delimiter(params).ok()?;
     let records = dialect_records(sample, delimiter, bytes.len() >= DELIMITER_SAMPLE_BYTES);
     if records.is_empty() {
         return None;
@@ -1487,6 +1478,47 @@ pub fn read_delimited_records(
     Ok(records)
 }
 
+/// The declared delimiter, which is one ASCII character, or `;`.
+fn delimiter(params: &LoadingParams) -> Result<u8, SpecError> {
+    match params.delimiter.as_deref().unwrap_or("").as_bytes() {
+        [] => Ok(b';'),
+        [one] if one.is_ascii() && !matches!(one, b'"' | b'\n' | b'\r') => Ok(*one),
+        _ => Err(SpecError::new(format!(
+            "params.delimiter must be one ASCII character, such as ';', ',' or a tabulation; got {}",
+            crate::pyfmt::py_repr_str(params.delimiter.as_deref().unwrap_or(""))
+        ))),
+    }
+}
+
+/// The text of a file in UTF-8. Without a declared encoding, or with UTF-8, the reader falls back to
+/// Latin-1 by itself.
+fn declared_text<'a>(bytes: &'a [u8], params: &LoadingParams) -> Result<Cow<'a, [u8]>, SpecError> {
+    let Some(name) = params.encoding.as_deref() else {
+        return Ok(Cow::Borrowed(bytes));
+    };
+    let label = name.trim().to_lowercase().replace('_', "-");
+    match label.as_str() {
+        "" | "utf-8" | "utf8" | "utf-8-sig" | "ascii" => return Ok(Cow::Borrowed(bytes)),
+        "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" => {
+            let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
+            return Ok(Cow::Owned(text.into_bytes()));
+        }
+        _ => {}
+    }
+    let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).ok_or_else(|| {
+        SpecError::new(format!(
+            "params.encoding '{name}' is not known; use utf-8, latin-1, cp1250, cp1252 or another name of the WHATWG encodings"
+        ))
+    })?;
+    let (text, wrong) = encoding.decode_without_bom_handling(bytes);
+    if wrong {
+        return Err(SpecError::new(format!(
+            "the content is not in the declared encoding '{name}'"
+        )));
+    }
+    Ok(Cow::Owned(text.into_owned().into_bytes()))
+}
+
 pub(crate) fn read_table_bytes_for_keys(
     bytes: &[u8],
     params: &LoadingParams,
@@ -1494,13 +1526,8 @@ pub(crate) fn read_table_bytes_for_keys(
     keys: &HashSet<String>,
 ) -> Result<Frame, SpecError> {
     refuse_binary_bytes(bytes)?;
-    let delimiter = params
-        .delimiter
-        .as_deref()
-        .unwrap_or(";")
-        .chars()
-        .next()
-        .unwrap_or(';');
+    let delimiter = char::from(delimiter(params)?);
+    let bytes = &*declared_text(bytes, params)?;
     let decimal = params
         .decimal_separator
         .as_deref()

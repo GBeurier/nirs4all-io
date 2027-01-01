@@ -46,6 +46,7 @@ use parquet::arrow::ProjectionMask;
 use serde_json::Value;
 
 use super::archive::is_archive;
+pub(crate) use super::archive::is_packed;
 #[cfg(not(target_arch = "wasm32"))]
 use super::frame::Column;
 use super::frame::{Cell, Frame};
@@ -888,6 +889,20 @@ pub fn read_table(path: &Path, params: &LoadingParams) -> Result<Frame, SpecErro
     read_table_with_limits(path, params, LoadLimits::default())
 }
 
+/// The bytes of a table and the path that names its format: those of the member of an archive.
+pub(crate) fn table_bytes(
+    path: &Path,
+    params: &LoadingParams,
+    budget: &mut ReadBudget,
+) -> Result<(PathBuf, Vec<u8>), SpecError> {
+    if !is_archive(path) {
+        return Ok((path.to_path_buf(), read_source_bytes(path, budget)?));
+    }
+    let raw = budget.read_archive(path)?;
+    let member = params.format.values.get("member");
+    read_archive_member(path, &raw, member, budget)
+}
+
 /// Read one table with explicit host budgets (including gzip/ZIP/Parquet).
 pub fn read_table_with_limits(
     path: &Path,
@@ -895,13 +910,7 @@ pub fn read_table_with_limits(
     limits: LoadLimits,
 ) -> Result<Frame, SpecError> {
     let mut budget = ReadBudget::new(limits)?;
-    let (path, bytes) = if is_archive(path) {
-        let raw = budget.read_archive(path)?;
-        let member = params.format.values.get("member");
-        read_archive_member(path, &raw, member, &mut budget)?
-    } else {
-        (path.to_path_buf(), read_source_bytes(path, &mut budget)?)
-    };
+    let (path, bytes) = table_bytes(path, params, &mut budget)?;
     if jcamp(&path, &bytes) {
         return Err(SpecError::new(format!(
             "JCAMP-DX spectrum '{}' requires the decoded-record path; read it with nirs4all-formats and supply the named records",

@@ -343,7 +343,7 @@ def test_all_column_overlap_pairs_refuse_at_validation_and_direct_mask(tmp_path,
     partitions = {"by": "column", "column": "set", left: ["Absent"], right: ["ABSENT"]}
     spec = _validation_partition_spec(tmp_path, partitions)
     parsed = DatasetSpec.from_dict(spec)
-    for call in [parsed.validate, lambda: _split_partition_mask(pd.DataFrame({"set": ["train"]}), parsed, tmp_path, [])]:
+    for call in [parsed.validate, lambda: _split_partition_mask(pd.DataFrame({"set": ["train"]}), parsed, tmp_path, [], [])]:
         with pytest.raises(ValueError, match=f"value 'absent' appears in both '{left}' and '{right}'"):
             call()
 
@@ -357,16 +357,16 @@ def test_partition_normalization_keeps_existing_matching(tmp_path, left, right, 
         with pytest.raises(ValueError, match="appears in both"):
             spec.validate()
         with pytest.raises(ValueError, match="appears in both"):
-            _split_partition_mask(pd.DataFrame({"set":["unseen"]}), spec, tmp_path, [])
+            _split_partition_mask(pd.DataFrame({"set":["unseen"]}), spec, tmp_path, [], [])
     else:
         spec.validate()
         frame = pd.DataFrame({"set": pd.Series([left,right],dtype=object)})
         if left == 1 and right == 1.0:
             # C8 keeps lexical declarations distinct, but numeric rows now conflict.
             with pytest.raises(ValueError, match="set.*train_values.*test_values"):
-                _split_partition_mask(frame, spec, tmp_path, [])
+                _split_partition_mask(frame, spec, tmp_path, [], [])
         else:
-            masks = _split_partition_mask(frame, spec, tmp_path, [])
+            masks = _split_partition_mask(frame, spec, tmp_path, [], [])
             assert masks["train"].tolist() == [True,False]
             assert masks["test"].tolist() == [False,True]
 
@@ -906,9 +906,9 @@ def test_partition_contract_missing_is_unknown_for_every_list_and_policy(tmp_pat
     frame = pd.DataFrame({"set": pd.Series(["NAN", None, float("nan"), "other"], dtype=object)})
     if policy == "error":
         with pytest.raises(SpecError, match="set.*missing rows: 2"):
-            _split_partition_mask(frame, spec, tmp_path, [])
+            _split_partition_mask(frame, spec, tmp_path, [], [])
     else:
-        actual = {key: np.flatnonzero(mask).tolist() for key, mask in _split_partition_mask(frame, spec, tmp_path, []).items()}
+        actual = {key: np.flatnonzero(mask).tolist() for key, mask in _split_partition_mask(frame, spec, tmp_path, [], []).items()}
         expected = {part: [0]}
         destination = "train" if policy is None else policy
         if destination != "drop":
@@ -928,7 +928,7 @@ def test_partition_contract_non_scalar_declarations_refuse_with_list_name(tmp_pa
         if boundary == "validate":
             spec.partitions.validate_column_values()
         else:
-            _split_partition_mask(pd.DataFrame({"set": ["anything"]}), spec, tmp_path, [])
+            _split_partition_mask(pd.DataFrame({"set": ["anything"]}), spec, tmp_path, [], [])
 
 
 @pytest.mark.parametrize("values", [[None, float("nan")], [None, float("nan"), "ZZ", "aa"]])
@@ -938,7 +938,7 @@ def test_partition_contract_error_sorts_only_observed_keys_and_counts_missing(tm
 
     spec = _partition_contract_spec(test_values=["nan", "none"], unknown_policy="error")
     with pytest.raises(SpecError) as error:
-        _split_partition_mask(pd.DataFrame({"set": pd.Series(values, dtype=object)}), spec, tmp_path, [])
+        _split_partition_mask(pd.DataFrame({"set": pd.Series(values, dtype=object)}), spec, tmp_path, [], [])
     message = str(error.value)
     assert "'set'" in message and "missing rows: 2" in message
     assert ("['aa', 'zz']" if len(values) == 4 else "[]") in message
@@ -951,7 +951,7 @@ def test_partition_contract_keeps_original_series_astype_string_keys(tmp_path, k
     series = {"float32": pd.Series([0.1, None], dtype="float32"), "datetime": pd.Series(pd.to_datetime(["2020-01-02", None])), "nullable": pd.Series([1, None], dtype="Int64")}[kind]
     assert series.astype(str).iloc[0] == label
     spec = _partition_contract_spec(test_values=[label], unknown_policy="drop")
-    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [])
+    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [], [])
     assert {key: np.flatnonzero(mask).tolist() for key, mask in masks.items()} == {"test": [0]}
 
 
@@ -961,7 +961,7 @@ def test_partition_contract_scalar_unicode_lower_and_default_train(tmp_path, obs
 
     spec = _partition_contract_spec(test_values=[declared])
     frame = pd.DataFrame({"set": pd.Series([observed, "unassigned"], dtype="str")})
-    masks = _split_partition_mask(frame, spec, tmp_path, [])
+    masks = _split_partition_mask(frame, spec, tmp_path, [], [])
     assert np.flatnonzero(masks.get("test", np.zeros(2, dtype=bool))).tolist() == expected
     assert np.flatnonzero(masks["train"]).tolist() == ([1] if expected else [0, 1])
 
@@ -1032,7 +1032,7 @@ def test_partition_contract_numeric_missing_does_not_match_none(tmp_path, dtype)
 
     frame = pd.DataFrame({"set": pd.Series([1, None, 2], dtype=dtype)})
     spec = _partition_contract_spec(test_values=["none"], unknown_policy="drop")
-    assert _split_partition_mask(frame, spec, tmp_path, []) == {}
+    assert _split_partition_mask(frame, spec, tmp_path, [], []) == {}
 
 
 @pytest.mark.parametrize("bad", [None, [], {}])
@@ -1059,7 +1059,7 @@ def _c8_partition_rows(tmp_path, series, values, **partitions):
     from nirs4all_io.materialize.assemble import _split_partition_mask
 
     spec = _partition_contract_spec(test_values=values, unknown_policy="drop", **partitions)
-    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [])
+    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [], [])
     return {part: [f"r{i}" for i in np.flatnonzero(mask)] for part, mask in masks.items()}
 
 
@@ -1079,7 +1079,7 @@ def test_c8_default_test_numeric_label_conserves_all_five_rows(tmp_path):
     from nirs4all_io.materialize.assemble import _split_partition_mask
 
     frame = pd.DataFrame({"set": [1, 2, None, 1, 2]})
-    masks = _split_partition_mask(frame, _partition_contract_spec(test_values=[2]), tmp_path, [])
+    masks = _split_partition_mask(frame, _partition_contract_spec(test_values=[2]), tmp_path, [], [])
     assert {part: [f"r{i}" for i in np.flatnonzero(mask)] for part, mask in masks.items()} == {"train": ["r0", "r2", "r3"], "test": ["r1", "r4"]}
 
 
@@ -1134,10 +1134,10 @@ def test_c8_runtime_numeric_alias_overlap_refuses_only_when_present(tmp_path, pa
     spec = _partition_contract_spec(train_values=[1], **{part+"_values": ["1.0"]}, unknown_policy="drop")
     spec.partitions.validate_column_values()  # Lexical declarations remain disjoint.
     with pytest.raises(SpecError, match=f"set.*train_values.*{part}_values"):
-        _split_partition_mask(pd.DataFrame({"set": [1, 2, None]}), spec, tmp_path, [])
-    masks = _split_partition_mask(pd.DataFrame({"set": ["1", "1.0", "001", "a"]}), spec, tmp_path, [])
+        _split_partition_mask(pd.DataFrame({"set": [1, 2, None]}), spec, tmp_path, [], [])
+    masks = _split_partition_mask(pd.DataFrame({"set": ["1", "1.0", "001", "a"]}), spec, tmp_path, [], [])
     assert {key: np.flatnonzero(mask).tolist() for key, mask in masks.items()} == {"train": [0], part: [1]}
-    assert _split_partition_mask(pd.DataFrame({"set": [2, 3, None]}), spec, tmp_path, []) == {}
+    assert _split_partition_mask(pd.DataFrame({"set": [2, 3, None]}), spec, tmp_path, [], []) == {}
 
 
 def test_c8_object_per_cell_numeric_text_and_timestamp_conversion(tmp_path):
@@ -1230,7 +1230,7 @@ def test_c8_runtime_numeric_overlap_checks_all_six_pairs(tmp_path, left, right):
 
     spec = _partition_contract_spec(**{left:[1],right:["1.0"]},unknown_policy="drop")
     with pytest.raises(SpecError,match=f"set.*{left}.*{right}"):
-        _split_partition_mask(pd.DataFrame({"set":[1.,2.,None]}),spec,tmp_path,[])
+        _split_partition_mask(pd.DataFrame({"set":[1.,2.,None]}),spec, tmp_path, [], [])
 
 
 def test_c8_float32_alias_overlap_is_runtime_and_int32_boundary_is_exact(tmp_path):
@@ -1240,6 +1240,6 @@ def test_c8_float32_alias_overlap_is_runtime_and_int32_boundary_is_exact(tmp_pat
     spec = _partition_contract_spec(train_values=[0.1],test_values=[0.10000000000001],unknown_policy="drop")
     spec.partitions.validate_column_values()
     with pytest.raises(SpecError,match="set.*train_values.*test_values"):
-        _split_partition_mask(pd.DataFrame({"set":pd.Series([0.1],dtype="float32")}),spec,tmp_path,[])
-    assert _split_partition_mask(pd.DataFrame({"set":pd.Series([0.2],dtype="float32")}),spec,tmp_path,[]) == {}
+        _split_partition_mask(pd.DataFrame({"set":pd.Series([0.1],dtype="float32")}),spec, tmp_path, [], [])
+    assert _split_partition_mask(pd.DataFrame({"set":pd.Series([0.2],dtype="float32")}),spec, tmp_path, [], []) == {}
     assert _c8_partition_rows(tmp_path,pd.Series([16777216.,16777218.],dtype="float32"),[16777217]) == {"test":["r0"]}

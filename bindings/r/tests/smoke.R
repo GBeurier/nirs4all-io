@@ -63,6 +63,19 @@ stopifnot(identical(summary, nio_load(c(xcsv, ycsv), limits = "unlimited")))
 stopifnot(inherits(try(nio_load(c(xcsv, ycsv), limits = list(max_file_bytes = 1)),
                       silent = TRUE), "try-error"))
 
+# The edits of a specification reach the load. Its files are relative to their folder.
+owd <- setwd(tmp)
+edited <- nio_to_spec(xcsv)
+edited$sources[[1]]$params$has_header <- FALSE
+n_samples <- function(spec) nio_load(spec)$blocks[[1]]$n_samples
+stopifnot(identical(n_samples(edited), n_samples(nio_to_spec(xcsv)) + 1L))
+edited$sources <- list()
+stopifnot(inherits(try(nio_validate(edited), silent = TRUE), "try-error"))
+edited <- nio_to_spec(xcsv)
+edited$sources[[1]]$input <- list("a.csv", "b.csv")
+stopifnot(grepl("input=a.csv, b.csv", format(edited), fixed = TRUE))
+setwd(owd)
+
 # Public R surface parity guard: load_summary is bytes-free JSON, so specs must
 # preserve the same loading controls used by the Python and WASM surfaces when
 # callers marshal them through nio_*.

@@ -31,8 +31,8 @@ from .identity import classify_metadata_relation, coverage_audit, detect_replica
 from .plan import DatasetPlan, Decision
 
 _WL_RE = re.compile(r"^\d+(\.\d+)?(nm|cm-1)?$", re.IGNORECASE)
-# `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`. A repeated name ends in `.1`.
-_BAND_RE = re.compile(r"\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:\.[0-9]+)?\s*", re.IGNORECASE)
+# `1100`, `1100.5 nm`, `1.1e+03`, `X1100`, `wl_1100`, `NIR.1100`. A repeated name ends in `#1`, or in `.1` in the files that pandas writes.
+_BAND_RE = re.compile(r"\s*([a-z]*)[_.]?([0-9]+(?:[.,][0-9]+)?(?:e[+-]?[0-9]+)?)\s*(?:nm|cm-1)?(?:[#.][0-9]+)?\s*", re.IGNORECASE)
 # `year`, `harvest_year`, `Plot no.`, `rep 2`: the layout of a trial, not a measured property.
 _LAYOUT_RE = re.compile(
     r"(?:(?:harvest|sampling|field|trial)[ _.-]?)?(?:year|ann[eé]e|date|season|campaign|plot|parcelle|rep|reps|replicate|replication|r[eé]p[eé]tition|block|bloc|batch|lot|row|col|column|run|scan|order|tray|well|plate)"
@@ -122,8 +122,9 @@ def _band_names(headers: list[str]) -> set[str]:
     longest = max(map(len, runs.values()), default=0)
     for run in runs.values():
         steps = np.diff(list(run.values()))
-        turns = np.count_nonzero(steps[1:] * steps[:-1] <= 0)
-        enough = len(run) >= 3 and (len(run) == longest or len(run) >= max(10, longest / 10))
+        steps = steps[steps != 0]  # the same wavelength twice is no turn
+        turns = np.count_nonzero(steps[1:] * steps[:-1] < 0)
+        enough = len(run) >= 3 and len(steps) > 0 and (len(run) == longest or len(run) >= max(10, longest / 10))
         if enough and turns * 10 <= len(run) and min(run.values()) >= 100 and max(run.values()) <= 15000:
             bands.update(run)
     return bands

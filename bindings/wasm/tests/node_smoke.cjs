@@ -31,6 +31,17 @@ assert.match(wasm.version(), /^\d+\.\d+\.\d+/, "version looks like semver");
   }
 }
 
+// The specification of a browser has the checks of the other hosts.
+{
+  const files = [{ name: "x.csv", bytes: new TextEncoder().encode("1000,1100\n0.1,0.2\n0.3,0.4\n") }];
+  const config = { sources: [{ id: "x", role: "features", input: "x.csv", params: { delimiter: "," } }] };
+  const load = (more) => wasm.assembleDataset(files, [], JSON.stringify({ ...config, ...more }));
+  assert.strictEqual(load({}).blocks.train.n_samples, 2);
+  const folds = { inline: [{ train: [0], val: [1] }], column: "fold" };
+  assert.throws(() => load({ folds }), /folds/);
+  assert.throws(() => load({ sources: [...config.sources, ...config.sources] }), /x/);
+}
+
 // Decoded records load the default signal of Formats, here for 55 of its sample
 // files. The value of each signal is its position in the record.
 {

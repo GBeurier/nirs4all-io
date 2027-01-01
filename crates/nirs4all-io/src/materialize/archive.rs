@@ -52,6 +52,11 @@ pub(crate) fn is_archive(path: &Path) -> bool {
     is_zip(path) || ends_with(path, &tar)
 }
 
+/// A file whose bytes are not those of its content.
+pub(crate) fn is_packed(path: &Path) -> bool {
+    is_archive(path) || is_gzip(path) || is_xz(path) || is_bzip2(path)
+}
+
 pub(crate) fn is_gzip(path: &Path) -> bool {
     ends_with(path, &[".gz", ".tgz"])
 }

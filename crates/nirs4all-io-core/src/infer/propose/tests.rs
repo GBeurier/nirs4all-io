@@ -526,6 +526,36 @@ fn confirmed_signal_and_task_override_detectors() {
     assert_eq!(spec["task_type"], json!("regression"));
 }
 
+/// Whole numbers look like classes, whose scans vote. The user says that they are measured.
+#[test]
+fn a_confirmed_regression_does_not_vote() {
+    let record = |name: &str, protein: f64| {
+        json!({
+            "signals": {"absorbance": {"values": [0.1, 0.2], "axis": {"values": [1000.0, 1005.0], "unit": "nm"}}},
+            "metadata": {"sample_id": name}, "targets": {"protein": protein}
+        })
+    };
+    let names = ["s1", "s1", "s2", "s2", "s3", "s3"];
+    let records = names.iter().zip([10.0, 10.0, 11.0, 11.0, 12.0, 12.0]);
+    let set = DecodedRecordSet {
+        source: "scans.asd".into(),
+        format: None,
+        records: records.map(|(name, y)| record(name, y)).collect(),
+    };
+    let proposed = |locks: &[ConfirmedLock]| {
+        let sets = std::slice::from_ref(&set);
+        propose_browser_dataset(&[], sets, locks, &Default::default())
+            .unwrap()
+            .spec
+            .to_value()
+    };
+    assert_eq!(proposed(&[])["aggregate"]["method"], json!("vote"));
+    let regression = proposed(&[lock("task_type", "dataset", json!("regression"))]);
+    assert_eq!(regression["task_type"], json!("regression"));
+    assert_eq!(regression["repetition"], json!("sample_id"));
+    assert_eq!(regression["aggregate"], Value::Null);
+}
+
 #[test]
 fn no_locks_equals_plain_browser_inference() {
     // Convention-named files create their own sources, so no provisional source
