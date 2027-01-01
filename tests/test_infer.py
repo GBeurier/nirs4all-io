@@ -495,3 +495,20 @@ def test_a_band_is_never_the_target(tmp_path, case, suffix):
         spec, columns = plan.accept().to_dict(), _path_json.loads(plan.warnings[0].split("columns of the source: ")[1])
         spec["sources"][0]["columns"] = columns
         assert nio.load(spec, target="assembled").blocks["train"].y_headers == columns["targets"]
+
+
+@pytest.mark.parametrize("suffix", [".gz", ".zip"])
+def test_a_compressed_table_is_described_by_its_text(tmp_path, suffix):
+    """The delimiter comes from the text of the table, not from the compressed bytes."""
+    import gzip
+    import zipfile
+
+    text = "sample_id;protein;1000;1010\na;11,2;0,5;0,6\nb;12,4;0,7;0,8\n"
+    path = tmp_path / f"corn.csv{suffix}"
+    if suffix == ".gz":
+        path.write_bytes(gzip.compress(text.encode()))
+    else:
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("corn.csv", text)
+    (tmp_path / "plain.csv").write_text(text)
+    assert describe(path) == describe(tmp_path / "plain.csv")

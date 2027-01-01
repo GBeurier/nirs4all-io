@@ -436,8 +436,11 @@ def _join_key_columns(source: SourceSpec) -> set[str]:
     return cols
 
 
-def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str]) -> dict[str, str]:
-    """Map each column to a role per E.1 (ordered selectors / whole-source role)."""
+def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str], repetition: str | None) -> dict[str, str]:
+    """Map each column to a role per E.1 (ordered selectors / whole-source role).
+
+    The ``repetition`` column is a target only when the configuration names it as one or selects it alone.
+    """
     headers = list(df.columns)
     key_cols = set(source.key if isinstance(source.key, list) else [source.key] if source.key else [])
     # join keys are identity, not a role -> exempt from role coverage
@@ -449,24 +452,28 @@ def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str]) -> dic
         for col in headers:
             if col not in key_cols:
                 roles[col] = source.role.value
+        if len(roles) > 1 and repetition is not None:
+            roles.pop(repetition, None)
         return roles
 
     assigned: set[int] = set()
     has_rest = any(isinstance(cr.select, RestSelector) for cr in source.columns)
     for cr in source.columns:
         if isinstance(cr.select, AutoSelector):
-            idxs = _resolve_auto_selector(source.id, cr, headers, dtypes, assigned, key_cols)
+            taken = key_cols | {repetition} if cr.role is Role.TARGETS and len(cr.select.candidates) != 1 and repetition is not None else key_cols
+            idxs = _resolve_auto_selector(source.id, cr, headers, dtypes, assigned, taken)
         else:
             idxs = cr.select.resolve(headers, dtypes, assigned)
+        chosen = isinstance(cr.select, NameSelector) or len(idxs) == 1
         for i in idxs:
             if i in assigned:
                 if source.strict_columns:
                     raise SpecError(f"source '{source.id}': column '{headers[i]}' matched by multiple selectors (set strict_columns:false for first-match-wins)")
                 continue
             assigned.add(i)
-            if headers[i] not in key_cols:
+            if headers[i] not in key_cols and (chosen or headers[i] != repetition):
                 roles[headers[i]] = cr.role.value
-    unmatched = [headers[i] for i in range(len(headers)) if i not in assigned and headers[i] not in key_cols]
+    unmatched = [headers[i] for i in range(len(headers)) if i not in assigned and headers[i] not in key_cols and headers[i] != repetition]
     if unmatched and not has_rest:
         raise SpecError(f"source '{source.id}': columns {unmatched} are unassigned and no 'rest' selector is present")
     return roles
@@ -566,12 +573,10 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
         df = df.copy()
         derived = df[si.derive_from].astype(str)
         df[si.key] = derived.str.replace(si.derive_pattern, "", regex=True) if si.derive_pattern else derived
-    roles = _split_roles(source, df, infer_dtypes(df))
+    roles = _split_roles(source, df, infer_dtypes(df), spec.repetition)
     if told := _names_among_targets(source, df, roles):
         warnings.append(told)
-    # the column of `repetition` is a target only when the configuration names it as one
-    named = {name for rule in source.columns if rule.role is Role.TARGETS and isinstance(rule.select, NameSelector) for name in rule.select.names}
-    repetition = None if spec.repetition in named else spec.repetition
+    repetition = None if roles.get(spec.repetition or "") == "targets" else spec.repetition
     for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id, repetition):
         if isinstance(identity_column, str):
             roles.pop(identity_column, None)

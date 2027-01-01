@@ -504,7 +504,8 @@ Every other column follows the table below.
 | `ignore` | ✅ | keep NA | keep NaN |
 
 A row a join leaves without a target (partial `coverage`) is not a missing
-target value and keeps its declared coverage semantics. An empty line in a
+target value and keeps its declared coverage semantics, except that the
+`remove_sample` of the joined source removes it too. An empty line in a
 delimited table is a row of missing values, never a skipped row; only the
 final line terminator does not create a row.
 

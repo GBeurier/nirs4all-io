@@ -147,19 +147,18 @@ pub(super) fn assemble_block(
     combined.joined = joined;
 
     let (role_cols, native_cols) = collect_roles(&combined, &merge_steps);
+    let owners = tables.values().map(|table| {
+        let rows = combined.numeric_column_f64(&row_idx_col(&table.source_id));
+        (table.source_id.as_str(), (*table, rows))
+    });
+    let owners: HashMap<_, _> = owners.collect();
     let decimal = |name: &str, row: usize| {
-        let Some((_, owner)) = role_cols.get(name) else {
-            return '.';
-        };
-        let Some(table) = tables.values().find(|table| &table.source_id == owner) else {
+        let owner = role_cols.get(name).map(|(_, owner)| owner.as_str());
+        let Some((table, rows)) = owner.and_then(|owner| owners.get(owner)) else {
             return '.';
         };
         let original = &native_cols[name];
-        let position = combined
-            .column(&row_idx_col(&table.source_id))
-            .and_then(|column| column.values.get(row))
-            .map(Cell::to_numeric)
-            .unwrap_or(f64::NAN);
+        let position = rows.get(row).copied().unwrap_or(f64::NAN);
         if position.is_finite() && position >= 0.0 {
             table.numeric_scope.decimal(original, position as usize)
         } else {

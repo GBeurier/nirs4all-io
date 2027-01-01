@@ -214,7 +214,10 @@ def detect_header_unit(header_row: list[str]) -> tuple[str, float]:
 def describe(source: str | Path, *, sample_lines: int = 50) -> FileDescription:
     """Describe a delimited text file (neutral structural evidence)."""
     path = Path(source)
-    text = path.read_text(encoding="utf-8", errors="replace").removeprefix("\ufeff")
+    if path.name.lower().endswith((".gz", ".zip")):
+        text, _ = _delimiter_sample(path, LoadingParams())
+    else:
+        text = path.read_text(encoding="utf-8", errors="replace").removeprefix("\ufeff")
     lines = [ln.strip() for ln in text.split("\n")[:sample_lines] if ln.strip()]
     desc = FileDescription()
     if not lines:

@@ -197,6 +197,7 @@ fn csv_assignment(headers: &[String], rows: &[Vec<String>]) -> Result<FoldFile, 
         .find_map(|c| lower.iter().position(|h| h == c));
     let named = sample_col.filter(|column| lower[*column] != ROW_NUMBER);
     let mut places: HashMap<&str, i64> = HashMap::new();
+    let mut listed = BTreeSet::new();
     let mut samples = named.map(|column| FoldSamples {
         column: headers[column].clone(),
         names: vec![],
@@ -222,7 +223,7 @@ fn csv_assignment(headers: &[String], rows: &[Vec<String>]) -> Result<FoldFile, 
                     samples.names.len() as i64 - 1
                 });
                 // Each scan of a sample can have its own row.
-                if !members.contains(&place) {
+                if listed.insert((fold_value, place)) {
                     members.push(place);
                 }
             }

@@ -1094,7 +1094,13 @@ fn source_lexical_keys(source: &SourceSpec, spec: &DatasetSpec) -> HashSet<Strin
     keys
 }
 
-fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>, SpecError> {
+/// The role of each column. The `repetition` column is a target only when the configuration names
+/// it as one or selects it alone.
+fn split_roles(
+    source: &SourceSpec,
+    df: &Frame,
+    repetition: Option<&str>,
+) -> Result<Vec<(String, String)>, SpecError> {
     let headers = df.column_names();
     let dtypes = df.dtype_labels();
     let mut key_cols: HashSet<String> = key_list(&source.key)
@@ -1112,6 +1118,9 @@ fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>,
                 roles.push((col.clone(), source.role.value().to_string()));
             }
         }
+        if roles.len() > 1 {
+            roles.retain(|(name, _)| Some(name.as_str()) != repetition);
+        }
         return Ok(roles);
     }
 
@@ -1122,12 +1131,17 @@ fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>,
         .any(|cr| matches!(cr.select, Selector::Rest));
     for cr in &source.columns {
         let idxs = if let Selector::Auto { candidates } = &cr.select {
+            let mut taken = key_cols.clone();
+            if cr.role == Role::Targets && candidates.len() != 1 {
+                taken.extend(repetition.map(String::from));
+            }
             resolve_auto_selector(
-                &source.id, cr.role, candidates, &headers, &dtypes, &assigned, &key_cols,
+                &source.id, cr.role, candidates, &headers, &dtypes, &assigned, &taken,
             )?
         } else {
             cr.select.resolve(&headers, &dtypes, &assigned)?
         };
+        let chosen = matches!(cr.select, Selector::Names(_)) || idxs.len() == 1;
         for i in idxs {
             if assigned.contains(&i) {
                 if source.strict_columns {
@@ -1139,7 +1153,8 @@ fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>,
                 continue;
             }
             assigned.insert(i);
-            if !key_cols.contains(&headers[i]) {
+            let label = Some(headers[i].as_str()) == repetition;
+            if !key_cols.contains(&headers[i]) && (chosen || !label) {
                 roles.push((headers[i].clone(), cr.role.value().to_string()));
             }
         }
@@ -1148,6 +1163,7 @@ fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>,
         .iter()
         .enumerate()
         .filter(|(i, h)| !assigned.contains(i) && !key_cols.contains(*h))
+        .filter(|(_, h)| Some(h.as_str()) != repetition)
         .map(|(_, h)| h)
         .collect();
     if !unmatched.is_empty() && !has_rest {
@@ -1306,15 +1322,10 @@ fn build_source_table(
             df.add_str_column(key, derived);
         }
     }
-    let mut roles = split_roles(source, &df)?;
+    let mut roles = split_roles(source, &df, spec.repetition.as_deref())?;
     warnings.extend(names_among_targets(source, &df, &mut roles));
-    // The column of `repetition` is a target only when the configuration names it as one.
-    let named = |rule: &ColumnRole, name: &str| match &rule.select {
-        Selector::Names(names) => rule.role == Role::Targets && names.iter().any(|n| n == name),
-        _ => false,
-    };
-    let repetition = spec.repetition.as_deref();
-    let repetition = repetition.filter(|name| !source.columns.iter().any(|rule| named(rule, name)));
+    let is_target = |name: &str| roles.iter().any(|(c, r)| c == name && r == "targets");
+    let repetition = spec.repetition.as_deref().filter(|name| !is_target(name));
     // Identity is never a feature/target role. It is retained separately as
     // aligned metadata for scientific traceability.
     for identity_column in [

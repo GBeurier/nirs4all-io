@@ -318,6 +318,46 @@ fn a_repetition_column_beside_the_targets_is_metadata() {
     let block = &data.blocks["train"];
     assert_eq!(block.y_headers, ["protein"]);
     assert!(block.metadata.as_ref().unwrap().has_column("plant"));
+
+    // A rule of one table: `auto` leaves the column, and a rule that selects it alone keeps it.
+    let y = |targets: Value, others: Value| {
+        let columns =
+            json!([{"role": "targets", "select": targets}, {"role": "features", "select": others}]);
+        let config = json!({"repetition": "plant", "params": {"delimiter": ";"},
+            "sources": [{"id": "t", "role": "mixed", "input": "t.csv", "key": "id", "columns": columns}]});
+        let table = "id;1000;1010;protein;plant\na;1;2;10;1\nb;3;4;11;1\nc;5;6;20;2\n";
+        let block = assembled(&[("t.csv", table)], config)
+            .unwrap()
+            .blocks
+            .swap_remove("train")
+            .unwrap();
+        assert!(!block.feature_headers[0].contains(&"plant".to_string()));
+        block.y_headers
+    };
+    let bands = json!(["1000", "1010"]);
+    assert_eq!(y(json!("auto"), json!("rest")), ["protein"]);
+    assert_eq!(y(json!("auto"), bands), ["protein"]);
+    assert_eq!(y(json!([3, 4]), json!("rest")), ["protein"]);
+    let candidates = json!({"auto": {"candidates": ["plant", "protein"]}});
+    assert_eq!(y(candidates, json!("rest")), ["protein"]);
+
+    // The column can be the only one that `auto` metadata finds.
+    let config = json!({"repetition": "plant", "params": {"delimiter": ";"}, "sources": [{"id": "t", "role": "mixed", "input": "t.csv", "key": "id", "columns": [
+        {"role": "targets", "select": ["protein"]}, {"role": "metadata", "select": "auto"}, {"role": "features", "select": "rest"}]}]});
+    let table = "id;1000;1010;protein;plant\na;1;2;10;P1\nb;3;4;11;P1\n";
+    let data = assembled(&[("t.csv", table)], config).unwrap();
+    assert!(data.blocks["train"]
+        .metadata
+        .as_ref()
+        .unwrap()
+        .has_column("plant"));
+    for alone in [
+        json!(-1),
+        json!(["plant"]),
+        json!({"auto": {"candidates": ["plant"]}}),
+    ] {
+        assert_eq!(y(alone, json!(["1000", "1010", "protein"])), ["plant"]);
+    }
 }
 
 /// A policy can remove the column of a key that has a missing cell.

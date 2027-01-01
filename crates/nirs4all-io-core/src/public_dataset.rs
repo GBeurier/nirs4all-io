@@ -2757,12 +2757,13 @@ pub fn projected_matrix_dataset(
             return fail("Missing source rows require explicit native presence encoding");
         }
         let projection_ids = strings(&projection["sample_ids"], true)?;
+        let places: BTreeMap<_, _> = projection_ids.iter().zip(0_usize..).collect();
         let shape = source_array(&projection["array"], None)?;
         if shape.len() != 2
             || shape[1] == 0
             || shape[0] != ids.len()
             || projection_ids.len() != ids.len()
-            || projection_ids.iter().any(|id| !ids.contains(id))
+            || ids.iter().any(|id| !places.contains_key(id))
             || !["float32", "float64"].contains(&projection["array"]["dtype"].as_str().unwrap())
         {
             return fail("Native projection requires a float matrix with exact sample identities");
@@ -2782,10 +2783,7 @@ pub fn projected_matrix_dataset(
         let mut projected = projection["array"].clone();
         round_storage(&mut projected)?;
         for (position, id) in ids.iter().enumerate() {
-            let index = projection_ids
-                .iter()
-                .position(|candidate| candidate == id)
-                .unwrap();
+            let index = places[id];
             rows[position].extend_from_slice(projected["values"][index].as_array().unwrap());
         }
         let mut normalized_projection = projection.clone();

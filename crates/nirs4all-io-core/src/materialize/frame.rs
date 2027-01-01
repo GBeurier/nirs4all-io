@@ -39,6 +39,13 @@ impl Cell {
     pub fn to_numeric(&self) -> f64 {
         self.to_numeric_view('.')
     }
+    /// The decimal sign of a text. A number has none, and looking for it is slow.
+    fn decimal(&self, find: impl Fn() -> char) -> char {
+        match self {
+            Cell::Str(_) => find(),
+            _ => '.',
+        }
+    }
     pub(crate) fn to_numeric_view(&self, decimal: char) -> f64 {
         match self {
             Cell::Bool(b) => i64::from(*b) as f64,
@@ -538,7 +545,8 @@ impl Frame {
         for row in 0..self.n_rows {
             for (name, column) in cols.iter().zip(&columns) {
                 values.push(column.map_or(f64::NAN, |c| {
-                    c.values[row].to_numeric_view(decimal(name, row))
+                    let cell = &c.values[row];
+                    cell.to_numeric_view(cell.decimal(|| decimal(name, row)))
                 }) as f32 as f64);
             }
         }
@@ -575,10 +583,11 @@ impl Frame {
             for (name, column) in cols.iter().zip(&columns) {
                 let v = column
                     .map(|c| {
-                        c.values[row].to_numeric_with_decimal(
+                        let cell = &c.values[row];
+                        cell.to_numeric_with_decimal(
                             precision.dtype,
                             c.source_dtype.as_deref(),
-                            decimal(name, row),
+                            cell.decimal(|| decimal(name, row)),
                         )
                     })
                     .transpose()?

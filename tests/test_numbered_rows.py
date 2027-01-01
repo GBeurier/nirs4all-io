@@ -135,6 +135,35 @@ def test_a_repetition_column_beside_the_targets_is_metadata(tmp_path):
     assert "plant" in block.metadata.columns
 
 
+@pytest.mark.parametrize(
+    ("targets", "others", "expected"),
+    [
+        ("auto", "rest", "protein"),
+        ("auto", ["1000", "1010"], "protein"),
+        ([3, 4], "rest", "protein"),
+        ({"auto": {"candidates": ["plant", "protein"]}}, "rest", "protein"),
+        (-1, ["1000", "1010", "protein"], "plant"),
+        (["plant"], ["1000", "1010", "protein"], "plant"),
+        ({"auto": {"candidates": ["plant"]}}, ["1000", "1010", "protein"], "plant"),
+    ],
+)
+def test_a_rule_that_selects_the_repetition_column_alone_keeps_it(tmp_path, targets, others, expected):
+    """``auto`` leaves the column of ``repetition``, and a rule that selects it alone makes it the target."""
+    columns = [{"role": "targets", "select": targets}, {"role": "features", "select": others}]
+    spec = {"repetition": "plant", "params": {"delimiter": ";"}, "sources": [{"id": "t", "role": "mixed", "input": "t.csv", "key": "id", "columns": columns}]}
+    block = _load(tmp_path, {"t.csv": "id;1000;1010;protein;plant\na;1;2;10;1\nb;3;4;11;1\nc;5;6;20;2\n"}, spec).blocks["train"]
+    assert list(block.y_headers) == [expected]
+    assert "plant" not in block.feature_headers[0]
+
+
+def test_the_repetition_column_can_be_the_only_one_that_auto_metadata_finds(tmp_path):
+    """Only the rules of targets leave the column of ``repetition``."""
+    columns = [{"role": "targets", "select": ["protein"]}, {"role": "metadata", "select": "auto"}, {"role": "features", "select": "rest"}]
+    spec = {"repetition": "plant", "params": {"delimiter": ";"}, "sources": [{"id": "t", "role": "mixed", "input": "t.csv", "key": "id", "columns": columns}]}
+    block = _load(tmp_path, {"t.csv": "id;1000;1010;protein;plant\na;1;2;10;P1\nb;3;4;11;P1\n"}, spec).blocks["train"]
+    assert "plant" in block.metadata.columns
+
+
 def test_a_removed_key_is_refused(tmp_path):
     """A policy can remove the column of a key that has a missing cell."""
     sources = [{"id": "x", "role": "features", "key": "id", "input": "x.csv"}, {"id": "y", "role": "targets", "key": "id", "input": "y.csv"}]
