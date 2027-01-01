@@ -2206,7 +2206,7 @@ pub fn matrix_dataset_package_with_storage(
     source_id: &str,
     options: &crate::materialize::NumericStorageOptions,
 ) -> DatasetResult<crate::materialize::DatasetPackage> {
-    matrix_dataset_package_impl(value, source_id, false, options)
+    matrix_dataset_package_impl(value, source_id, false, true, options)
 }
 
 pub fn dense_dataset_package_with_storage(
@@ -2235,12 +2235,22 @@ pub fn masked_matrix_dataset_package(
     masked_matrix_dataset_package_with_storage(value, source_id, &Default::default())
 }
 
+/// The package of [`masked_matrix_dataset_package`] for a run in this process. Its audit describes
+/// the record and the source without their numbers, which the other package holds twice more as
+/// JSON. So only `built_projection` reads it: `executed_projection` needs the record and refuses.
+pub fn run_dataset_package(
+    value: &Value,
+    source_id: &str,
+) -> DatasetResult<crate::materialize::DatasetPackage> {
+    matrix_dataset_package_impl(value, source_id, true, false, &Default::default())
+}
+
 pub fn masked_matrix_dataset_package_with_storage(
     value: &Value,
     source_id: &str,
     options: &crate::materialize::NumericStorageOptions,
 ) -> DatasetResult<(crate::materialize::DatasetPackage, Value)> {
-    let package = matrix_dataset_package_impl(value, source_id, true, options)?;
+    let package = matrix_dataset_package_impl(value, source_id, true, true, options)?;
     let audit = package
         .audits
         .first()
@@ -2357,6 +2367,7 @@ fn matrix_dataset_package_impl(
     value: &Value,
     source_id: &str,
     allow_masked: bool,
+    keep_record: bool,
     options: &crate::materialize::NumericStorageOptions,
 ) -> DatasetResult<crate::materialize::DatasetPackage> {
     use crate::materialize::{
@@ -2417,6 +2428,13 @@ fn matrix_dataset_package_impl(
         dataset_content_identity.is_none() && integer_record_not_representable(value, options);
     let groups = raw["groups"]["values"].as_array().into_iter().flatten();
     let groups: Vec<_> = groups.map(Value::to_string).collect();
+    let described = if keep_record {
+        source.clone()
+    } else {
+        let fields = source.as_object().into_iter().flatten();
+        let fields = fields.filter(|(name, _)| *name != "array");
+        fields.map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
     let mut assembled = AssembledDataset {
         name: raw["name"].as_str().unwrap().to_owned(),
         task_type: raw["task_type"].as_str().unwrap_or("regression").to_owned(),
@@ -2439,9 +2457,12 @@ fn matrix_dataset_package_impl(
         warnings: Vec::from_iter(shared_group_warning(&groups, &partitions)),
         findings: Default::default(),
         audits: vec![
-            json!({"source":normalized["schema"],"selected_source":source_id,"raw_projection_source":source,"raw_fold_assignments":normalized["fold_ids"],"owner_dataset_record":value,"dataset_content_identity":dataset_content_identity,"input_sample_ids":raw["sample_ids"],"raw_source_schema":public_source_schema_normalized(&normalized,source_id)?,"target_mask":raw["target_mask"],"target_names":raw["target_names"]}),
+            json!({"source":normalized["schema"],"selected_source":source_id,"raw_projection_source":described,"raw_fold_assignments":normalized["fold_ids"],"dataset_content_identity":dataset_content_identity,"input_sample_ids":raw["sample_ids"],"raw_source_schema":public_source_schema_normalized(&normalized,source_id)?,"target_mask":raw["target_mask"],"target_names":raw["target_names"]}),
         ],
     };
+    if keep_record {
+        assembled.audits[0]["owner_dataset_record"] = value.clone();
+    }
     if source["counted"] == true {
         assembled
             .findings

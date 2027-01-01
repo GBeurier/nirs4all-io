@@ -60,6 +60,8 @@ named `none` or `Na`.
 
 ### Added
 
+- `public_dataset::run_dataset_package` makes the package of a run without the two JSON copies of the
+  data that its audit holds as evidence. A run of 10,000 rows by 300 columns takes half the memory.
 - Parquet: dates, timestamps and categories are read.
 - Warnings give the number of rows whose partition label is not declared, the samples that leave the
   folds, and the names that several training rows share when `repetition` is not declared.

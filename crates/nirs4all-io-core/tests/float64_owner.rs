@@ -1982,3 +1982,34 @@ fn wire_inverse_refuses_observed_nonfinite_and_noncanonical_missing_placeholders
     little["data_bytes_hex"] = json!("000000000000f83f");
     assert_eq!(Matrix::from_full_value(&little).unwrap().data[0], 1.5);
 }
+
+#[test]
+fn the_package_of_a_run_describes_its_record_without_the_numbers() {
+    use nirs4all_io_core::public_dataset::{masked_matrix_dataset_package, run_dataset_package};
+    let input = numeric_public_record();
+    let sources = ["nir".to_owned()];
+    let (kept, _) = masked_matrix_dataset_package(&input, "nir").unwrap();
+    let package = run_dataset_package(&input, "nir").unwrap();
+    let audit = package.audits[0].as_object().unwrap();
+    assert!(!audit.contains_key("owner_dataset_record"));
+    assert!(audit["raw_projection_source"].get("array").is_none());
+    assert_eq!(
+        package.built_projection(&sources).unwrap(),
+        kept.executed_projection(&sources).unwrap()
+    );
+    for (name, value) in kept.audits[0].as_object().unwrap() {
+        if name != "owner_dataset_record" && name != "raw_projection_source" {
+            assert_eq!(&audit[name], value, "{name}");
+        }
+    }
+    let refusal = package.executed_projection(&sources).unwrap_err();
+    assert!(
+        refusal.contains("requires an actual owner dataset record"),
+        "{refusal}"
+    );
+    // The package with its record still refuses another matrix.
+    let mut changed = kept;
+    changed.audits[0]["owner_dataset_record"]["dataset"]["sources"][0]["array"]["values"][0][0] =
+        json!(5);
+    assert!(changed.executed_projection(&sources).is_err());
+}
