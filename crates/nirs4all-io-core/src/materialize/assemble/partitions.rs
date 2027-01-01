@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: CeCILL-2.1 OR AGPL-3.0-or-later
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pyfmt::py_repr_str;
 use crate::spec::dataset_spec::DatasetSpec;
-use crate::spec::enums::{PartitionBy, UnknownPolicy};
+use crate::spec::enums::{PartitionBy, SourceKind, UnknownPolicy};
 use crate::spec::SpecError;
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use super::super::folds::{self, Fold};
+use super::super::folds::{self, Fold, FoldFile};
 use super::super::frame::{Cell, Frame, JoinKey};
 use super::super::numeric;
-use super::{AssembledDataset, FoldProvenance};
+use super::{AssembledDataset, FoldProvenance, SourceTable};
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum PartitionLabelKey {
@@ -80,6 +80,7 @@ pub(super) fn split_partition_mask(
     df: &Frame,
     spec: &DatasetSpec,
     index_lists: &HashMap<String, Vec<i64>>,
+    warnings: &mut Vec<String>,
 ) -> Result<IndexMap<String, Vec<bool>>, SpecError> {
     let n = df.n_rows;
     let p = match &spec.partitions {
@@ -188,20 +189,42 @@ pub(super) fn split_partition_mask(
             let mut test_mask = matches.pop().expect("four partition lists");
             let mut train_mask = matches.pop().expect("four partition lists");
             if unknown.iter().any(|&u| u) {
-                match p.unknown_policy {
+                let rows = (0..n).filter(|row| unknown[*row]);
+                let mut labels = BTreeMap::<String, usize>::new();
+                for row in rows {
+                    let label = match &source_column.values[row] {
+                        Cell::Na => "an empty cell".to_string(),
+                        Cell::Float(value) if value.is_nan() => "an empty cell".to_string(),
+                        cell => py_repr_str(&cell.to_str_scalar()),
+                    };
+                    *labels.entry(label).or_default() += 1;
+                }
+                let place = match p.unknown_policy {
                     UnknownPolicy::Error => {
-                        let rows = (0..n).filter(|row| unknown[*row]);
-                        let labels = rows.map(|row| match &source_column.values[row] {
-                            Cell::Na => "an empty cell".to_string(),
-                            cell => py_repr_str(&cell.to_str_scalar()),
-                        });
-                        let labels = labels.collect::<BTreeSet<_>>();
-                        let shown = labels.iter().take(5).cloned().collect::<Vec<_>>();
+                        let shown = labels.into_keys().take(5).collect::<Vec<_>>();
                         return Err(SpecError::new(format!(
                             "partitions: unknown values in '{column}': {}",
                             shown.join(", ")
                         )));
                     }
+                    UnknownPolicy::Train => "are training rows",
+                    UnknownPolicy::Test => "are test rows",
+                    UnknownPolicy::Drop => "leave the dataset",
+                };
+                // Without `train_values`, the other rows are the training rows by design.
+                if !p.train_values.is_empty() {
+                    let count = labels.values().sum::<usize>();
+                    let more = if labels.len() > 5 { ", ..." } else { "" };
+                    let shown = labels.iter().take(5);
+                    let shown: Vec<_> = shown.map(|(label, n)| format!("{label} ({n})")).collect();
+                    warnings.push(format!(
+                        "partitions: {count} of {n} rows have a value in '{column}' that no partition declares, and {place} (unknown_policy: {}): {}{more}",
+                        p.unknown_policy.value(),
+                        shown.join(", ")
+                    ));
+                }
+                match p.unknown_policy {
+                    UnknownPolicy::Error => {}
                     UnknownPolicy::Train => {
                         for (m, u) in train_mask.iter_mut().zip(&unknown) {
                             *m |= u;
@@ -338,32 +361,190 @@ pub(super) fn mask_from_index_lists(
     Ok(masks)
 }
 
+/// The training rows, for the folds that name or number them.
+pub(super) struct FoldRows<'a> {
+    /// The joined table of these rows, and their places in it.
+    pub frame: &'a Frame,
+    pub training: Vec<usize>,
+    /// Whether the table has the rows of all partitions.
+    pub whole: bool,
+    /// The sources of the table. The first spectra number the rows.
+    pub tables: Vec<&'a SourceTable>,
+}
+
+impl FoldRows<'_> {
+    /// The rows of the table for the folds of a list or of a file.
+    fn of_file(
+        &self,
+        spec: &DatasetSpec,
+        file: FoldFile,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<Fold>, SpecError> {
+        match &file.samples {
+            Some(samples) => match self.name_column(spec, &samples.column) {
+                Some(column) => self.of_samples(&column, file, warnings),
+                None => self.of_numbers(file.by_row_number()?, warnings),
+            },
+            None => self.of_numbers(file.folds, warnings),
+        }
+    }
+
+    /// The column that names the samples: the one that the specification declares, else the one
+    /// that has the name of the column of the file.
+    fn name_column(&self, spec: &DatasetSpec, given: &str) -> Option<String> {
+        let declared = identity_column(spec).filter(|name| self.frame.column(name).is_some());
+        let mut names = self.frame.columns.iter().map(|column| &column.name);
+        let mut same = || names.find(|name| name.eq_ignore_ascii_case(given));
+        declared.map(String::from).or_else(|| same().cloned())
+    }
+
+    /// Each name stands for all rows of its sample.
+    fn of_samples(
+        &self,
+        column: &str,
+        mut file: FoldFile,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<Fold>, SpecError> {
+        let samples = file.samples.take().unwrap_or_default();
+        let rows_of = |frame: &Frame, name: &str| -> Vec<i64> {
+            let number = name.parse::<f64>().ok();
+            let is_name = |cell: &Cell| match cell {
+                Cell::Str(text) => text.trim() == name,
+                Cell::Int(value) => number == Some(*value as f64),
+                Cell::Float(value) => number == Some(*value),
+                Cell::Bool(_) | Cell::Na => false,
+            };
+            let cells = frame
+                .column(column)
+                .map_or(&[][..], |column| &column.values);
+            let found = (0..).zip(cells).filter(|(_, cell)| is_name(cell));
+            found.map(|(row, _)| row).collect()
+        };
+        let rows: Vec<_> = samples
+            .names
+            .iter()
+            .map(|name| rows_of(self.frame, name))
+            .collect();
+        let absent = samples.names.iter().zip(&rows);
+        let absent = absent.filter(|(_, rows)| rows.is_empty());
+        let (lost, unknown): (Vec<&String>, Vec<&String>) =
+            absent.map(|(name, _)| name).partition(|name| {
+                let mut tables = self.tables.iter();
+                tables.any(|table| !rows_of(&table.df, name).is_empty())
+            });
+        if !unknown.is_empty() {
+            return Err(SpecError::new(format!(
+                "folds: the column '{}' of the file names {} of {} samples that the column '{column}' of the dataset does not have: {}; to give the numbers of the rows, counted from 0, name this column 'index'",
+                samples.column,
+                unknown.len(),
+                samples.names.len(),
+                first_five(&unknown)
+            )));
+        }
+        warn_lost_fold_rows(&lost, "samples", warnings);
+        Ok(file.numbered(|place| rows[place].clone()))
+    }
+
+    /// A number counts the rows of the first spectra as they were read: rows that left the
+    /// dataset since do not move the next ones.
+    fn of_numbers(
+        &self,
+        folds: Vec<Fold>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Vec<Fold>, SpecError> {
+        let Some(spectra) = self.tables.iter().find(|table| {
+            table.kind != SourceKind::Lookup.value() && super::has_role(table, "features")
+        }) else {
+            return Ok(folds);
+        };
+        let numbers = self
+            .frame
+            .numeric_column_f64(&super::row_idx_col(&spectra.source_id));
+        let numbers = (0_i64..).zip(numbers);
+        let mut rows = HashMap::new();
+        for (row, number) in numbers.filter(|(_, number)| !number.is_nan()) {
+            if rows.insert(number as i64, row).is_some() {
+                // A join repeats the rows of the spectra: a number is a row of the joined table.
+                return Ok(folds);
+            }
+        }
+        let mut lost = BTreeSet::new();
+        let mut kept = |name: &str, side: Vec<i64>| -> Result<Vec<i64>, SpecError> {
+            let mut found = Vec::with_capacity(side.len());
+            for number in side {
+                match rows.get(&number) {
+                    Some(row) => found.push(*row),
+                    None if (0..spectra.df.n_rows as i64).contains(&number) => {
+                        lost.insert(number);
+                    }
+                    None => {
+                        return Err(SpecError::new(format!(
+                            "folds.{name}: index out of range for {} rows",
+                            spectra.df.n_rows
+                        )))
+                    }
+                }
+            }
+            Ok(found)
+        };
+        let folds = folds
+            .into_iter()
+            .map(|(train, val)| Ok((kept("train", train)?, kept("val", val)?)))
+            .collect::<Result<_, SpecError>>()?;
+        warn_lost_fold_rows(&lost.iter().collect::<Vec<_>>(), "rows", warnings);
+        Ok(folds)
+    }
+}
+
+fn first_five<T: ToString>(all: &[T]) -> String {
+    let first: Vec<_> = all.iter().take(5).map(T::to_string).collect();
+    let more = if all.len() > 5 { ", ..." } else { "" };
+    format!("{}{more}", first.join(", "))
+}
+
+fn warn_lost_fold_rows<T: ToString>(lost: &[T], what: &str, warnings: &mut Vec<String>) {
+    if !lost.is_empty() {
+        warnings.push(format!(
+            "folds: {} {what} of the folds are no longer in the dataset, because of a missing value or without a match in another source, and leave the folds: {}",
+            lost.len(),
+            first_five(lost)
+        ));
+    }
+}
+
+/// The column that the specification declares as the name of each observation, else of each sample.
+fn identity_column(spec: &DatasetSpec) -> Option<&str> {
+    spec.sample_index.observation_id.as_deref().or_else(|| {
+        (spec.sample_index.by.value() == "id")
+            .then(|| spec.sample_index.key.as_str())
+            .flatten()
+    })
+}
+
 pub(super) fn attach_folds(
     spec: &DatasetSpec,
-    fold_inline: Option<&[Fold]>,
+    fold_file: Option<&FoldFile>,
     assembled: &mut AssembledDataset,
-    combined_df: Option<&Frame>,
-    train_rows: Option<&[usize]>,
+    rows: Option<FoldRows<'_>>,
 ) -> Result<(), SpecError> {
     let Some(folds) = &spec.folds else {
         return Ok(());
     };
-    let block = assembled.blocks.get("train").ok_or_else(|| {
-        SpecError::new("folds require a train block; only training rows may declare folds")
-    })?;
-    let n_rows = combined_df.map(|f| f.n_rows).unwrap_or(block.n_samples);
-    let training: Vec<usize> = if combined_df.is_some() {
-        train_rows.unwrap_or_default().to_vec()
-    } else {
-        (0..n_rows).collect()
+    let (Some(block), Some(rows)) = (assembled.blocks.get("train"), rows) else {
+        return Err(SpecError::new(
+            "folds require a train block; only training rows may declare folds",
+        ));
     };
+    let (n_rows, training) = (rows.frame.n_rows, &rows.training);
+    let combined_df = rows.whole.then_some(rows.frame);
     let positions: HashMap<usize, i64> = training
         .iter()
         .enumerate()
         .map(|(pos, row)| (*row, pos as i64))
         .collect();
     let raw: Vec<Fold> = if !folds.inline.is_empty() {
-        folds::parse_json(&Value::Array(folds.inline.clone()))?
+        let listed = folds::parse_json(&Value::Array(folds.inline.clone()))?;
+        rows.of_file(spec, listed.into(), &mut assembled.warnings)?
     } else if let Some(column) = folds.column.as_deref().filter(|s| !s.is_empty()) {
         let combined = combined_df.ok_or_else(|| SpecError::new(format!("folds.column='{column}' requires a single combined frame (it does not apply with explicit per-source partitions)")))?;
         let col = combined.column(column).ok_or_else(|| {
@@ -409,11 +590,10 @@ pub(super) fn attach_folds(
             })
             .collect()
     } else if folds.file.as_deref().filter(|s| !s.is_empty()).is_some() {
-        fold_inline
-            .ok_or_else(|| {
-                SpecError::new("folds.file content not supplied (not browser-reachable)")
-            })?
-            .to_vec()
+        let file = fold_file.ok_or_else(|| {
+            SpecError::new("folds.file content not supplied (not browser-reachable)")
+        })?;
+        rows.of_file(spec, file.clone(), &mut assembled.warnings)?
     } else {
         vec![]
     };
@@ -468,12 +648,7 @@ fn fold_provenance_from_frame(
     frame: &Frame,
     folds: &[Fold],
 ) -> Option<Vec<FoldProvenance>> {
-    let identity_column = spec.sample_index.observation_id.as_deref().or_else(|| {
-        (spec.sample_index.by.value() == "id")
-            .then(|| spec.sample_index.key.as_str())
-            .flatten()
-    })?;
-    let values = frame.column(identity_column)?;
+    let values = frame.column(identity_column(spec)?)?;
     if values.values.len() != frame.n_rows {
         return None;
     }

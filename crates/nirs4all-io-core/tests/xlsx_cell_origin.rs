@@ -62,7 +62,7 @@ fn integer_headers_are_canonical_without_storage_narrowing() {
         frame.column_names(),
         vec![
             "7",
-            "7.1",
+            "7#1",
             "5",
             "0",
             "1234567890123456789012345678901234567890"

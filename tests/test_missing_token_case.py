@@ -1,4 +1,4 @@
-"""Missing-value tokens match without regard to ASCII case, in every role (oracle side of the Rust rule)."""
+"""In a column of numbers, missing-value tokens match without regard to ASCII case, in every role (oracle side of the Rust rule)."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -64,7 +64,7 @@ def test_spelling_outside_the_vocabulary_stays_text(tmp_path, token):
     assert next(entry["role"] for entry in columns if "y" in entry["select"]) == "metadata"
 
 
-@pytest.mark.parametrize("token", ["na", "Nan", "NONE"])
+@pytest.mark.parametrize("token", ["NA", "nan", "None"])
 def test_text_column_keeps_its_labels_and_only_the_token_cell_is_missing(tmp_path, token):
     path = tmp_path / "labels.csv"
     path.write_text(f"id,x1,site,y\ns0,1,north,low\ns1,2,{token},high\ns2,3,south,{token}\ns3,4,north,low\n", encoding="utf-8")
@@ -78,6 +78,25 @@ def test_text_column_keeps_its_labels_and_only_the_token_cell_is_missing(tmp_pat
     assert site.isna().tolist() == [False, True, False, False]
     assert site.dropna().tolist() == ["north", "south", "north"]
     np.testing.assert_array_equal(np.isnan(block.y[:, 0]), [False, False, True, False])
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+def test_a_class_named_none_or_na_stays_a_class(tmp_path, suffix):
+    table = pd.DataFrame({"x1": np.arange(6.0), "y": ["none", "Na", "low"] * 2, "site": ["none", "s1", ""] * 2})
+    path = tmp_path / f"data.{suffix}"
+    if suffix == "csv":
+        table.to_csv(path, index=False)
+    else:
+        pytest.importorskip("openpyxl")
+        table.to_excel(path, index=False)
+    spec = {"sources": [{"id": "t", "input": str(path), "columns": {"features": ["x1"], "targets": "y", "metadata": ["site"]}}]}
+    if suffix == "csv":
+        spec["params"] = {"delimiter": ","}
+    block = nio.load(spec, target="assembled").blocks["train"]
+    y = block.y[:, 0]
+    assert not np.isnan(y).any() and len(set(y)) == 3
+    assert block.metadata["site"].isna().tolist() == [False, False, True] * 2
+    assert block.metadata["site"].dropna().tolist() == ["none", "s1"] * 2
 
 
 @pytest.mark.parametrize("token", ["na", "Nan", "NULL"])

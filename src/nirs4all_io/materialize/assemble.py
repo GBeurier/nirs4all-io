@@ -11,6 +11,7 @@ the same IR to ``dag-ml-data``.
 
 from __future__ import annotations
 
+import json
 import re
 import struct
 from collections import Counter
@@ -23,9 +24,11 @@ import pandas as pd
 
 from .. import strict_json
 from ..conventions.engine import get_stem
+from ..infer.identity import names_samples
 from ..spec.dataset_spec import AggregateSpec, ColumnRole, DatasetSpec, NaConfig, SourceSpec, VariationSpec
-from ..spec.enums import Cardinality, Coverage, MergeMode, NaPolicy, PartitionBy, Role, SourceKind, SpecError
+from ..spec.enums import Cardinality, Coverage, MergeMode, NaPolicy, PartitionBy, Role, SourceKind, SpecError, UnknownPolicy
 from ..spec.selectors import AutoSelector, RestSelector
+from .folds import Fold, FoldFile, _parse_json, parse_fold_file
 from .join import JoinError, _typed_key, concat_features, concat_samples, join_tables, merge_by_key
 from .loaders import (
     _COMMA_PAIR,
@@ -467,6 +470,27 @@ def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str]) -> dic
     return roles
 
 
+def _names_among_targets(source: SourceSpec, df: pd.DataFrame, roles: dict[str, str]) -> str | None:
+    """Make metadata of the columns that name samples in a file of targets whose columns have no declared roles.
+
+    A model would learn ``sample_id`` as one more target. An identifier with decimals is a reference value. The answer is
+    a warning.
+    """
+    if source.role is not Role.TARGETS or source.columns:
+        return None
+
+    def is_name(name: str) -> bool:
+        return names_samples(name) and not any(isinstance(cell, (float, np.floating)) and not float(cell).is_integer() for cell in df[name].dropna())
+
+    ids = [name for name in roles if is_name(name)]
+    targets = [name for name in roles if name not in ids]
+    if not ids or not targets:
+        return None
+    roles.update(dict.fromkeys(ids, Role.METADATA.value))
+    shown, every = (json.dumps(names, ensure_ascii=False, separators=(",", ":")) for names in (ids, targets))
+    return f"source '{source.id}': {shown} names samples and is metadata, not a target; to predict it, declare the columns of the source: {{\"targets\": [...]}}. Its targets are {every}"
+
+
 def _resolve_auto_selector(
     source_id: str,
     cr: ColumnRole,
@@ -522,7 +546,7 @@ def _resolve_auto_selector(
     raise SpecError(f"source '{source_id}': auto selector for role '{role.value}' requires explicit candidates")
 
 
-def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict], options: NumericStorageOptions) -> SourceTable:
+def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict], warnings: list[str], options: NumericStorageOptions) -> SourceTable:
     df, header_unit, signal, origins, source_dtypes, raw_text, decimal, text_tokens, row_counts, typed_cells, numeric_scope = _load_source_frame(source, spec, base_dir, audits)
     for column in df.columns:
         if column.startswith(_ROW_IDX_PREFIX):
@@ -541,6 +565,8 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
         derived = df[si.derive_from].astype(str)
         df[si.key] = derived.str.replace(si.derive_pattern, "", regex=True) if si.derive_pattern else derived
     roles = _split_roles(source, df, infer_dtypes(df))
+    if told := _names_among_targets(source, df, roles):
+        warnings.append(told)
     for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id):
         if isinstance(identity_column, str):
             roles.pop(identity_column, None)
@@ -748,7 +774,7 @@ def _partition_declared_keys(values: list[Any], float32: bool) -> set[tuple]:
     return keys
 
 
-def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path) -> dict[str, np.ndarray]:
+def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, warnings: list[str]) -> dict[str, np.ndarray]:
     """Return a {partition -> boolean row mask} for a single combined frame.
 
     Only deterministic-by-construction modes are supported (no shuffling at load
@@ -796,11 +822,16 @@ def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path) -
         train_mask, test_mask, val_mask, predict_mask = matches
         unknown_mask = ~np.logical_or.reduce(matches)
         if unknown_mask.any():
-            from ..spec.enums import UnknownPolicy
-
             if p.unknown_policy is UnknownPolicy.ERROR:
                 observed = sorted(set(col[unknown_mask & ~missing]))
                 raise SpecError(f"partitions: unknown values in '{p.column}': {observed}; missing rows: {int(missing.sum())}")
+            if p.train_values:  # without them, the other rows are the training rows by design
+                place = {UnknownPolicy.TRAIN: "are training rows", UnknownPolicy.TEST: "are test rows", UnknownPolicy.DROP: "leave the dataset"}[p.unknown_policy]
+                labels = Counter("an empty cell" if absent else repr(text) for text, absent in zip(converted[unknown_mask], missing[unknown_mask], strict=True))
+                shown = ", ".join(f"{label} ({labels[label]})" for label in sorted(labels)[:5]) + (", ..." if len(labels) > 5 else "")
+                warnings.append(
+                    f"partitions: {int(unknown_mask.sum())} of {n} rows have a value in '{p.column}' that no partition declares, and {place} (unknown_policy: {p.unknown_policy.value}): {shown}"
+                )
             if p.unknown_policy is UnknownPolicy.TRAIN:
                 train_mask = train_mask | unknown_mask
             elif p.unknown_policy is UnknownPolicy.TEST:
@@ -895,7 +926,8 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
     options = options or NumericStorageOptions()
     base_dir = Path(base_dir)
     audits: list[dict] = []
-    tables = {s.id: _build_source_table(s, spec, base_dir, audits, options) for s in spec.sources}
+    warnings: list[str] = []
+    tables = {s.id: _build_source_table(s, spec, base_dir, audits, warnings, options) for s in spec.sources}
 
     # group sources by partition; sources without a partition are single-partition ("train" unless split)
     partitions = sorted({t.partition for t in tables.values() if t.partition} - {None})
@@ -915,10 +947,13 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
             "group_id": spec.sample_index.group_id,
         },
         aggregate=spec.aggregate,
+        warnings=warnings,
     )
 
     combined_df: pd.DataFrame | None = None
     train_rows: list[int] | None = None
+    joined: pd.DataFrame | None = None
+    training: list[SourceTable] = []
     if partitions:
         if spec.partitions is not None and spec.partitions.by not in (None, PartitionBy.FILES):
             raise SpecError("partitions cannot be applied: the sources already declare their partition")
@@ -931,15 +966,18 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
                 assembled.warnings.append(f"{message}: its columns are not loaded")
         for part in partitions:
             part_tables = {sid: t for sid, t in tables.items() if t.partition == part or t.kind == SourceKind.LOOKUP.value}
-            assembled.blocks[part], _ = _assemble_block(part_tables, spec, audits, assembled.warnings, options)
+            assembled.blocks[part], frame = _assemble_block(part_tables, spec, audits, assembled.warnings, options)
+            if part == "train":
+                joined, training = frame, list(part_tables.values())
     else:
         block, combined_df = _assemble_block(dict(tables), spec, audits, assembled.warnings, options)
+        joined, training = combined_df, list(tables.values())
         if spec.partitions is None:
             assembled.blocks["train"] = block
             train_rows = list(range(len(combined_df)))
         else:
             # split on the FINAL (post-join) frame so masks line up with the assembled rows
-            for part, mask in _split_partition_mask(combined_df, spec, base_dir).items():
+            for part, mask in _split_partition_mask(combined_df, spec, base_dir, assembled.warnings).items():
                 assembled.blocks[part] = _slice_block(block, mask)
                 if part == "train":
                     train_rows = np.flatnonzero(mask).tolist()
@@ -949,7 +987,7 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
         assembled.warnings.append(f"repetition column '{spec.repetition}' is not in the metadata: repeated measurements are not grouped")
     _warn_names_with_spaces(assembled)
     _refuse_unknown_names(spec, assembled.blocks)
-    _attach_folds(spec, base_dir, assembled, combined_df, train_rows)
+    _attach_folds(spec, base_dir, assembled, training, joined, combined_df, train_rows)
     return assembled
 
 
@@ -1302,20 +1340,102 @@ def _slice_block(block: PartitionBlock, mask: np.ndarray) -> PartitionBlock:
     return out
 
 
-def _attach_folds(spec: DatasetSpec, base_dir: Path, assembled: AssembledDataset, combined_df: pd.DataFrame | None = None, train_rows: list[int] | None = None) -> None:
+def _identity_column(spec: DatasetSpec) -> str | None:
+    """The column that the specification declares as the name of each observation, else of each sample."""
+    return spec.sample_index.observation_id or (spec.sample_index.key if spec.sample_index.by.value == "id" and isinstance(spec.sample_index.key, str) else None)
+
+
+def _warn_lost_fold_rows(lost: list[Any], what: str, warnings: list[str]) -> None:
+    if lost:
+        shown = ", ".join(str(one) for one in lost[:5]) + (", ..." if len(lost) > 5 else "")
+        warnings.append(
+            f"folds: {len(lost)} {what} of the folds are no longer in the dataset, because of a missing value or without a match in another source, and leave the folds: {shown}"
+        )
+
+
+def _folds_of_samples(file: FoldFile, column: str, frame: pd.DataFrame, tables: list[SourceTable], warnings: list[str]) -> list[Fold]:
+    """Each name stands for all rows of its sample."""
+
+    def rows_of(table: pd.DataFrame) -> dict[Any, list[int]]:
+        rows: dict[Any, list[int]] = {}
+        for row, cell in enumerate(table[column] if column in table.columns else []):
+            if not isinstance(cell, (bool, np.bool_)) and not pd.isna(cell):
+                rows.setdefault(cell.strip() if isinstance(cell, str) else float(cell), []).append(row)
+        return rows
+
+    def find(rows: dict[Any, list[int]], name: str) -> list[int]:
+        try:
+            number = float(name)
+        except ValueError:
+            return rows.get(name, [])
+        return sorted({*rows.get(name, []), *rows.get(number, [])})
+
+    names = file.samples or []
+    known = rows_of(frame)
+    rows = [find(known, name) for name in names]
+    others = [rows_of(table.df) for table in tables]
+    absent = [name for name, found in zip(names, rows, strict=True) if not found]
+    lost = [name for name in absent if any(find(other, name) for other in others)]
+    unknown = [name for name in absent if name not in lost]
+    if unknown:
+        shown = ", ".join(unknown[:5]) + (", ..." if len(unknown) > 5 else "")
+        raise SpecError(
+            f"folds: the column '{file.column}' of the file names {len(unknown)} of {len(names)} samples that the column '{column}' of the dataset does not have: {shown}; "
+            "to give the numbers of the rows, counted from 0, name this column 'index'"
+        )
+    _warn_lost_fold_rows(lost, "samples", warnings)
+    return file.numbered(rows)
+
+
+def _folds_of_numbers(folds: list[Fold], frame: pd.DataFrame, tables: list[SourceTable], warnings: list[str]) -> list[Fold]:
+    """A number counts the rows of the first spectra as they were read: rows that left the dataset since do not move the next ones."""
+    spectra = next((table for table in tables if table.kind != SourceKind.LOOKUP.value and _has_role(table, "features")), None)
+    if spectra is None or any(type(index) is not int for fold in folds for side in fold for index in side):
+        return folds
+    numbers = [(row, int(number)) for row, number in enumerate(frame[_row_idx_col(spectra.source_id)]) if not pd.isna(number)]
+    rows = {number: row for row, number in numbers}
+    if len(rows) < len(numbers):
+        return folds  # a join repeats the rows of the spectra: a number is a row of the joined table
+    count = len(spectra.df)
+    lost: set[int] = set()
+
+    def kept(name: str, side: list[int]) -> list[int]:
+        for number in side:
+            if not 0 <= number < count:
+                raise SpecError(f"folds.{name}: index out of range for {count} rows")
+        lost.update(number for number in side if number not in rows)
+        return [rows[number] for number in side if number in rows]
+
+    found = [(kept("train", train), kept("val", val)) for train, val in folds]
+    _warn_lost_fold_rows(sorted(lost), "rows", warnings)
+    return found
+
+
+def _folds_of_file(spec: DatasetSpec, file: FoldFile, frame: pd.DataFrame, tables: list[SourceTable], warnings: list[str]) -> list[Fold]:
+    if file.samples is None or file.column is None:
+        return _folds_of_numbers(file.folds, frame, tables, warnings)
+    given, declared = file.column.lower(), _identity_column(spec)
+    column = declared if declared in frame.columns else next((name for name in frame.columns if name.lower() == given), None)
+    if column is None:
+        return _folds_of_numbers(file.by_row_number(), frame, tables, warnings)
+    return _folds_of_samples(file, column, frame, tables, warnings)
+
+
+def _attach_folds(
+    spec: DatasetSpec, base_dir: Path, assembled: AssembledDataset, tables: list[SourceTable], joined: pd.DataFrame | None, combined_df: pd.DataFrame | None = None, train_rows: list[int] | None = None
+) -> None:
+    """``joined`` is the table of the training rows, and ``combined_df`` the one of the rows of all partitions."""
     if spec.folds is None:
         return
-    if "train" not in assembled.blocks:
+    if "train" not in assembled.blocks or joined is None:
         raise SpecError("folds require a train block; only training rows may declare folds")
     train_block = assembled.blocks["train"]
-    n_rows = len(combined_df) if combined_df is not None else train_block.n_samples
+    n_rows = len(joined)
     training = list(train_rows or []) if combined_df is not None else list(range(n_rows))
     positions = {row: index for index, row in enumerate(training)}
-    from .folds import _parse_json, parse_fold_file
-
     raw: list[tuple[list[int], list[int]]] = []
     if spec.folds.inline:
-        raw = _parse_json(spec.folds.inline)
+        raw = _folds_of_numbers(_parse_json(spec.folds.inline), joined, tables, assembled.warnings)
     elif spec.folds.column:
         if combined_df is None:
             raise SpecError(f"folds.column='{spec.folds.column}' requires a single combined frame (it does not apply with explicit per-source partitions)")
@@ -1331,7 +1451,7 @@ def _attach_folds(spec: DatasetSpec, base_dir: Path, assembled: AssembledDataset
         if not raw:
             raise SpecError(f"folds.column='{spec.folds.column}' has no non-NaN values")
     elif spec.folds.file:
-        raw = parse_fold_file(base_dir / spec.folds.file, spec.folds.format.value)
+        raw = _folds_of_file(spec, parse_fold_file(base_dir / spec.folds.file, spec.folds.format.value), joined, tables, assembled.warnings)
 
     for train, validation in raw:
         for side, indices in (("train", train), ("val", validation)):
@@ -1346,9 +1466,7 @@ def _attach_folds(spec: DatasetSpec, base_dir: Path, assembled: AssembledDataset
         if set(train) & set(validation):
             raise SpecError("fold train and validation sides must be disjoint")
 
-    identity_column = spec.sample_index.observation_id or (
-        spec.sample_index.key if spec.sample_index.by.value == "id" and isinstance(spec.sample_index.key, str) else None
-    )
+    identity_column = _identity_column(spec)
     identity_frame = combined_df if combined_df is not None else train_block.metadata
     if identity_frame is not None and identity_column in identity_frame.columns:
         values = identity_frame[identity_column]

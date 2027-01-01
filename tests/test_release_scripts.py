@@ -170,7 +170,7 @@ node() {
 
 def test_formats_python_oracle_uses_a_minor_level_range() -> None:
     # Cross-repository owners are declared at minor granularity (docs/VERSIONING.md).
-    expected = "nirs4all-formats>=0.6,<0.7"
+    expected = "nirs4all-formats>=0.7,<0.8"
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["optional-dependencies"]["formats"] == [expected]
     assert expected in project["optional-dependencies"]["dev"]

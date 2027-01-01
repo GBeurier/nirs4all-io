@@ -26,7 +26,7 @@ use nirs4all_io_core::spec::SpecError;
 use serde_json::Value;
 
 use super::archive::is_archive;
-use super::folds::{parse_fold_file_with_budget, Fold};
+use super::folds::{parse_fold_file_with_budget, FoldFile};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
     decode_arrays, decode_workbook, is_array_path, is_parquet_path, is_spreadsheet_path,
@@ -342,7 +342,7 @@ fn gather_folds(
     spec: &DatasetSpec,
     base_dir: &Path,
     budget: &mut ReadBudget,
-) -> Result<Option<Vec<Fold>>, SpecError> {
+) -> Result<Option<FoldFile>, SpecError> {
     let Some(folds) = &spec.folds else {
         return Ok(None);
     };
@@ -399,7 +399,7 @@ pub(crate) fn assemble_with_budget_and_storage(
         spec,
         &sources,
         &indices,
-        folds.as_deref(),
+        folds.as_ref(),
         Some(budget.limits.tabular()),
         options,
     )
@@ -431,7 +431,7 @@ pub(crate) fn package_with_budget_and_storage(
         spec,
         &sources,
         &indices,
-        folds.as_deref(),
+        folds.as_ref(),
         Some(budget.limits.tabular()),
         options,
     )
@@ -467,12 +467,12 @@ pub(crate) fn assemble_with_budget(
 ) -> Result<AssembledDataset, SpecError> {
     let sources = gather_sources(spec, base_dir, budget, vec![])?;
     let index_lists = gather_index_lists(spec, base_dir, budget)?;
-    let fold_inline = gather_folds(spec, base_dir, budget)?;
+    let fold_file = gather_folds(spec, base_dir, budget)?;
     assemble_in_memory_with_tabular_limits(
         spec,
         &sources,
         &index_lists,
-        fold_inline.as_deref(),
+        fold_file.as_ref(),
         Some(budget.limits.tabular()),
     )
 }

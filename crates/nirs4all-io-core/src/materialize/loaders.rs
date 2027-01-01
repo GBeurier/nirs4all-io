@@ -129,19 +129,23 @@ pub fn effective_params(global: &LoadingParams, source: &LoadingParams) -> Loadi
     }
 }
 
-/// Missing-value vocabulary: pandas' `keep_default_na=True` default set ∪ io's
-/// `_NA_VALUES`, in lowercase. Cells match it without regard to ASCII case, so
-/// `NA`, `na`, `NaN`, `Nan` and `NULL` all spell a missing value.
-const NA_TOKENS: [&str; 15] = [
-    "", "#n/a", "#n/a n/a", "#na", "-1.#ind", "-1.#qnan", "-nan", "1.#ind", "1.#qnan", "<na>",
-    "n/a", "na", "nan", "none", "null",
+/// The words that pandas reads as a missing value by default.
+const NA_TOKENS: [&str; 19] = [
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
+    "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
 ];
 
-/// Whether an untrimmed cell spells a missing value, ignoring ASCII case.
+/// Whether an untrimmed cell of a column of numbers spells a missing value, in any ASCII case:
+/// `na` or `Nan` is no number.
 pub(crate) fn is_na(cell: &str) -> bool {
     NA_TOKENS
         .iter()
         .any(|token| token.eq_ignore_ascii_case(cell))
+}
+
+/// The same in a column of texts, where `none` or `Na` can be a label: only the words of pandas.
+pub(crate) fn is_na_text(cell: &str) -> bool {
+    NA_TOKENS.contains(&cell)
 }
 
 /// The cells one source reads as missing: an empty cell, the vocabulary above
@@ -168,8 +172,17 @@ impl MissingMarkers {
     }
 
     fn matches_text(&self, cell: &str, decimal: char) -> bool {
+        (!self.without_defaults && is_na(cell)) || self.is_declared(cell, decimal)
+    }
+
+    /// A cell of a column that has other texts than numbers, see [`is_na_text`].
+    fn matches_label(&self, cell: &str, decimal: char) -> bool {
+        (!self.without_defaults && is_na_text(cell)) || self.is_declared(cell, decimal)
+    }
+
+    /// An empty cell, or one of `na_values`.
+    fn is_declared(&self, cell: &str, decimal: char) -> bool {
         cell.is_empty()
-            || (!self.without_defaults && is_na(cell))
             || self.tokens.iter().any(|token| token == cell)
             || (!self.numbers.is_empty()
                 && parse_float(&super::frame::numeric_view(cell, decimal))
@@ -343,7 +356,7 @@ fn infer_column(name: &str, raw: &[String], decimal: char, missing: &MissingMark
             values: raw
                 .iter()
                 .map(|c| {
-                    if is_na(c) {
+                    if missing.matches_label(c, decimal) {
                         Cell::Na
                     } else {
                         Cell::Str(c.clone())
@@ -573,22 +586,31 @@ pub fn apply_na_policy(frame: &Frame, na: &NaConfig) -> Result<Frame, SpecError>
     }
 }
 
-/// pandas `mangle_dupe_cols`: `a, a.1, a.2`; stringify + pad to `ncols`.
-fn mangle_dupes(header: &[String], ncols: usize) -> Vec<String> {
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut out = Vec::with_capacity(ncols);
-    for j in 0..ncols {
-        let base = header.get(j).cloned().unwrap_or_else(|| j.to_string());
+/// Name `ncols` columns. A second wavelength `1000` is `1000#1`, a second point at 1000, as the
+/// readers of vendor files name it; another repeated name is numbered as pandas does (`a`,
+/// `a.1`). Neither takes a name that the header has.
+pub(crate) fn unique_names(header: &[String], ncols: usize) -> Vec<String> {
+    let base = |j: usize| header.get(j).cloned().unwrap_or_else(|| j.to_string());
+    let given: HashSet<String> = (0..ncols).map(base).collect();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let name = |j| {
+        let base = base(j);
         let count = seen.entry(base.clone()).or_insert(0);
-        let name = if *count == 0 {
-            base.clone()
-        } else {
-            format!("{base}.{count}")
-        };
-        *count += 1;
-        out.push(name);
-    }
-    out
+        if *count == 0 {
+            *count = 1;
+            return base;
+        }
+        let number = parse_float(&base.replace(',', "."));
+        let mark = if number.is_some() { '#' } else { '.' };
+        loop {
+            let name = format!("{base}{mark}{count}");
+            *count += 1;
+            if !given.contains(&name) {
+                return name;
+            }
+        }
+    };
+    (0..ncols).map(name).collect()
 }
 
 /// IO-owned spreadsheet values. Integer tokens retain physical numeric origin
@@ -644,8 +666,12 @@ fn sheet_cell_text(cell: &SheetCell) -> String {
     }
 }
 
-fn project_sheet_cell(cell: SheetCell, missing: &MissingMarkers) -> (Cell, bool) {
+/// `labels` says that the column has other texts than numbers.
+fn project_sheet_cell(cell: SheetCell, missing: &MissingMarkers, labels: bool) -> (Cell, bool) {
     match cell {
+        SheetCell::Cell(Cell::Str(text)) if labels && !missing.matches_label(&text, '.') => {
+            (Cell::Str(text), false)
+        }
         SheetCell::Cell(Cell::Str(text)) if missing.matches_text(&text, '.') => (Cell::Na, false),
         SheetCell::IntegerLexeme(token)
             if parse_float(&token).is_some_and(|value| missing.matches_number(value)) =>
@@ -802,7 +828,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
     } else {
         (0..ncols).map(|j| j.to_string()).collect()
     };
-    let columns: Vec<Column> = mangle_dupes(&header, ncols)
+    let columns: Vec<Column> = unique_names(&header, ncols)
         .iter()
         .enumerate()
         .map(|(j, name)| {
@@ -812,6 +838,13 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
                     Some(SheetCell::Cell(Cell::Str(_)))
                 )
             });
+            let labels = data.iter().any(|record| {
+                let cell = record.get(j).cloned().map(Into::into);
+                matches!(cell, Some(SheetCell::Cell(Cell::Str(text)))
+                    if !missing.matches_text(&text, '.')
+                        && sheet_bool_word(&text).is_none()
+                        && parse_float(&super::frame::numeric_view(&text, decimal)).is_none())
+            });
             let projected: Vec<(Cell, bool)> = data
                 .iter()
                 .map(|record| {
@@ -819,7 +852,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
                         .get(j)
                         .cloned()
                         .map(Into::into)
-                        .map(|cell| project_sheet_cell(cell, &missing))
+                        .map(|cell| project_sheet_cell(cell, &missing, labels))
                         .unwrap_or((Cell::Na, false))
                 })
                 .collect();
@@ -1544,7 +1577,7 @@ pub(crate) fn read_table_bytes_for_keys(
     } else {
         ((0..ncols).map(|i| i.to_string()).collect(), 0)
     };
-    let names = mangle_dupes(&header, ncols);
+    let names = unique_names(&header, ncols);
 
     let columns: Vec<Column> = names
         .iter()
@@ -2085,6 +2118,46 @@ mod residual_arity_tests {
 #[cfg(test)]
 mod delimiter_resolution_tests {
     use super::*;
+
+    #[test]
+    fn a_repeated_header_takes_no_name_that_the_table_has() {
+        let named = |header: &str| {
+            let header: Vec<String> = header.split(';').map(String::from).collect();
+            unique_names(&header, header.len()).join(";")
+        };
+        for (header, expected) in [
+            ("1000;1000;1000.1", "1000;1000#1;1000.1"),
+            ("1000;1000.1;1000;1000", "1000;1000.1;1000#1;1000#2"),
+            ("1000,5;1000,5;1004", "1000,5;1000,5#1;1004"),
+            ("a;a;a.1;a", "a;a.2;a.1;a.3"),
+            ("a;b;a", "a;b;a.1"),
+        ] {
+            assert_eq!(named(header), expected);
+        }
+    }
+
+    #[test]
+    fn a_word_such_as_none_is_a_label_beside_other_texts() {
+        let column = |cells: &str| {
+            let raw: Vec<String> = cells.split(';').map(String::from).collect();
+            infer_column("x", &raw, '.', &MissingMarkers::default())
+        };
+        let text = |cell: &str| Cell::Str(cell.into());
+        let labels = column("none;low;Na;NA;None;");
+        let expected = [
+            text("none"),
+            text("low"),
+            text("Na"),
+            Cell::Na,
+            Cell::Na,
+            Cell::Na,
+        ];
+        assert_eq!(labels.values, expected);
+        // Beside numbers they are missing values.
+        let numbers = column("none;1.5;Na;NAN");
+        assert!(numbers.is_numeric_dtype());
+        assert_eq!(numbers.values[1], Cell::Float(1.5));
+    }
 
     #[test]
     fn narrow_rule_retains_quotes_defaults_and_ambiguity() {

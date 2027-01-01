@@ -3,7 +3,7 @@
 //!
 //! The pure parser (`parse_fold_str`) moved into `nirs4all-io-core`. This module
 //! keeps only the IO side: existence check, read, and extension→format inference,
-//! then delegates to the shared core parser. `Fold` is re-exported.
+//! then delegates to the shared core parser. The types of the folds are re-exported.
 
 use std::path::Path;
 
@@ -11,7 +11,7 @@ use super::limits::{LoadLimits, ReadBudget};
 use nirs4all_io_core::materialize::folds::parse_fold_str;
 use nirs4all_io_core::spec::SpecError;
 
-pub use nirs4all_io_core::materialize::folds::Fold;
+pub use nirs4all_io_core::materialize::folds::{Fold, FoldFile, FoldSamples};
 
 /// Format of a fold file by its extension, or `None` for another kind of file.
 pub fn fold_file_format(path: &Path) -> Option<&'static str> {
@@ -25,7 +25,7 @@ pub fn fold_file_format(path: &Path) -> Option<&'static str> {
 }
 
 /// Parse a fold file (`fmt` `"auto"` infers from the extension).
-pub fn parse_fold_file(path: &Path, fmt: &str) -> Result<Vec<Fold>, SpecError> {
+pub fn parse_fold_file(path: &Path, fmt: &str) -> Result<FoldFile, SpecError> {
     parse_fold_file_with_budget(path, fmt, &mut ReadBudget::new(LoadLimits::default())?)
 }
 
@@ -33,7 +33,7 @@ pub(crate) fn parse_fold_file_with_budget(
     path: &Path,
     fmt: &str,
     budget: &mut ReadBudget,
-) -> Result<Vec<Fold>, SpecError> {
+) -> Result<FoldFile, SpecError> {
     if !budget.supplied.contains_key(path) && !path.exists() {
         return Err(SpecError::new(format!(
             "fold file not found: {}",
@@ -74,7 +74,7 @@ mod tests {
         // cookbook test_folds_file_case: fold_0,fold_1 with train ids per column.
         let tmp = tempfile::tempdir().unwrap();
         let p = write(tmp.path(), "folds.csv", "fold_0,fold_1\n0,2\n1,3\n,4\n,5\n");
-        let folds = parse_fold_file(&p, "csv").unwrap();
+        let folds = parse_fold_file(&p, "csv").unwrap().folds;
         assert_eq!(folds.len(), 2);
         assert_eq!(folds[0], (vec![0, 1], vec![2, 3, 4, 5]));
         assert_eq!(folds[1], (vec![2, 3, 4, 5], vec![0, 1]));
@@ -84,7 +84,7 @@ mod tests {
     fn json_train_val() {
         let tmp = tempfile::tempdir().unwrap();
         let p = write(tmp.path(), "f.json", r#"[{"train":[0,1,2,3],"val":[4,5]}]"#);
-        let folds = parse_fold_file(&p, "auto").unwrap();
+        let folds = parse_fold_file(&p, "auto").unwrap().folds;
         assert_eq!(folds, vec![(vec![0, 1, 2, 3], vec![4, 5])]);
     }
 
@@ -115,7 +115,7 @@ mod tests {
     fn txt_alternating() {
         let tmp = tempfile::tempdir().unwrap();
         let p = write(tmp.path(), "f.txt", "0,1,2\n3,4\n");
-        let folds = parse_fold_file(&p, "txt").unwrap();
+        let folds = parse_fold_file(&p, "txt").unwrap().folds;
         assert_eq!(folds, vec![(vec![0, 1, 2], vec![3, 4])]);
     }
 }

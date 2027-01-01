@@ -30,7 +30,7 @@ pub use assemble::{
     read_metadata, AssembledDataset, FoldProvenance, IdentityProvenance, InMemorySource,
     PartitionBlock, SourcePayload, ASSEMBLED_DATASET_VERSION,
 };
-pub use folds::{parse_fold_str, Fold};
+pub use folds::{parse_fold_str, Fold, FoldFile, FoldSamples};
 pub use frame::{Cell, Column, Frame, Matrix};
 pub use join::{concat_features, concat_samples, join_tables, merge_by_key, JoinAudit};
 pub use loaders::{

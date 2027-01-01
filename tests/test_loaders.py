@@ -317,3 +317,17 @@ def test_a_null_header_declares_a_file_without_one():
     assert LoadingParams.from_dict({"format": {"header": None}}).has_header is False
     assert LoadingParams.from_dict({"has_header": None}).has_header is None
     assert LoadingParams.from_dict({"has_header": True, "header": None}).has_header is True
+
+
+@pytest.mark.parametrize("suffix", ["csv", "xlsx"])
+def test_a_repeated_wavelength_is_a_second_point_and_takes_no_name_of_the_header(tmp_path, suffix):
+    path = tmp_path / f"repeated.{suffix}"
+    header, row = [1000, 1000, 1000.1, "site", "site"], [1.0, 2.0, 3.0, 4.0, 5.0]
+    if suffix == "csv":
+        path.write_text(";".join(map(str, header)) + "\n" + ";".join(map(str, row)) + "\n", encoding="utf-8")
+    else:
+        pytest.importorskip("openpyxl")
+        pd.DataFrame([header, row]).to_excel(path, index=False, header=False)
+    table = read_table(path, LoadingParams())
+    assert list(table.df.columns) == ["1000", "1000#1", "1000.1", "site", "site.1"]
+    assert table.df.iloc[0].tolist() == row

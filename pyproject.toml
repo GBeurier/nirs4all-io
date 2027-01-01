@@ -40,7 +40,7 @@ parquet = ["pyarrow>=14.0.0"]
 excel = ["openpyxl>=3.1.0"]
 # Vendor spectroscopy files (OPUS/JCAMP/ASD/...) are read through the
 # separately published reader library.
-formats = ["nirs4all-formats>=0.6,<0.7"]
+formats = ["nirs4all-formats>=0.7,<0.8"]
 all = ["nirs4all-io-oracle[parquet,excel,formats,dagml]"]
 dev = [
     "pytest>=7.4",
@@ -53,7 +53,7 @@ dev = [
     "h5py>=3.8.0",
     # Dev/test-only parity oracle (read-only); MUST NOT be a runtime dependency.
     "nirs4all",
-    "nirs4all-formats>=0.6,<0.7",
+    "nirs4all-formats>=0.7,<0.8",
 ]
 
 [project.urls]

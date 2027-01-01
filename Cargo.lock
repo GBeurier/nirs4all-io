@@ -209,6 +209,12 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+
+[[package]]
+name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
@@ -661,7 +667,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1101,10 +1107,11 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cce8b70f7c0124289bd284ce3a8e263732bf24d08711d93df183144d4716b677"
+checksum = "a85ad9044dead3bcd7a53d423d15548afea0ed68bee3bf25e40937e2ced2e6ee"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "cfb",
  "flate2",
@@ -1119,9 +1126,9 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-formats-core"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d147d25d07dfea301405e78ba9b403ffdd9f9e25cd7a899ed42f19bfbc7dabd"
+checksum = "85a5f149fe5d27932ad9d9fe8174011af561a51e5624eb34fb94f41987f11224"
 dependencies = [
  "serde",
  "serde_json",
@@ -1148,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1177,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-capi"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "cbindgen",
  "nirs4all-io",
@@ -1186,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-cli"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1196,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-core"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "csv",
  "indexmap",
@@ -1213,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "nirs4all-io-dagml"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1324,7 +1331,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "arrow-select",
- "base64",
+ "base64 0.23.1",
  "bytes",
  "chrono",
  "half",
@@ -1550,7 +1557,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1753,7 +1760,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2012,7 +2019,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

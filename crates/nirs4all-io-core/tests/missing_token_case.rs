@@ -1,8 +1,9 @@
-//! Missing-value tokens match without regard to ASCII case, in every role.
+//! Missing-value words match without regard to ASCII case in a column of numbers, in every role.
 //!
-//! One vocabulary (pandas' default set plus `NA`, `N/A` and the empty cell)
-//! serves inspection, inference and materialization: `na`, `Nan` or `NULL` in an
-//! otherwise numeric column is a missing value and the column stays numeric.
+//! One vocabulary (the words that pandas reads as missing) serves inspection, inference and
+//! materialization: `na`, `Nan` or `NULL` in an otherwise numeric column is a missing value and
+//! the column stays numeric. Among texts only the spellings of pandas are missing: `none` or `Na`
+//! can be a class.
 use nirs4all_io_core::infer::memory::{
     describe_tables, infer_named_bytes, DescribeOptions, NamedBytes,
 };
@@ -172,9 +173,7 @@ fn spellings_outside_the_vocabulary_stay_text() {
 
 #[test]
 fn a_text_column_keeps_its_labels_and_only_the_token_cell_is_missing() {
-    // The ambiguity: `na` among genuine text labels is a missing cell, never a
-    // label, and it does not change the column's text type.
-    for token in ["na", "Nan", "NONE"] {
+    for token in ["NA", "nan", "None", "null"] {
         let text = format!(
             "id,x1,site,y\ns0,1,north,low\ns1,2,{token},high\ns2,3,south,{token}\ns3,4,north,low\n"
         );
@@ -200,6 +199,28 @@ fn a_text_column_keeps_its_labels_and_only_the_token_cell_is_missing() {
         assert!(!classes.to_string().contains(token), "{token}: {classes}");
         assert!(block.y.as_ref().unwrap().data[2].is_nan(), "{token}");
     }
+}
+
+#[test]
+fn a_class_named_none_or_na_stays_a_class() {
+    let class = ["none", "Na", "low"];
+    let mut text = String::from("x1,y\n");
+    for row in 0..12 {
+        text.push_str(&format!("{row},{}\n", class[row % 3]));
+    }
+    let spec = json!({"sources": [{"id": "t", "input": "data.csv", "columns": {
+        "features": ["x1"], "targets": "y"}}], "params": {"delimiter": ","}});
+    let spec = DatasetSpec::from_value(&spec).unwrap();
+    let sources = [InMemorySource {
+        name: "data.csv".into(),
+        payload: SourcePayload::Bytes(text.clone().into_bytes()),
+    }];
+    let data = assemble_in_memory(&spec, &sources, &HashMap::new(), None).unwrap();
+    let y = data.blocks["train"].y.as_ref().unwrap();
+    assert!(y.data.iter().all(|value| value.is_finite()));
+    let classes = y.data.iter().map(|value| value.to_bits());
+    assert_eq!(classes.collect::<std::collections::BTreeSet<_>>().len(), 3);
+    assert_eq!(described_dtype(&text, "y"), "string");
 }
 
 #[test]

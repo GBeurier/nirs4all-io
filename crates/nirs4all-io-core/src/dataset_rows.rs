@@ -634,6 +634,48 @@ impl DatasetRows {
         })
     }
 
+    /// What a user reads whose column of sample names misses some: every row then has a number.
+    fn rows_without_a_name(&self, measured: usize) -> Option<String> {
+        let column = self.sample_name_column()?;
+        let cells = self.metadata.get(column)?.as_array()?.iter().take(measured);
+        let names = cells.map(metadata_text).collect::<Vec<_>>();
+        let named = names
+            .iter()
+            .flatten()
+            .filter(|name| !name.trim().is_empty());
+        let missing = names.len() - named.clone().count();
+        let one_each = named.collect::<BTreeSet<_>>().len() == names.len() - missing;
+        (0 < missing && missing < names.len() && one_each).then(|| {
+            format!(
+                "{missing} of {} rows have no name in {} (an empty cell, or `nan`), so the rows have the numbers s0, s1, … and not the other names. Name each row to keep the names.",
+                names.len(),
+                py_repr_str(column)
+            )
+        })
+    }
+
+    /// What a user reads whose training rows share names in a column such as `Sample_ID` or `ID`,
+    /// when nothing says what these names are: the folds do not read the column.
+    fn undeclared_scans(&self, partitions: &[String]) -> Option<String> {
+        let known = [self.group_column(), self.sample_name_column()];
+        for (column, cells) in &self.metadata {
+            if !crate::infer::identity::names_samples(column) || known.contains(&Some(column)) {
+                continue;
+            }
+            let rows = cells.as_array()?.iter().zip(partitions);
+            let rows = rows.filter(|(cell, part)| !cell.is_null() && *part == "train");
+            let mut scans = BTreeMap::<String, usize>::new();
+            for (cell, _) in rows {
+                *scans.entry(py_str_scalar(cell)).or_default() += 1;
+            }
+            let repeated = scans.values().filter(|count| **count > 1).count();
+            if repeated > 0 && scans.len() > 1 {
+                return Some(format!("{repeated} of {} names of the column {shown} are on several training rows, and nothing says what this column is: the folds can put rows of one name in the training part and in the validation part, and the score is then too good if they are scans of one sample. Write `repetition` with {shown} if they are, or as false if they are not.", scans.len(), shown = py_repr_str(column)));
+            }
+        }
+        None
+    }
+
     /// The `sample_id` column when it names specimens, which can have several scans, and not
     /// rows. The rows without metadata say nothing.
     pub fn specimen_column(&self) -> Option<&String> {
@@ -1077,6 +1119,12 @@ impl DatasetRows {
         if let (None, Some(name)) = (&repetition, self.sample_name_column()) {
             let cells = column(&self.metadata, name)?;
             warnings.extend(shared_names(cells, name, &partitions));
+        }
+        if numbered && repetition.is_none() {
+            warnings.extend(self.rows_without_a_name(measured));
+        }
+        if repetition.is_none() && !matches!(self.repetition, Some(Declared::Refused)) {
+            warnings.extend(self.undeclared_scans(&partitions));
         }
         let saved = self.origin_ids.is_some();
         warnings.extend(self.label_rows(measured, &ids)?);

@@ -94,7 +94,8 @@ def _partition_label_spec(path, **partitions):
 def test_partition_labels_csv_missing_spellings_never_match_a_declared_nan_label(tmp_path, policy):
     path = tmp_path / "missing-labels.csv"
     path.write_text('x;y;set;row\n1;101;cal;r0\n2;102;NAN;r1\n3;103;;r2\n4;104;NA;r3\n5;105;none;r4\n6;106;val;r5\n7;107;"nan";r6\n', encoding="utf-8")
-    # NAN, the empty cell, NA, none and quoted "nan" are all decoded as missing: none matches the declared "nan" label
+    # The empty cell, NA and "nan" are missing, and match no label. NAN is a text, which matches the
+    # declared "nan" in any case. No partition declares the text "none".
     options = {"train_values": ["cal"], "test_values": ["nan", "val"]}
     if policy is not None:
         options["unknown_policy"] = policy
@@ -103,9 +104,9 @@ def test_partition_labels_csv_missing_spellings_never_match_a_declared_nan_label
         with pytest.raises(ValueError, match="set"):
             nio.load(spec, target="dataset_package")
         return
-    expected = {"train": ["r0"], "test": ["r5"]}
+    expected = {"train": ["r0"], "test": ["r1", "r5"]}
     if policy is None or policy == "train":
-        expected["train"] += ["r1", "r2", "r3", "r4", "r6"]
+        expected["train"] += ["r2", "r3", "r4", "r6"]
     elif policy == "test":
         expected["test"] = ["r1", "r2", "r3", "r4", "r5", "r6"]
     assembled = nio.load(spec, target="dataset_package").to_assembled()

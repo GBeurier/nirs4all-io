@@ -81,7 +81,7 @@ pub fn package_in_memory_with_storage_and_tabular_limits(
     spec: &crate::spec::DatasetSpec,
     sources: &[super::assemble::InMemorySource],
     index_lists: &std::collections::HashMap<String, Vec<i64>>,
-    fold_inline: Option<&[super::folds::Fold]>,
+    fold_file: Option<&super::folds::FoldFile>,
     limits: Option<super::loaders::TabularReadLimits>,
     options: &NumericStorageOptions,
 ) -> Result<DatasetPackage, crate::spec::SpecError> {
@@ -89,7 +89,7 @@ pub fn package_in_memory_with_storage_and_tabular_limits(
         spec,
         sources,
         index_lists,
-        fold_inline,
+        fold_file,
         limits,
         options,
     )?;

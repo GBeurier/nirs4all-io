@@ -156,16 +156,33 @@ fn fold_file_format(path: PathBuf) -> Option<&'static str> {
     materialize::fold_file_format(&path)
 }
 
-/// Read the `(train, validation)` row numbers of a CSV, JSON, YAML or TXT fold file.
+/// Read the `(train, validation)` row numbers of a CSV, JSON, YAML or TXT fold file, or the names
+/// of the samples when the file has them.
 #[pyfunction]
-fn parse_fold_file(path: PathBuf, format: &str) -> PyResult<Vec<materialize::Fold>> {
+fn parse_fold_file(py: Python<'_>, path: PathBuf, format: &str) -> PyResult<Py<PyAny>> {
     if !path.exists() {
         return Err(PyFileNotFoundError::new_err(format!(
             "Fold file not found: {}",
             path.display()
         )));
     }
-    materialize::parse_fold_file(&path, format).map_err(|e| PyValueError::new_err(e.message))
+    let file = materialize::parse_fold_file(&path, format)
+        .map_err(|e| PyValueError::new_err(e.message))?;
+    let Some(samples) = &file.samples else {
+        return Ok(file.folds.into_pyobject(py)?.into_any().unbind());
+    };
+    let named = |side: &[i64]| {
+        let names = side
+            .iter()
+            .map(|place| samples.names[*place as usize].as_str());
+        names.collect::<Vec<_>>()
+    };
+    let folds = file
+        .folds
+        .iter()
+        .map(|(train, held)| (named(train), named(held)));
+    let folds = folds.collect::<Vec<_>>();
+    Ok(folds.into_pyobject(py)?.into_any().unbind())
 }
 
 /// Read a JSON or YAML dataset without changing the outer envelope.

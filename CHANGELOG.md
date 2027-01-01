@@ -1,5 +1,33 @@
 # Changelog
 
+## [Unreleased]
+
+Recheck the runs that used a fold file with a `sample_id` column, fold numbers after rows were
+removed, a target file with an identifier, or a class named `none` or `Na`.
+
+### Changed
+
+- In a fold file, the column `sample_id`, `id` or `sample` names the samples of the dataset. It was
+  read as row numbers, so a dataset with the samples `1` to `n` was cut one row too far. Use the
+  column `index` for row numbers. An unknown name is refused.
+- A fold number counts the rows of the features file. It counted the rows left after the removal of
+  those with a missing value, so each fold after such a row held the wrong samples.
+- A column that names samples, such as `sample_id`, in a target file without declared columns is
+  metadata, with a warning. It was one more target, and the reported score could be its own.
+- Among other texts, `none`, `Na` or `na` are labels again. Since 0.7 they were missing cells, and the rows
+  of such a class left the training. In a column of numbers they are still missing.
+- A repeated wavelength is `1000#1` in every reader. It was `1000.1`, another wavelength.
+- Rust: `parse_fold_file` and `parse_fold_str` return a `FoldFile`, with the names of the samples
+  when the file has them. Python: `parse_fold_file` gives these names.
+- IO requires Formats 0.7.
+
+### Added
+
+- Parquet: dates, timestamps and categories are read.
+- Warnings give the number of rows whose partition label is not declared, the samples that leave the
+  folds, and the names that several training rows share when `repetition` is not declared.
+- A warning says when some rows have no sample name, because every row then has a number in place of its name.
+
 ## [0.8.1] - 2026-12-31
 
 - Multimodal cohorts accept `cube_hwb` hyperspectral cubes, `variant_matrix` int8 marker calls, `dosage_matrix` float32 dosages and `text_raw` Unicode strings. These representations preserve sample alignment and describe their own axes. Cube band coordinates, when supplied, must be strictly monotonic.

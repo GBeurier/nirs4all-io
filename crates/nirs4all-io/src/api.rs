@@ -717,7 +717,7 @@ pub fn load_role_tagged_assembled_with_limits(
         });
     }
 
-    let fold_inline = if let Some(folds) = &spec.folds {
+    let fold_file = if let Some(folds) = &spec.folds {
         if let Some(raw) = folds.file.as_deref().filter(|path| !path.is_empty()) {
             let bytes = reader.read(raw, "folds.file")?;
             let text =
@@ -737,7 +737,7 @@ pub fn load_role_tagged_assembled_with_limits(
         &spec,
         &sources,
         &HashMap::new(),
-        fold_inline.as_deref(),
+        fold_file.as_ref(),
         Some(limits.tabular()),
     )
 }

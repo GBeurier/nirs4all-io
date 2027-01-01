@@ -292,8 +292,10 @@ def detect_target_task(y: Any) -> tuple[str, float]:
     return _native_detect_target_task(cells)
 
 
-def parse_fold_file(path: str | os.PathLike[str], format: str = "auto") -> list[tuple[list[int], list[int]]]:
-    """Read the ``(train, validation)`` row numbers of each fold of a file.
+def parse_fold_file(path: str | os.PathLike[str], format: str = "auto") -> list[tuple[list[int], list[int]]] | list[tuple[list[str], list[str]]]:
+    """Read the ``(train, validation)`` rows of each fold of a file.
+
+    A CSV file with a column ``sample_id``, ``id`` or ``sample`` gives the names of the samples, as text. Any other file gives row numbers.
 
     Args:
         path: A CSV, JSON, YAML or TXT file.

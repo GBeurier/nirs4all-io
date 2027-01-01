@@ -3,8 +3,12 @@
 
 use std::sync::Arc;
 
-use arrow_array::{ArrayRef, Date32Array, Float64Array, Int64Array, RecordBatch};
-use arrow_schema::{DataType, Field, Schema};
+use arrow_array::types::Int32Type;
+use arrow_array::{
+    Array, ArrayRef, Date32Array, DictionaryArray, Float64Array, Int64Array, RecordBatch,
+    Time32SecondArray, TimestampMicrosecondArray,
+};
+use arrow_schema::{DataType, Field, Schema, TimeUnit};
 use nirs4all_io::core::spec::{normalize_to_spec_dict, DatasetSpec};
 use nirs4all_io::materialize::assemble;
 use parquet::arrow::arrow_writer::ArrowWriter;
@@ -64,13 +68,17 @@ fn parquet_assemble_skips_unsupported_unselected_column() {
     let path = dir.path().join("scan.parquet");
     let schema = Arc::new(Schema::new(vec![
         Field::new("1000", DataType::Float64, false),
-        Field::new("unsupported_date", DataType::Date32, false),
+        Field::new(
+            "unsupported_time",
+            DataType::Time32(TimeUnit::Second),
+            false,
+        ),
     ]));
     let batch = RecordBatch::try_new(
         schema,
         vec![
             Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
-            Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef,
+            Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef,
         ],
     )
     .unwrap();
@@ -100,14 +108,14 @@ fn parquet_assemble_shared_file_with_different_selected_columns() {
     let schema = Arc::new(Schema::new(vec![
         Field::new("1000", DataType::Float64, false),
         Field::new("1005", DataType::Float64, false),
-        Field::new("unused_date", DataType::Date32, false),
+        Field::new("unused_time", DataType::Time32(TimeUnit::Second), false),
     ]));
     let batch = RecordBatch::try_new(
         schema,
         vec![
             Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
             Arc::new(Float64Array::from(vec![10.0, 20.0])) as ArrayRef,
-            Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef,
+            Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef,
         ],
     )
     .unwrap();
@@ -148,7 +156,7 @@ fn parquet_projection_union_includes_source_and_variation_columns() {
         Field::new("1005", DataType::Float64, false),
         Field::new("snv1000", DataType::Float64, false),
         Field::new("snv1005", DataType::Float64, false),
-        Field::new("unused_date", DataType::Date32, false),
+        Field::new("unused_time", DataType::Time32(TimeUnit::Second), false),
     ]));
     let batch = RecordBatch::try_new(
         schema,
@@ -157,7 +165,7 @@ fn parquet_projection_union_includes_source_and_variation_columns() {
             Arc::new(Float64Array::from(vec![10.0, 20.0])) as ArrayRef,
             Arc::new(Float64Array::from(vec![0.1, 0.2])) as ArrayRef,
             Arc::new(Float64Array::from(vec![0.3, 0.4])) as ArrayRef,
-            Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef,
+            Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef,
         ],
     )
     .unwrap();
@@ -194,13 +202,13 @@ fn parquet_projection_falls_back_to_all_columns_when_any_use_is_unprojected() {
     let path = dir.path().join("scan.parquet");
     let schema = Arc::new(Schema::new(vec![
         Field::new("1000", DataType::Float64, false),
-        Field::new("unused_date", DataType::Date32, false),
+        Field::new("unused_time", DataType::Time32(TimeUnit::Second), false),
     ]));
     let batch = RecordBatch::try_new(
         schema,
         vec![
             Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
-            Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef,
+            Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef,
         ],
     )
     .unwrap();
@@ -227,7 +235,7 @@ fn parquet_projection_falls_back_to_all_columns_when_any_use_is_unprojected() {
 
     assert!(
         err.message
-            .contains("parquet column 'unused_date' has unsupported type Date32"),
+            .contains("parquet column 'unused_time' has unsupported type Time32"),
         "{}",
         err.message
     );
@@ -239,13 +247,13 @@ fn parquet_projection_honors_global_columns_and_null_override() {
     let path = dir.path().join("scan.parquet");
     let schema = Arc::new(Schema::new(vec![
         Field::new("1000", DataType::Float64, false),
-        Field::new("unused_date", DataType::Date32, false),
+        Field::new("unused_time", DataType::Time32(TimeUnit::Second), false),
     ]));
     let batch = RecordBatch::try_new(
         schema,
         vec![
             Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
-            Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef,
+            Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef,
         ],
     )
     .unwrap();
@@ -279,7 +287,7 @@ fn parquet_projection_honors_global_columns_and_null_override() {
     let err = assemble(&fallback, dir.path()).expect_err("source null columns forces full read");
     assert!(
         err.message
-            .contains("parquet column 'unused_date' has unsupported type Date32"),
+            .contains("parquet column 'unused_time' has unsupported type Time32"),
         "{}",
         err.message
     );
@@ -834,4 +842,69 @@ fn parquet_targets_of_several_numeric_types_are_read_as_float64() {
     let targets = &assembled.blocks["train"].y.as_ref().unwrap().data;
     assert_eq!((targets[0], targets[1], targets[3]), (3.0, 11.5, 12.5));
     assert!(targets[2].is_nan());
+}
+
+/// Pandas writes `category` and `datetime64` columns in this form.
+#[test]
+fn dates_and_categories_are_metadata_and_a_category_is_a_class() {
+    let dir = tempfile::tempdir().unwrap();
+    let labels: DictionaryArray<Int32Type> = vec![Some("low"), None, Some("high"), Some("low")]
+        .into_iter()
+        .collect();
+    let day = 86_400_000_000;
+    let seen =
+        TimestampMicrosecondArray::from(vec![Some(0), Some(day), None, Some(day + 1_500_000)]);
+    let arrays: [(&str, ArrayRef); 4] = [
+        (
+            "1000",
+            Arc::new(Float64Array::from(vec![1.0, 2.0, 3.0, 4.0])),
+        ),
+        ("day", Arc::new(Date32Array::from(vec![0, 1, 31, 365]))),
+        ("seen", Arc::new(seen)),
+        ("class", Arc::new(labels)),
+    ];
+    let fields = arrays.iter();
+    let fields = fields.map(|(name, array)| Field::new(*name, array.data_type().clone(), true));
+    let schema = Arc::new(Schema::new(fields.collect::<Vec<_>>()));
+    let columns = arrays.iter().map(|(_, array)| array.clone()).collect();
+    write_parquet(
+        &dir.path().join("scan.parquet"),
+        RecordBatch::try_new(schema, columns).unwrap(),
+    );
+    let load = |class: &str| {
+        let spec = build_spec(
+            &json!({"sources": [{"id": "x", "role": "mixed", "input": "scan.parquet",
+            "columns": [{"role": "features", "select": ["1000"]}, {"role": class, "select": ["class"]},
+                {"role": "metadata", "select": "rest"}]}]}),
+        );
+        assemble(&spec, dir.path()).unwrap()
+    };
+    let data = load("metadata");
+    let metadata = data.blocks["train"].metadata.as_ref().unwrap();
+    let texts = |name: &str| {
+        let cells = metadata.column(name).unwrap().values.iter();
+        cells.map(|cell| cell.to_str_scalar()).collect::<Vec<_>>()
+    };
+    let midnight = |day: &str| format!("{day} 00:00:00");
+    assert_eq!(
+        texts("day"),
+        ["1970-01-01", "1970-01-02", "1970-02-01", "1971-01-01"].map(midnight)
+    );
+    assert_eq!(
+        texts("seen"),
+        [
+            "1970-01-01 00:00:00",
+            "1970-01-02 00:00:00",
+            "nan",
+            "1970-01-02 00:00:01.500"
+        ]
+    );
+    assert_eq!(texts("class"), ["low", "nan", "high", "low"]);
+    let y = load("targets").blocks["train"]
+        .y
+        .as_ref()
+        .unwrap()
+        .data
+        .clone();
+    assert!(y[1].is_nan() && y[0] == y[3] && y[0] != y[2], "{y:?}");
 }

@@ -343,7 +343,7 @@ def test_all_column_overlap_pairs_refuse_at_validation_and_direct_mask(tmp_path,
     partitions = {"by": "column", "column": "set", left: ["Absent"], right: ["ABSENT"]}
     spec = _validation_partition_spec(tmp_path, partitions)
     parsed = DatasetSpec.from_dict(spec)
-    for call in [parsed.validate, lambda: _split_partition_mask(pd.DataFrame({"set": ["train"]}), parsed, tmp_path)]:
+    for call in [parsed.validate, lambda: _split_partition_mask(pd.DataFrame({"set": ["train"]}), parsed, tmp_path, [])]:
         with pytest.raises(ValueError, match=f"value 'absent' appears in both '{left}' and '{right}'"):
             call()
 
@@ -357,16 +357,16 @@ def test_partition_normalization_keeps_existing_matching(tmp_path, left, right, 
         with pytest.raises(ValueError, match="appears in both"):
             spec.validate()
         with pytest.raises(ValueError, match="appears in both"):
-            _split_partition_mask(pd.DataFrame({"set":["unseen"]}), spec, tmp_path)
+            _split_partition_mask(pd.DataFrame({"set":["unseen"]}), spec, tmp_path, [])
     else:
         spec.validate()
         frame = pd.DataFrame({"set": pd.Series([left,right],dtype=object)})
         if left == 1 and right == 1.0:
             # C8 keeps lexical declarations distinct, but numeric rows now conflict.
             with pytest.raises(ValueError, match="set.*train_values.*test_values"):
-                _split_partition_mask(frame, spec, tmp_path)
+                _split_partition_mask(frame, spec, tmp_path, [])
         else:
-            masks = _split_partition_mask(frame, spec, tmp_path)
+            masks = _split_partition_mask(frame, spec, tmp_path, [])
             assert masks["train"].tolist() == [True,False]
             assert masks["test"].tolist() == [False,True]
 
@@ -462,7 +462,8 @@ def test_fold_positions_are_not_input_indices_and_sides_are_strict(tmp_path, fol
     ("folds.json", '[{"train":[3,1],"val":[5]}]', [([1,0],[2])]),
     ("folds.txt", '3,1\n5\n', [([1,0],[2])]),
     ("train.csv", 'fold_0,fold_1\n3,5\n1,\n', [([1,0],[2]),([2],[0,1])]),
-    ("assignment.csv", 'sample_id,fold\n3,0\n1,0\n5,1\n', [([2],[1,0]),([0,1],[2])]),
+    ("assignment.csv", 'index,fold\n3,0\n1,0\n5,1\n', [([2],[1,0]),([0,1],[2])]),
+    ("names.csv", 'sample_id,fold\nr3,0\nr1,0\nr5,1\n', [([2],[1,0]),([1,0],[2])]),
 ])
 def test_four_fold_file_forms_use_training_frame_namespace(tmp_path, name, text, expected):
     spec = _fold_training_spec(tmp_path, {"file":name})
@@ -474,7 +475,45 @@ def test_four_fold_file_forms_use_training_frame_namespace(tmp_path, name, text,
         assert provenance == {"train_observation_ids":[ids[i] for i in train],"validation_observation_ids":[ids[i] for i in val]}
 
 
-@pytest.mark.parametrize("name,text", [("folds.json",'[{"train":[1],"val":[7]}]'),("folds.txt",'1\n7\n'),("train.csv",'fold_0,fold_1\n1,7\n'),("assignment.csv",'sample_id,fold\n1,0\n7,1\n')])
+def _named_fold_spec(tmp_path, folds):
+    """Five samples, of which ``s2`` leaves the dataset for a missing value and ``s3`` has two scans."""
+    (tmp_path / "x.csv").write_text("sample_id,1000,1005,y\ns1,1,2,1\ns2,,2,2\ns3,3,4,3\ns3,5,6,3\ns4,7,8,4\ns5,9,10,5\n", encoding="utf-8")
+    (tmp_path / "folds.csv").write_text(folds, encoding="utf-8")
+    columns = {"features": ["1000", "1005"], "targets": "y", "metadata": ["sample_id"]}
+    return {
+        "sources": [{"id": "x", "input": "x.csv", "params": {"delimiter": ",", "na": {"policy": "remove_sample"}}, "columns": columns}],
+        "sample_index": {"by": "id", "key": "sample_id"},
+        "folds": {"file": "folds.csv"},
+    }
+
+
+def test_folds_name_samples_or_number_the_rows_of_the_file(tmp_path):
+    spec = _named_fold_spec(tmp_path, "sample_id,fold\ns5,0\ns3,0\ns1,1\ns4,1\ns2,1\n")
+    named = nio.load(spec, base_dir=tmp_path, target="assembled")
+    assert named.folds == [([0, 3], [4, 1, 2]), ([4, 1, 2], [0, 3])]
+    assert [text for text in named.warnings if text.startswith("folds:")] == [
+        "folds: 1 samples of the folds are no longer in the dataset, because of a missing value or without a match in another source, and leave the folds: s2"
+    ]
+    (tmp_path / "folds.csv").write_text("index,fold\n5,0\n2,0\n3,0\n0,1\n4,1\n1,1\n", encoding="utf-8")
+    numbered = nio.load(spec, base_dir=tmp_path, target="assembled")
+    assert [(sorted(train), sorted(val)) for train, val in numbered.folds] == [([0, 3], [1, 2, 4]), ([1, 2, 4], [0, 3])]
+    (tmp_path / "folds.csv").write_text("sample_id,fold\ns5,0\nother,1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="names 1 of 2 samples that the column 'sample_id' of the dataset does not have: other"):
+        nio.load(spec, base_dir=tmp_path, target="assembled")
+
+
+def test_the_name_of_a_sample_is_no_target(tmp_path):
+    (tmp_path / "x.csv").write_text("1000,1005\n1,2\n3,4\n", encoding="utf-8")
+    (tmp_path / "y.csv").write_text("sample_id,protein\n101,1.5\n102,2.5\n", encoding="utf-8")
+    params = {"delimiter": ","}
+    spec = {"sources": [{"id": "x", "role": "features", "input": "x.csv", "params": params}, {"id": "y", "role": "targets", "input": "y.csv", "params": params}]}
+    data = nio.load(spec, base_dir=tmp_path, target="assembled")
+    assert data.blocks["train"].y_headers == ["protein"]
+    assert data.blocks["train"].metadata["sample_id"].tolist() == [101, 102]
+    assert any("[\"sample_id\"] names samples and is metadata" in text for text in data.warnings)
+
+
+@pytest.mark.parametrize("name,text", [("folds.json",'[{"train":[1],"val":[7]}]'),("folds.txt",'1\n7\n'),("train.csv",'fold_0,fold_1\n1,7\n'),("assignment.csv",'index,fold\n1,0\n7,1\n')])
 def test_every_fold_file_form_refuses_nontraining_rows(tmp_path, name, text):
     spec = _fold_training_spec(tmp_path, {"file":name})
     (tmp_path/name).write_text(text, encoding="utf-8")
@@ -867,9 +906,9 @@ def test_partition_contract_missing_is_unknown_for_every_list_and_policy(tmp_pat
     frame = pd.DataFrame({"set": pd.Series(["NAN", None, float("nan"), "other"], dtype=object)})
     if policy == "error":
         with pytest.raises(SpecError, match="set.*missing rows: 2"):
-            _split_partition_mask(frame, spec, tmp_path)
+            _split_partition_mask(frame, spec, tmp_path, [])
     else:
-        actual = {key: np.flatnonzero(mask).tolist() for key, mask in _split_partition_mask(frame, spec, tmp_path).items()}
+        actual = {key: np.flatnonzero(mask).tolist() for key, mask in _split_partition_mask(frame, spec, tmp_path, []).items()}
         expected = {part: [0]}
         destination = "train" if policy is None else policy
         if destination != "drop":
@@ -889,7 +928,7 @@ def test_partition_contract_non_scalar_declarations_refuse_with_list_name(tmp_pa
         if boundary == "validate":
             spec.partitions.validate_column_values()
         else:
-            _split_partition_mask(pd.DataFrame({"set": ["anything"]}), spec, tmp_path)
+            _split_partition_mask(pd.DataFrame({"set": ["anything"]}), spec, tmp_path, [])
 
 
 @pytest.mark.parametrize("values", [[None, float("nan")], [None, float("nan"), "ZZ", "aa"]])
@@ -899,7 +938,7 @@ def test_partition_contract_error_sorts_only_observed_keys_and_counts_missing(tm
 
     spec = _partition_contract_spec(test_values=["nan", "none"], unknown_policy="error")
     with pytest.raises(SpecError) as error:
-        _split_partition_mask(pd.DataFrame({"set": pd.Series(values, dtype=object)}), spec, tmp_path)
+        _split_partition_mask(pd.DataFrame({"set": pd.Series(values, dtype=object)}), spec, tmp_path, [])
     message = str(error.value)
     assert "'set'" in message and "missing rows: 2" in message
     assert ("['aa', 'zz']" if len(values) == 4 else "[]") in message
@@ -912,7 +951,7 @@ def test_partition_contract_keeps_original_series_astype_string_keys(tmp_path, k
     series = {"float32": pd.Series([0.1, None], dtype="float32"), "datetime": pd.Series(pd.to_datetime(["2020-01-02", None])), "nullable": pd.Series([1, None], dtype="Int64")}[kind]
     assert series.astype(str).iloc[0] == label
     spec = _partition_contract_spec(test_values=[label], unknown_policy="drop")
-    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path)
+    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [])
     assert {key: np.flatnonzero(mask).tolist() for key, mask in masks.items()} == {"test": [0]}
 
 
@@ -922,7 +961,7 @@ def test_partition_contract_scalar_unicode_lower_and_default_train(tmp_path, obs
 
     spec = _partition_contract_spec(test_values=[declared])
     frame = pd.DataFrame({"set": pd.Series([observed, "unassigned"], dtype="str")})
-    masks = _split_partition_mask(frame, spec, tmp_path)
+    masks = _split_partition_mask(frame, spec, tmp_path, [])
     assert np.flatnonzero(masks.get("test", np.zeros(2, dtype=bool))).tolist() == expected
     assert np.flatnonzero(masks["train"]).tolist() == ([1] if expected else [0, 1])
 
@@ -944,29 +983,32 @@ def _partition_contract_public_spec(path, **partitions):
 
 
 @pytest.mark.parametrize("policy", [None, "train", "test", "drop", "error"])
-def test_partition_contract_public_csv_missing_spellings_never_match_a_declared_nan_label(tmp_path, policy):
+def test_partition_contract_public_csv_nan_in_capitals_is_a_label_and_no_missing_cell(tmp_path, policy):
     from nirs4all_io.spec.enums import SpecError
 
     path = tmp_path / "partition-missing.csv"
     path.write_text('x;y;set;row\n1;101;cal;r0\n2;102;NAN;r1\n3;103;;r2\n4;104;NA;r3\n5;105;none;r4\n6;106;val;r5\n7;107;"nan";r6\n', encoding="utf-8")
-    # NAN, the empty cell, NA, none and quoted "nan" are all decoded as missing: none matches the declared "nan" label
+    # the empty cell, NA and quoted "nan" are missing; among other texts NAN and none are labels, matched in any case
     options = {"train_values": ["cal"], "test_values": ["nan", "val"]}
     if policy is not None:
         options["unknown_policy"] = policy
     spec = _partition_contract_public_spec(path, **options)
     if policy == "error":
-        with pytest.raises(SpecError, match="set.*missing rows: 5"):
+        with pytest.raises(SpecError, match="set.*missing rows: 3"):
             nio.load(spec, target="assembled")
         return
-    expected = {"train": ["r0"], "test": ["r5"]}
+    expected = {"train": ["r0"], "test": ["r1", "r5"]}
     if policy is None or policy == "train":
-        expected["train"] += ["r1", "r2", "r3", "r4", "r6"]
+        expected["train"] += ["r2", "r3", "r4", "r6"]
     elif policy == "test":
         expected["test"] = ["r1", "r2", "r3", "r4", "r5", "r6"]
     for target in ("assembled", "dataset_package"):
         result = nio.load(spec, target=target)
         assembled = result.to_assembled() if target == "dataset_package" else result
         assert {part: block.metadata["row"].tolist() for part, block in assembled.blocks.items()} == expected
+        place = {"test": "are test rows", "drop": "leave the dataset"}.get(policy, "are training rows")
+        told = [text for text in assembled.warnings if text.startswith("partitions:")]
+        assert told == [f"partitions: 4 of 7 rows have a value in 'set' that no partition declares, and {place} (unknown_policy: {policy or 'train'}): 'none' (1), an empty cell (3)"]
         for block in assembled.blocks.values():
             rows = [int(row[1:]) for row in block.metadata["row"]]
             np.testing.assert_array_equal(block.y[:, 0], [101 + row for row in rows])
@@ -990,7 +1032,7 @@ def test_partition_contract_numeric_missing_does_not_match_none(tmp_path, dtype)
 
     frame = pd.DataFrame({"set": pd.Series([1, None, 2], dtype=dtype)})
     spec = _partition_contract_spec(test_values=["none"], unknown_policy="drop")
-    assert _split_partition_mask(frame, spec, tmp_path) == {}
+    assert _split_partition_mask(frame, spec, tmp_path, []) == {}
 
 
 @pytest.mark.parametrize("bad", [None, [], {}])
@@ -1017,7 +1059,7 @@ def _c8_partition_rows(tmp_path, series, values, **partitions):
     from nirs4all_io.materialize.assemble import _split_partition_mask
 
     spec = _partition_contract_spec(test_values=values, unknown_policy="drop", **partitions)
-    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path)
+    masks = _split_partition_mask(pd.DataFrame({"set": series}), spec, tmp_path, [])
     return {part: [f"r{i}" for i in np.flatnonzero(mask)] for part, mask in masks.items()}
 
 
@@ -1037,7 +1079,7 @@ def test_c8_default_test_numeric_label_conserves_all_five_rows(tmp_path):
     from nirs4all_io.materialize.assemble import _split_partition_mask
 
     frame = pd.DataFrame({"set": [1, 2, None, 1, 2]})
-    masks = _split_partition_mask(frame, _partition_contract_spec(test_values=[2]), tmp_path)
+    masks = _split_partition_mask(frame, _partition_contract_spec(test_values=[2]), tmp_path, [])
     assert {part: [f"r{i}" for i in np.flatnonzero(mask)] for part, mask in masks.items()} == {"train": ["r0", "r2", "r3"], "test": ["r1", "r4"]}
 
 
@@ -1092,10 +1134,10 @@ def test_c8_runtime_numeric_alias_overlap_refuses_only_when_present(tmp_path, pa
     spec = _partition_contract_spec(train_values=[1], **{part+"_values": ["1.0"]}, unknown_policy="drop")
     spec.partitions.validate_column_values()  # Lexical declarations remain disjoint.
     with pytest.raises(SpecError, match=f"set.*train_values.*{part}_values"):
-        _split_partition_mask(pd.DataFrame({"set": [1, 2, None]}), spec, tmp_path)
-    masks = _split_partition_mask(pd.DataFrame({"set": ["1", "1.0", "001", "a"]}), spec, tmp_path)
+        _split_partition_mask(pd.DataFrame({"set": [1, 2, None]}), spec, tmp_path, [])
+    masks = _split_partition_mask(pd.DataFrame({"set": ["1", "1.0", "001", "a"]}), spec, tmp_path, [])
     assert {key: np.flatnonzero(mask).tolist() for key, mask in masks.items()} == {"train": [0], part: [1]}
-    assert _split_partition_mask(pd.DataFrame({"set": [2, 3, None]}), spec, tmp_path) == {}
+    assert _split_partition_mask(pd.DataFrame({"set": [2, 3, None]}), spec, tmp_path, []) == {}
 
 
 def test_c8_object_per_cell_numeric_text_and_timestamp_conversion(tmp_path):
@@ -1188,7 +1230,7 @@ def test_c8_runtime_numeric_overlap_checks_all_six_pairs(tmp_path, left, right):
 
     spec = _partition_contract_spec(**{left:[1],right:["1.0"]},unknown_policy="drop")
     with pytest.raises(SpecError,match=f"set.*{left}.*{right}"):
-        _split_partition_mask(pd.DataFrame({"set":[1.,2.,None]}),spec,tmp_path)
+        _split_partition_mask(pd.DataFrame({"set":[1.,2.,None]}),spec,tmp_path,[])
 
 
 def test_c8_float32_alias_overlap_is_runtime_and_int32_boundary_is_exact(tmp_path):
@@ -1198,6 +1240,6 @@ def test_c8_float32_alias_overlap_is_runtime_and_int32_boundary_is_exact(tmp_pat
     spec = _partition_contract_spec(train_values=[0.1],test_values=[0.10000000000001],unknown_policy="drop")
     spec.partitions.validate_column_values()
     with pytest.raises(SpecError,match="set.*train_values.*test_values"):
-        _split_partition_mask(pd.DataFrame({"set":pd.Series([0.1],dtype="float32")}),spec,tmp_path)
-    assert _split_partition_mask(pd.DataFrame({"set":pd.Series([0.2],dtype="float32")}),spec,tmp_path) == {}
+        _split_partition_mask(pd.DataFrame({"set":pd.Series([0.1],dtype="float32")}),spec,tmp_path,[])
+    assert _split_partition_mask(pd.DataFrame({"set":pd.Series([0.2],dtype="float32")}),spec,tmp_path,[]) == {}
     assert _c8_partition_rows(tmp_path,pd.Series([16777216.,16777218.],dtype="float32"),[16777217]) == {"test":["r0"]}

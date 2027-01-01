@@ -326,6 +326,32 @@ fn a_column_that_names_each_row_gives_the_names() {
     );
 }
 
+/// One row without a name leaves the others without theirs: the user reads why.
+#[test]
+fn a_missing_name_is_told() {
+    let rows = |names: Value| json!({"partitions": ["train", "train", "test"], "metadata": {"sample_ids": names}, "identity": {"sample_id": "sample_ids"}});
+    for names in [
+        json!(["a", null, "c"]),
+        json!(["a", "nan", "c"]),
+        json!(["a", " ", "c"]),
+    ] {
+        let read = read(rows(names)).unwrap();
+        assert_eq!(
+            read.item["dataset"]["dataset"]["sample_ids"],
+            json!(["s0", "s1", "s2"])
+        );
+        assert_eq!(read.warnings.len(), 1);
+        assert!(
+            read.warnings[0].starts_with("1 of 3 rows have no name in 'sample_ids'"),
+            "{}",
+            read.warnings[0]
+        );
+    }
+    for names in [json!(["a", "b", "c"]), json!([null, null, null])] {
+        assert!(read(rows(names)).unwrap().warnings.is_empty());
+    }
+}
+
 #[test]
 fn a_sample_id_that_names_specimens_is_the_repetition() {
     let rows = |lots: Value| json!({"partitions": ["train", "train", "test"], "metadata": {"leaf": lots}, "identity": {"sample_id": "leaf"}});

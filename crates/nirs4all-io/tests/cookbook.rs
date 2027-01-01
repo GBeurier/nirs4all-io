@@ -656,7 +656,7 @@ fn strict_fold_files_keep_nonprefix_frame_ids_and_emit_train_positions() {
         ),
         (
             "assignment.csv",
-            "sample_id,fold\n3,0\n1,0\n5,1\n",
+            "index,fold\n3,0\n1,0\n5,1\n",
             vec![(vec![2], vec![1, 0]), (vec![0, 1], vec![2])],
         ),
     ] {

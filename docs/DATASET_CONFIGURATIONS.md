@@ -188,7 +188,7 @@ sources:
 | `role` | Status | Meaning |
 |---|---|---|
 | `features` | ✅ | the whole source is X (one source = one feature block) |
-| `targets` | ✅ | the whole source is Y |
+| `targets` | ✅ | the whole source is Y, except a column that names samples (`sample_id`, `id`, `sample`, `index`, ...) without decimals: it becomes metadata, with a warning. To predict it, declare `columns` |
 | `metadata` | ✅ | the whole source is metadata |
 | `weights` | ✅ | per-sample training weights (sklearn-style `sample_weight`); surfaced on the SpectroDataset as a `__sample_weight__` metadata column |
 | `ignore` | ✅ | dropped |
@@ -375,7 +375,9 @@ sparse matrices are refused with the name of the array, and so is a whole number
 that double precision would round.
 
 `usecols`, `index_col`, `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
-Parquet. A request that the format does not apply is refused, as is a `header` row
+Parquet. In Parquet, a date or a timestamp gives a text such as `2024-01-31 00:00:00`, in UTC
+when the column has a time zone, and a category gives its label.
+A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the
 other parameters, and an unknown parameter is refused.
 
@@ -467,12 +469,15 @@ top level of a **legacy** dict and are folded into `params`. ✅
 Delimited-text and spreadsheet text cells are missing when they are empty or
 spell one of the missing-value tokens `NA`, `N/A`, `NaN`, `-NaN`, `NULL`,
 `None`, `#N/A`, `#N/A N/A`, `#NA`, `<NA>`, `1.#IND`, `-1.#IND`, `1.#QNAN`,
-`-1.#QNAN`. Matching ignores ASCII case (`na`, `Nan`, `null` and `NONE` are
-missing) and does not trim: a whitespace-only cell, `-`, `?` and `.` stay text.
-The same vocabulary serves inspection, inference and materialization for
-features, targets and metadata. A token in an otherwise numeric column is a
-missing value and the column stays numeric; in a text column the cell is
-missing and the other labels stay text, so a token is never a class label.
+`-1.#QNAN`. Matching does not trim: a whitespace-only cell, `-`, `?` and `.`
+stay text. The same vocabulary serves inspection, inference and materialization
+for features, targets and metadata. In an otherwise numeric column, matching
+ignores ASCII case (`na`, `Nan` and `NONE` are missing) and the column stays
+numeric. In a column with other texts, only the spellings that pandas reads as
+missing are (`NA`, `N/A`, `n/a`, `NaN`, `nan`, `NULL`, `null`, `None`, ...): `none`,
+`Na` and `na` are labels, as for a control treatment or for sodium. To read
+another spelling as missing, add it to `na_values`. To keep them all as labels,
+write `keep_default_na: false`.
 
 Declare any other marker in `na_values`. A text matches a cell with exactly this
 text, a number matches every cell of equal value: `-999` also marks `-999.0`.
@@ -577,9 +582,14 @@ retains the original column's `astype(str)` spellings before scalar lowercase.
 Decoded missing cells match no declared list and always follow `unknown_policy`
 (`train` by default, or `test`, `drop`, `error`). **With `test_values: ['nan']`,
 missing native CSV rows that previously entered test now enter TRAIN under the
-default policy.** The CSV reader decodes empty cells and every missing-value
-token as missing, without regard to case (`NA`, `na`, `NAN`, `none`, quoted
-`"nan"`): no CSV cell matches a declared `nan` label.
+default policy.** The CSV reader decodes an empty cell and the texts `NA`, `nan`,
+`None` and their like as missing (see `params`): none of them matches a declared
+`nan` label. `NAN` and `none` are labels in a column of texts.
+
+When `train_values` is given and rows have a value that no list declares, or an
+empty cell, IO gives a warning with the number of these rows for each value and
+says where they go. Write `unknown_policy` to choose, or declare the value.
+
 Parquet can retain literal `nan`, `None` and empty strings separately from nulls;
 WASM Parquet remains unsupported. Error diagnostics identify the split column,
 observed unknown keys and a separate missing-row count in Python. Finite numeric split cells use exact owner numeric identity: `[1]` now selects
@@ -594,8 +604,7 @@ a refused conversion cannot match. Observed infinity matches only lexical `inf`
 or `-inf`. If a row matches two lists numerically (for example `[1]` and
 `["1.0"]`), matching refuses with both list names before unknown routing, while
 that same declaration remains valid for distinct text rows or absent aliases.
-Leading-zero recovery by the decoder and original-file fold-index remapping
-remain separate work; this correction changes no schema or wire version.
+Leading-zero recovery by the decoder remains separate work.
 
 Same-list duplicates remain valid. `folds.val` still selects within-train
 cross-validation rows, and legacy `val_*` input aliases still map to test.
@@ -610,17 +619,25 @@ cross-validation rows, and legacy `val_*` input aliases still map to test.
 
 ## 8. Folds — `folds`
 
-Declared fold indices address rows of the final post-join, post-row-removal
-frame. Every index must select a training row; without a combined frame,
-per-source folds address train-block positions. Emitted folds always use
+A fold index counts the rows of the first features source from 0, as they are in
+its files. A row that left the dataset, for a missing value or without a match in
+a join, leaves the folds with a warning, and the indices of the other rows keep
+their meaning. When a join repeats the rows of this source, an index counts the
+rows of the joined table. Every index must select a training row; with
+per-source partitions, the indices count the rows of the training source. Emitted folds always use
 train-block positions, while provenance records the selected observation IDs
 before translation. Bool, float, string, negative, out-of-range, repeated or
 cross-side overlapping indices refuse. Empty sides are allowed. Column fold
 labels may occur only on train rows; unlabelled train rows remain on the fitting
 side. Folds require a train block and never admit retained test, val or predict
-rows. Row-removal remapping from original file indices is not implemented:
-callers must supply indices in the final post-removal frame namespace.
+rows.
 
+A CSV file with a `fold` column can name the samples instead, in a column
+`sample_id`, `id` or `sample`. IO looks for these names in the declared identity
+of the dataset, or else in its column of the same name. A name stands for all
+scans of the sample. A name that the dataset does not have is refused. In a
+dataset without such names, the column must hold row numbers. Name the column
+`index` to give row numbers in every case.
 
 ```yaml
 folds:
@@ -635,7 +652,7 @@ Exactly one of `inline` / `file` / `column`. Fold-file formats (`format:`):
 | format | Status | Structure |
 |---|---|---|
 | `csv` (nirs4all) | ✅ | one column per fold = that fold's **train** ids; val = complement |
-| `csv` (assignment) | ✅ | a `fold` column = each row's **val** fold; train = complement |
+| `csv` (assignment) | ✅ | a `fold` column = the **val** fold of a sample; train = complement. The samples are named in `sample_id`, `id` or `sample`, or numbered in `index`; without such a column, the lines follow the rows |
 | `json` / `yaml` | ✅ | `[{train: [...], val|test: [...]}, ...]` |
 | `txt` | ✅ | even lines, alternating train/val (comma-separated ints) |
 

@@ -3,13 +3,15 @@
 
 Copied and re-orchestrated from ``nirs4all`` ``controllers/splitters/fold_file_loader.py``
 (COPY_PROVENANCE #14). Supports csv-nirs4all (columns of TRAIN ids, val = complement),
-csv-assignment (a ``fold`` column of VAL membership, train = complement), JSON/YAML
+csv-assignment (a ``fold`` column of VAL membership, train = complement; the other column names the
+samples, or numbers the rows when it is ``index``), JSON/YAML
 (``[{train, val|test}]``) and TXT (even lines, alternating train/val).
 """
 
 from __future__ import annotations
 
 import csv
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -18,17 +20,46 @@ from .. import strict_json
 from ..spec.enums import SpecError
 
 Fold = tuple[list[int], list[int]]
+
+
+@dataclass
+class FoldFile:
+    """The folds of a file: numbers of rows, counted from 0, or places in ``samples`` when the file names the samples."""
+
+    folds: list[Fold]
+    column: str | None = None
+    samples: list[str] | None = None
+
+    def by_row_number(self) -> list[Fold]:
+        """The same folds for a dataset that names no sample: the names are then numbers of rows."""
+        if self.samples is None:
+            return self.folds
+        try:
+            numbers = [int(name) for name in self.samples]
+        except ValueError as error:
+            raise SpecError(
+                f"the fold file names its samples in the column '{self.column}', and the dataset has no names of samples; "
+                "give the numbers of the rows, counted from 0, in a column 'index'"
+            ) from error
+        return self.numbered([[number] for number in numbers])
+
+    def numbered(self, rows: list[list[int]]) -> list[Fold]:
+        """The same folds with the ``rows`` of each name."""
+        return [([row for place in train for row in rows[place]], [row for place in val for row in rows[place]]) for train, val in self.folds]
+
+
 _EXT_FORMAT = {".csv": "csv", ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".txt": "txt"}
 
 
-def parse_fold_file(path: str | Path, fmt: str = "auto") -> list[Fold]:
-    folds = _parse_fold_file(Path(path), fmt)
-    if not folds:
+def parse_fold_file(path: str | Path, fmt: str = "auto") -> FoldFile:
+    parsed = _parse_fold_file(Path(path), fmt)
+    file = parsed if isinstance(parsed, FoldFile) else FoldFile(parsed)
+    if not file.folds:
         raise SpecError("the fold file has no folds")
-    return folds
+    return file
 
 
-def _parse_fold_file(path: Path, fmt: str) -> list[Fold]:
+def _parse_fold_file(path: Path, fmt: str) -> FoldFile | list[Fold]:
     if not path.exists():
         raise SpecError(f"fold file not found: {path}")
     if fmt in (None, "auto"):
@@ -49,7 +80,7 @@ def _parse_fold_file(path: Path, fmt: str) -> list[Fold]:
 _SAMPLE_COLUMNS = ("sample_id", "id", "index", "sample")
 
 
-def _parse_csv(path: Path) -> list[Fold]:
+def _parse_csv(path: Path) -> FoldFile | list[Fold]:
     with path.open(newline="", encoding="utf-8-sig") as fh:
         reader = csv.reader(fh, strict=True, skipinitialspace=True)
         headers = [name.strip() for name in next(reader, [])]
@@ -80,17 +111,30 @@ def _csv_nirs4all(headers: list[str], rows: list[list[str]]) -> list[Fold]:
     return [(list(train), sorted([s for s in all_ids if s not in set(train)])) for train in fold_train]
 
 
-def _csv_assignment(headers: list[str], rows: list[list[str]]) -> list[Fold]:
+def _csv_assignment(headers: list[str], rows: list[list[str]]) -> FoldFile:
     lower = [h.lower() for h in headers]
     fold_col = lower.index("fold")
     sample_col = next((lower.index(c) for c in _SAMPLE_COLUMNS if c in lower), None)
-    fold_to_samples: dict[int, list[int]] = {}
+    named = sample_col is not None and lower[sample_col] != "index"
+    places: dict[str, int] = {}
+    members: dict[int, list[int]] = {}
     for row_idx, row in enumerate(rows):
-        fold_value = int(row[fold_col].strip())
-        sample_id = row_idx if sample_col is None else int(row[sample_col].strip())
-        fold_to_samples.setdefault(fold_value, []).append(sample_id)
-    all_samples = sorted({s for v in fold_to_samples.values() for s in v})
-    return [(sorted([s for s in all_samples if s not in set(fold_to_samples[f])]), list(fold_to_samples[f])) for f in sorted(fold_to_samples)]
+        fold = members.setdefault(int(row[fold_col].strip()), [])
+        if sample_col is None:
+            fold.append(row_idx)
+            continue
+        text = row[sample_col].strip()
+        if not named:
+            fold.append(int(text))
+            continue
+        if not text:
+            raise SpecError(f"the row {row_idx + 1} of the fold CSV names no sample")
+        place = places.setdefault(text, len(places))
+        if place not in fold:  # each scan of a sample can have its own row
+            fold.append(place)
+    every = sorted({place for fold in members.values() for place in fold})
+    folds = [([place for place in every if place not in set(members[f])], members[f]) for f in sorted(members)]
+    return FoldFile(folds, headers[sample_col], list(places)) if named and sample_col is not None else FoldFile(folds)
 
 
 def _parse_json(data: object) -> list[Fold]:

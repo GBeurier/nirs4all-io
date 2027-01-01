@@ -29,6 +29,25 @@ pub fn is_id_like_name(name: &str) -> bool {
     ID_NAME_RE.is_match(name)
 }
 
+/// Whether a column name can only name samples or number the rows. Unlike [`is_id_like_name`], it
+/// leaves out the names that a reference value can have, such as `class_id`, `code` or `ref`.
+pub(crate) fn names_samples(name: &str) -> bool {
+    let plain = name.trim().to_lowercase().replace([' ', '_', '-', '.'], "");
+    matches!(
+        plain.as_str(),
+        "id" | "sample"
+            | "sampleid"
+            | "samplename"
+            | "sampleno"
+            | "specimenid"
+            | "scanid"
+            | "spectrumid"
+            | "observationid"
+            | "index"
+            | "unnamed:0"
+    )
+}
+
 static WL_RE: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(r"^\d+(\.\d+)?(nm|cm-1)?$")
         .case_insensitive(true)

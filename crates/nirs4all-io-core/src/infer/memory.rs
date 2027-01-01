@@ -29,7 +29,7 @@ use crate::infer::plan::{DatasetPlan, Decision};
 use crate::infer::table::{ColDtype, ColumnProfile, NumericKind, TableProfile};
 use crate::infer::InferOptions;
 use crate::materialize::assemble::{is_record_metadata_column, record_signal, select_signal};
-use crate::materialize::loaders::is_na;
+use crate::materialize::loaders::{is_na, is_na_text, unique_names};
 use crate::pyfmt::{py_round, py_str_scalar};
 use crate::spec::dataset_spec::LoadingParams;
 use crate::spec::selectors::Selector;
@@ -2177,7 +2177,7 @@ pub(crate) fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Option<M
     } else {
         ((0..ncols).map(|i| i.to_string()).collect(), 0)
     };
-    let names = mangle_dupes(&header, ncols);
+    let names = unique_names(&header, ncols);
     let columns = names
         .iter()
         .enumerate()
@@ -2253,7 +2253,7 @@ fn infer_column(name: &str, raw: &[String], decimal: char) -> MemColumn {
             values: raw
                 .iter()
                 .map(|c| {
-                    if is_na(c) {
+                    if is_na_text(c) {
                         Cell::Na
                     } else {
                         Cell::Str(c.clone())
@@ -2262,23 +2262,6 @@ fn infer_column(name: &str, raw: &[String], decimal: char) -> MemColumn {
                 .collect(),
         }
     }
-}
-
-fn mangle_dupes(header: &[String], ncols: usize) -> Vec<String> {
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut out = Vec::with_capacity(ncols);
-    for j in 0..ncols {
-        let base = header.get(j).cloned().unwrap_or_else(|| j.to_string());
-        let count = seen.entry(base.clone()).or_insert(0);
-        let name = if *count == 0 {
-            base.clone()
-        } else {
-            format!("{base}.{count}")
-        };
-        *count += 1;
-        out.push(name);
-    }
-    out
 }
 
 fn parse_int_literal(s: &str) -> Option<i64> {

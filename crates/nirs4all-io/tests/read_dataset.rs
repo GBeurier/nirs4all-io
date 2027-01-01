@@ -713,7 +713,13 @@ fn a_group_by_is_an_aggregate_or_says_that_it_is_not_read() {
 fn several_sources_with_repetitions_say_how_they_are_paired() {
     let pair = json!({"train_x": ["X.csv", "X.csv"]});
     let (made, _) = settings(pair.clone(), json!({})).unwrap();
-    assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+    let [told] = &made.warnings[..] else {
+        panic!("{:?}", made.warnings)
+    };
+    assert!(
+        told.contains("names of the column 'sample' are on several training rows"),
+        "{told}"
+    );
     let (made, _) = settings(pair, json!({"repetition": "sample"})).unwrap();
     assert!(
         made.warnings[0]

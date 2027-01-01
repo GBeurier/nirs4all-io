@@ -102,6 +102,15 @@ def repetition_profile(ids: pd.Series) -> RepetitionProfile:
     return RepetitionProfile(n_rows=n, n_unique=u, avg_reps=round(avg, 2), is_repetition=(u < n and avg >= 1.5))
 
 
+def names_samples(name: str) -> bool:
+    """Whether a column name can only name samples or number the rows.
+
+    Unlike :func:`is_id_like_name`, it leaves out the names that a reference value can have, such as ``class_id`` or ``code``.
+    """
+    plain = re.sub(r"[ _.-]", "", name.strip().lower())
+    return plain in {"id", "sample", "sampleid", "samplename", "sampleno", "specimenid", "scanid", "spectrumid", "observationid", "index", "unnamed:0"}
+
+
 def is_id_like_name(name: str) -> bool:
     """Whether a column name says that the column identifies samples."""
     return _ID_NAME_RE.match(name) is not None

@@ -181,7 +181,7 @@ fn all_file_forms_admit_training_rows_only_and_keep_declared_order() {
         ),
         (
             "csv",
-            "sample_id,fold\n3,0\n1,0\n5,1\n",
+            "index,fold\n3,0\n1,0\n5,1\n",
             vec![(vec![2], vec![1, 0]), (vec![0, 1], vec![2])],
         ),
     ] {
@@ -194,7 +194,7 @@ fn all_file_forms_admit_training_rows_only_and_keep_declared_order() {
         ("json", r#"[{"train":[1],"val":[7]}]"#),
         ("txt", "1\n7\n"),
         ("csv", "fold_0,fold_1\n1,7\n"),
-        ("csv", "sample_id,fold\n1,0\n7,1\n"),
+        ("csv", "index,fold\n1,0\n7,1\n"),
     ] {
         let folds = super::super::folds::parse_fold_str(text, fmt).unwrap();
         let spec = DatasetSpec::from_value(&fold_value(json!({"file":"f","format":fmt}))).unwrap();
@@ -282,4 +282,127 @@ fn per_source_namespace_empty_sides_and_missing_train_are_checked() {
             .folds,
         vec![(vec![], vec![2])]
     );
+}
+
+/// Six training samples with two scans of `s2`, in another order than the files of folds.
+fn scans(x_of_third_row: &str, folds: Value) -> (DatasetSpec, InMemorySource) {
+    let text = format!("sample_id;1000;1002;y\ns5;1;2;1\ns2;3;4;2\ns1;{x_of_third_row};6;3\ns2;7;8;4\n7;9;10;5\ns3;11;12;6\n");
+    let source = InMemorySource {
+        name: "all.csv".into(),
+        payload: SourcePayload::Bytes(text.into_bytes()),
+    };
+    let spec = json!({"task_type":"regression","params":{"na":{"policy":"remove_sample"}},"folds":folds,
+        "sources":[{"id":"d","role":"mixed","input":"all.csv","columns":[
+            {"role":"metadata","select":["sample_id"]},{"role":"targets","select":["y"]},{"role":"features","select":"rest"}]}]});
+    (DatasetSpec::from_value(&spec).unwrap(), source)
+}
+
+#[test]
+fn a_fold_file_names_the_samples_and_not_their_rows() {
+    let named = || scans("5", json!({"file":"f","format":"csv"}));
+    let spec = named().0;
+    let load = |text: &str| {
+        let folds = super::super::folds::parse_fold_str(text, "csv").unwrap();
+        assemble_in_memory(&spec, &[named().1], &HashMap::new(), Some(&folds))
+    };
+    let data = load("sample_id,fold\ns1,0\ns2,0\ns3,1\ns5,1\n7,1\n").unwrap();
+    assert_eq!(
+        data.folds,
+        [
+            (vec![5, 0, 4], vec![2, 1, 3]),
+            (vec![2, 1, 3], vec![5, 0, 4])
+        ]
+    );
+    // These are numbers of rows, and the dataset has names.
+    let refused = load("sample_id,fold\n0,0\n1,0\n2,1\n").unwrap_err();
+    assert!(
+        refused.message.contains("names 3 of 3 samples")
+            && refused.message.contains("name this column 'index'"),
+        "{refused}"
+    );
+    let data = load("index,fold\n0,0\n1,0\n2,1\n").unwrap();
+    assert_eq!(data.folds, [(vec![2], vec![0, 1]), (vec![0, 1], vec![2])]);
+}
+
+#[test]
+fn a_removed_row_does_not_move_the_rows_of_the_folds() {
+    let halves = json!({"inline":[{"train":[0,1,2],"val":[3,4,5]}]});
+    let (spec, whole) = scans("5", halves);
+    let data = assemble_in_memory(&spec, &[whole], &HashMap::new(), None).unwrap();
+    assert_eq!(data.folds, [(vec![0, 1, 2], vec![3, 4, 5])]);
+    assert!(data.warnings.is_empty(), "{:?}", data.warnings);
+    // The row 2 leaves the dataset: the rows 3, 4 and 5 are then at 2, 3 and 4.
+    let (spec, holed) = scans(
+        "",
+        serde_json::to_value(json!({"inline":[{"train":[0,1,2],"val":[3,4,5]}]})).unwrap(),
+    );
+    let data = assemble_in_memory(&spec, &[holed], &HashMap::new(), None).unwrap();
+    assert_eq!(data.folds, [(vec![0, 1], vec![2, 3, 4])]);
+    let y = &data.blocks["train"].y.as_ref().unwrap().data;
+    assert_eq!(y, &[1.0, 2.0, 4.0, 5.0, 6.0]);
+    let told = data.warnings.join(" ");
+    assert!(
+        told.contains("folds: 1 rows of the folds") && told.contains(": 2"),
+        "{told}"
+    );
+    // The name of a sample that left is no wrong name.
+    let (spec, holed) = scans("", json!({"file":"f","format":"csv"}));
+    let names = super::super::folds::parse_fold_str("sample_id,fold\ns1,0\ns2,0\ns3,1\n", "csv");
+    let names = names.unwrap();
+    let data = assemble_in_memory(&spec, &[holed], &HashMap::new(), Some(&names)).unwrap();
+    assert_eq!(data.folds, [(vec![4], vec![1, 2]), (vec![1, 2], vec![4])]);
+    assert!(data.warnings.join(" ").contains("leave the folds: s1"));
+}
+
+#[test]
+fn rows_with_a_label_that_no_partition_declares_are_counted() {
+    let load = |partitions: Value| {
+        let spec = DatasetSpec::from_value(&value(partitions)).unwrap();
+        assemble_in_memory(&spec, &[source()], &HashMap::new(), None).unwrap()
+    };
+    let mut partitions =
+        json!({"by":"column","column":"set","train_values":["train"],"test_values":["test"]});
+    let data = load(partitions.clone());
+    assert_eq!(data.blocks["train"].n_samples, 6);
+    let told = data.warnings.join(" ");
+    assert!(
+        told.contains("4 of 8 rows")
+            && told.contains("are training rows")
+            && told.contains("'predict' (2), 'val' (2)"),
+        "{told}"
+    );
+    // The training rows are the other ones when nothing names them.
+    partitions.as_object_mut().unwrap().remove("train_values");
+    assert!(load(partitions).warnings.is_empty());
+}
+
+#[test]
+fn a_name_of_samples_is_no_target() {
+    let load = |text: &str| {
+        let spec = json!({"task_type":"regression","sources":[
+            {"id":"x","role":"features","input":"x.csv"},{"id":"y","role":"targets","input":"y.csv"}]});
+        let file = |name: &str, text: &str| InMemorySource {
+            name: name.into(),
+            payload: SourcePayload::Bytes(text.as_bytes().to_vec()),
+        };
+        let files = [
+            file("x.csv", "1000;1002\n1;2\n3;4\n5;6\n"),
+            file("y.csv", text),
+        ];
+        let spec = DatasetSpec::from_value(&spec).unwrap();
+        assemble_in_memory(&spec, &files, &HashMap::new(), None).unwrap()
+    };
+    let data = load("sample_id;protein\n1;10.5\n2;11.5\n3;12.5\n");
+    let block = &data.blocks["train"];
+    assert_eq!(block.y_headers, ["protein"]);
+    assert!(block.metadata.as_ref().unwrap().has_column("sample_id"));
+    let told = data.warnings.join(" ");
+    assert!(
+        told.contains("[\"sample_id\"] names samples") && told.contains("[\"protein\"]"),
+        "{told}"
+    );
+    // One column is the target whatever its name, and a name of samples has no decimals.
+    assert_eq!(load("code\n1\n2\n3\n").blocks["train"].y_headers, ["code"]);
+    let data = load("reference;protein\n1.5;10.5\n2.5;11.5\n3.5;12.5\n");
+    assert_eq!(data.blocks["train"].y_headers, ["reference", "protein"]);
 }

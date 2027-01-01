@@ -12,16 +12,17 @@ use std::path::{Path, PathBuf};
 
 #[cfg(not(target_arch = "wasm32"))]
 use arrow_array::types::{
-    ArrowPrimitiveType, Float32Type, Float64Type, Int16Type, Int32Type, Int64Type, Int8Type,
-    UInt16Type, UInt32Type, UInt64Type, UInt8Type,
+    ArrowPrimitiveType, ArrowTemporalType, Date32Type, Date64Type, Float32Type, Float64Type,
+    Int16Type, Int32Type, Int64Type, Int8Type, TimestampMicrosecondType, TimestampMillisecondType,
+    TimestampNanosecondType, TimestampSecondType, UInt16Type, UInt32Type, UInt64Type, UInt8Type,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use arrow_array::{
-    Array, BooleanArray, LargeStringArray, PrimitiveArray, RecordBatchReader, StringArray,
-    StringViewArray,
+    cast::AsArray, Array, BooleanArray, LargeStringArray, PrimitiveArray, RecordBatchReader,
+    StringArray, StringViewArray,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use arrow_schema::DataType;
+use arrow_schema::{DataType, TimeUnit};
 use nirs4all_formats::{
     builtin_probes, decode_xlsx_cells, probe_bytes, read_arrays, ArrayFile, ArrayFormat,
     ArrayValues, XlsxCellValue, XlsxDecodeError, XLSX_CELLS_OPERATION, XLSX_CELLS_VERSION,
@@ -453,7 +454,7 @@ fn parquet_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String
 #[cfg(not(target_arch = "wasm32"))]
 fn unsupported_parquet_type(name: &str, data_type: &DataType) -> SpecError {
     SpecError::new(format!(
-        "parquet column '{name}' has unsupported type {data_type}; supported types are bool, signed/unsigned integers within i64 range, float32/float64, utf8 strings, and null"
+        "parquet column '{name}' has unsupported type {data_type}; supported types are bool, signed/unsigned integers within i64 range, float32/float64, utf8 strings, dates, timestamps, categories of these, and null"
     ))
 }
 
@@ -602,8 +603,62 @@ fn append_array_cells(
             );
             Ok(())
         }
+        // A pandas `category` or an R factor: the cells are its labels.
+        DataType::Dictionary(_, _) => {
+            let dictionary = array.as_any_dictionary();
+            let mut labels = Vec::with_capacity(dictionary.values().len());
+            append_array_cells(name, dictionary.values().as_ref(), &mut labels)?;
+            let keys = dictionary.normalized_keys().into_iter().enumerate();
+            cells.extend(keys.map(|(row, key)| {
+                let label = labels.get(key).filter(|_| !array.is_null(row));
+                label.cloned().unwrap_or(Cell::Na)
+            }));
+            Ok(())
+        }
+        DataType::Date32 => append_date_cells::<Date32Type>(name, array, cells),
+        DataType::Date64 => append_date_cells::<Date64Type>(name, array, cells),
+        DataType::Timestamp(TimeUnit::Second, _) => {
+            append_date_cells::<TimestampSecondType>(name, array, cells)
+        }
+        DataType::Timestamp(TimeUnit::Millisecond, _) => {
+            append_date_cells::<TimestampMillisecondType>(name, array, cells)
+        }
+        DataType::Timestamp(TimeUnit::Microsecond, _) => {
+            append_date_cells::<TimestampMicrosecondType>(name, array, cells)
+        }
+        DataType::Timestamp(TimeUnit::Nanosecond, _) => {
+            append_date_cells::<TimestampNanosecondType>(name, array, cells)
+        }
         other => Err(unsupported_parquet_type(name, other)),
     }
+}
+
+/// Dates as texts, as in a workbook: `2024-01-31 00:00:00`. The time of a column with a time zone
+/// is the one of UTC.
+#[cfg(not(target_arch = "wasm32"))]
+fn append_date_cells<T>(
+    name: &str,
+    array: &dyn Array,
+    cells: &mut Vec<Cell>,
+) -> Result<(), SpecError>
+where
+    T: ArrowTemporalType,
+    i64: From<T::Native>,
+{
+    let array = downcast_array::<PrimitiveArray<T>>(name, array)?;
+    for row in 0..array.len() {
+        let date = array.value_as_datetime(row).filter(|_| !array.is_null(row));
+        cells.push(match date {
+            Some(date) => Cell::Str(date.to_string()),
+            None if array.is_null(row) => Cell::Na,
+            None => {
+                return Err(SpecError::new(format!(
+                    "parquet column '{name}' has a date out of range on row {row}"
+                )))
+            }
+        });
+    }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -612,8 +667,19 @@ fn column_from_parquet_cells(
     data_type: &DataType,
     cells: Vec<Cell>,
 ) -> Result<Column, SpecError> {
+    if let DataType::Dictionary(_, labels) = data_type {
+        let mut column = column_from_parquet_cells(name, labels, cells)?;
+        column.source_dtype = Some("category".into());
+        return Ok(column);
+    }
     let mut column = match data_type {
-        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View | DataType::Null => {
+        DataType::Utf8
+        | DataType::LargeUtf8
+        | DataType::Utf8View
+        | DataType::Null
+        | DataType::Date32
+        | DataType::Date64
+        | DataType::Timestamp(_, _) => {
             // Preserve loaded text/null cells without applying numeric NA promotion.
             let mut column = Column::from_cells(name, Vec::new());
             column.values = cells;
@@ -869,7 +935,7 @@ pub fn read_table_with_limits(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arrow_array::{ArrayRef, Date32Array, Float64Array, Int64Array, StringArray};
+    use arrow_array::{ArrayRef, Float64Array, Int64Array, StringArray, Time32SecondArray};
     use arrow_schema::{Field, Schema};
     use nirs4all_io_core::infer::table::NumericKind;
     use nirs4all_io_core::spec::dataset_spec::NaConfig;
@@ -1120,15 +1186,12 @@ mod tests {
     #[test]
     fn unsupported_parquet_type_errors_explicitly() {
         let tmp = tempfile::tempdir().unwrap();
-        let p = tmp.path().join("dates.parquet");
-        let schema = Arc::new(Schema::new(vec![Field::new(
-            "date",
-            DataType::Date32,
-            false,
-        )]));
+        let p = tmp.path().join("times.parquet");
+        let time = DataType::Time32(TimeUnit::Second);
+        let schema = Arc::new(Schema::new(vec![Field::new("time", time, false)]));
         let batch = arrow_array::RecordBatch::try_new(
             schema,
-            vec![Arc::new(Date32Array::from(vec![1, 2])) as ArrayRef],
+            vec![Arc::new(Time32SecondArray::from(vec![1, 2])) as ArrayRef],
         )
         .unwrap();
         write_parquet(&p, batch);
@@ -1137,6 +1200,6 @@ mod tests {
 
         assert!(err
             .message
-            .contains("parquet column 'date' has unsupported type Date32"));
+            .contains("parquet column 'time' has unsupported type Time32"));
     }
 }

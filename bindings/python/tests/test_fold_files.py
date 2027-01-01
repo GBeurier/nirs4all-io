@@ -26,6 +26,14 @@ def test_each_format_gives_the_same_folds(tmp_path, name, text):
     assert nio.parse_fold_file(str(path), nio.fold_file_format(path)) == FOLDS
 
 
+def test_a_file_can_name_its_samples(tmp_path):
+    path = tmp_path / "folds.csv"
+    path.write_text("sample_id,fold\nleaf 2,0\nleaf 1,1\n")
+    assert nio.parse_fold_file(path) == [(["leaf 1"], ["leaf 2"]), (["leaf 2"], ["leaf 1"])]
+    path.write_text("index,fold\n2,0\n1,1\n")
+    assert nio.parse_fold_file(path) == [([1], [2]), ([2], [1])]
+
+
 def test_refusals(tmp_path):
     with pytest.raises(FileNotFoundError):
         nio.parse_fold_file(tmp_path / "absent.csv")

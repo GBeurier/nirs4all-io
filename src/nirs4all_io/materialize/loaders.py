@@ -21,6 +21,7 @@ import struct
 import tempfile
 import zipfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -41,8 +42,9 @@ _CSV_EXTS = {".csv", ".tsv", ".txt"}
 _CSV_COMPOUND = (".csv.gz", ".csv.zip")
 # pandas' own default missing-value tokens (``keep_default_na=True``) plus io's ``NA`` / ``N/A`` / empty cell
 _NA_SPELLINGS = ("", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null")
-# a missing-value token matches without regard to ASCII case (``na``, ``Nan``, ``NULL``): every case variant is named
-# explicitly because pandas compares ``na_values`` verbatim
+# in a column of numbers a missing-value token matches without regard to ASCII case (``na``, ``Nan``, ``NULL``): every
+# case variant is named explicitly because pandas compares ``na_values`` verbatim. Beside other texts only the spellings
+# of pandas are missing, see ``_keep_labels``: ``none`` or ``Na`` can be a class
 _PANDAS_NA_TOKENS = frozenset("".join(variant) for token in _NA_SPELLINGS for variant in itertools.product(*((char.lower(), char.upper()) for char in token)))
 _NA_VALUES = sorted(_PANDAS_NA_TOKENS)
 _VENDOR_HINT_EXTS = {".0", ".1", ".2", ".dx", ".jdx", ".spc", ".spa", ".asd", ".sed", ".sig", ".sli", ".0a"}
@@ -421,19 +423,25 @@ def _read_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.
         raise pd.errors.EmptyDataError("No columns to parse from file")
     if fmt.get("usecols") is None and guarded_width is not None and guarded_width > df.shape[1]:
         raise LoaderError(f"Expected {df.shape[1]} fields, found {guarded_width} in physical CSV records")
-    df.columns = [str(c) for c in df.columns]
+    labels = list(df.columns)
+    if has_header:
+        df.columns = _given_names(labels, lambda: pd.read_csv(path, encoding=encoding, **{**kwargs, "header": None, "nrows": 1, "dtype": str, "na_filter": False, "na_values": None}))
+    else:
+        df.columns = [str(c) for c in labels]
     header_unit = params.header_unit.value if params.header_unit else ("text" if has_header else "index")
     # the same file again as untouched text (no dtype inference, no NA conversion): same parser, same shape
     try:
         raw = pd.read_csv(path, encoding=encoding, **{**kwargs, "dtype": str, "na_filter": False, "keep_default_na": False, "na_values": None})
-        raw.columns = [str(c) for c in raw.columns]
-        if raw.shape != df.shape or list(raw.columns) != list(df.columns):
+        if raw.shape != df.shape or [str(c) for c in raw.columns] != [str(c) for c in labels]:
             raw = None
+        else:
+            raw.columns = df.columns
     except Exception:
         raw = None
     if raw is not None:
         raw = _blank_declared(raw, params, "", decimal)
-        df = _exact_decimal_columns(_restore_csv_text(_restore_na_tokens(df, raw, _vocabulary(params)), raw, decimal), raw, decimal)
+        df = _keep_labels(df, raw, params, decimal)
+        df = _exact_decimal_columns(_restore_csv_text(_restore_na_tokens(df, raw, params, decimal), raw, decimal), raw, decimal)
         df.attrs["names"] = _ambiguous_names(df, raw)
     return df, header_unit, raw
 
@@ -516,7 +524,75 @@ def _exact_decimal_columns(df: pd.DataFrame, raw: pd.DataFrame, decimal: str) ->
     return out
 
 
-def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame, vocabulary: frozenset[str] = _PANDAS_NA_TOKENS) -> pd.DataFrame:
+def _keep_labels(df: pd.DataFrame, raw: pd.DataFrame, params: LoadingParams, decimal: str) -> pd.DataFrame:
+    """Give back the cells such as ``none`` or ``Na`` of each column that has other texts than numbers."""
+    if params.keep_default_na is False:
+        return df
+    out = df
+    for column in df.columns:
+        series, tokens = df[column], raw[column]
+        if series.dtype.kind in "biufc" or not isinstance(tokens, pd.Series):
+            continue
+        labels = tokens.map(lambda cell: isinstance(cell, str) and cell in _PANDAS_NA_TOKENS and cell not in _NA_SPELLINGS)
+        if labels.any() and tokens.map(lambda cell: _is_label(cell, decimal)).any():
+            if out is df:
+                out = df.copy()
+            out[column] = series.astype(object).where(~labels, tokens)
+    return out
+
+
+def _given_names(columns: Any, read_first_row: Callable[[], pd.DataFrame]) -> list[str]:
+    """Column names from the header: pandas already numbered the repeated ones, as ``1000.1``, which is another wavelength."""
+    names = [str(column) for column in columns]
+    if not any(name.rpartition(".")[2].isdigit() and name.rpartition(".")[0] in names for name in names):
+        return names
+    first = [str(cell) for cell in read_first_row().iloc[0]]
+    if len(first) != len(names):
+        return names
+    return _unique_names([cell if name.startswith(f"{cell}.") else name for name, cell in zip(names, first, strict=True)])
+
+
+def _column_vocabulary(tokens: pd.Series, params: LoadingParams, decimal: str) -> frozenset[str]:
+    """The missing-value tokens of one column: only the spellings of pandas beside other texts."""
+    vocabulary = _vocabulary(params)
+    return vocabulary & frozenset(_NA_SPELLINGS) if tokens.map(lambda cell: _is_label(cell, decimal)).any() else vocabulary
+
+
+def _is_label(cell: Any, decimal: str) -> bool:
+    """Whether a cell is a text that is no number, no boolean word and no missing-value token."""
+    if not isinstance(cell, str) or cell in _PANDAS_NA_TOKENS or cell in {"True", "TRUE", "true", "False", "FALSE", "false"}:
+        return False
+    try:
+        float(cell.replace(decimal, "."))
+    except ValueError:
+        return True
+    return False
+
+
+def _unique_names(header: list[str]) -> list[str]:
+    """A second wavelength ``1000`` is ``1000#1``; another repeated name is numbered as pandas does. Neither takes a name of the header."""
+    given = set(header)
+    seen: dict[str, int] = {}
+    names: list[str] = []
+    for base in header:
+        count = seen.get(base, 0)
+        if count == 0:
+            seen[base] = 1
+            names.append(base)
+            continue
+        try:
+            float(base.replace(",", "."))
+            mark = "#"
+        except ValueError:
+            mark = "."
+        while (name := f"{base}{mark}{count}") in given:
+            count += 1
+        seen[base] = count + 1
+        names.append(name)
+    return names
+
+
+def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame, params: LoadingParams, decimal: str) -> pd.DataFrame:
     """Missing tokens pandas left as text stay missing.
 
     A column pandas can only read as text after a numeric attempt failed (e.g. ``[18446744073709551615, ""]``: the
@@ -532,7 +608,7 @@ def _restore_na_tokens(df: pd.DataFrame, raw: pd.DataFrame, vocabulary: frozense
         tokens = raw[column]
         if not isinstance(tokens, pd.Series):
             continue
-        stale = (tokens.isin(vocabulary) & series.notna()).to_numpy(dtype=bool)
+        stale = (tokens.isin(_column_vocabulary(tokens, params, decimal)) & series.notna()).to_numpy(dtype=bool)
         if stale.any():
             if out is df:
                 out = df.copy()
@@ -736,7 +812,8 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
     if isinstance(df, dict):
         kwargs["sheet_name"], df = next(iter(df.items()))
     labels = list(df.columns)
-    df.columns = [str(c) for c in df.columns]
+    names = _given_names(df.columns, lambda: pd.read_excel(path, **{**kwargs, "header": None, "nrows": 1, "dtype": object})) if has_header else [str(c) for c in df.columns]
+    df.columns = names
     # the same sheet again with the original cell values (text cells stay text, numeric cells keep their physical
     # value): pandas' text parser turns a text cell such as ``1e-400`` into 0.0 and rounds a large integer text
     try:
@@ -745,17 +822,20 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
         converters.update({position: _boxed_excel_cell for position in range(len(labels))})
         raw = pd.read_excel(path, **raw_kwargs, converters=converters, na_filter=False, keep_default_na=False)
         raw = pd.DataFrame({column: pd.Series([cell[1] for cell in raw[column]], index=raw.index, dtype=object) for column in raw.columns}, index=raw.index)
-        raw.columns = [str(c) for c in raw.columns]
-        if raw.shape != df.shape or list(raw.columns) != list(df.columns):
+        if raw.shape != df.shape or [str(c) for c in raw.columns] != [str(c) for c in labels]:
             raw = None
+        else:
+            raw.columns = names
     except Exception:
         raw = None
     if raw is not None:
         raw = _blank_declared(raw, params, None)
+        df = _keep_labels(df, raw, params, params.decimal_separator or ".")
         for column in df.columns:
             _read_decimal_texts(df, raw, column, params.decimal_separator or ".")
             missing = df[column].isna()
-            unrecognised = raw[column].map(lambda cell: isinstance(cell, str) and cell in _vocabulary(params)) & ~missing
+            vocabulary = _column_vocabulary(raw[column], params, params.decimal_separator or ".")
+            unrecognised = raw[column].map(lambda cell, words=vocabulary: isinstance(cell, str) and cell in words) & ~missing
             if unrecognised.any():
                 df[column] = pd.Series([None if absent else cell for cell, absent in zip(df[column].astype(object), unrecognised, strict=True)], index=df.index, dtype=object)
                 missing = missing | unrecognised

@@ -28,7 +28,7 @@ use missing::{
 };
 #[cfg(test)]
 use partitions::mask_from_index_lists;
-use partitions::{attach_folds, split_partition_mask};
+use partitions::{attach_folds, split_partition_mask, FoldRows};
 pub(crate) use records::{is_record_metadata_column, record_signal, select_signal};
 use records::{records_to_frame, rows_to_frame};
 
@@ -49,7 +49,7 @@ use nirs4all_formats_core::ArrayFile;
 use serde_json::{Map, Value};
 
 use super::arrays::array_table;
-use super::folds::Fold;
+use super::folds::{Fold, FoldFile};
 use super::frame::{Cell, Column, Frame, Matrix};
 use super::join::{
     concat_features_with_limits, concat_samples_with_limits, join_tables_with_limits,
@@ -1180,6 +1180,41 @@ fn split_roles(source: &SourceSpec, df: &Frame) -> Result<Vec<(String, String)>,
     Ok(roles)
 }
 
+/// Make metadata of the columns that name samples in a file of targets whose columns have no
+/// declared roles: a model would learn `sample_id` as one more target. An identifier with decimals
+/// is a reference value. The answer is a warning.
+fn names_among_targets(
+    source: &SourceSpec,
+    df: &Frame,
+    roles: &mut [(String, String)],
+) -> Option<String> {
+    if source.role != Role::Targets || !source.columns.is_empty() {
+        return None;
+    }
+    let is_name = |name: &str| {
+        let whole =
+            |cell: &Cell| !matches!(cell, Cell::Float(v) if !v.is_nan() && v.fract() != 0.0);
+        crate::infer::identity::names_samples(name)
+            && (df.column(name)).is_some_and(|column| column.values.iter().all(whole))
+    };
+    let (ids, targets): (Vec<_>, Vec<_>) = (roles.iter_mut()).partition(|(name, _)| is_name(name));
+    if ids.is_empty() || targets.is_empty() {
+        return None;
+    }
+    let list = |columns: &[&mut (String, String)]| {
+        let names = columns.iter().map(|(name, _)| name.as_str());
+        serde_json::json!(names.collect::<Vec<_>>()).to_string()
+    };
+    let (shown, all) = (list(&ids), list(&targets));
+    for (_, role) in ids {
+        *role = Role::Metadata.value().into();
+    }
+    Some(format!(
+        "source '{}': {shown} names samples and is metadata, not a target; to predict it, declare the columns of the source: {{\"targets\": [...]}}. Its targets are {all}",
+        source.id
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_auto_selector(
     source_id: &str,
@@ -1293,6 +1328,7 @@ fn build_source_table(
         }
     }
     let mut roles = split_roles(source, &df)?;
+    warnings.extend(names_among_targets(source, &df, &mut roles));
     // Identity is never a feature/target role. It is retained separately as
     // aligned metadata for scientific traceability.
     for identity_column in [
@@ -1689,15 +1725,15 @@ fn has_role(table: &SourceTable, role: &str) -> bool {
 
 /// Load, role-split, join and partition `spec` into an [`AssembledDataset`],
 /// using named in-memory sources (fs-free). `index_lists` supplies row indices
-/// for `partitions.by=index_file` (keys: `train`/`test`/`predict`); `fold_inline`
+/// for `partitions.by=index_file` (keys: `train`/`test`/`predict`); `fold_file`
 /// supplies parsed folds for `folds.file`. Both default empty/None.
 pub fn assemble_in_memory(
     spec: &DatasetSpec,
     sources: &[InMemorySource],
     index_lists: &HashMap<String, Vec<i64>>,
-    fold_inline: Option<&[Fold]>,
+    fold_file: Option<&FoldFile>,
 ) -> Result<AssembledDataset, SpecError> {
-    assemble_in_memory_with_tabular_limits(spec, sources, index_lists, fold_inline, None)
+    assemble_in_memory_with_tabular_limits(spec, sources, index_lists, fold_file, None)
 }
 
 /// Assemble in-memory sources while applying parser budgets to every tabular
@@ -1707,14 +1743,14 @@ pub fn assemble_in_memory_with_tabular_limits(
     spec: &DatasetSpec,
     sources: &[InMemorySource],
     index_lists: &HashMap<String, Vec<i64>>,
-    fold_inline: Option<&[Fold]>,
+    fold_file: Option<&FoldFile>,
     tabular_limits: Option<TabularReadLimits>,
 ) -> Result<AssembledDataset, SpecError> {
     assemble_in_memory_with_storage_and_tabular_limits(
         spec,
         sources,
         index_lists,
-        fold_inline,
+        fold_file,
         tabular_limits,
         &NumericStorageOptions::default(),
     )
@@ -1724,14 +1760,14 @@ pub fn assemble_in_memory_with_storage(
     spec: &DatasetSpec,
     sources: &[InMemorySource],
     index_lists: &HashMap<String, Vec<i64>>,
-    fold_inline: Option<&[Fold]>,
+    fold_file: Option<&FoldFile>,
     options: &NumericStorageOptions,
 ) -> Result<AssembledDataset, SpecError> {
     assemble_in_memory_with_storage_and_tabular_limits(
         spec,
         sources,
         index_lists,
-        fold_inline,
+        fold_file,
         None,
         options,
     )
@@ -1741,7 +1777,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     spec: &DatasetSpec,
     sources: &[InMemorySource],
     index_lists: &HashMap<String, Vec<i64>>,
-    fold_inline: Option<&[Fold]>,
+    fold_file: Option<&FoldFile>,
     tabular_limits: Option<TabularReadLimits>,
     options: &NumericStorageOptions,
 ) -> Result<AssembledDataset, SpecError> {
@@ -1808,8 +1844,8 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         findings: IndexMap::new(),
     };
 
-    let mut combined_df: Option<Frame> = None;
-    let mut train_rows: Option<Vec<usize>> = None;
+    // The joined table of the training rows, and these rows in it.
+    let mut training: Option<(Frame, Vec<usize>)> = None;
     if !partitions.is_empty() {
         // The in-memory route assembles a specification that nobody validated.
         crate::spec::validate::refuse_split_of_assigned_sources(spec)?;
@@ -1842,7 +1878,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
                     t.partition.as_deref() == Some(part) || t.kind == SourceKind::Lookup.value()
                 })
                 .collect();
-            let (block, _) = assemble_block(
+            let (block, joined) = assemble_block(
                 &part_tables,
                 spec,
                 &mut audits,
@@ -1851,6 +1887,10 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
                 options,
             )?;
             assembled.blocks.insert(part.clone(), block);
+            if part == "train" {
+                let rows = (0..joined.n_rows).collect();
+                training = Some((joined, rows));
+            }
         }
     } else {
         let all: IndexMap<&String, &SourceTable> = tables.iter().collect();
@@ -1862,11 +1902,13 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
             tabular_limits,
             options,
         )?;
+        let mut train_rows = None;
         if spec.partitions.is_none() {
             train_rows = Some((0..combined.n_rows).collect());
             assembled.blocks.insert("train".into(), block);
         } else {
-            for (part, mask) in split_partition_mask(&combined, spec, index_lists)? {
+            let warnings = &mut assembled.warnings;
+            for (part, mask) in split_partition_mask(&combined, spec, index_lists, warnings)? {
                 if part == "train" {
                     train_rows = Some(
                         mask.iter()
@@ -1878,7 +1920,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
                 assembled.blocks.insert(part, slice_block(&block, &mask));
             }
         }
-        combined_df = Some(combined);
+        training = train_rows.map(|rows| (combined, rows));
     }
 
     if let Some(column) = &assembled.repetition {
@@ -1907,13 +1949,19 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     warn_headers_from_row_counts(&assembled.findings, &mut assembled.warnings);
     refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
-    attach_folds(
-        spec,
-        fold_inline,
-        &mut assembled,
-        combined_df.as_ref(),
-        train_rows.as_deref(),
-    )?;
+    let whole = partitions.is_empty();
+    let in_training = |table: &&SourceTable| {
+        whole
+            || table.partition.as_deref() == Some("train")
+            || table.kind == SourceKind::Lookup.value()
+    };
+    let rows = training.as_ref().map(|(frame, training)| FoldRows {
+        frame,
+        training: training.clone(),
+        whole,
+        tables: tables.values().filter(in_training).collect(),
+    });
+    attach_folds(spec, fold_file, &mut assembled, rows)?;
     Ok(assembled)
 }
 
