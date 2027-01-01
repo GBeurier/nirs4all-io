@@ -473,7 +473,7 @@ async function mixedRepeatedTableFlow() {
   });
   assert(result.validation === "valid", "mixed repeated table DatasetSpec is not valid");
   assert(result.sampleKey === "sample_id", "mixed table sample key not inferred");
-  assert(result.observationId === "sample_id", "mixed table observation id not inferred");
+  assert(!result.observationId, "a repeated sample id was inferred as the observation id");
   assert(result.repetitionId === "replicate", "mixed table repetition id not inferred");
   assert(result.repetition === "sample_id", `mixed table repetition must group by the repeated sample id, got ${result.repetition}`);
   assert(result.target === "protein", "mixed table target not selected");
