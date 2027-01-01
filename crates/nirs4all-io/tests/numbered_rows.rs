@@ -398,6 +398,32 @@ fn a_repetition_column_that_is_the_target_groups_the_rows() {
         json!({"train_x": "x.csv", "train_y": "y.csv", "test_x": "x.csv", "test_group": "m.csv", "repetition": "plant", "params": {"delimiter": ";"}}),
     );
     assert_eq!(record["origin_ids"], json!(["1", "1", "2", "3", "3", "4"]));
+    // `01` is the same name in both, and a sample is in one partition only.
+    put("y.csv", "sample_id;plant\n7;01\n8;01\n9;02\n");
+    let files = json!({"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}});
+    assert_eq!(read(files.clone())["origin_ids"], json!(["01", "01", "02"]));
+    put("m.csv", "plant\n01\n3\n3\n");
+    let mut shared = files;
+    shared["test_x"] = json!("x.csv");
+    shared["test_group"] = json!("m.csv");
+    let record = read(shared);
+    assert_eq!(
+        record["origin_ids"],
+        json!(["01", "01", "02", "01", "3", "3"])
+    );
+    let refused = nirs4all_io::core::public_dataset::normalize_dataset(&record).unwrap_err();
+    assert!(
+        refused.contains("An origin cannot cross partitions"),
+        "{refused}"
+    );
+    // A missing cell makes decimal numbers of the others: `1.0` is still the plant `1`.
+    put("y.csv", "sample_id;plant\n7;1\n8;\n9;2\n");
+    put("m.csv", "plant\n1\nP3\nP3\n");
+    let record = read(
+        json!({"train_x": "x.csv", "train_y": "y.csv", "test_x": "x.csv", "test_group": "m.csv", "repetition": "plant", "params": {"delimiter": ";"}}),
+    );
+    assert_eq!(record["origin_ids"][0], record["origin_ids"][3]);
+    nirs4all_io::core::public_dataset::normalize_dataset(&record).unwrap_err();
     let columns =
         json!([{"role": "targets", "select": ["plant"]}, {"role": "features", "select": "rest"}]);
     let record = read(json!({"repetition": "plant", "params": {"delimiter": ";"},

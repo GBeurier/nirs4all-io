@@ -815,7 +815,16 @@ fn frame_from_source(
     match read_payload(src, params)? {
         SourcePayload::Bytes(bytes) => {
             refuse_undeclared_delimiter(bytes, params, &source.id, &src.name)?;
-            read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys)
+            let read = read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys);
+            read.map_err(|mut error| {
+                if !error.message.contains(&src.name) {
+                    error.message = format!(
+                        "source '{}', table '{}': {}",
+                        source.id, src.name, error.message
+                    );
+                }
+                error
+            })
         }
         SourcePayload::Frame(frame) => {
             if let Some(limits) = tabular_limits {

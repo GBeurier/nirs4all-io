@@ -231,7 +231,7 @@ async function targetTableAuditFlow() {
   ]);
   await page.waitForFunction(() => window.NIRS4ALL_APP?.state.spec);
   const alert = await page.textContent("#datasetAlerts");
-  assert(alert.includes("assembly could not validate") && alert.includes("train_y") && alert.includes("row-aligned"), "malformed target assembly error is not actionable");
+  assert(alert.includes("assembly could not validate") && alert.includes("train_y") && alert.includes("close the quote"), "malformed target assembly error is not actionable");
   assert(await page.locator("#validationBadge").textContent() === "invalid", "failed table assembly retains a successful validation badge");
   await page.close();
 }

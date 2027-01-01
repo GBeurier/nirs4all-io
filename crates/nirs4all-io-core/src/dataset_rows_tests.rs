@@ -282,6 +282,12 @@ fn targets_and_metadata_are_paired_with_whole_partitions() {
 #[test]
 fn a_metadata_column_has_one_kind_of_cells() {
     let read = |cells: Value| json!(metadata_column(cells.as_array().unwrap()));
+    assert_eq!(
+        read(json!([1.0, null, 2.5, "P3"])),
+        json!(["1", null, "2.5", "P3"])
+    );
+    let large = json!([1.0, 9_007_199_254_740_993_i64]);
+    assert_eq!(read(large), json!(["1", "9007199254740993"]));
     assert_eq!(read(json!([1, 2, null])), json!([1, 2, null]));
     assert_eq!(read(json!([1, 2.5])), json!([1.0, 2.5]));
     assert_eq!(read(json!([true, null])), json!([true, null]));

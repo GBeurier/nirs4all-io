@@ -242,8 +242,9 @@ pub fn partition_rows(
 }
 
 /// The cells of a metadata column, all of one kind: numbers, truth values or text. A column with
-/// text beside numbers is text, and whole numbers beside others are decimal numbers. A blank text and
-/// `nan`, which NumPy writes for a missing text, are null.
+/// text beside numbers is text, and whole numbers beside others are decimal numbers. In a text, `2`
+/// and `2.0` are one number, `2`. A whole number that no decimal number holds makes its column text.
+/// A blank text and `nan`, which NumPy writes for a missing text, are null.
 pub fn metadata_column(cells: &[Value]) -> Vec<Value> {
     let blank = |cell: &Value| cell.as_str().is_some_and(|text| text.trim().is_empty());
     let known = || {
@@ -251,14 +252,21 @@ pub fn metadata_column(cells: &[Value]) -> Vec<Value> {
         cells.filter(|cell| !cell.is_null() && !blank(cell))
     };
     let number = |cell: &Value| cell.is_number();
-    let one_kind =
-        known().all(number) || known().all(Value::is_boolean) || known().all(Value::is_string);
-    let decimal = one_kind && known().any(Value::is_f64);
+    let large = |cell: &Value| {
+        let size = cell.as_i64().map(i64::unsigned_abs).or(cell.as_u64());
+        size.is_some_and(|size| size > 1 << 53)
+    };
+    let decimal = known().all(number) && known().any(Value::is_f64);
+    let one_kind = known().all(number) && !(decimal && known().any(large))
+        || known().all(Value::is_boolean)
+        || known().all(Value::is_string);
+    let decimal = one_kind && decimal;
     let cells = cells.iter().map(|cell| match cell {
         Value::Null => Value::Null,
         cell if blank(cell) => Value::Null,
         Value::Number(_) if decimal => json!(cell.as_f64()),
         cell if one_kind => cell.clone(),
+        Value::Number(_) => json!(crate::public_dataset::metadata_text(cell)),
         cell => Value::String(py_str_scalar(cell)),
     });
     let missing = |cell: &Value| matches!(cell.as_str(), Some("nan" | "NaN"));

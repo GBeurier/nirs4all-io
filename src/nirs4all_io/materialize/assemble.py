@@ -1257,8 +1257,8 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
         block.weights_source_dtype = weight_owner.source_dtypes.get(native_cols[weight_cols[0]])
 
     meta_cols = [c for c in combined.columns if c in role_cols and role_cols[c][0] == "metadata"]
-    if spec.repetition in combined.columns and spec.repetition not in role_cols:
-        meta_cols.append(spec.repetition)  # it is only a join key: it has no role of its own
+    if spec.repetition in combined.columns and spec.repetition not in meta_cols:
+        meta_cols.append(spec.repetition)  # it is a join key or a target too
     if meta_cols:
         # the numeric-authority refusal applies to the rows that survived NA removal (see ``restore_numeric_metadata``)
         refuse_numeric_cells(combined, meta_cols)

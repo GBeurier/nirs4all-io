@@ -403,25 +403,6 @@ pub fn file_rows(package: &DatasetPackage) -> Result<FileRows> {
             metadata.insert(name.clone(), json!(cells));
         }
     }
-    // A target can name the samples of repeated measurements too. A partition without this column
-    // in its metadata takes the names from it.
-    if let Some(name) = &package.repetition {
-        if let Some(target) = target_names.iter().position(|target| target == name) {
-            let cells = metadata.entry(name.clone()).or_insert_with(|| json!([]));
-            let cells = cells.as_array_mut().unwrap();
-            cells.resize(cells.len().max(targets[target].len()), Value::Null);
-            for (cell, label) in cells.iter_mut().zip(&targets[target]) {
-                if cell.is_null() {
-                    let whole = label.as_f64().filter(|value| {
-                        label.is_f64()
-                            && value.fract() == 0.0
-                            && value.abs() <= 9_007_199_254_740_992.0
-                    });
-                    *cell = whole.map_or_else(|| label.clone(), |value| json!(value as i64));
-                }
-            }
-        }
-    }
 
     let aggregate = package.aggregate.as_ref();
     if let Some(aggregate) = aggregate {

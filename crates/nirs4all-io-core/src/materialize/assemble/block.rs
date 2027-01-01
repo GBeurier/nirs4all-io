@@ -473,10 +473,8 @@ pub(super) fn assemble_block(
         spec.sample_index.observation_id.as_deref(),
         spec.sample_index.repetition_id.as_deref(),
         spec.sample_index.group_id.as_deref(),
-        // A repetition column that is only a join key has no role of its own.
-        spec.repetition
-            .as_deref()
-            .filter(|name| !role_cols.contains_key(*name)),
+        // A repetition column can be a join key or a target too. Its names stay as written here.
+        spec.repetition.as_deref(),
     ]
     .into_iter()
     .flatten()
