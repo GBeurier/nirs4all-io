@@ -999,7 +999,7 @@ fn lies_among(mut row: Vec<f64>, cells: impl Iterator<Item = f64>) -> bool {
 }
 
 /// The numbers of a header row, or `None` if one name is not a number.
-/// `0.5.1` is the second column of the name `0.5`.
+/// `0.5#1` is the second column of the name `0.5`.
 fn header_numbers(names: &[String], decimal: char) -> Option<Vec<f64>> {
     let number = |name: &str| {
         super::numeric::checked_decimal_f64(super::frame::numeric_view(name, decimal).trim())
@@ -1010,7 +1010,7 @@ fn header_numbers(names: &[String], decimal: char) -> Option<Vec<f64>> {
         .iter()
         .map(|name| {
             number(name).or_else(|| {
-                let (base, _) = name.rsplit_once('.')?;
+                let (base, _) = name.rsplit_once(['#', '.'])?;
                 names
                     .iter()
                     .any(|other| other == base)
@@ -2134,6 +2134,17 @@ mod delimiter_resolution_tests {
         ] {
             assert_eq!(named(header), expected);
         }
+    }
+
+    #[test]
+    fn a_sample_with_equal_values_is_recognised_in_the_header() {
+        let params = LoadingParams::default();
+        let sample = |text: &str| {
+            let table = read_table_bytes(text.as_bytes(), &params).unwrap();
+            header_looks_like_a_row(&table, true, '.')
+        };
+        assert!(sample("0.81;0.77;0.77\n0.52;0.57;0.53\n0.91;0.95;0.90\n"));
+        assert!(!sample("1000;1000;1002\n0.52;0.57;0.53\n0.91;0.95;0.90\n"));
     }
 
     #[test]

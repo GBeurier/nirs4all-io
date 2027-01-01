@@ -16,7 +16,7 @@ removed, a target file with an identifier, or a class named `none` or `Na`.
   metadata, with a warning. It was one more target, and the reported score could be its own.
 - Among other texts, `none`, `Na` or `na` are labels again. Since 0.7 they were missing cells, and the rows
   of such a class left the training. In a column of numbers they are still missing.
-- A repeated wavelength is `1000#1` in every reader. It was `1000.1`, another wavelength.
+- A repeated wavelength is `1000#1` in every reader. It was `1000.1`, another wavelength. A first sample with equal values is still recognised when a file without a header is read with one.
 - Rust: `parse_fold_file` and `parse_fold_str` return a `FoldFile`, with the names of the samples
   when the file has them. Python: `parse_fold_file` gives these names.
 - IO requires Formats 0.7.
