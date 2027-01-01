@@ -1211,10 +1211,13 @@ impl DatasetRows {
             (None, Some(name)) if !apart.is_empty() => column(&self.metadata, name)?,
             _ => &[][..],
         };
+        let mut first = BTreeMap::new();
+        for row in kept.iter().filter(|_| !samples.is_empty()) {
+            first.entry(samples[*row].to_string()).or_insert(*row);
+        }
         let sample = |row: usize| match samples.get(row) {
             Some(sample) if !sample.is_null() => {
-                let same = |known: &&usize| samples[**known] == *sample;
-                &ids[*kept.iter().find(same).unwrap_or(&row)]
+                &ids[*first.get(&sample.to_string()).unwrap_or(&row)]
             }
             _ => &origins[row],
         };

@@ -2696,34 +2696,19 @@ fn matrix_dataset_package_impl(
         return fail("Every training row must declare a fold when CV folds are supplied");
     }
     for label in labels {
-        let validation: Vec<usize> = train
-            .iter()
-            .copied()
-            .filter(|i| folds[*i] == label && measured(i))
-            .collect();
-        let fitting: Vec<usize> = train
-            .iter()
-            .copied()
-            .filter(|i| folds[*i] != label && measured(i))
-            .collect();
-        assembled.folds.push((
-            train
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| fitting.contains(i))
-                .map(|(i, _)| i as i64)
-                .collect(),
-            train
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| validation.contains(i))
-                .map(|(i, _)| i as i64)
-                .collect(),
-        ));
+        let own = (0..train.len()).filter(|place| measured(&train[*place]));
+        let (validation, fitting): (Vec<_>, Vec<_>) =
+            own.partition(|place| folds[train[*place]] == label);
+        let named = |places: &[usize]| {
+            let names = places.iter().map(|place| samples[train[*place]].clone());
+            names.collect()
+        };
         assembled.fold_provenance.push(FoldProvenance {
-            train_observation_ids: fitting.iter().map(|i| samples[*i].clone()).collect(),
-            validation_observation_ids: validation.iter().map(|i| samples[*i].clone()).collect(),
+            train_observation_ids: named(&fitting),
+            validation_observation_ids: named(&validation),
         });
+        let listed = |places: Vec<usize>| places.into_iter().map(|place| place as i64).collect();
+        assembled.folds.push((listed(fitting), listed(validation)));
     }
     DatasetPackage::from_assembled_with_storage(&assembled, options)
 }

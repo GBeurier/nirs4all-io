@@ -1259,9 +1259,15 @@ fn fold_specs(
         .collect()
 }
 
-fn build_dag_ml_data_parts(
+type Parts = (DatasetSchema, DataPlan, Option<SampleRelationTable>);
+
+fn build_dag_ml_data_parts(assembled: &AssembledDataset) -> Result<Parts, SpecError> {
+    Ok(build_parts_and_rows(assembled)?.0)
+}
+
+fn build_parts_and_rows(
     assembled: &AssembledDataset,
-) -> Result<(DatasetSchema, DataPlan, Option<SampleRelationTable>), SpecError> {
+) -> Result<(Parts, Vec<IdentityRow>), SpecError> {
     let Some((_first, b0)) = assembled.blocks.iter().next() else {
         return Err(SpecError::new(
             "cannot emit dag-ml-data: dataset has no partitions",
@@ -1498,7 +1504,7 @@ fn build_dag_ml_data_parts(
     } else {
         Some(SampleRelationTable { rows })
     };
-    Ok((schema, plan, relations))
+    Ok(((schema, plan, relations), identity_rows))
 }
 
 fn envelope_from_parts(
@@ -1601,7 +1607,7 @@ impl PackageProvider {
         if let Some(source_id) = selected_source {
             select_assembled_source(&mut assembled, source_id)?;
         }
-        let (schema, mut plan, relations) = build_dag_ml_data_parts(&assembled)?;
+        let ((schema, mut plan, relations), identity_rows) = build_parts_and_rows(&assembled)?;
         if schema.sources.len() != 1 {
             return Err(SpecError::new(
                 "cannot build PackageProvider: DATA-002 requires one selected feature source; call from_package_source for a multi-source package or use the explicit dag-ml-data fusion provider",
@@ -1637,7 +1643,6 @@ impl PackageProvider {
             plan.validate().map_err(err)?;
         }
 
-        let identity_rows = collect_identity_rows(&assembled).map_err(preflight_err)?;
         let mut feature_matrix = package_feature_matrix(&assembled, &schema, &identity_rows)?;
         if selected_source.is_some() {
             feature_matrix.representation_id = plan.output_representation.clone();

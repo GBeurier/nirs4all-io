@@ -458,17 +458,13 @@ impl DatasetPackage {
             {
                 return Err("Raw fold input identities disagree with cohort".into());
             }
+            let rows = observation_ids.iter().map(String::as_str).zip(0..);
+            let rows = rows.collect::<BTreeMap<_, usize>>();
             for fold in &self.fold_provenance {
                 let assignment = |observation: &str| -> Result<Option<&str>, String> {
-                    let row = observation_ids
-                        .iter()
-                        .position(|id| id == observation)
-                        .ok_or("Fold observation absent")?;
-                    let index = input
-                        .iter()
-                        .position(|v| v.as_str() == Some(&sample_ids[row]))
-                        .ok_or("Raw fold sample absent")?;
-                    Ok(raw[index].as_str())
+                    let row = *rows.get(observation).ok_or("Fold observation absent")?;
+                    let index = positions.get(sample_ids[row].as_str());
+                    Ok(raw[*index.ok_or("Raw fold sample absent")?].as_str())
                 };
                 let validation_labels = fold
                     .validation_observation_ids
