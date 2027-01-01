@@ -28,7 +28,7 @@ from ..conventions.engine import get_stem
 from ..infer.identity import names_samples
 from ..spec.dataset_spec import AggregateSpec, ColumnRole, DatasetSpec, NaConfig, SourceSpec, VariationSpec
 from ..spec.enums import Cardinality, Coverage, MergeMode, NaPolicy, PartitionBy, Role, SourceKind, SpecError, UnknownPolicy
-from ..spec.selectors import AutoSelector, RestSelector
+from ..spec.selectors import AutoSelector, NameSelector, RestSelector
 from .folds import Fold, FoldFile, _parse_json, parse_fold_file
 from .join import JoinError, _typed_key, concat_features, concat_samples, join_tables, merge_by_key
 from .loaders import (
@@ -57,6 +57,7 @@ _FEATURE_PARTITION_DEFAULT = "train"
 # variations (loaded once per source, before any join) can be re-aligned to the
 # combined frame after joins/reordering. Stripped before exposing to the user.
 _ROW_IDX_PREFIX = "__src_row_idx__"
+_JOINED = "joined_rows"  # in the attributes of a joined table: the number of each row, and how many rows there were
 
 # Version of the JSON-compatible AssembledDataset summaries/full exports emitted
 # by the Rust facade. Version 3 carries the exact F64 execution IR: explicit
@@ -568,7 +569,10 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
     roles = _split_roles(source, df, infer_dtypes(df))
     if told := _names_among_targets(source, df, roles):
         warnings.append(told)
-    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id):
+    # the column of `repetition` is a target only when the configuration names it as one
+    named = {name for rule in source.columns if rule.role is Role.TARGETS and isinstance(rule.select, NameSelector) for name in rule.select.names}
+    repetition = None if spec.repetition in named else spec.repetition
+    for identity_column in (si.key, si.observation_id, si.repetition_id, si.group_id, repetition):
         if isinstance(identity_column, str):
             roles.pop(identity_column, None)
             if identity_column in df.columns:
@@ -586,6 +590,9 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
     if na.policy in (NaPolicy.REMOVE_SAMPLE, NaPolicy.REMOVE_FEATURE, NaPolicy.REPLACE):
         df = _text_to_missing(df, [c for c, role in roles.items() if role == "features"], numeric_scope)
     df, roles, remove_rows = _apply_role_na_policy(df, roles, na)
+    absent = next((name for name in _as_key_list(source.key) or [] if name not in df.columns), None)
+    if absent is not None:
+        raise SpecError(f"source '{source.id}': the key '{absent}' is not one of its columns, or its missing cells removed it (na.policy), and its rows cannot be paired by their place")
     # numeric roles keep their original CSV text until conversion: decimal underflow refuses, large integers stay exact
     # (a refusal is deferred to the surviving selected rows: see ``refuse_numeric_cells`` in ``_assemble_block``)
     numeric_columns = [c for c, role in roles.items() if role in ("features", "targets", "weights")]
@@ -858,17 +865,19 @@ def _split_partition_mask(df: pd.DataFrame, spec: DatasetSpec, base_dir: Path, t
 
 
 def _numbered_rows(frame: pd.DataFrame, tables: list[SourceTable]) -> tuple[dict[int, int], int] | None:
-    """The row of the joined table for each number of a partition or of a fold, and how many rows there were.
+    """The row of the joined table for each number of a partition or of a fold, and how many numbers there are.
 
-    A number counts the rows of the first spectra as they were read: rows that left the dataset since do not move the next ones.
-    None when it is a row of the joined table, because a join repeats the rows of the spectra.
+    Whatever rows left the dataset since, a number counts the rows of the first spectra as they were read, or the rows of the
+    joined table when a join repeats those of the spectra.
     """
+    if _JOINED in frame.attrs:
+        numbers, count = frame.attrs[_JOINED]
+        return {number: row for row, number in enumerate(numbers)}, count
     spectra = next((table for table in tables if table.kind != SourceKind.LOOKUP.value and _has_role(table, "features")), None)
     if spectra is None:
         return None
-    numbers = [(row, int(number)) for row, number in enumerate(frame[_row_idx_col(spectra.source_id)]) if not pd.isna(number)]
-    rows = {number: row for row, number in numbers}
-    return (rows, len(spectra.df)) if len(rows) == len(numbers) else None
+    rows = {int(number): row for row, number in enumerate(frame[_row_idx_col(spectra.source_id)]) if not pd.isna(number)}
+    return rows, len(spectra.df)
 
 
 def _masks_of_numbers(by_part: dict[str, Any], frame: pd.DataFrame, tables: list[SourceTable], source: str, warnings: list[str]) -> dict[str, np.ndarray]:
@@ -997,7 +1006,7 @@ def _assemble_raw(spec: DatasetSpec, base_dir: str | Path = ".", options: Numeri
                     raise SpecError(f"{message}: its rows would be dropped")
                 assembled.warnings.append(f"{message}: its columns are not loaded")
         for part in partitions:
-            part_tables = {sid: t for sid, t in tables.items() if t.partition == part or t.kind == SourceKind.LOOKUP.value}
+            part_tables = {sid: t for sid, t in tables.items() if t.partition == part or (t.partition is None and t.kind == SourceKind.LOOKUP.value)}
             assembled.blocks[part], frame = _assemble_block(part_tables, spec, audits, assembled.warnings, options)
             if part == "train":
                 joined, training = frame, list(part_tables.values())
@@ -1038,9 +1047,7 @@ def _warn_names_with_spaces(assembled: AssembledDataset) -> None:
 def _refuse_unknown_names(spec: DatasetSpec, blocks: dict[str, PartitionBlock]) -> None:
     """Refuse a grouping by a name that is no metadata column and no target of the assembled data."""
     columns = list(dict.fromkeys(c for block in blocks.values() for c in [*(block.metadata.columns if block.metadata is not None else []), *block.y_headers]))
-    names = {"sample_index.group_id": spec.sample_index.group_id}
-    if spec.sample_index.repetition_id != spec.repetition:  # an unknown ``repetition`` gives a warning
-        names["sample_index.repetition_id"] = spec.sample_index.repetition_id
+    names = {"sample_index.group_id": spec.sample_index.group_id, "sample_index.repetition_id": spec.sample_index.repetition_id}
     if spec.aggregate is not None and spec.aggregate.by != "y":  # "y" is the target value in the Python SDK
         names["aggregate.by"] = spec.aggregate.by
     for field_name, name in names.items():
@@ -1133,6 +1140,7 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
     primary = feature_tables[0]
     combined = primary.df.copy()
     merge_steps: list[tuple[SourceTable, list[str] | None]] = [(primary, None)]
+    repeated = False
 
     # join every non-primary source (extra features, targets, metadata, lookups) onto the primary rows
     for t in tables.values():
@@ -1140,6 +1148,7 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
             continue
         combined, dropped_keys = _join_onto(combined, primary, t, audits, warnings)
         merge_steps.append((t, dropped_keys))
+        repeated = repeated or combined[_row_idx_col(primary.source_id)].dropna().duplicated().any()
 
     if spec.sample_index.by.value == "id" and isinstance(spec.sample_index.key, str) and spec.sample_index.key not in combined:
         raise JoinError(f"source '{primary.source_id}': declared sample identity '{spec.sample_index.key}' missing in this partition")
@@ -1152,9 +1161,12 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
             source_keep = np.zeros(len(combined), dtype=bool)
             source_keep[present] = ~table.remove_rows[positions[present].to_numpy(dtype=np.int64)]
             keep &= source_keep
+    joined = (np.flatnonzero(keep).tolist(), len(combined))
     if not keep.all():
         audits.append({"operation": "remove_na_samples", "removed": int((~keep).sum())})
         combined = combined.loc[keep].reset_index(drop=True)
+    if repeated:
+        combined.attrs[_JOINED] = joined
 
     # role -> columns across all joined sources
     role_cols, native_cols = _collect_roles(combined, merge_steps)
@@ -1402,14 +1414,18 @@ def _folds_of_samples(file: FoldFile, column: str, frame: pd.DataFrame, tables: 
         rows: dict[Any, list[int]] = {}
         for row, cell in enumerate(table[column] if column in table.columns else []):
             if not isinstance(cell, (bool, np.bool_)) and not pd.isna(cell):
-                rows.setdefault(cell.strip() if isinstance(cell, str) else float(cell), []).append(row)
+                rows.setdefault(cell.strip() if isinstance(cell, str) else cell, []).append(row)
         return rows
 
     def find(rows: dict[Any, list[int]], name: str) -> list[int]:
+        number: int | float
         try:
-            number = float(name)
+            number = int(name)  # a large number has no exact float
         except ValueError:
-            return rows.get(name, [])
+            try:
+                number = float(name)
+            except ValueError:
+                return rows.get(name, [])
         return sorted({*rows.get(name, []), *rows.get(number, [])})
 
     names = file.samples or []

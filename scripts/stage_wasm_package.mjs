@@ -21,7 +21,7 @@ const legalMirrors = [
   "crates/nirs4all-io-capi",
   "crates/nirs4all-io-cli",
 ];
-const wasmLicenseClosureChecksum = "389705b6362fc37bddfec43efe1e5f147c29923086a819787095ca64de124f8e";
+const wasmLicenseClosureChecksum = "92a8bee08128d1e2c3b594ee438330c9f0c9f19b2f6f922613affc18304e7b00";
 const lockedLicenseSources = [
   {
     packageName: "ryu",
@@ -415,7 +415,6 @@ fs.mkdirSync(path.join(pkgDir, "types"), { recursive: true });
 fs.rmSync(path.join(pkgDir, "LICENSES"), { recursive: true, force: true });
 fs.mkdirSync(path.join(pkgDir, "LICENSES"), { recursive: true });
 fs.copyFileSync(path.join(wasm, "idiomatic.d.ts"), path.join(pkgDir, "idiomatic.d.ts"));
-fs.copyFileSync(path.join(wasm, "public-dataset.mjs"), path.join(pkgDir, "public-dataset.mjs"));
 fs.copyFileSync(path.join(wasm, "public-dataset.d.ts"), path.join(pkgDir, "public-dataset.d.ts"));
 fs.copyFileSync(path.join(wasm, "inspection.mjs"), path.join(pkgDir, "inspection.mjs"));
 fs.copyFileSync(path.join(wasm, "inspection.d.ts"), path.join(pkgDir, "inspection.d.ts"));
@@ -427,13 +426,15 @@ fs.copyFileSync(
   path.join(wasm, "types/nirs4all-io.d.ts"),
   path.join(pkgDir, "types/nirs4all-io.d.ts"),
 );
-const wrapper = fs
-  .readFileSync(path.join(wasm, "idiomatic.mjs"), "utf8")
-  .replace('"./pkg/nirs4all_io_wasm.js"', '"./nirs4all_io_wasm.js"');
-if (wrapper.includes('"./pkg/nirs4all_io_wasm.js"')) {
-  throw new Error("failed to retarget the idiomatic wrapper to the staged WASM module");
+// In the package, the generated module is beside its wrappers.
+for (const [name, source, staged] of [
+  ["idiomatic.mjs", '"./pkg/nirs4all_io_wasm.js"', '"./nirs4all_io_wasm.js"'],
+  ["public-dataset.mjs", "'./pkg/nirs4all_io_wasm.js'", "'./nirs4all_io_wasm.js'"],
+]) {
+  const wrapper = fs.readFileSync(path.join(wasm, name), "utf8");
+  if (!wrapper.includes(source)) throw new Error(`${name} does not import ${source}`);
+  fs.writeFileSync(path.join(pkgDir, name), wrapper.replace(source, staged));
 }
-fs.writeFileSync(path.join(pkgDir, "idiomatic.mjs"), wrapper);
 
 for (const name of legalTopLevel) {
   fs.copyFileSync(path.join(wasm, name), path.join(pkgDir, name));

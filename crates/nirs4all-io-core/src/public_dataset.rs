@@ -3265,7 +3265,7 @@ pub fn matrix_arrays(
         }
         let dtype = y["dtype"].as_str().unwrap();
         if dtype == "object" || dtype.starts_with("<U") {
-            return fail("Matrix projection requires finite numeric targets");
+            return fail("Matrix projection requires finite numeric targets. Train on the dataset record to use text classes");
         }
         if masked {
             normalize_masked_targets(&mut targets, mask, &dimensions(&y["shape"])?, dtype, None)?;
@@ -3308,18 +3308,23 @@ pub fn matrix_arrays(
     Ok(result)
 }
 
-/// Defaults for a named set of arrays supplied without a public envelope.
+/// Defaults for a named set of arrays supplied without a public envelope. `representations`
+/// of the request replaces those of its sources. `axes` has the axes of each source.
 pub fn source_defaults(request: &Value) -> DatasetResult<Value> {
     let names = strings(&request["names"], true)?;
-    let mut defaults = Map::new();
+    let (mut defaults, mut source_axes) = (Map::new(), Map::new());
     for name in names {
         let representation = match name.as_str() {
+            _ if request["representations"][&name].is_string() => {
+                request["representations"][&name].as_str().unwrap()
+            }
             "spectra" | "nir" => "signal_1d",
             "image" => "rgb_image",
             "series" => SERIES_REPRESENTATION,
             "metadata" => "tabular_mixed",
             _ => "tabular_numeric",
         };
+        source_axes.insert(name.clone(), json!(axes(representation)?.0));
         defaults.insert(name, json!(representation));
     }
     let count = request["rows"].as_u64().ok_or("Missing row count")? as usize;
@@ -3328,5 +3333,5 @@ pub fn source_defaults(request: &Value) -> DatasetResult<Value> {
     } else {
         "predict"
     };
-    Ok(json!({"representations":defaults,"partitions":vec![partition;count]}))
+    Ok(json!({"representations":defaults,"axes":source_axes,"partitions":vec![partition;count]}))
 }

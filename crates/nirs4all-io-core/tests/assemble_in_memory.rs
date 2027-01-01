@@ -646,8 +646,8 @@ fn an_identity_name_that_is_no_column_is_refused() {
             format!("sample_index.{name}: 'bacth' is not a column of the data; metadata columns and targets: ['batch', 'batch__lab', 'site', 'y']")
         );
     }
-    let known =
-        load_scans(json!({"repetition": "reps", "sample_index": {"repetition_id": "reps"}}));
+    // An unknown `repetition` gives a warning.
+    let known = load_scans(json!({"repetition": "reps"}));
     assert_eq!(known.unwrap().warnings.len(), 1);
 }
 

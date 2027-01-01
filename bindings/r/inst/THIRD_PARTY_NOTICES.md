@@ -59,7 +59,8 @@ it deliberately contains no timestamp, UUID, or local build path.
 | `nirs4all-hdf5-reader`, `hdf5-core` (through Formats) | `MIT OR Apache-2.0` | https://github.com/GBeurier/nirs4all-formats, https://github.com/roteiro-gis/netcdf-rust |
 | `lru` (through Formats) | `MIT` | https://crates.io |
 | `ndarray`, `parking_lot`, `memmap2` (through Formats) | `MIT OR Apache-2.0` | https://crates.io |
-| `encoding_rs` (through `calamine`) | `MIT AND BSD-3-Clause` selected from `(Apache-2.0 OR MIT) AND BSD-3-Clause` | https://github.com/hsivonen/encoding_rs |
+| `encoding_rs` (also through `calamine`) | `MIT AND BSD-3-Clause` selected from `(Apache-2.0 OR MIT) AND BSD-3-Clause` | https://github.com/hsivonen/encoding_rs |
+| `base64` (through Formats) | `MIT OR Apache-2.0` | https://github.com/marshallpierce/rust-base64 |
 | `byteorder` (through `calamine`) | `Unlicense OR MIT` | https://github.com/BurntSushi/byteorder |
 | `codepage`, `atoi_simd`, `fast-float2`, `simdutf8`, `scopeguard`, `debug_unsafe`, `multiversion_no_op`, `core_detect` (through `calamine`) | `MIT OR Apache-2.0` | https://crates.io |
 | Apache Arrow Rust (`arrow-*`, `parquet`) | `Apache-2.0` and, for `arrow-array`, `Apache-2.0 AND MIT` | https://github.com/apache/arrow-rs |

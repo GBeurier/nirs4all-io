@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::spec::dataset_spec::DatasetSpec;
-use crate::spec::enums::SourceKind;
+use crate::spec::enums::{Cardinality, SourceKind};
 use crate::spec::SpecError;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -91,6 +91,7 @@ pub(super) fn assemble_block(
     let primary = feature_tables[0];
     let mut combined = primary.df.clone();
     let mut merge_steps = vec![(primary, None)];
+    let mut repeated = false;
     for t in tables.values() {
         if t.source_id == primary.source_id {
             continue;
@@ -98,6 +99,12 @@ pub(super) fn assemble_block(
         let (frame, dropped_keys) = join_onto(&combined, primary, t, audits, warnings, limits)?;
         combined = frame;
         merge_steps.push((t, dropped_keys));
+        if t.join
+            .as_ref()
+            .is_some_and(|join| join.cardinality == Cardinality::OneToMany)
+        {
+            repeated |= combined.has_duplicate_keys(&[row_idx_col(&primary.source_id)]);
+        }
     }
 
     if spec.sample_index.by.value() == "id" {
@@ -127,11 +134,17 @@ pub(super) fn assemble_block(
             }
         }
     }
+    let joined = repeated.then(|| {
+        let kept = (0_i64..).zip(&keep).filter(|(_, keep)| **keep);
+        (kept.map(|(row, _)| row).collect(), combined.n_rows)
+    });
     if keep.iter().any(|keep_row| !keep_row) {
         let removed = keep.iter().filter(|keep_row| !**keep_row).count();
         combined = combined.mask_rows(&keep);
         audits.push(serde_json::json!({"operation": "remove_na_samples", "removed": removed}));
     }
+
+    combined.joined = joined;
 
     let (role_cols, native_cols) = collect_roles(&combined, &merge_steps);
     let decimal = |name: &str, row: usize| {

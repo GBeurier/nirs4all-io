@@ -37,6 +37,20 @@ named `none` or `Na`.
 - Among other texts, `none`, `Na` or `na` are labels again. Since 0.7 they were missing cells, and the rows
   of such a class left the training. In a column of numbers they are still missing.
 - A repeated wavelength is `1000#1` in every reader. It was `1000.1`, another wavelength. A first sample with equal values is still recognised when a file without a header is read with one.
+- A lookup with its own `partition` joins the rows of that partition only. The targets of a test
+  reference could reach the training rows that have the same key.
+- The folds of a file keep their rows when the request declares other partitions. Test rows could
+  enter a validation fold. A fold with a row of `test` or `predict` is refused.
+- A declared `key` that is not a column of its file is refused. The files were then paired row by row.
+- When a join repeats the rows of the spectra, the numbers of partitions and folds count the joined
+  rows, also when some of them leave the dataset. The next numbers moved.
+- A sample name in a fold file is compared as an exact integer. Above 2^53, it could find another sample.
+- `read_dataset` keeps the names of the `repetition` column as they are written: `01` and `1` were one sample.
+- `repetition` no longer fills `sample_index.repetition_id`, the number of the scan in its sample. DMD
+  export describes a source with several rows for a sample as `per_sample_repeated`.
+- npm: `public-dataset.mjs` calls the Rust functions of the package instead of its own copy of their
+  rules. `multimodalRuntimeInput` and `projectedMatrixDataset` no longer take a digest function, and
+  `canonicalContentTree` is removed. A browser initialises the WASM module first.
 - Rust: `parse_fold_file` and `parse_fold_str` return a `FoldFile`, with the names of the samples
   when the file has them. Python: `parse_fold_file` gives these names.
 - IO requires Formats 0.8. Its readers give other values, axes or units for some files. Recheck the runs on packed NetCDF, MATLAB, HDF5, Excel, SPC and ENVI files.
@@ -52,6 +66,7 @@ named `none` or `Na`.
 - R: `nio_load`, `nio_validate` and `nio_to_spec` take the edits of a specification. They used the
   specification before the edits. A specification with several files prints.
 - WASM: `assembleDataset` and `loadSummary` validate the specification, as the other hosts do.
+- WebR: the R package reads files. It asked for their bytes, as a page does.
 - A warning says when some rows have no sample name, because every row then has a number in place of its name.
 
 ## [0.8.1] - 2026-12-31

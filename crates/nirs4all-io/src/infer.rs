@@ -711,9 +711,6 @@ fn apply_repetition(
     let profile = repetition_profile(n_rows, n_unique);
     if profile.is_repetition {
         spec.insert("repetition".into(), json!(id_col));
-        if let Some(index) = spec.get_mut("sample_index").and_then(Value::as_object_mut) {
-            index.insert("repetition_id".into(), json!(id_col));
-        }
         spec.entry("aggregate")
             .or_insert_with(|| json!({"by": id_col, "method": "median"}));
         if let Some(identity) = plan.identity.as_mut() {

@@ -26,11 +26,11 @@ test('each representation has its axes and its dtype', () => {
 
 test('the refusals are those of Rust', () => {
   assert.throws(() => one([1, 2], 'text_raw'), /dtype/);
-  assert.throws(() => one([[0.5], [1]], 'variant_matrix'), /Integer dtype/);
+  assert.throws(() => one([[0.5], [1]], 'variant_matrix'), /incompatible with dtype/);
   const record = one([[0], [1]], 'variant_matrix').toJSON();
   record.dataset.sources[0].array.dtype = 'float64';
   assert.throws(() => new Dataset(record), /Marker calls require int8/);
   const bands = coordinates => one(cube, 'cube_hwb', {axisCoordinates: {x: {band: coordinates}}});
   assert.equal(bands([900, 800]).record.dataset.sources[0].axis_coordinates.band[1], 800);
-  assert.throws(() => bands(['red', 'nir']), /Numeric/);
+  assert.throws(() => bands(['red', 'nir']), /must be numeric/);
 });

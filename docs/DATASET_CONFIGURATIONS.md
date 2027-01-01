@@ -199,7 +199,7 @@ sources:
 | `kind` | Status | Meaning |
 |---|---|---|
 | `table` | ✅ | a normal sample source |
-| `lookup` | ✅ | a dimension table joined `m:1`; not itself a sample source; its columns keep their declared roles when broadcast |
+| `lookup` | ✅ | a dimension table joined `m:1`; not itself a sample source; its columns keep their declared roles when broadcast. Without a `partition` it joins the rows of every partition; with one, the rows of that partition only |
 
 ### 4.1 Variations — pre-computed preprocessing variants
 

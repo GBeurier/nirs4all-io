@@ -380,22 +380,24 @@ pub(super) fn mask_from_index_lists(
     Ok(masks)
 }
 
-/// The row of the joined table for each number of a partition or of a fold, and how many rows there
-/// were. A number counts the rows of the first spectra as they were read: rows that left the dataset
-/// since do not move the next ones. None when it is a row of the joined table, because a join
-/// repeats the rows of the spectra.
-fn numbered_rows(frame: &Frame, tables: &[&SourceTable]) -> Option<(HashMap<i64, i64>, usize)> {
-    let mut tables = tables.iter();
-    let spectra = tables.find(|table| {
+/// The row of the joined table for each number, and how many numbers there are.
+type NumberedRows = (HashMap<i64, i64>, usize);
+
+/// What the numbers of a partition or of a fold stand for, whatever rows left the dataset since:
+/// the rows of the first spectra as they were read, or the rows of the joined table when a join
+/// repeats those of the spectra.
+fn numbered_rows(frame: &Frame, tables: &[&SourceTable]) -> Option<NumberedRows> {
+    if let Some((numbers, count)) = &frame.joined {
+        return Some((numbers.iter().copied().zip(0..).collect(), *count));
+    }
+    let spectra = tables.iter().find(|table| {
         table.kind != SourceKind::Lookup.value() && super::has_role(table, "features")
     })?;
     let numbers = frame.numeric_column_f64(&super::row_idx_col(&spectra.source_id));
-    let mut rows = HashMap::new();
-    for (row, number) in (0_i64..).zip(numbers) {
-        if !number.is_nan() && rows.insert(number as i64, row).is_some() {
-            return None;
-        }
-    }
+    let numbers = (0_i64..)
+        .zip(numbers)
+        .filter(|(_, number)| !number.is_nan());
+    let rows = numbers.map(|(row, number)| (number as i64, row)).collect();
     Some((rows, spectra.df.n_rows))
 }
 
@@ -446,11 +448,12 @@ impl FoldRows<'_> {
     ) -> Result<Vec<Fold>, SpecError> {
         let samples = file.samples.take().unwrap_or_default();
         let rows_of = |frame: &Frame, name: &str| -> Vec<i64> {
-            let number = name.parse::<f64>().ok();
+            let number = name.parse::<i64>().map(Cell::Int).ok();
+            let number = number.or_else(|| name.parse().map(Cell::Float).ok());
+            let number = number.and_then(|number| number.join_key());
             let is_name = |cell: &Cell| match cell {
                 Cell::Str(text) => text.trim() == name,
-                Cell::Int(value) => number == Some(*value as f64),
-                Cell::Float(value) => number == Some(*value),
+                Cell::Int(_) | Cell::Float(_) => number.is_some() && cell.join_key() == number,
                 Cell::Bool(_) | Cell::Na => false,
             };
             let cells = frame

@@ -1,5 +1,3 @@
-import { normalizeDataset } from "./vendor/io-public-dataset.mjs";
-
 const BYTES_PER_MIB = 1024 * 1024;
 const IMPORT = "nirs4all.multimodal-import.v1";
 const FILE_IMPORT = "nirs4all.multimodal-import.v2";
@@ -317,16 +315,19 @@ validate.addEventListener("click", async () => {
     let value;
     let version;
     let ownerText;
-    if (snapshot.kind === "packed") {
-      value = normalizeDataset(JSON.parse(snapshot.text));
-      version = "IO public Dataset binding";
-    } else if (snapshot.kind === "fileImport" || snapshot.kind === "envi") {
+    if (snapshot.kind === "fileImport" || snapshot.kind === "envi") {
       ({ value, version } = await validateFilesInWorker(snapshot, bound, budgetBytes));
     } else {
       const { io, formats } = await loadImportOwner();
       if (current !== revision) return;
       version = `IO ${io.version()} · Formats ${formats.version()}`;
-      if (snapshot.kind === "masked") {
+      if (snapshot.kind === "packed") {
+        if (typeof io.normalizeDataset !== "function") {
+          throw new Error("This IO browser build does not provide the Dataset validator.");
+        }
+        value = JSON.parse(io.normalizeDataset(snapshot.text));
+        version = `IO ${io.version()}`;
+      } else if (snapshot.kind === "masked") {
         if (typeof io.normalizeMaskedRaggedDataset !== "function") {
           throw new Error("This IO browser build does not provide the Dataset v3 packed-measurement validator.");
         }

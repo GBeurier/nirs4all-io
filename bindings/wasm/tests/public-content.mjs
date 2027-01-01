@@ -22,7 +22,7 @@ for(const labels of [[1.0,1.5],[1,2],['1',2.0]]){
 const unnamed=new Dataset({...runtimeFixture,numbered_rows:true});
 assert.equal(new Dataset(unnamed.toJSON()).toJSON().numbered_rows,true);
 assert.deepEqual(datasetContentBytes(unnamed),datasetContentBytes(runtimeFixture));
-assert.throws(()=>new Dataset({...runtimeFixture,numbered_rows:3}),/string identities/);
+assert.throws(()=>new Dataset({...runtimeFixture,numbered_rows:3}),/identity array/);
 const named=structuredClone(runtimeFixture);
 named.dataset.metadata={fruit:named.origin_ids};
 const declared=new Dataset({...named,declared_columns:{repetition:'fruit'}});

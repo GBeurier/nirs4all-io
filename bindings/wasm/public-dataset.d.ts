@@ -14,13 +14,12 @@ export class Dataset {constructor(value:DatasetRecord);static fromSources(source
 export function dataset(value:DatasetRecord|Dataset|Record<string,NestedArray<number|string>>,options?:DatasetOptions):Dataset;
 export function u07Sources(value:DatasetRecord|Dataset):U07RawSources;
 export function compatibleSchemas(current:Record<string,SourceSchema>,saved:Record<string,SourceSchema>):Record<string,SourceSchema>;
-export function multimodalRuntimeInput(value:DatasetRecord|Dataset,digest:(bytes:Uint8Array)=>string):U07RawSources&{source_ids:string[];coordinator_relations:{records:Record<string,unknown>[]};data_content_fingerprint:string};
+export function multimodalRuntimeInput(value:DatasetRecord|Dataset):U07RawSources&{source_ids:string[];coordinator_relations:{records:Record<string,unknown>[]};data_content_fingerprint:string};
 export function publicSourceSchema(value:DatasetRecord|Dataset,sourceId:string):Record<string,unknown>;
 
-export function canonicalContentTree(value:unknown):unknown[];
 export function canonicalContentBytes(value:unknown):Uint8Array;
 export function datasetContentBytes(value:DatasetRecord|Dataset):Uint8Array;
 export function canonicalSourceSchema(value:SourceSchema):SourceSchema;
 export function metadataNumber(value:number|string):number;
 export interface NativeSourceProjection {source_id:string;sample_ids:string[];array:ArrayRecord<number>;feature_names:string[];presence_encoded:boolean;}
-export function projectedMatrixDataset(input:DatasetRecord|Dataset,projections:NativeSourceProjection[],digest:(bytes:Uint8Array)=>string):{record:DatasetRecord;provenance:Record<string,unknown>};
+export function projectedMatrixDataset(input:DatasetRecord|Dataset,projections:NativeSourceProjection[]):{record:DatasetRecord;provenance:Record<string,unknown>};

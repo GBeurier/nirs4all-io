@@ -127,10 +127,6 @@
   "expected_dataset_spec": {
     "schema_version": 1,
     "task_type": "regression",
-    "sample_index": {
-      "by": "row",
-      "repetition_id": "sample_id"
-    },
     "sources": [
       {
         "id": "train_x",

@@ -496,6 +496,16 @@ struct SourceTable {
     findings: Map<String, Value>,
 }
 
+impl SourceTable {
+    /// A lookup without a partition is for all of them.
+    fn belongs_to(&self, part: &str) -> bool {
+        match self.partition.as_deref() {
+            Some(own) => own == part,
+            None => self.kind == SourceKind::Lookup.value(),
+        }
+    }
+}
+
 /// What the row that names the columns looks like.
 #[derive(Clone, Copy, PartialEq)]
 enum FirstRow {
@@ -1298,6 +1308,13 @@ fn build_source_table(
     }
     let mut roles = split_roles(source, &df)?;
     warnings.extend(names_among_targets(source, &df, &mut roles));
+    // The column of `repetition` is a target only when the configuration names it as one.
+    let named = |rule: &ColumnRole, name: &str| match &rule.select {
+        Selector::Names(names) => rule.role == Role::Targets && names.iter().any(|n| n == name),
+        _ => false,
+    };
+    let repetition = spec.repetition.as_deref();
+    let repetition = repetition.filter(|name| !source.columns.iter().any(|rule| named(rule, name)));
     // Identity is never a feature/target role. It is retained separately as
     // aligned metadata for scientific traceability.
     for identity_column in [
@@ -1305,6 +1322,7 @@ fn build_source_table(
         si.observation_id.as_deref(),
         si.repetition_id.as_deref(),
         si.group_id.as_deref(),
+        repetition,
     ]
     .into_iter()
     .flatten()
@@ -1401,6 +1419,12 @@ fn build_source_table(
     df.add_int_column(&row_idx_name, (0..df.n_rows as i64).collect());
 
     let key = key_list(&source.key);
+    if let Some(absent) = key.iter().flatten().find(|name| !df.has_column(name)) {
+        return Err(SpecError::new(format!(
+            "source '{}': the key '{absent}' is not one of its columns, or its missing cells removed it (na.policy), and its rows cannot be paired by their place",
+            source.id
+        )));
+    }
     let variations = load_variations(
         &mut warnings,
         source,
@@ -1884,9 +1908,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
         for part in &partitions {
             let part_tables: IndexMap<&String, &SourceTable> = tables
                 .iter()
-                .filter(|(_, t)| {
-                    t.partition.as_deref() == Some(part) || t.kind == SourceKind::Lookup.value()
-                })
+                .filter(|(_, table)| table.belongs_to(part))
                 .collect();
             let (block, joined) = assemble_block(
                 &part_tables,
@@ -1962,11 +1984,7 @@ pub fn assemble_in_memory_with_storage_and_tabular_limits(
     refuse_unknown_names(spec, &assembled.blocks)?;
     assembled.audits = audits;
     let whole = partitions.is_empty();
-    let in_training = |table: &&SourceTable| {
-        whole
-            || table.partition.as_deref() == Some("train")
-            || table.kind == SourceKind::Lookup.value()
-    };
+    let in_training = |table: &&SourceTable| whole || table.belongs_to("train");
     let rows = training.as_ref().map(|(frame, training)| FoldRows {
         frame,
         training: training.clone(),
@@ -2189,15 +2207,12 @@ fn refuse_unknown_names(
         columns.extend(block.y_headers.iter().cloned());
     }
     let index = &spec.sample_index;
-    // An unknown `repetition` gives a warning.
-    let repetition = index.repetition_id.as_ref();
-    let repetition = repetition.filter(|_| index.repetition_id != spec.repetition);
     // "y" is the target value in the Python SDK.
     let aggregate = spec.aggregate.as_ref().and_then(|a| a.by.as_ref());
     let aggregate = aggregate.filter(|by| *by != "y");
     for (field, name) in [
         ("sample_index.group_id", index.group_id.as_ref()),
-        ("sample_index.repetition_id", repetition),
+        ("sample_index.repetition_id", index.repetition_id.as_ref()),
         ("aggregate.by", aggregate),
     ] {
         if let Some(name) = name.filter(|name| !columns.contains(*name)) {

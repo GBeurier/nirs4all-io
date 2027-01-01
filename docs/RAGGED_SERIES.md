@@ -207,8 +207,8 @@ refused unless the native recipe explicitly declares its encoding. Source
 schemas, input presence, projection content fingerprints and input content
 fingerprints are retained for Core/DAG to bind to the persisted recipe.
 Python `nirs4all_io.projected_matrix_dataset` delegates to this native owner.
-JavaScript `projectedMatrixDataset(record, projections, digest)` exposes the
-same assembly and provenance contract, with the caller's native content digest.
+JavaScript `projectedMatrixDataset(record, projections)` delegates to the same
+native owner.
 False target sentinels are normalized before dtype/f32 conversion, including
 finite values too large for f32; observed target overflow remains an error.
 

@@ -528,7 +528,6 @@ def _apply_repetition(spec_dict: dict, plan: DatasetPlan, id_col: str, ids: pd.S
     prof = repetition_profile(ids)
     if prof.is_repetition:
         spec_dict["repetition"] = id_col
-        spec_dict.setdefault("sample_index", {})["repetition_id"] = id_col
         spec_dict.setdefault("aggregate", {"by": id_col, "method": "median"})
         if plan.identity is not None:
             plan.identity.evidence.append(f"repeated measurements: {prof.n_rows} rows / {prof.n_unique} samples (avg {prof.avg_reps} reps)")

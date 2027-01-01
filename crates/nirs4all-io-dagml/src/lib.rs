@@ -429,6 +429,20 @@ fn cell_value(cell: &Cell) -> Value {
     }
 }
 
+/// Whether a sample has several rows, by its own name or by a declared column.
+fn granularity(rows: &[IdentityRow]) -> SourceGranularity {
+    let mut samples = BTreeSet::new();
+    let repeated = rows.iter().any(|row| {
+        let declared = row.repetition_id.is_some() || row.scanned.is_some();
+        declared || !samples.insert(&row.sample_id)
+    });
+    if repeated {
+        SourceGranularity::PerSampleRepeated
+    } else {
+        SourceGranularity::PerSample
+    }
+}
+
 /// The column of `repetition` when it is another one than that of the samples.
 fn scanned_column(assembled: &AssembledDataset) -> Option<&str> {
     let column = assembled.repetition.as_deref()?;
@@ -1343,11 +1357,7 @@ fn build_dag_ml_data_parts(
             modality: "spectroscopy".into(),
             native_representation,
             sample_key: "sample_id".into(),
-            granularity: if identity_rows.iter().any(|row| row.repetition_id.is_some()) {
-                SourceGranularity::PerSampleRepeated
-            } else {
-                SourceGranularity::PerSample
-            },
+            granularity: granularity(&identity_rows),
             schema: BTreeMap::new(),
             tags,
             shape_contract: None,
@@ -2302,6 +2312,21 @@ mod tests {
             weights_precision: Default::default(),
             weights_header: None,
         }
+    }
+
+    #[test]
+    fn two_rows_of_one_sample_are_repeated_measurements() {
+        let granularity = |second: &str| {
+            let mut block = base_block();
+            let names = vec![Cell::Str("S1".into()), Cell::Str(second.into())];
+            block.metadata.as_mut().unwrap().columns[2] = Column::from_cells("sample_id", names);
+            let mut assembled = assembled_with_block(block);
+            (assembled.repetition, assembled.identity.repetition_id) = (None, None);
+            let (schema, ..) = build_dag_ml_data_parts(&assembled).unwrap();
+            schema.sources[0].granularity.clone()
+        };
+        assert_eq!(granularity("S2"), SourceGranularity::PerSample);
+        assert_eq!(granularity("S1"), SourceGranularity::PerSampleRepeated);
     }
 
     fn all_rows_view(provider: &PackageProvider, sample_ids: &[&str]) -> u64 {

@@ -28,6 +28,7 @@ use wasm_bindgen::prelude::*;
 
 mod envi;
 mod multimodal;
+mod public_dataset;
 
 #[wasm_bindgen(typescript_custom_section)]
 const MULTIMODAL_TYPES: &str = include_str!("../types/multimodal.d.ts");

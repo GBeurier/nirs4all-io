@@ -54,10 +54,6 @@ pub(crate) fn take_settings(
     let none = written("repetition").filter(|value| **value == json!(false));
     let repetition = spec.repetition.take().map(Value::from);
     if let Some(repetition) = repetition.or_else(|| none.cloned()) {
-        let scan = &mut spec.sample_index.repetition_id;
-        if scan.as_deref() == repetition.as_str() {
-            *scan = None;
-        }
         settings.insert("repetition".into(), repetition);
     }
     if let Some(units) = written("independent_unit_ids") {

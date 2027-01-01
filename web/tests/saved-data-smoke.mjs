@@ -9,8 +9,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(process.env.IO_WEB_ROOT || source);
 const samples = join(source, "samples/saved-data");
-const ownerBinding = new URL("../../bindings/wasm/public-dataset.mjs", import.meta.url);
-assert.deepEqual(await readFile(join(root, "vendor/io-public-dataset.mjs")), await readFile(ownerBinding));
 
 const playwright = process.env.PLAYWRIGHT_MODULE || "playwright";
 const { chromium } = await import(playwright.startsWith("/") ? pathToFileURL(playwright) : playwright);

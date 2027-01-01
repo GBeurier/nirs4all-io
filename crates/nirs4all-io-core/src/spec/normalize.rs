@@ -791,12 +791,6 @@ pub fn legacy_to_spec_dict(config: &Map<String, Value>) -> Value {
     // `false` declares no repetition.
     if let Some(v) = present("repetition").filter(|v| **v != Value::Bool(false)) {
         spec.insert("repetition".into(), v.clone());
-        let si = spec
-            .entry("sample_index")
-            .or_insert_with(|| Value::Object(Map::new()));
-        si.as_object_mut()
-            .unwrap()
-            .insert("repetition_id".into(), v.clone());
     }
     let agg = aggregate_block(config);
     if !agg.is_empty() {

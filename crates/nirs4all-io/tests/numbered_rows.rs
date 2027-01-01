@@ -194,3 +194,153 @@ fn an_unmatched_row_has_no_variation() {
     assert_eq!(variation.validity, [false, false, true, true, true, true]);
     assert_eq!(variation.data[2..], [10.0, 20.0, 30.0, 40.0]);
 }
+
+/// A test reference joined on a shared site must not give its targets to the training rows.
+#[test]
+fn a_lookup_of_one_partition_stays_in_it() {
+    let table = |id: &str| {
+        json!({"id": id, "role": "mixed", "partition": id, "input": format!("{id}.csv"), "columns": [
+            {"role": "features", "select": ["1000", "1010"]}, {"role": "metadata", "select": ["site"]}]})
+    };
+    let config = json!({"params": {"delimiter": ";"}, "sources": [table("train"), table("test"),
+        {"id": "ref", "kind": "lookup", "partition": "test", "input": "ref.csv",
+         "columns": [{"role": "targets", "select": ["y"]}],
+         "join": {"to": "test", "on": "site", "how": "m:1", "coverage": "complete"}}]});
+    let files = [
+        ("train.csv", "site;1000;1010\nA;1;2\nB;3;4\n"),
+        ("test.csv", "site;1000;1010\nA;5;6\nB;7;8\n"),
+        ("ref.csv", "site;y\nA;90\nB;100\n"),
+    ];
+    let data = assembled(&files, config).unwrap();
+    assert!(data.blocks["train"].y.is_none());
+    assert_eq!(data.blocks["test"].y.as_ref().unwrap().data, [90.0, 100.0]);
+}
+
+/// These two numbers are the same as 64-bit floats.
+#[test]
+fn the_name_of_a_sample_is_its_exact_number() {
+    let text = spectra(&["9007199254740992", "7", "8", "9"]);
+    let folds = |name: &str| {
+        let folds = format!("sample_id,fold\n{name},0\n7,0\n8,1\n9,1\n");
+        let files = [("x.csv", &*text), ("folds.csv", &*folds)];
+        assembled(&files, one_table(json!({"folds": {"file": "folds.csv"}})))
+    };
+    assert_eq!(folds("9007199254740992").unwrap().folds[0].1, [0, 1]);
+    let refused = folds("9007199254740993").unwrap_err();
+    assert!(refused.contains("names 1 of 4 samples"), "{refused}");
+}
+
+/// The partitions of the request put the rows in another order than the file.
+#[test]
+fn the_folds_of_a_file_keep_their_rows_under_declared_partitions() {
+    let dir = folder(&[("x.csv", &spectra(&["a", "b", "c", "d", "e", "f"]))]);
+    let read = |fold: Value, editable: bool| {
+        let config = one_table(json!({"folds": {"inline": [fold]}}));
+        let rows = json!({"partitions": {"train": [2, 3, 4, 5], "test": [0, 1]}});
+        let request =
+            json!({"input": config, "base_dir": dir.path(), "rows": rows, "editable": editable});
+        read_dataset(serde_json::from_value(request).unwrap()).map_err(|error| error.message)
+    };
+    let item = read(json!({"train": [2, 3], "val": [4, 5]}), false)
+        .unwrap()
+        .item;
+    assert_eq!(item["folds"][0]["train_sample_ids"], json!(["c", "d"]));
+    assert_eq!(item["folds"][0]["validation_sample_ids"], json!(["e", "f"]));
+    // An editable dataset has its rows in the order of the partitions too.
+    let item = read(json!({"train": [2, 3], "val": [4, 5]}), true)
+        .unwrap()
+        .item;
+    let view: Value = serde_json::from_str(item["view"].as_str().unwrap()).unwrap();
+    let rows = &view["rows"];
+    assert_eq!(rows["sample_ids"], json!(["c", "d", "e", "f", "a", "b"]));
+    assert_eq!(rows["folds"], json!([[[0, 1], [2, 3]]]));
+    let refused = read(json!({"train": [0, 2], "val": [3]}), false).unwrap_err();
+    assert!(
+        refused.contains("1 rows of the partition `test`"),
+        "{refused}"
+    );
+}
+
+/// `y.csv` has the same samples in another order.
+#[test]
+fn a_declared_key_that_is_no_column_is_refused() {
+    let source = |id: &str, role: &str, key: &str| json!({"id": id, "role": role, "key": key, "input": format!("{id}.csv")});
+    let config = json!({"params": {"delimiter": ";"}, "sample_index": {"by": "id", "key": "id"},
+        "sources": [source("x", "features", "id"), source("y", "targets", "ID")]});
+    let files = [
+        ("x.csv", "id;1000\nA;1\nB;2\n"),
+        ("y.csv", "id;protein\nB;20\nA;10\n"),
+    ];
+    let refused = assembled(&files, config).unwrap_err();
+    assert!(
+        refused.contains("source 'y': the key 'ID' is not one of its columns"),
+        "{refused}"
+    );
+}
+
+/// Each spectrum can have several targets: the numbers are those of the joined rows, before one leaves.
+#[test]
+fn the_numbers_of_repeated_rows_do_not_move_when_a_row_leaves() {
+    let read = |x: &str, y: &str| {
+        let config = json!({"params": {"delimiter": ";", "na": {"policy": "remove_sample"}}, "sources": [
+            {"id": "x", "role": "mixed", "input": "x.csv", "key": "sid", "columns": [{"role": "features", "select": ["1000"]}]},
+            {"id": "t", "role": "targets", "input": "y.csv", "columns": [{"role": "targets", "select": ["y"]}],
+             "join": {"to": "x", "left_on": "sid", "right_on": "sid", "how": "1:m"}}],
+            "partitions": {"by": "index", "train": [0, 1, 2], "test": [3]},
+            "folds": {"inline": [{"train": [1], "val": [2]}]}});
+        let data = assembled(&[("x.csv", x), ("y.csv", y)], config).unwrap();
+        let y = |part: &str| data.blocks[part].y.as_ref().unwrap().data.clone();
+        (y("train"), y("test"), data.folds)
+    };
+    let x = "sid;1000\nZ;5\nA;1\nB;2\nC;3\n";
+    let y = "sid;y\nZ;0\nA;10\nA;11\nB;20\nC;30\n";
+    assert_eq!(
+        read(x, y),
+        (vec![0., 10., 11.], vec![20.], vec![(vec![1], vec![2])])
+    );
+    let gone = (vec![10., 11.], vec![20.], vec![(vec![0], vec![1])]);
+    assert_eq!(read(&x.replace("Z;5", "Z;NA"), y), gone);
+    // The row that leaves is the only repeated one.
+    let y = "sid;y\nZ;1\nZ;NA\nA;10\nB;20\nC;30\n";
+    let (train, test, _) = read(x, y);
+    assert_eq!((train, test), (vec![1., 10.], vec![20.]));
+}
+
+/// The column of `repetition` is a target only when the configuration names it as one.
+#[test]
+fn a_repetition_column_beside_the_targets_is_metadata() {
+    let config = json!({"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}});
+    let files = [
+        ("x.csv", "1000;1010\n1;2\n3;4\n5;6\n"),
+        ("y.csv", "plant;protein\n1;10\n1;11\n2;20\n"),
+    ];
+    let data = assembled(&files, config).unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.y_headers, ["protein"]);
+    assert!(block.metadata.as_ref().unwrap().has_column("plant"));
+}
+
+/// A policy can remove the column of a key that has a missing cell.
+#[test]
+fn a_removed_key_is_refused() {
+    let source = |id: &str, role: &str| json!({"id": id, "role": role, "key": "id", "input": format!("{id}.csv")});
+    let config = json!({"params": {"delimiter": ";", "na": {"policy": "remove_feature"}},
+        "sources": [source("x", "features"), source("y", "targets")]});
+    let files = [
+        ("x.csv", "id;1000\nA;1\n;2\n"),
+        ("y.csv", "id;protein\nB;20\nA;10\n"),
+    ];
+    let refused = assembled(&files, config).unwrap_err();
+    assert!(refused.contains("source 'x': the key 'id'"), "{refused}");
+}
+
+/// `01` and `1` are two lots.
+#[test]
+fn the_names_of_a_repetition_column_stay_as_written() {
+    let config = json!({"repetition": "lot", "sources": [{"id": "x", "role": "mixed", "input": "x.csv",
+        "params": {"delimiter": ";"}, "columns": [{"role": "targets", "select": ["protein"]},
+            {"role": "metadata", "select": ["lot"]}, {"role": "features", "select": "rest"}]}]});
+    let text = "lot;1000;1010;protein\n01;1;2;3\n01;3;4;3\n1;5;6;4\n1;7;8;4\n";
+    let item = record(&[("x.csv", text)], config).unwrap();
+    assert_eq!(item["dataset"]["origin_ids"], json!(["01", "01", "1", "1"]));
+}

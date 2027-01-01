@@ -81,6 +81,7 @@ pub(super) fn apply_role_na_policy(
         header_unit: df.header_unit.clone(),
         numbered: df.numbered,
         counted: df.counted,
+        joined: None,
     };
     if na.policy == NaPolicy::Abort {
         let target_idx: Vec<_> = indices.filter(|idx| role(idx) == Some("targets")).collect();

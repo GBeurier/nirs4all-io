@@ -384,3 +384,25 @@ fn text_classes_do_not_depend_on_the_sdk_option_categorical_mode() {
     let y = data.blocks["train"].y.as_ref().unwrap();
     assert_same(&y.data, &[0., 1., 0.]);
 }
+
+/// Only the user knows that `none` and `Na` are the classes of a target without another text.
+#[test]
+fn classes_named_like_missing_words_need_keep_default_na() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("x.csv"),
+        "a;b;y\n1;2;none\n2;3;Na\n3;5;none\n4;4;Na\n",
+    )
+    .unwrap();
+    let read = |keep: bool| {
+        let config = json!({"params": {"delimiter": ";", "keep_default_na": keep}, "sources": [
+            {"id": "x", "role": "mixed", "input": "x.csv", "columns": [
+                {"role": "targets", "select": ["y"]}, {"role": "features", "select": "rest"}]}]});
+        let request = json!({"input": config, "base_dir": dir.path()});
+        nirs4all_io::read_dataset::read_dataset(serde_json::from_value(request).unwrap())
+    };
+    assert!(read(true).is_err());
+    let item = read(false).unwrap().item;
+    let y = &item["dataset"]["dataset"]["y"]["values"];
+    assert_eq!(y, &json!(["none", "Na", "none", "Na"]));
+}

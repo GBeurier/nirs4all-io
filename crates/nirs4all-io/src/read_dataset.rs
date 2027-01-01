@@ -353,6 +353,10 @@ fn describe_with_budget(
     declared.retain(|key, value| key != "name" || value.as_str() != Some(""));
     declare_settings(&mut found.settings, declared).map_err(SpecError::new)?;
     spec["name"] = found.settings["name"].clone();
+    // The reader keeps the names of this column as they are written: `01` is not `1`.
+    if let Some(column) = found.settings.get("repetition").filter(|v| v.is_string()) {
+        spec["repetition"] = column.clone();
+    }
     let described = DatasetRequest {
         input: Some(spec),
         signal_type,

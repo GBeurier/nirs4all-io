@@ -369,6 +369,8 @@ pub struct Frame {
     pub numbered: bool,
     /// Whether the table displays those numbers to its user.
     pub counted: bool,
+    /// When a join repeats the rows of the spectra: the number of each joined row, and how many there were.
+    pub joined: Option<(Vec<i64>, usize)>,
 }
 
 /// A row-major dense `f64` matrix (an assembled feature/variation block).
@@ -406,6 +408,7 @@ impl Frame {
             header_unit: "text".into(),
             numbered: false,
             counted: false,
+            joined: None,
         }
     }
 
@@ -418,6 +421,7 @@ impl Frame {
             header_unit: header_unit.into(),
             numbered: false,
             counted: false,
+            joined: None,
         }
     }
 
@@ -630,6 +634,7 @@ impl Frame {
             header_unit: self.header_unit.clone(),
             numbered: self.numbered,
             counted: self.counted,
+            joined: None,
         }
     }
 
@@ -672,6 +677,7 @@ impl Frame {
             header_unit: self.header_unit.clone(),
             numbered: self.numbered,
             counted: self.counted,
+            joined: None,
         }
     }
 }

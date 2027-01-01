@@ -32,7 +32,7 @@ test('present ragged samples require a point and numeric time storage',()=>{
  const wrong=read();wrong.dataset.sources[1].offsets.values=[0,0,3];
  assert.throws(()=>normalizeDataset(wrong),/packed point/);
  const times=read();times.dataset.sources[1].time_coordinates.dtype='object';
- assert.throws(()=>normalizeDataset(times),/Numeric/);
+ assert.throws(()=>normalizeDataset(times),/time coordinates/);
 });
 
 test('masked independent classifier columns preserve labels and refuse changed observed cells',()=>{
@@ -53,21 +53,21 @@ test('fromSources writes text classes as they are, without sorting them',()=>{
  assert.throws(()=>cohort.toMatrixRegression('nir'),/Train on the dataset record to use text classes/);
  const masked=Dataset.fromSources({nir:x},{...options,y:['orge',null,'blé'],targetMask:[true,false,true]});
  assert.deepEqual(masked.record.dataset.y,{dtype:'<U4',shape:[3],values:['orge','','blé']});
- assert.throws(()=>Dataset.fromSources({nir:x},{...options,y:['orge',1,'blé']}),/String dtype mismatch/);
+ assert.throws(()=>Dataset.fromSources({nir:x},{...options,y:['orge',1,'blé']}),/incompatible with dtype/);
  assert.equal(Dataset.fromSources({nir:x},{...options,y:[0,1,1]}).record.dataset.y.dtype,'int64');
 });
 
 test('large declared arrays reach nested-values mismatch without a cell-count cap',()=>{
  const source=read();source.dataset.sources[0].array.shape=[10000,2048];
- assert.throws(()=>normalizeDataset(source),/Array shape differs from nested values/);
+ assert.throws(()=>normalizeDataset(source),/Array shape differs from values/);
  const targets=read();targets.dataset.target_mask=null;targets.dataset.y.shape=[10000,2048];
- assert.throws(()=>normalizeDataset(targets),/Array shape differs from nested values/);
+ assert.throws(()=>normalizeDataset(targets),/Array shape differs from values/);
 });
 
 test('array dimensions still refuse unsafe products, invalid ranks and invalid dimensions',()=>{
  for(const shape of [[2**40,2**20],[],Array(9).fill(1),[-1,2],[1.5,2]]){
   const record=read();record.dataset.sources[0].array.shape=shape;
-  assert.throws(()=>normalizeDataset(record),/Invalid dtype\/shape/);
+  assert.throws(()=>normalizeDataset(record),/[Ss]hape|rank/);
  }
 });
 
@@ -94,4 +94,11 @@ test('metadata columns match the shared record and its refusals',async()=>{
  const built=Dataset.fromSources({spectra:[[1,2],[3,4]]},{sampleIds:['a','b'],metadata:{site:['n',null]}});
  assert.deepEqual(built.record.dataset.metadata,{site:['n',null]});
  for(const refused of shared.refused){record.dataset.metadata=refused.metadata;assert.throws(()=>new Dataset(record),error=>error.message.includes(refused.message));}
+});
+
+test('a change of the returned arrays leaves the dataset as it is',()=>{
+ const cohort=Dataset.fromSources({nir:[[1,2],[3,4]]},{sampleIds:['a','b'],y:[1,2],originIds:['A','B'],foldIds:['F1','F2']}),before=cohort.record;
+ for(const name of ['toDenseRegression','toMatrixRegression','toMaskedMatrixRegression'])
+  for(const values of Object.values(cohort[name]('nir')))if(Array.isArray(values))values.reverse();
+ assert.deepEqual(cohort.record,before);
 });

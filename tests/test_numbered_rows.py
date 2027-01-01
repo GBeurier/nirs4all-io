@@ -75,3 +75,69 @@ def test_an_unmatched_row_has_no_variation(tmp_path):
 def test_a_repeated_wavelength_is_a_band(count):
     bands = ["1000", "1000#1", *(str(1000 + 2 * band) for band in range(1, count))]
     assert _band_names([*bands, "protein"]) == set(bands)
+
+
+def test_a_lookup_of_one_partition_stays_in_it(tmp_path):
+    """A test reference joined on a shared site must not give its targets to the training rows."""
+    columns = [{"role": "features", "select": ["1000", "1010"]}, {"role": "metadata", "select": ["site"]}]
+    spec = {"params": {"delimiter": ";"}, "sources": [
+        *({"id": part, "role": "mixed", "partition": part, "input": f"{part}.csv", "columns": columns} for part in ("train", "test")),
+        {"id": "ref", "kind": "lookup", "partition": "test", "input": "ref.csv", "columns": [{"role": "targets", "select": ["y"]}], "join": {"to": "test", "on": "site", "how": "m:1", "coverage": "complete"}},
+    ]}
+    files = {"train.csv": "site;1000;1010\nA;1;2\nB;3;4\n", "test.csv": "site;1000;1010\nA;5;6\nB;7;8\n", "ref.csv": "site;y\nA;90\nB;100\n"}
+    data = _load(tmp_path, files, spec)
+    assert data.blocks["train"].y is None
+    assert data.blocks["test"].y.ravel().tolist() == [90, 100]
+
+
+def test_the_name_of_a_sample_is_its_exact_number(tmp_path):
+    """These two numbers are the same as 64-bit floats."""
+    files = {"x.csv": _spectra(["9007199254740992", "7", "8", "9"]), "folds.csv": "sample_id,fold\n9007199254740992,0\n7,0\n8,1\n9,1\n"}
+    spec = _one_table(folds={"file": "folds.csv"})
+    assert _load(tmp_path, files, spec).folds[0][1] == [0, 1]
+    files["folds.csv"] = files["folds.csv"].replace("992,", "993,")
+    with pytest.raises(SpecError, match="names 1 of 4 samples"):
+        _load(tmp_path, files, spec)
+
+
+def test_a_declared_key_that_is_no_column_is_refused(tmp_path):
+    """``y.csv`` has the same samples in another order."""
+    spec = {"params": {"delimiter": ";"}, "sample_index": {"by": "id", "key": "id"}, "sources": [
+        {"id": "x", "role": "features", "key": "id", "input": "x.csv"}, {"id": "y", "role": "targets", "key": "ID", "input": "y.csv"}]}
+    with pytest.raises(SpecError, match="source 'y': the key 'ID' is not one of its columns"):
+        _load(tmp_path, {"x.csv": "id;1000\nA;1\nB;2\n", "y.csv": "id;protein\nB;20\nA;10\n"}, spec)
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "train", "folds"),
+    [
+        ("Z;5", "Z;0 A;10 A;11 B;20 C;30", [0, 10, 11], ([1], [2])),
+        ("Z;NA", "Z;0 A;10 A;11 B;20 C;30", [10, 11], ([0], [1])),
+        ("Z;5", "Z;1 Z;NA A;10 B;20 C;30", [1, 10], ([], [1])),  # the row that leaves is the only repeated one
+    ],
+)
+def test_the_numbers_of_repeated_rows_do_not_move_when_a_row_leaves(tmp_path, x, y, train, folds):
+    """Each spectrum can have several targets: the numbers are those of the joined rows, before one leaves."""
+    spec = {"params": {"delimiter": ";", "na": {"policy": "remove_sample"}}, "partitions": {"by": "index", "train": [0, 1, 2], "test": [3]}, "folds": {"inline": [{"train": [1], "val": [2]}]}, "sources": [
+        {"id": "x", "role": "mixed", "input": "x.csv", "key": "sid", "columns": [{"role": "features", "select": ["1000"]}]},
+        {"id": "t", "role": "targets", "input": "y.csv", "columns": [{"role": "targets", "select": ["y"]}], "join": {"to": "x", "left_on": "sid", "right_on": "sid", "how": "1:m"}}]}
+    data = _load(tmp_path, {"x.csv": f"sid;1000\n{x}\nA;1\nB;2\nC;3\n", "y.csv": "sid;y\n" + y.replace(" ", "\n") + "\n"}, spec)
+    assert data.blocks["train"].y.ravel().tolist() == train
+    assert data.blocks["test"].y.ravel().tolist() == [20]
+    assert data.folds == [folds]
+
+
+def test_a_repetition_column_beside_the_targets_is_metadata(tmp_path):
+    """The column of ``repetition`` is a target only when the configuration names it as one."""
+    files = {"x.csv": "1000;1010\n1;2\n3;4\n5;6\n", "y.csv": "plant;protein\n1;10\n1;11\n2;20\n"}
+    block = _load(tmp_path, files, {"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}}).blocks["train"]
+    assert list(block.y_headers) == ["protein"]
+    assert "plant" in block.metadata.columns
+
+
+def test_a_removed_key_is_refused(tmp_path):
+    """A policy can remove the column of a key that has a missing cell."""
+    sources = [{"id": "x", "role": "features", "key": "id", "input": "x.csv"}, {"id": "y", "role": "targets", "key": "id", "input": "y.csv"}]
+    files = {"x.csv": "id;1000\nA;1\n;2\n", "y.csv": "id;protein\nB;20\nA;10\n"}
+    with pytest.raises(SpecError, match="source 'x': the key 'id'"):
+        _load(tmp_path, files, {"params": {"delimiter": ";", "na": {"policy": "remove_feature"}}, "sources": sources})

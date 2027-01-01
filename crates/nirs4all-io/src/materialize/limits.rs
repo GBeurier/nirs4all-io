@@ -172,7 +172,9 @@ impl ReadBudget {
         path: &Path,
         additional: u64,
     ) -> Result<Vec<u8>, SpecError> {
-        if !self.supplied.is_empty() || cfg!(target_arch = "wasm32") {
+        // A browser has only the bytes that it gives. Emscripten (WebR) has files.
+        let no_files = cfg!(target_arch = "wasm32") && !cfg!(target_os = "emscripten");
+        if !self.supplied.is_empty() || no_files {
             let supplied = self.supplied.clone();
             let bytes = supplied
                 .get(path)

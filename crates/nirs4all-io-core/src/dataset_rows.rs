@@ -5,7 +5,7 @@
 //! [`DatasetRows::record`] is the one place with the rules of the names of the samples, of the
 //! partitions, of the targets, of the groups and of the folds. The host keeps its matrices. It
 //! puts the rows that [`DatasetRecord::rows`] lists in the sources of the record.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -852,7 +852,42 @@ impl DatasetRows {
         if let Some(folds) = &mut self.fold_ids {
             *folds = take(folds, &rows);
         }
+        self.move_folds(&rows, end)?;
         Ok((!rows.iter().copied().eq(0..count)).then_some(rows))
+    }
+
+    /// Give the folds the new numbers of their rows. Names stay as they are.
+    fn move_folds(&mut self, rows: &[usize], measured: usize) -> Result<()> {
+        if self.folds.is_empty() || rows.iter().copied().eq(0..rows.len()) {
+            return Ok(());
+        }
+        let by_row = self.folds_by_row || self.numbered_rows;
+        if !by_row
+            && self
+                .names(&mut self.metadata.clone(), measured)?
+                .0
+                .is_some()
+        {
+            return Ok(());
+        }
+        let places: HashMap<_, _> = rows.iter().map(usize::to_string).zip(0_usize..).collect();
+        for (number, fold) in self.folds.iter_mut().enumerate() {
+            let (RowFold::Pair(train, held)
+            | RowFold::Named {
+                train_sample_ids: train,
+                validation_sample_ids: held,
+                ..
+            }) = fold;
+            for cell in train.iter_mut().chain(held) {
+                let row = py_str_scalar(cell);
+                match places.get(&row) {
+                    Some(place) => *cell = json!(place),
+                    None if row.parse::<usize>().is_ok() => return Err(format!("The fold {number} attached to the dataset has the row {row}, which no partition has")),
+                    None => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Give the rows of the last partitions without any cell a missing value. See [`check_paired`].
@@ -1236,7 +1271,7 @@ impl DatasetRows {
             data["metadata"] = Value::Object(metadata);
         }
         let origins = take(origins, &rows);
-        let folds = self.write_folds(&rows, &ids, numbered)?;
+        let folds = self.write_folds(&rows, &ids, &partitions, numbered)?;
         let (count, kept) = (self.folds.len(), folds.len());
         if kept < count {
             warnings.push(format!(
@@ -1306,7 +1341,14 @@ impl DatasetRows {
     }
 
     /// The declared folds with the names of the record. A fold without validation rows is left out.
-    fn write_folds(&self, rows: &[usize], ids: &[String], numbered: bool) -> Result<Vec<Value>> {
+    /// A fold number is one of `rows`.
+    fn write_folds(
+        &self,
+        rows: &[usize],
+        ids: &[String],
+        partitions: &[String],
+        numbered: bool,
+    ) -> Result<Vec<Value>> {
         let mut names = HashMap::new();
         if !self.folds_by_row {
             names.extend(ids.iter().cloned().zip(ids));
@@ -1314,6 +1356,9 @@ impl DatasetRows {
         if numbered || self.folds_by_row {
             names.extend(rows.iter().map(usize::to_string).zip(ids));
         }
+        let held_out = ids.iter().zip(partitions);
+        let held_out = held_out.filter(|(_, part)| matches!(part.as_str(), "test" | "predict"));
+        let held_out: HashSet<_> = held_out.map(|(name, _)| name).collect();
         let sides = self.folds.iter().map(|fold| match fold {
             RowFold::Pair(train, held) => (None, train, held),
             RowFold::Named {
@@ -1338,6 +1383,10 @@ impl DatasetRows {
                 return Err(format!("The fold {number} attached to the dataset has {count} rows that the dataset does not have, as {first}: write the names of its samples, or their numbers when they have no names."));
             }
             let named = |rows: &[Value]| rows.iter().filter_map(known).collect::<Vec<_>>();
+            let apart = named(train).into_iter().chain(named(held)).filter(|name| held_out.contains(*name)).collect::<BTreeSet<_>>();
+            if let Some(first) = apart.first() {
+                return Err(format!("The fold {number} attached to the dataset has {} rows of the partition `test` or `predict`, as {first}. A fold has training rows only.", apart.len()));
+            }
             Ok(json!({"fold_id": name, "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
         });
         folds.collect()

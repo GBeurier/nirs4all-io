@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 
 use dag_ml_data::{
     tabular_mixed, CoordinateDType, CoordinateSpec, CoordinateValues, MetadataValueKind,
-    MixedColumn, MixedColumnValues, MixedTable, NdTensorStore, SourceDescriptor, SourceGranularity,
-    SourceId,
+    MixedColumn, MixedColumnValues, MixedTable, NdTensorStore, SourceDescriptor, SourceId,
 };
 use nirs4all_io_core::spec::SpecError;
 use serde_json::{json, Value};
@@ -117,11 +116,7 @@ impl SourceProvider {
             modality: "tabular".into(),
             native_representation: repr,
             sample_key: "sample_id".into(),
-            granularity: if relations.rows.iter().any(|row| row.repetition_id.is_some()) {
-                SourceGranularity::PerSampleRepeated
-            } else {
-                SourceGranularity::PerSample
-            },
+            granularity: crate::granularity(&rows),
             schema: BTreeMap::new(),
             tags: BTreeMap::new(),
             shape_contract: None,
