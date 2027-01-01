@@ -1118,7 +1118,10 @@ fn split_roles(
                 roles.push((col.clone(), source.role.value().to_string()));
             }
         }
-        if roles.len() > 1 {
+        let other = |name: &str| {
+            Some(name) != repetition && (source.role != Role::Targets || !is_sample_name(df, name))
+        };
+        if roles.iter().any(|(name, _)| other(name)) {
             roles.retain(|(name, _)| Some(name.as_str()) != repetition);
         }
         return Ok(roles);
@@ -1175,6 +1178,13 @@ fn split_roles(
     Ok(roles)
 }
 
+/// Whether the column names samples. An identifier with decimals is a reference value.
+fn is_sample_name(df: &Frame, name: &str) -> bool {
+    let whole = |cell: &Cell| !matches!(cell, Cell::Float(v) if !v.is_nan() && v.fract() != 0.0);
+    crate::infer::identity::names_samples(name)
+        && (df.column(name)).is_some_and(|column| column.values.iter().all(whole))
+}
+
 /// Make metadata of the columns that name samples in a file of targets whose columns have no
 /// declared roles: a model would learn `sample_id` as one more target. An identifier with decimals
 /// is a reference value. The answer is a warning.
@@ -1186,13 +1196,8 @@ fn names_among_targets(
     if source.role != Role::Targets || !source.columns.is_empty() {
         return None;
     }
-    let is_name = |name: &str| {
-        let whole =
-            |cell: &Cell| !matches!(cell, Cell::Float(v) if !v.is_nan() && v.fract() != 0.0);
-        crate::infer::identity::names_samples(name)
-            && (df.column(name)).is_some_and(|column| column.values.iter().all(whole))
-    };
-    let (ids, targets): (Vec<_>, Vec<_>) = (roles.iter_mut()).partition(|(name, _)| is_name(name));
+    let ids = |(name, _): &&mut (String, String)| is_sample_name(df, name);
+    let (ids, targets): (Vec<_>, Vec<_>) = roles.iter_mut().partition(ids);
     if ids.is_empty() || targets.is_empty() {
         return None;
     }

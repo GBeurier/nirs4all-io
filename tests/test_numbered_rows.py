@@ -135,6 +135,14 @@ def test_a_repetition_column_beside_the_targets_is_metadata(tmp_path):
     assert "plant" in block.metadata.columns
 
 
+def test_the_repetition_column_is_the_target_beside_sample_names_only(tmp_path):
+    """A file of targets with the names of the samples and the column of ``repetition`` has one possible target."""
+    files = {"x.csv": "1000;1010\n1;2\n3;4\n5;6\n", "y.csv": "sample_id;plant\n7;1\n8;1\n9;2\n"}
+    block = _load(tmp_path, files, {"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}}).blocks["train"]
+    assert list(block.y_headers) == ["plant"]
+    assert "sample_id" in block.metadata.columns
+
+
 @pytest.mark.parametrize(
     ("targets", "others", "expected"),
     [

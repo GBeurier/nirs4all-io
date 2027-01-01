@@ -56,7 +56,7 @@ named `none` or `Na`.
 - IO requires Formats 0.8. Its readers give other values, axes or units for some files. Recheck the runs on packed NetCDF, MATLAB, HDF5, Excel, SPC and ENVI files.
 - `repetition` beside the targets: its column is metadata, and `auto` targets leave it. It is a target
   when the configuration names it, or when a rule selects it alone.
-- Large joins load faster: 5,000 rows with 2,000 columns took three times as long.
+- Joins with many columns load faster.
 
 ### Added
 

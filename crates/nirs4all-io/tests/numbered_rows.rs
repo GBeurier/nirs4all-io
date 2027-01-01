@@ -319,6 +319,14 @@ fn a_repetition_column_beside_the_targets_is_metadata() {
     assert_eq!(block.y_headers, ["protein"]);
     assert!(block.metadata.as_ref().unwrap().has_column("plant"));
 
+    // It is the target of a file that has the names of the samples beside it only.
+    let config = json!({"train_x": "x.csv", "train_y": "y.csv", "repetition": "plant", "params": {"delimiter": ";"}});
+    let files = [files[0], ("y.csv", "sample_id;plant\n7;1\n8;1\n9;2\n")];
+    let data = assembled(&files, config).unwrap();
+    let block = &data.blocks["train"];
+    assert_eq!(block.y_headers, ["plant"]);
+    assert!(block.metadata.as_ref().unwrap().has_column("sample_id"));
+
     // A rule of one table: `auto` leaves the column, and a rule that selects it alone keeps it.
     let y = |targets: Value, others: Value| {
         let columns =

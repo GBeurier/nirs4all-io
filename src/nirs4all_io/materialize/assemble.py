@@ -452,7 +452,7 @@ def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str], repeti
         for col in headers:
             if col not in key_cols:
                 roles[col] = source.role.value
-        if len(roles) > 1 and repetition is not None:
+        if repetition is not None and any(name != repetition and not (source.role is Role.TARGETS and _is_sample_name(df, name)) for name in roles):
             roles.pop(repetition, None)
         return roles
 
@@ -479,6 +479,11 @@ def _split_roles(source: SourceSpec, df: pd.DataFrame, dtypes: list[str], repeti
     return roles
 
 
+def _is_sample_name(df: pd.DataFrame, name: str) -> bool:
+    """Tell whether the column names samples. An identifier with decimals is a reference value."""
+    return names_samples(name) and not any(isinstance(cell, (float, np.floating)) and not float(cell).is_integer() for cell in df[name].dropna())
+
+
 def _names_among_targets(source: SourceSpec, df: pd.DataFrame, roles: dict[str, str]) -> str | None:
     """Make metadata of the columns that name samples in a file of targets whose columns have no declared roles.
 
@@ -488,10 +493,7 @@ def _names_among_targets(source: SourceSpec, df: pd.DataFrame, roles: dict[str, 
     if source.role is not Role.TARGETS or source.columns:
         return None
 
-    def is_name(name: str) -> bool:
-        return names_samples(name) and not any(isinstance(cell, (float, np.floating)) and not float(cell).is_integer() for cell in df[name].dropna())
-
-    ids = [name for name in roles if is_name(name)]
+    ids = [name for name in roles if _is_sample_name(df, name)]
     targets = [name for name in roles if name not in ids]
     if not ids or not targets:
         return None
