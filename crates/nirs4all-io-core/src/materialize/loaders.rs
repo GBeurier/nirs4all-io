@@ -947,13 +947,14 @@ fn without_skipped_lines<'a>(
     Ok(rest.into())
 }
 
-fn first_records(bytes: &[u8], delimiter: char) -> Result<Vec<Vec<String>>, SpecError> {
+/// The records that tell whether the table has a header. The complete read reports an error in them.
+fn first_records(bytes: &[u8], delimiter: char) -> Vec<Vec<String>> {
     let lines = dialect_records(bytes, delimiter as u8, false);
-    let records = lines.iter().map(|(_, line)| {
-        let record = read_delimited_records(line, delimiter, false, None)?;
-        Ok(record.into_iter().next().unwrap_or_default())
-    });
-    records.collect()
+    let record = |line| read_delimited_records(line, delimiter, false, None).unwrap_or_default();
+    lines
+        .iter()
+        .map(|(_, line)| record(line).into_iter().next().unwrap_or_default())
+        .collect()
 }
 
 /// Whether the first of `rows` names the columns. `header_unit: none` declares that the
@@ -1399,7 +1400,7 @@ pub fn read_delimited_records(
     // missing observations under every NA policy, including in
     // single-column target files. Quote empty physical records before parsing;
     // quoted multiline fields and CRLF bytes retain their original meaning.
-    let preserved = preserve_empty_csv_records(text, delimiter as u8, has_header);
+    let preserved = preserve_empty_csv_records(text, delimiter as u8, has_header)?;
     let text = preserved.as_slice();
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(false)
@@ -1537,7 +1538,7 @@ pub(crate) fn read_table_bytes_for_keys(
         .unwrap_or('.');
     let missing = MissingMarkers::declared(params);
     let bytes = &without_skipped_lines(bytes, params)?;
-    let has_header = reads_header(params, &first_records(bytes, delimiter)?, decimal);
+    let has_header = reads_header(params, &first_records(bytes, delimiter), decimal);
     let mut records = read_delimited_records(bytes, delimiter, has_header, limits)?;
     if let Some(rows) = row_count(params, "nrows")? {
         records.truncate(rows.saturating_add(usize::from(has_header)));
@@ -1674,9 +1675,14 @@ fn is_padded_identifier(token: &str) -> bool {
     token.len() > 1 && token.starts_with('0') && token.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn preserve_empty_csv_records(input: &[u8], delimiter: u8, has_header: bool) -> Vec<u8> {
+fn preserve_empty_csv_records(
+    input: &[u8],
+    delimiter: u8,
+    has_header: bool,
+) -> Result<Vec<u8>, SpecError> {
     let mut output = Vec::with_capacity(input.len());
     let mut quoted = false;
+    let mut opened = 0;
     let mut field_start = true;
     let mut line_start = true;
     let mut seen_content = !has_header;
@@ -1690,6 +1696,7 @@ fn preserve_empty_csv_records(input: &[u8], delimiter: u8, has_header: bool) -> 
         }
         if byte == b'"' && (quoted || field_start) {
             quoted = !quoted;
+            opened = index;
         }
         if !quoted && matches!(byte, b'\r' | b'\n') {
             // CRLF is one terminator; do not manufacture a second record.
@@ -1707,7 +1714,16 @@ fn preserve_empty_csv_records(input: &[u8], delimiter: u8, has_header: bool) -> 
         output.push(byte);
         index += 1;
     }
-    output
+    if quoted {
+        let line = 1 + input[..opened]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count();
+        return Err(SpecError::new(format!(
+            "line {line} of the table opens a quote (\") that the file never closes, so the next rows would be part of one cell: close the quote or remove it"
+        )));
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

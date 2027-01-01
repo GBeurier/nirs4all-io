@@ -30,6 +30,7 @@ named `none` or `Na`.
   source has no variation there; it took the one of the first sample.
 - `nrows` of a worksheet without a header no longer keeps one more sample.
 - `encoding` is applied. Rust ignored it. An unknown encoding is refused.
+- A quote that a CSV file never closes is refused with its line. The rows after it became one cell.
 - `delimiter` is one ASCII character. Another one is refused, and `§` stopped the program.
 - A column that names samples, such as `sample_id`, in a target file without declared columns is
   metadata, with a warning. It was one more target, and the reported score could be its own.

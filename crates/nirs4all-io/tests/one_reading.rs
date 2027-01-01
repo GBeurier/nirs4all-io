@@ -266,3 +266,28 @@ fn the_records_of_a_variation_have_one_axis() {
         "{refused}"
     );
 }
+
+/// The rows after the quote became one cell, and the samples left the dataset without a word.
+#[test]
+fn a_quote_that_nothing_closes_is_refused() {
+    let read = |text: &str| {
+        let params = LoadingParams {
+            delimiter: Some(",".into()),
+            ..Default::default()
+        };
+        read_table_bytes(text.as_bytes(), &params)
+    };
+    let error = read("a,b\n1,\"2\n3,4\n").unwrap_err().to_string();
+    assert!(
+        error.contains("line 2 of the table opens a quote"),
+        "{error}"
+    );
+    for closed in [
+        "a,b\n1,\"2\"\n3,4\n",
+        "a,b\n1,2\n3,\"4\"",
+        "a,b\n\"x\ny\",2\n3,4\n",
+        "a,b\n5\" nail,2\n3,4\n",
+    ] {
+        assert_eq!(read(closed).unwrap().n_rows, 2, "{closed}");
+    }
+}

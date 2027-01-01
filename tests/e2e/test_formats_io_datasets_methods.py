@@ -246,16 +246,14 @@ def _validate_reference_dataset(reference: Any) -> dict[str, Any]:
         identity_columns: list[str] = []
         identity_value_columns: list[np.ndarray] = []
         for source_index, source_id in enumerate(reference.sources()):
-            # Joined secondary blocks retain their source-qualified identity
-            # columns; only the primary block owns the unqualified names.
-            prefix = "" if source_index == 0 else f"{source_id}__"
-            identity_columns.extend([f"{prefix}observation_id", f"{prefix}sample_id"])
-            identity_value_columns.extend(
-                [
-                    reference.observation_ids(source_id).astype(str),
-                    reference.sample_ids(source_id).astype(str),
-                ]
-            )
+            # The sources join on observation_id, which occurs once. The sample
+            # column of a joined source has the name of this source as a suffix.
+            if source_index == 0:
+                identity_columns.append("observation_id")
+                identity_value_columns.append(reference.observation_ids(source_id).astype(str))
+            suffix = "" if source_index == 0 else f"__{source_id}"
+            identity_columns.append(f"sample_id{suffix}")
+            identity_value_columns.append(reference.sample_ids(source_id).astype(str))
         identity_values = np.column_stack(identity_value_columns)
         assert block.metadata.columns.tolist() == identity_columns + expected_metadata_columns
         np.testing.assert_array_equal(
