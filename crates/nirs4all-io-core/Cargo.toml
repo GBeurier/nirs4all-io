@@ -11,6 +11,8 @@ homepage.workspace = true
 readme.workspace = true
 
 [dependencies]
+# The shared row and number types of DMD.
+dag-ml-data-core.workspace = true
 # The default-signal rule only: this crate has no reader.
 nirs4all-formats-core.workspace = true
 serde.workspace = true

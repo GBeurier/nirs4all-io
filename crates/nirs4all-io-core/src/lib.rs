@@ -14,6 +14,7 @@
 pub mod bands;
 pub mod canonical_json;
 pub mod conventions;
+pub mod dataset;
 pub mod dataset_item;
 pub mod dataset_rows;
 pub mod dataset_view;

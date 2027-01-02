@@ -6,6 +6,7 @@
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::dataset::{GivenRows, Parts};
 use crate::dataset_rows::DatasetRows;
 use crate::file_rows::FileRows;
 use crate::spec::enums::HeaderUnit;
@@ -137,6 +138,26 @@ pub fn declared_rows(rows: Map<String, Value>, matrices: Vec<Matrix>) -> Result<
         matrices: values.collect(),
         warnings: vec![],
     })
+}
+
+/// The rows of some arrays, with typed columns. [`GivenRows::build`] then gives their dataset.
+///
+/// # Errors
+/// Those of [`declared_rows`], and for a cell that no column holds.
+pub fn given_arrays(rows: Map<String, Value>, matrices: Vec<Matrix>) -> Result<GivenRows> {
+    let shapes = matrices.iter().enumerate();
+    let shapes = shapes.map(|(number, matrix)| shape(number, matrix));
+    let shapes = shapes.collect::<Result<Vec<_>>>()?;
+    let rows = rows_of_shapes(rows, &shapes)?;
+    let numbers = matrices.into_iter().zip(shapes);
+    let numbers = numbers.map(|(matrix, (rows, columns))| {
+        let mut cells = Vec::with_capacity(rows * columns);
+        for row in matrix {
+            cells.extend(row.into_iter().map(|cell| cell.unwrap_or(f64::NAN)));
+        }
+        dag_ml_data_core::Matrix::new(cells, rows).map(Parts::from)
+    });
+    rows.given(numbers.collect())
 }
 
 /// [`declared_rows`] for a host that keeps its matrices, from their numbers of rows and of columns.
@@ -275,15 +296,7 @@ pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result
     if declared.is_empty() {
         return Ok(());
     }
-    if ["sources", "wavelengths", "feature_names", "unit"]
-        .iter()
-        .any(|key| declared.contains_key(*key))
-    {
-        return Err(
-            "the files give the `sources`: write the names and the units in the configuration"
-                .into(),
-        );
-    }
+    refuse_sources(&declared)?;
     let rows = serde_json::to_value(&read.rows).map_err(|error| error.to_string())?;
     let Value::Object(mut rows) = rows else {
         return Err("the rows of a file are an object".into());
@@ -302,6 +315,71 @@ pub fn declare_over(read: &mut FileRows, declared: Map<String, Value>) -> Result
         }
     }
     read.rows = read_rows(rows)?;
+    Ok(())
+}
+
+fn refuse_sources(declared: &Map<String, Value>) -> Result<()> {
+    let of_files = ["sources", "wavelengths", "feature_names", "unit"];
+    match of_files.iter().any(|key| declared.contains_key(*key)) {
+        true => Err(
+            "the files give the `sources`: write the names and the units in the configuration"
+                .into(),
+        ),
+        false => Ok(()),
+    }
+}
+
+/// [`declare_over`] for typed columns.
+///
+/// # Errors
+/// Those of [`declare_over`], and for a cell that no column holds.
+pub fn declare_over_files(read: &mut GivenRows, declared: Map<String, Value>) -> Result<()> {
+    refuse_sources(&declared)?;
+    let keys = declared.keys().cloned().collect::<Vec<_>>();
+    let mut rows = read_rows(declared)?;
+    let tasked = keys.iter().any(|key| key == "task_type");
+    if !tasked {
+        // The task says how the targets are read.
+        rows.task_type.clone_from(&read.task_type);
+    }
+    let new = rows.given(Vec::new())?;
+    if keys.iter().any(|key| key == "folds") {
+        read.folds_by_row = false;
+    }
+    // Each field that the user wrote takes the place of that of the files.
+    macro_rules! replace {
+        ($($field:ident),+) => {
+            $(if keys.iter().any(|key| key == stringify!($field)) {
+                read.$field = new.$field;
+            })+
+        };
+    }
+    replace!(
+        name,
+        partitions,
+        sample_ids,
+        numbered_rows,
+        group_ids,
+        origin_ids,
+        unit_ids,
+        repetition_ids,
+        fold_ids,
+        targets,
+        target_dtype,
+        target_names,
+        counted_targets,
+        copies,
+        folds,
+        folds_by_row,
+        task_type,
+        refuse_missing,
+        identity,
+        groups,
+        independent_unit_ids,
+        repetition,
+        aggregate
+    );
+    read.metadata.extend(new.metadata);
     Ok(())
 }
 

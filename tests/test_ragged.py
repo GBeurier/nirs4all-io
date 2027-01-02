@@ -192,9 +192,10 @@ def test_presence_requires_exact_boolean_sample_shape(presence):
         RaggedSeriesSource([[1, 2]], [0, 1], ["a"], presence_mask=presence)
 
 
-def test_present_nonfinite_values_refused_but_absent_opaque_points_preserved():
+def test_present_infinite_values_refused_but_missing_and_absent_opaque_points_preserved():
     with pytest.raises(ValueError, match="finite"):
         RaggedSeriesSource([[np.nan, np.inf]], [0, 1], ["a"])
+    assert np.isnan(RaggedSeriesSource([[np.nan, 1.0]], [0, 1], ["a"]).values.values[0, 0])
     source = RaggedSeriesSource([[np.nan, np.inf]], [0, 1], ["a"], presence_mask=[False])
     assert np.isnan(source.values.values[0, 0]) and np.isinf(source.values.values[0, 1])
 
@@ -408,11 +409,11 @@ def test_invalid_packed_arrays_are_rejected(values, offsets, time_coordinates):
         RaggedSeriesBatch(values, offsets, time_coordinates=time_coordinates)
 
 
-def test_source_rejects_present_empty_or_nonfinite_series_and_bad_metadata():
+def test_source_rejects_present_empty_or_infinite_series_and_bad_metadata():
     with pytest.raises(ValueError, match="at least one point"):
         RaggedSeriesSource(np.ones((1, 2)), [0, 0, 1], ["a", "b"])
     with pytest.raises(ValueError, match="finite"):
-        RaggedSeriesSource([[np.nan]], [0, 1], ["a"])
+        RaggedSeriesSource([[np.inf]], [0, 1], ["a"])
     with pytest.raises(ValueError, match="channel_names"):
         RaggedSeriesSource(np.ones((1, 2)), [0, 1], ["a"], channel_names=["only-one"])
     with pytest.raises(ValueError, match="time_unit"):

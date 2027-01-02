@@ -22,6 +22,9 @@ use crate::materialize::assemble::{is_glob, scoped_pattern};
 use crate::materialize::limits::ReadBudget;
 use crate::settings::take_settings;
 
+mod build;
+pub use build::{build_dataset, given_rows};
+
 type Result<T> = std::result::Result<T, SpecError>;
 
 /// Notes for the reader of a configuration.
@@ -186,20 +189,9 @@ impl DatasetRequest {
 /// When the files or the arrays give no dataset with paired rows.
 pub fn read_dataset(mut request: DatasetRequest) -> Result<DatasetItem> {
     let error = |message: String| SpecError::new(message);
-    let input = request
-        .input
-        .as_ref()
-        .filter(|_| request.matrices.is_empty());
-    let record = input.map(|input| written_record(input, &request));
-    if let Some(mut record) = record.transpose()?.flatten() {
-        let columns = request.target.is_some() || request.metadata.is_some();
-        let declared = columns || request.rows.keys().any(|key| key != "name");
-        if declared {
-            let detail = "this file is the record of a dataset, which holds its targets, its names and its metadata: change them there";
-            return Err(error(detail.into()));
-        }
+    if let Some(mut record) = record_of(&request)? {
         let mut item = json!({});
-        if request.editable && input.is_some_and(Value::is_object) {
+        if request.editable && request.input.as_ref().is_some_and(Value::is_object) {
             record = nirs4all_io_core::public_dataset::normalize_dataset(&record).map_err(error)?;
             let view =
                 nirs4all_io_core::dataset_view::DatasetView::from_record(&record).map_err(error)?;
@@ -217,12 +209,60 @@ pub fn read_dataset(mut request: DatasetRequest) -> Result<DatasetItem> {
     } else {
         dataset_item
     };
-    let tables = std::mem::take(&mut request.tables)
-        .into_iter()
-        .map(MemoryTable::into_source)
-        .collect::<Result<_>>()?;
+    let tables = take_tables(&mut request)?;
     let read = read_rows(request, tables, LoadLimits::unlimited())?;
     make(read).map_err(error)
+}
+
+/// The record that the input of a request holds. A user declares nothing but a name over it.
+fn record_of(request: &DatasetRequest) -> Result<Option<Value>> {
+    let input = request
+        .input
+        .as_ref()
+        .filter(|_| request.matrices.is_empty());
+    let record = input.map(|input| written_record(input, request));
+    let record = record.transpose()?.flatten();
+    let columns = request.target.is_some() || request.metadata.is_some();
+    let declared = columns || request.rows.keys().any(|key| key != "name");
+    if record.is_some() && declared {
+        return Err(SpecError::new("this file is the record of a dataset, which holds its targets, its names and its metadata: change them there"));
+    }
+    Ok(record)
+}
+
+fn take_tables(request: &mut DatasetRequest) -> Result<Vec<InMemorySource>> {
+    let tables = std::mem::take(&mut request.tables).into_iter();
+    tables.map(MemoryTable::into_source).collect()
+}
+
+/// Refuse the options of files beside the arrays of a request, and a request without arrays.
+fn check_arrays(request: &DatasetRequest) -> Result<()> {
+    let only = "a file has one: write the values in `rows.targets`";
+    if request.target.is_some() {
+        return Err(SpecError::new(format!(
+            "`target` names the column of a target, and {only}"
+        )));
+    }
+    if request.metadata.is_some() {
+        return Err(SpecError::new(
+            "`metadata` names columns of a file: write the values in `rows.metadata`",
+        ));
+    }
+    if request.matrices.is_empty() {
+        return Err(SpecError::new(
+            "a dataset needs `input`, the path of its files, or `matrices`",
+        ));
+    }
+    Ok(())
+}
+
+/// The number of feature sources that follow the order of their file.
+fn count_by_position(input: &Value) -> usize {
+    let sources = input["sources"].as_array().into_iter().flatten();
+    let by_position = sources.filter(|source| {
+        matches!(source["role"].as_str(), Some("features" | "mixed")) && source["join"].is_null()
+    });
+    by_position.count()
 }
 
 /// What the rows of a request declare, and the matrix of each source. An input with the name of one
@@ -238,22 +278,7 @@ pub fn read_rows(
     let error = |message: String| SpecError::new(message);
     let signal = declared_signal(&request)?;
     let mut read = if request.input.is_none() {
-        let only = "a file has one: write the values in `rows.targets`";
-        if request.target.is_some() {
-            return Err(error(format!(
-                "`target` names the column of a target, and {only}"
-            )));
-        }
-        if request.metadata.is_some() {
-            return Err(error(
-                "`metadata` names columns of a file: write the values in `rows.metadata`".into(),
-            ));
-        }
-        if request.matrices.is_empty() {
-            return Err(error(
-                "a dataset needs `input`, the path of its files, or `matrices`".into(),
-            ));
-        }
+        check_arrays(&request)?;
         declared_rows(request.rows, request.matrices).map_err(error)?
     } else {
         let names = tables.iter().map(|table| table.name.clone());
@@ -261,13 +286,6 @@ pub fn read_rows(
         let (request, warnings) =
             describe_with_budget(request, &names.collect::<Vec<_>>(), &mut budget)?;
         let input = request.input.unwrap_or_default();
-        // The feature sources that follow the order of their file.
-        let sources = input["sources"].as_array().into_iter().flatten();
-        let by_position = sources.filter(|source| {
-            matches!(source["role"].as_str(), Some("features" | "mixed"))
-                && source["join"].is_null()
-        });
-        let by_position = by_position.count();
         let spec = DatasetSpec::from_value(&input)?;
         validate_spec(&spec)?;
         let mut read = api::read_rows(&spec, Path::new(""), &mut budget, tables)?;
@@ -275,7 +293,7 @@ pub fn read_rows(
         declare_over(&mut read, request.rows).map_err(error)?;
         let settled = read.rows.settle();
         read.warnings.extend(settled);
-        if by_position > 1 {
+        if count_by_position(&input) > 1 {
             warn_about_paired_sources(&mut read);
         }
         read
@@ -696,9 +714,13 @@ fn warn_about_paired_sources(read: &mut FileRows) {
     let rows = &read.rows;
     let how = rows.aggregate.as_ref().and_then(Declared::given);
     let column = how.map(|how| how.column.as_str());
-    if let Some(column) = column.filter(|_| rows.sources.len() > 1) {
-        read.warnings.push(format!("{} describes the rows of all {} sources of dataset {}. The sources are paired by position: row i must be the same scan of the same sample in each source. The loader cannot check this.", py_repr_str(column), rows.sources.len(), py_repr_str(&rows.name)));
-    }
+    let warning = paired_sources(column, rows.sources.len(), &rows.name);
+    read.warnings.extend(warning);
+}
+
+fn paired_sources(column: Option<&str>, sources: usize, name: &str) -> Option<String> {
+    let column = column.filter(|_| sources > 1)?;
+    Some(format!("{} describes the rows of all {sources} sources of dataset {}. The sources are paired by position: row i must be the same scan of the same sample in each source. The loader cannot check this.", py_repr_str(column), py_repr_str(name)))
 }
 
 /// A specification which can be read outside the folder of its configuration file.

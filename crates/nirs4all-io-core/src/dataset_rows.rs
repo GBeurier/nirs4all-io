@@ -7,11 +7,16 @@
 //! puts the rows that [`DatasetRecord::rows`] lists in the sources of the record.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use dag_ml_data_core::{Codes, Matrix};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
+use crate::dataset::{
+    as_is, one_kind, Built, Column, GivenFold, GivenGroups, GivenPartitions, GivenRows,
+    GivenSource, Parts, Read,
+};
 use crate::public_dataset::{metadata_text, name_samples, row_numbers, DECLARED_COLUMNS, NUMBERED};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
 use crate::row_settings::Declared;
@@ -385,20 +390,32 @@ pub fn check_paired(given: usize, name: &str, partitions: &[String]) -> Result<(
         *rows += 1;
         *paired += usize::from(row < given);
     }
+    let parts = parts.into_values().collect::<Vec<_>>();
+    check_pairs(given, name, partitions.len(), &parts)
+}
+
+/// [`check_paired`] for `rows` samples, from the samples of each partition and how many of them have
+/// a cell.
+pub(crate) fn check_pairs(
+    given: usize,
+    name: &str,
+    rows: usize,
+    parts: &[(usize, usize)],
+) -> Result<()> {
     let cut = |(rows, paired): &(usize, usize)| *paired > 0 && paired < rows;
-    if given <= partitions.len() && !parts.values().any(cut) {
+    if given <= rows && !parts.iter().any(cut) {
         return Ok(());
     }
-    let sizes = parts.values().map(|(rows, _)| rows.to_string());
+    let sizes = parts.iter().map(|(rows, _)| rows.to_string());
     let sizes = sizes.collect::<Vec<_>>().join(" + ");
     Err(format!("The {name} have {given} rows for {sizes} samples. Row i of the {name} belongs to sample i: add one row for each sample, in the same order."))
 }
 
-fn unnamed_rows(rows: usize, given: usize) -> String {
+pub(crate) fn unnamed_rows(rows: usize, given: usize) -> String {
     format!("{rows} samples need one sample id each, got {given}")
 }
 
-fn unpaired_groups(given: usize, rows: usize) -> String {
+pub(crate) fn unpaired_groups(given: usize, rows: usize) -> String {
     format!("`groups` has {given} values for {rows} rows: give one for each row")
 }
 
@@ -432,6 +449,9 @@ fn number(cell: &Value) -> f64 {
     }
 }
 
+/// What a user reads whose whole numbers are too large for a target.
+pub(crate) const LARGE_LABEL: &str = "A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.";
+
 /// The `y` of a record and its mask, from the cells of each target. Class labels are whole numbers
 /// or text. Without a task, numbers are measured values. A masked cell holds 0 or an empty text.
 fn target_values(columns: &[Vec<Value>], classes: bool) -> Result<(Value, Value, bool)> {
@@ -455,7 +475,7 @@ fn target_values(columns: &[Vec<Value>], classes: bool) -> Result<(Value, Value,
             None => number(cell).abs() > EXACT,
         };
         if numbers && cells().any(|cell| (!cell.is_f64() || classes && whole) && too_large(cell)) {
-            return Err("A class label beyond 2**53 loses digits in a 64-bit number. Give the labels as text, and measured values as float.".into());
+            return Err(LARGE_LABEL.into());
         }
         let labels = !numbers || classes && !whole;
         text |= labels;
@@ -614,14 +634,152 @@ pub(crate) fn column<'a>(metadata: &'a Map<String, Value>, name: &str) -> Result
         .get(name)
         .and_then(Value::as_array)
         .map(Vec::as_slice)
-        .ok_or_else(|| {
-            let known = metadata.keys().cloned().collect::<Vec<_>>().join(", ");
-            let known = if known.is_empty() { "none" } else { &known };
-            format!("The dataset has no metadata column `{name}`. Its columns: {known}.")
-        })
+        .ok_or_else(|| no_column(metadata.keys(), name))
+}
+
+/// What a user reads who names a metadata column that is not among the `known` ones.
+pub(crate) fn no_column<'a>(known: impl Iterator<Item = &'a String>, name: &str) -> String {
+    let known = known.map(String::as_str).collect::<Vec<_>>().join(", ");
+    let known = if known.is_empty() { "none" } else { &known };
+    format!("The dataset has no metadata column `{name}`. Its columns: {known}.")
+}
+
+/// One cell that a host wrote in JSON.
+fn read_cell(cell: &Value) -> Read<'_> {
+    match cell {
+        Value::Null | Value::Array(_) | Value::Object(_) => Read::None,
+        Value::Bool(cell) => Read::Bool(*cell),
+        Value::String(cell) => Read::Text(cell),
+        Value::Number(number) => {
+            let whole = number.as_i64().map(i128::from);
+            let whole = whole.or(number.as_u64().map(i128::from));
+            let decimal = || Read::Number(number.as_f64().unwrap_or(f64::NAN));
+            whole.map_or_else(decimal, Read::Whole)
+        }
+    }
+}
+
+/// The cells of a target. Beside a text, a number is the text that the user wrote.
+///
+/// # Errors
+/// For a class that is a whole number which 64 bits can round.
+fn typed_target(cells: &[Value], measured: bool) -> Result<Column> {
+    if cells.iter().any(Value::is_string) {
+        let text = |cell: &Value| (!cell.is_null()).then(|| py_str_scalar(cell));
+        return Ok(Column::of_texts(cells.iter().map(text)));
+    }
+    let cells = cells.iter().map(read_cell);
+    if !measured && cells.clone().any(|cell| cell.is_large()) {
+        return Err(LARGE_LABEL.into());
+    }
+    Ok(as_is(cells))
+}
+
+/// The labels of the rows. The user gives one for each row, or none at all.
+fn typed_labels(labels: Option<Vec<String>>) -> Option<Codes> {
+    Some(Codes::of(labels?.into_iter().map(Some)))
+}
+
+/// A fold with a column for each side.
+fn typed_fold(fold: RowFold) -> GivenFold {
+    let (id, train, validation) = match fold {
+        RowFold::Pair(train, held) => (None, train, held),
+        RowFold::Named {
+            fold_id,
+            train_sample_ids,
+            validation_sample_ids,
+        } => (fold_id, train_sample_ids, validation_sample_ids),
+    };
+    let side = |cells: Vec<Value>| as_is(cells.iter().map(read_cell));
+    GivenFold {
+        id,
+        train: side(train),
+        validation: side(validation),
+    }
 }
 
 impl DatasetRows {
+    /// The dataset of these rows, with the numbers of each source: one line for each given row, where
+    /// NaN is a missing cell.
+    ///
+    /// # Errors
+    /// Those of [`GivenRows::build`], and when the numbers are not those of the sources.
+    pub fn build(self, numbers: Vec<Matrix>) -> Result<Built> {
+        let numbers = numbers
+            .into_iter()
+            .map(|numbers| Some(Parts::from(numbers)));
+        self.given(numbers.collect())?.build()
+    }
+
+    /// These rows with typed columns, and the numbers of each source, or none when the host keeps them.
+    ///
+    /// # Errors
+    /// When there are not as many sources, and for a cell that no column holds.
+    pub fn given(self, numbers: Vec<Option<Parts>>) -> Result<GivenRows> {
+        if numbers.len() != self.sources.len() {
+            return Err(format!(
+                "{} sources need one matrix each, got {}",
+                self.sources.len(),
+                numbers.len()
+            ));
+        }
+        let sources = self.sources.into_iter().zip(numbers);
+        let sources = sources.map(|(about, numbers)| GivenSource { about, numbers });
+        let task = self.task_type.as_deref().map(task_name).transpose()?;
+        let measured = task == Some("regression");
+        let targets = self.targets.iter();
+        let targets = targets.map(|cells| typed_target(cells, measured));
+        let mut metadata = IndexMap::with_capacity(self.metadata.len());
+        for (name, cells) in &self.metadata {
+            let cells = cells.as_array();
+            let cells = cells.ok_or("A metadata column is a list of cells")?;
+            metadata.insert(name.clone(), one_kind(cells.iter().map(read_cell)));
+        }
+        let names = self.sample_ids.map(|names| {
+            let empty = |name: &Value| name.is_null() || py_str_scalar(name).trim().is_empty();
+            let name = |name: &Value| (!empty(name)).then(|| sample_name(name)).transpose();
+            names.iter().map(name).collect::<Result<Vec<_>>>()
+        });
+        let copies = self.copies.iter().map(|row| u32::try_from(*row));
+        let copies = copies.collect::<std::result::Result<_, _>>();
+        let groups = self.groups.map(|groups| match groups {
+            Groups::Column(name) => GivenGroups::Column(name),
+            Groups::Rows(cells) => GivenGroups::Rows(one_kind(cells.iter().map(read_cell))),
+        });
+        Ok(GivenRows {
+            name: self.name,
+            sources: sources.collect(),
+            partitions: match self.partitions {
+                Partitions::Named(names) => {
+                    GivenPartitions::Named(Codes::of(names.iter().map(Some)))
+                }
+                Partitions::Chosen(chosen) => GivenPartitions::Chosen(chosen),
+            },
+            sample_ids: names.transpose()?.map(Codes::of),
+            numbered_rows: self.numbered_rows,
+            group_ids: typed_labels(self.group_ids),
+            origin_ids: typed_labels(self.origin_ids),
+            unit_ids: typed_labels(self.unit_ids),
+            repetition_ids: typed_labels(self.repetition_ids),
+            fold_ids: self.fold_ids.map(Codes::of),
+            targets: targets.collect::<Result<_>>()?,
+            target_dtype: self.target_dtype,
+            target_names: self.target_names,
+            counted_targets: self.counted_targets,
+            metadata,
+            copies: copies.map_err(|_| "A dataset has less than 2^32 rows")?,
+            folds: self.folds.into_iter().map(typed_fold).collect(),
+            folds_by_row: self.folds_by_row,
+            task_type: self.task_type,
+            refuse_missing: self.refuse_missing,
+            identity: self.identity,
+            groups,
+            independent_unit_ids: self.independent_unit_ids,
+            repetition: self.repetition,
+            aggregate: self.aggregate,
+        })
+    }
+
     pub(crate) fn target_labels(&self) -> Vec<String> {
         if self.target_names.is_empty() {
             crate::public_dataset::default_targets(self.targets.len())

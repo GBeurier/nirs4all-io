@@ -136,7 +136,7 @@ class RaggedSeriesSource:
     """A sample-identified ``series_mv`` source with variable time lengths.
 
     Values are packed in a :class:`RaggedSeriesBatch` exposed as ``.values``.
-    Present samples must have at least one point and finite measurements.
+    Present samples must have at least one point. A missing measurement is NaN.
     Absent samples may have zero points or retain opaque hidden measurements;
     ``presence_mask`` remains independent from sequence length and target masks.
     Channel names and time units are optional declarations, never inferred.
@@ -169,8 +169,8 @@ class RaggedSeriesSource:
         if np.any(presence & (batch.lengths == 0)):
             raise ValueError("Present ragged series must contain at least one point; declare absent samples explicitly")
         for index in np.flatnonzero(presence):
-            if not np.isfinite(batch[int(index)]).all():
-                raise ValueError("Present ragged series values must be finite; per-cell missingness is not supported")
+            if np.isinf(batch[int(index)]).any():
+                raise ValueError("Present ragged series values must be finite, or NaN when they are missing")
         names = None if channel_names is None else _identities(channel_names, "channel_names")
         if names is not None and len(names) != batch.values.shape[1]:
             raise ValueError("channel_names must match the fixed number of ragged channels")

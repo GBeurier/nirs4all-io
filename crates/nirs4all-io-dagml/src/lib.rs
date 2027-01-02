@@ -56,8 +56,10 @@ mod file_dataset;
 mod imported_source;
 mod mixed_table;
 mod packed_dataset;
+mod provider;
 pub use imported_source::SourceProvider;
 pub use mixed_table::MixedTableField;
+pub use provider::{DatasetProvider, ReadSources};
 
 fn err<E: std::fmt::Display>(e: E) -> SpecError {
     SpecError::new(e.to_string())
