@@ -596,7 +596,7 @@ pub fn proposed_decimal_evidence(
     params: &LoadingParams,
     key: Option<&str>,
 ) -> Option<(String, f64)> {
-    let prefix = crate::materialize::loaders::discovery_prefix(bytes, params)?;
+    let (prefix, params) = crate::materialize::loaders::discovery_prefix(bytes, params)?;
     let text = dialect_text(&prefix);
     let lines: Vec<String> = text
         .split('\n')

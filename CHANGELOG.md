@@ -8,6 +8,10 @@ named `none` or `Na`.
 
 ### Changed
 
+- The numeric column names of a table in memory have no unit, as those of a file. They were in nm.
+- Processed spectra, as after SNV, have the signal type `preprocessed`. They were `unknown`.
+- `aggregate` refuses a value that is not the name of a column. `true` had no effect.
+- In the core crate, `discovery_prefix` also returns the parameters still to apply, and `titles_unit` is gone.
 - In a fold file, the column `sample_id`, `id` or `sample` names the samples of the dataset. It was
   read as row numbers, so a dataset with the samples `1` to `n` was cut one row too far. Use the
   column `index` for row numbers. An unknown name is refused.
@@ -60,6 +64,12 @@ named `none` or `Na`.
 
 ### Added
 
+- `skipfooter`, `comment`, `thousands`, `names` and `on_bad_lines` have the effect of `pandas.read_csv`. `skiprows` takes a list of lines, `delimiter` a regular expression, and `usecols` of a worksheet letters such as `A:C`.
+- Text in UTF-16 is read, with its byte order mark or with `encoding: utf-16-le` or `utf-16-be`.
+- Parquet: `filters`, and a folder of partitions such as `site=A/part-0.parquet`.
+- `password` opens a `.zip` file with the ZipCrypto protection.
+- `task_type: classification` leaves the number of classes to the targets, and `remove_tag` removes a tag of a dataset.
+- The message for a folder without known files gives names that are recognised.
 - `public_dataset::run_dataset_package` makes the package of a run without the two JSON copies of the
   data that its audit holds as evidence. A run of 10,000 rows by 300 columns takes half the memory.
 - Parquet: dates, timestamps and categories are read.

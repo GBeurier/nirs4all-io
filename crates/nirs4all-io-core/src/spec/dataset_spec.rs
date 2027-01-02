@@ -215,8 +215,8 @@ pub struct FormatParams {
 }
 
 /// Options that choose a part of a file: read in `format` and beside it.
-const TABLE_KEYS: &str =
-    "sheet_name member usecols index_col columns skiprows nrows key variable allow_pickle";
+const TABLE_KEYS: &str = "sheet_name member password usecols index_col columns filters skiprows \
+    nrows skipfooter comment thousands names on_bad_lines key variable allow_pickle";
 const LOADING_KEYS: &str = "delimiter decimal_separator decimal has_header header header_unit \
     signal_type encoding na na_policy na_fill_config na_values keep_default_na categorical format";
 /// Accepted without effect: an SDK option (classes are always encoded), what the
@@ -266,7 +266,7 @@ fn header_flag(field: &str, value: &Value) -> Result<Option<bool>, SpecError> {
 
 impl FormatParams {
     /// Read `format`; the SDK writes the same options beside it. The rows above a `header`
-    /// further down are rows of `skiprows`.
+    /// further down are rows of `skiprows`, unless comments or listed rows are left out first.
     fn from_params(params: &Map<String, Value>) -> Self {
         let mut values = match params.get("format") {
             Some(Value::Object(m)) => m.clone(),
@@ -286,9 +286,16 @@ impl FormatParams {
         let above = header.and_then(Value::as_u64).filter(|row| *row > 0);
         let skipped = values.get("skiprows").filter(|rows| !rows.is_null());
         let skipped = skipped.map_or(Some(0), Value::as_u64);
-        if let (Some(above), Some(skipped)) = (above, skipped) {
-            values.insert("skiprows".into(), (skipped + above).into());
-            values.remove("header");
+        let skipped = skipped.filter(|_| values.get("comment").is_none_or(Value::is_null));
+        match (above, skipped) {
+            (Some(above), Some(skipped)) => {
+                values.insert("skiprows".into(), (skipped + above).into());
+                values.remove("header");
+            }
+            (Some(above), None) => {
+                values.insert("header".into(), above.into());
+            }
+            _ => {}
         }
         Self { values }
     }

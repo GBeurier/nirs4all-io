@@ -231,10 +231,11 @@ fn sample_names_need_exact_whole_numbers_or_text() {
 fn table_columns_and_explicit_names_describe_the_same_bands() {
     let source = |rows| data(rows, json!([X]))["sources"][0].take();
     let table = json!({"sources":[{"columns":["1200","1300"]}]});
-    assert_eq!(
-        source(table.clone()),
-        source(json!({"wavelengths":[1200,1300]}))
-    );
+    // Nobody said whether these numbers are nanometres or wavenumbers.
+    assert_eq!(source(table.clone())["axis_units"], json!({}));
+    let mut declared = table.clone();
+    declared["unit"] = json!("nm");
+    assert_eq!(source(declared), source(json!({"wavelengths":[1200,1300]})));
     let mut renamed = table.clone();
     renamed["feature_names"] = json!(["low", "high"]);
     assert_eq!(source(renamed)["feature_names"], json!(["low", "high"]));

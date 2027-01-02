@@ -61,7 +61,7 @@ pub fn describe(path: &Path) -> FileDescription {
         false => std::fs::read(path).ok(),
     };
     let bytes = bytes.unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let text = nirs4all_io_core::materialize::loaders::lossy_text(&bytes);
     describe_text(&text, 50)
 }
 

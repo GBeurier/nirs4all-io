@@ -23,6 +23,12 @@ use crate::spec::SpecError;
 use serde_json::Value;
 
 use super::frame::{Cell, Column, Frame};
+use super::text_options::{
+    bad_lines, given_names, lettered_columns, plain_text, rows_above_header, utf16_text, BadLines,
+    SkippedRows, Thousands,
+};
+
+pub use super::text_options::lossy_text;
 
 /// Back-compat alias for the inference path.
 pub type LoadedTable = Frame;
@@ -131,7 +137,7 @@ pub fn effective_params(global: &LoadingParams, source: &LoadingParams) -> Loadi
 }
 
 /// The words that pandas reads as a missing value by default.
-const NA_TOKENS: [&str; 19] = [
+pub(super) const NA_TOKENS: [&str; 19] = [
     "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND", "1.#QNAN",
     "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
 ];
@@ -172,7 +178,7 @@ impl MissingMarkers {
         }
     }
 
-    fn matches_text(&self, cell: &str, decimal: char) -> bool {
+    pub(super) fn matches_text(&self, cell: &str, decimal: char) -> bool {
         (!self.without_defaults && is_na(cell)) || self.is_declared(cell, decimal)
     }
 
@@ -228,7 +234,7 @@ impl MissingMarkers {
     }
 }
 
-fn parse_float(s: &str) -> Option<f64> {
+pub(super) fn parse_float(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
         return None;
@@ -782,10 +788,15 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
         )));
     };
     let missing = MissingMarkers::declared(params);
-    let first = row_count(params, "skiprows")?
-        .unwrap_or(0)
-        .min(records.len());
-    let records = &records[first..];
+    let skipped = SkippedRows::of(params)?;
+    let footer = row_count(params, "skipfooter")?.unwrap_or(0);
+    let records: Vec<&Vec<C>> = records[..records.len().saturating_sub(footer)]
+        .iter()
+        .enumerate()
+        .filter(|(row, _)| !skipped.contains(*row))
+        .map(|(_, record)| record)
+        .skip(rows_above_header(params))
+        .collect();
     let numbers = |cell: &C| sheet_cell_text(&cell.clone().into());
     let first: Vec<Vec<String>> = records
         .iter()
@@ -798,7 +809,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
     let rows =
         row_count(params, "nrows")?.map_or(usize::MAX, |n| n.saturating_add(has_header.into()));
     let records = &records[..rows.min(records.len())];
-    let ncols = records.iter().map(Vec::len).max().unwrap_or(0);
+    let ncols = records.iter().map(|row| row.len()).max().unwrap_or(0);
     let data = &records[usize::from(has_header)..];
     if let Some(limits) = limits {
         limits.check_shape(data.len() as u64, ncols as u64)?;
@@ -825,7 +836,11 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
             }
         }
     }
-    let header: Vec<String> = if has_header {
+    let names = given_names(params, ncols)?;
+    let titled = has_header || names.is_some();
+    let header: Vec<String> = if let Some(names) = names {
+        names
+    } else if has_header {
         records[0]
             .iter()
             .enumerate()
@@ -900,14 +915,14 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
             column
         })
         .collect();
-    let columns = chosen_columns(params, columns)?;
+    let columns = chosen_columns(params, columns, true)?;
     refuse_unapplied_options(params, &columns, "spreadsheets")?;
     apply_na_policy(
         &Frame {
             columns,
             n_rows: data.len(),
-            header_unit: header_unit(params, has_header),
-            numbered: !has_header,
+            header_unit: header_unit(params, titled),
+            numbered: !titled,
             counted: false,
             joined: None,
         },
@@ -916,7 +931,7 @@ pub fn read_sheet<C: Clone + Into<SheetCell>>(
 }
 
 /// The value of an option that counts rows.
-fn row_count(params: &LoadingParams, name: &str) -> Result<Option<usize>, SpecError> {
+pub(super) fn row_count(params: &LoadingParams, name: &str) -> Result<Option<usize>, SpecError> {
     match params.format.values.get(name).filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(value) => value
@@ -930,24 +945,6 @@ fn row_count(params: &LoadingParams, name: &str) -> Result<Option<usize>, SpecEr
                 ))
             }),
     }
-}
-
-/// Text without the lines of `skiprows`: a number of lines above the table.
-fn without_skipped_lines<'a>(
-    bytes: &'a [u8],
-    params: &LoadingParams,
-) -> Result<std::borrow::Cow<'a, [u8]>, SpecError> {
-    let mut rest = bytes;
-    for _ in 0..row_count(params, "skiprows")?.unwrap_or(0) {
-        let end = rest.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
-        let Some(end) = end else {
-            rest = &[];
-            break;
-        };
-        let crlf = rest[end..].starts_with(b"\r\n");
-        rest = &rest[end + 1 + usize::from(crlf)..];
-    }
-    Ok(rest.into())
 }
 
 /// The records that tell whether the table has a header. The complete read reports an error in them.
@@ -1055,14 +1052,27 @@ pub(crate) fn header_looks_like_a_row(frame: &Frame, spectra: bool, decimal: cha
 }
 
 /// Keep the columns of `usecols` and leave out those of `index_col`. Both take a
-/// name, a position or a list of them. The order of the file stays.
-fn chosen_columns(params: &LoadingParams, columns: Vec<Column>) -> Result<Vec<Column>, SpecError> {
+/// name, a position or a list of them. In a `sheet`, `usecols` also takes letters: `A:C,E`.
+/// The order of the file stays.
+fn chosen_columns(
+    params: &LoadingParams,
+    columns: Vec<Column>,
+    sheet: bool,
+) -> Result<Vec<Column>, SpecError> {
     let positions = |name: &str| -> Result<Option<HashSet<usize>>, SpecError> {
         let Some(value) = params.format.values.get(name) else {
             return Ok(None);
         };
         if value.is_null() || *value == false {
             return Ok(None);
+        }
+        let letters = value
+            .as_str()
+            .filter(|text| sheet && name == "usecols" && !columns.iter().any(|c| c.name == *text))
+            .and_then(lettered_columns)
+            .filter(|chosen| chosen.iter().all(|position| *position < columns.len()));
+        if letters.is_some() {
+            return Ok(letters);
         }
         let entries = value
             .as_array()
@@ -1189,7 +1199,8 @@ pub(crate) fn is_comma_pair(value: &str) -> bool {
 pub fn undeclared_delimiter(bytes: &[u8]) -> DelimiterVerdict {
     let truncated = bytes.len() >= DELIMITER_SAMPLE_BYTES;
     let bytes = &bytes[..bytes.len().min(DELIMITER_SAMPLE_BYTES)];
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let decoded = utf16_text(bytes, None).unwrap_or(Cow::Borrowed(bytes));
+    let bytes = decoded.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&decoded);
 
     let default_rows = dialect_records(bytes, b';', truncated);
     if default_rows.len() < 2 || default_rows.iter().any(|row| row.0 > 1) {
@@ -1232,17 +1243,18 @@ pub fn undeclared_delimiter(bytes: &[u8]) -> DelimiterVerdict {
 /// Leading bytes inspected for binary content.
 const BINARY_SAMPLE_BYTES: usize = 8 * 1024;
 
-/// Refuse a binary container (NumPy, NPZ, MATLAB, HDF5, vendor spectra, UTF-16)
-/// that the delimited reader would otherwise turn into a table without data.
+/// Refuse a binary container (NumPy, NPZ, MATLAB, HDF5, vendor spectra) and UTF-16 that nobody
+/// declares, which the delimited reader would otherwise turn into a table without data.
 /// A NUL inside a cell of a text file is not enough to call the file binary.
-fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
+pub(super) fn refuse_binary_bytes(bytes: &[u8]) -> Result<(), SpecError> {
     let sample = &bytes[..bytes.len().min(BINARY_SAMPLE_BYTES)];
     let header = sample.split(|b| *b == b'\n').next().unwrap_or_default();
     let control = |b: &u8| *b < 0x20 && !matches!(*b, 0 | b'\t' | b'\n' | b'\r');
     if header.contains(&0) || (sample.contains(&0) && sample.iter().any(control)) {
         return Err(SpecError::new(
             "binary content is not a delimited table; decode the file first and \
-             supply its arrays or decoded records (UTF-16 text must be saved as UTF-8)",
+             supply its arrays or decoded records (for a text in UTF-16 without a byte order \
+             mark, declare params.encoding: utf-16-le or utf-16-be)",
         ));
     }
     Ok(())
@@ -1265,30 +1277,44 @@ pub fn refuse_unapplied_options(
                 s.as_u64() == Some(i as u64) || s.as_str() == Some(c.name.as_str())
             })
     };
-    // Text tables and worksheets have already applied the options of `chosen_columns`
-    // and `kept_rows`.
-    let applied = matches!(table, "delimited text" | "spreadsheets");
-    let refused = ["usecols", "columns"]
+    // Text tables and worksheets have already applied most options.
+    let rows = ["skiprows", "nrows", "skipfooter", "index_col", "names"];
+    let text = ["comment", "thousands", "on_bad_lines"];
+    let typed = ["filters"];
+    let (columns_options, others) = match table {
+        "delimited text" => (vec!["columns"], typed.to_vec()),
+        "spreadsheets" => (vec!["columns"], [&text[..], &typed].concat()),
+        "decoded tables" | "Parquet files" => {
+            (vec!["usecols", "columns"], [&rows[..], &text].concat())
+        }
+        _ => (
+            vec!["usecols", "columns"],
+            [&rows[..], &text, &typed].concat(),
+        ),
+    };
+    let refused = columns_options
         .into_iter()
-        .filter(|name| !applied || *name == "columns")
         .find(|name| option(name).is_some_and(|value| !every_column(value)))
         .or_else(|| {
-            ["skiprows", "nrows", "index_col"]
-                .into_iter()
-                .filter(|_| !applied)
-                .find(|name| {
-                    let empty = |v: &Value| {
-                        v.as_array().is_some_and(Vec::is_empty)
-                            || (*name == "skiprows" && v.as_u64() == Some(0))
-                            || (*name == "index_col" && *v == false)
-                    };
-                    option(name).is_some_and(|v| !empty(v))
-                })
+            others.into_iter().find(|name| {
+                let empty = |v: &Value| {
+                    v.as_array().is_some_and(Vec::is_empty)
+                        || (matches!(*name, "skiprows" | "skipfooter") && v.as_u64() == Some(0))
+                        || (*name == "on_bad_lines" && *v == "error")
+                        || (*name == "index_col" && *v == false)
+                };
+                option(name).is_some_and(|v| !empty(v))
+            })
         });
     match refused {
-        Some(name @ ("skiprows" | "nrows")) => Err(SpecError::new(format!(
+        Some(name @ ("skiprows" | "nrows" | "skipfooter" | "filters")) => {
+            Err(SpecError::new(format!(
             "loading.format.{name} is not supported for {table}; remove these rows from the file"
-        ))),
+        )))
+        }
+        Some(name @ ("names" | "comment" | "thousands" | "on_bad_lines")) => Err(SpecError::new(
+            format!("loading.format.{name} is not supported for {table}; it belongs to text files"),
+        )),
         Some(name) => Err(SpecError::new(format!(
             "loading.format.{name} is not supported for {table}; \
              select columns with the source `columns` selectors"
@@ -1304,17 +1330,17 @@ pub fn refuse_undeclared_delimiter(
     source_id: &str,
     name: &str,
 ) -> Result<(), SpecError> {
-    refuse_binary_bytes(bytes).map_err(|error| {
+    // With a declared delimiter, the reader of the table reports the errors of the text.
+    if params.delimiter.as_deref().is_some_and(|d| !d.is_empty()) {
+        return Ok(());
+    }
+    let (text, _) = plain_text(bytes, params).map_err(|error| {
         SpecError::new(format!(
             "source '{source_id}': file '{name}': {}",
             error.message
         ))
     })?;
-    if params.delimiter.as_deref().is_some_and(|d| !d.is_empty()) {
-        return Ok(());
-    }
-    let bytes = &without_skipped_lines(bytes, params)?;
-    let detail = match undeclared_delimiter(bytes) {
+    let detail = match undeclared_delimiter(&text) {
         DelimiterVerdict::Default => return Ok(()),
         DelimiterVerdict::Detected(delimiter) => format!(
             "splits consistently on {:?}",
@@ -1333,21 +1359,19 @@ pub fn refuse_undeclared_delimiter(
     )))
 }
 
-/// Decode already-read (and decompressed) tabular bytes into a [`Frame`].
-///
-/// v0: the CSV family. UTF-8 with a latin-1 fallback, mirroring the native
-/// loader's decoding. The facade reads the file and handles gzip/zip before
-/// calling this so a single decoder backs both paths.
-pub fn discovery_prefix(bytes: &[u8], params: &LoadingParams) -> Option<Vec<u8>> {
+/// The first records of a text that discovery looks at, and the parameters that are still to apply
+/// to them: the lines that `skiprows`, `comment` and the others leave out are not there.
+pub fn discovery_prefix(bytes: &[u8], params: &LoadingParams) -> Option<(Vec<u8>, LoadingParams)> {
     let sample = &bytes[..bytes.len().min(DELIMITER_SAMPLE_BYTES)];
-    let verdict = undeclared_delimiter(sample);
-    let sample = sample.strip_prefix(b"\xef\xbb\xbf").unwrap_or(sample);
+    let (sample, params) = plain_text(sample, params).ok()?;
+    let verdict = undeclared_delimiter(&sample);
+    let sample = sample.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&sample);
     if params.delimiter.as_deref().is_none_or(str::is_empty)
         && !matches!(verdict, DelimiterVerdict::Default)
     {
         return None;
     }
-    let delimiter = delimiter(params).ok()?;
+    let delimiter = delimiter(&params).ok()?;
     let records = dialect_records(sample, delimiter, bytes.len() >= DELIMITER_SAMPLE_BYTES);
     if records.is_empty() {
         return None;
@@ -1357,19 +1381,23 @@ pub fn discovery_prefix(bytes: &[u8], params: &LoadingParams) -> Option<Vec<u8>>
         prefix.extend_from_slice(record);
         prefix.push(b'\n');
     }
-    Some(prefix)
+    Some((prefix, params))
 }
 
 /// Discovery never applies destructive NA policy or validates key equality.
 pub fn discovery_table(bytes: &[u8], params: &LoadingParams) -> Option<Frame> {
-    let prefix = discovery_prefix(bytes, params)?;
-    let mut preview_params = params.clone();
+    let (prefix, mut preview_params) = discovery_prefix(bytes, params)?;
     preview_params.na.policy = NaPolicy::Ignore;
     read_table_bytes(&prefix, &preview_params).ok()
 }
 
+/// Decode already-read (and decompressed) tabular bytes into a [`Frame`].
+///
+/// v0: the CSV family. UTF-8 with a latin-1 fallback, mirroring the native
+/// loader's decoding. The facade reads the file and handles gzip/zip before
+/// calling this so a single decoder backs both paths.
 pub fn read_table_bytes(bytes: &[u8], params: &LoadingParams) -> Result<Frame, SpecError> {
-    read_table_bytes_for_keys(bytes, params, None, &HashSet::new())
+    read_table_bytes_for_keys(bytes, params, None, &HashSet::new(), &mut Vec::new())
 }
 
 /// Decode tabular bytes while enforcing streaming record, field, and frame
@@ -1379,7 +1407,13 @@ pub fn read_table_bytes_with_limits(
     params: &LoadingParams,
     limits: TabularReadLimits,
 ) -> Result<Frame, SpecError> {
-    read_table_bytes_for_keys(bytes, params, Some(limits), &HashSet::new())
+    read_table_bytes_for_keys(
+        bytes,
+        params,
+        Some(limits),
+        &HashSet::new(),
+        &mut Vec::new(),
+    )
 }
 
 /// Decode exact delimited cell lexemes without dtype inference or NA policy.
@@ -1483,7 +1517,7 @@ pub fn read_delimited_records(
 }
 
 /// The declared delimiter, which is one ASCII character, or `;`.
-fn delimiter(params: &LoadingParams) -> Result<u8, SpecError> {
+pub(super) fn delimiter(params: &LoadingParams) -> Result<u8, SpecError> {
     match params.delimiter.as_deref().unwrap_or("").as_bytes() {
         [] => Ok(b';'),
         [one] if one.is_ascii() && !matches!(one, b'"' | b'\n' | b'\r') => Ok(*one),
@@ -1496,7 +1530,10 @@ fn delimiter(params: &LoadingParams) -> Result<u8, SpecError> {
 
 /// The text of a file in UTF-8. Without a declared encoding, or with UTF-8, the reader falls back to
 /// Latin-1 by itself.
-fn declared_text<'a>(bytes: &'a [u8], params: &LoadingParams) -> Result<Cow<'a, [u8]>, SpecError> {
+pub(super) fn declared_text<'a>(
+    bytes: &'a [u8],
+    params: &LoadingParams,
+) -> Result<Cow<'a, [u8]>, SpecError> {
     let Some(name) = params.encoding.as_deref() else {
         return Ok(Cow::Borrowed(bytes));
     };
@@ -1528,10 +1565,11 @@ pub(crate) fn read_table_bytes_for_keys(
     params: &LoadingParams,
     limits: Option<TabularReadLimits>,
     keys: &HashSet<String>,
+    warnings: &mut Vec<String>,
 ) -> Result<Frame, SpecError> {
-    refuse_binary_bytes(bytes)?;
+    let (text, params) = plain_text(bytes, params)?;
+    let (bytes, params) = (&*text, &params);
     let delimiter = char::from(delimiter(params)?);
-    let bytes = &*declared_text(bytes, params)?;
     let decimal = params
         .decimal_separator
         .as_deref()
@@ -1540,11 +1578,12 @@ pub(crate) fn read_table_bytes_for_keys(
         .next()
         .unwrap_or('.');
     let missing = MissingMarkers::declared(params);
-    let bytes = &without_skipped_lines(bytes, params)?;
+    let thousands = Thousands::of(params, decimal)?;
     let has_header = reads_header(params, &first_records(bytes, delimiter), decimal);
     let mut records = read_delimited_records(bytes, delimiter, has_header, limits)?;
+    let data_start = usize::from(has_header);
     if let Some(rows) = row_count(params, "nrows")? {
-        records.truncate(rows.saturating_add(usize::from(has_header)));
+        records.truncate(rows.saturating_add(data_start));
     }
     let first_width = if has_header {
         records.first().map(|row| (0, row.len()))
@@ -1556,6 +1595,25 @@ pub(crate) fn read_table_bytes_for_keys(
             .map(|(index, row)| (index, row.len()))
     };
     if let Some((first, width)) = first_width {
+        let bad = bad_lines(params)?;
+        if bad != BadLines::Error {
+            let long = records.iter().enumerate().skip(first + 1);
+            let long = long.filter(|(_, row)| row.len() > width);
+            let long: Vec<String> = long.map(|(index, _)| (index + 1).to_string()).collect();
+            if bad == BadLines::Warn && !long.is_empty() {
+                warnings.push(format!(
+                    "{} records with more than {width} fields are left out: {}{}",
+                    long.len(),
+                    long[..long.len().min(20)].join(", "),
+                    if long.len() > 20 { ", ..." } else { "" }
+                ));
+            }
+            let mut index = 0;
+            records.retain(|row| {
+                index += 1;
+                index <= first + 1 || row.len() <= width
+            });
+        }
         for (index, row) in records.iter().enumerate().skip(first + 1) {
             if row.len() > width {
                 let below = &records[first + 1..];
@@ -1591,23 +1649,24 @@ pub(crate) fn read_table_bytes_for_keys(
     }
 
     let ncols = records.iter().map(|r| r.len()).max().unwrap_or(0);
-    let (header, data_start) = if has_header {
-        (
-            records[0]
-                .iter()
-                .enumerate()
-                .map(|(index, name)| {
-                    if name.is_empty() {
-                        format!("Unnamed: {index}")
-                    } else {
-                        name.clone()
-                    }
-                })
-                .collect::<Vec<_>>(),
-            1,
-        )
+    let names = given_names(params, ncols)?;
+    let titled = has_header || names.is_some();
+    let header: Vec<String> = if let Some(names) = names {
+        names
+    } else if has_header {
+        records[0]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                if name.is_empty() {
+                    format!("Unnamed: {index}")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect()
     } else {
-        ((0..ncols).map(|i| i.to_string()).collect(), 0)
+        (0..ncols).map(|i| i.to_string()).collect()
     };
     let names = unique_names(&header, ncols);
 
@@ -1619,6 +1678,10 @@ pub(crate) fn read_table_bytes_for_keys(
                 .iter()
                 .map(|r| r.get(j).cloned().unwrap_or_default())
                 .collect();
+            let raw = match &thousands {
+                Some(thousands) => thousands.removed(name, raw, &missing)?,
+                None => raw,
+            };
             let mut column = infer_column(name, &raw, decimal, &missing);
             column.names = ambiguous_names(&column, &raw);
             if keys.contains(name)
@@ -1638,17 +1701,17 @@ pub(crate) fn read_table_bytes_for_keys(
                 column.dtype = ColDtype::String;
                 column.numeric_kind = NumericKind::NonNumeric;
             }
-            column
+            Ok(column)
         })
-        .collect();
-    let columns = chosen_columns(params, columns)?;
+        .collect::<Result<_, SpecError>>()?;
+    let columns = chosen_columns(params, columns, false)?;
     refuse_unapplied_options(params, &columns, "delimited text")?;
     apply_na_policy(
         &Frame {
             columns,
             n_rows: records.len() - data_start,
-            header_unit: header_unit(params, has_header),
-            numbered: !has_header,
+            header_unit: header_unit(params, titled),
+            numbered: !titled,
             counted: false,
             joined: None,
         },
@@ -1720,15 +1783,17 @@ fn preserve_empty_csv_records(
         index += 1;
     }
     if quoted {
-        let line = 1 + input[..opened]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .count();
-        return Err(SpecError::new(format!(
-            "line {line} of the table opens a quote (\") that the file never closes, so the next rows would be part of one cell: close the quote or remove it"
-        )));
+        return Err(unclosed_quote(&input[..opened]));
     }
     Ok(output)
+}
+
+/// The error of a quote that the text `before` precedes.
+pub(super) fn unclosed_quote(before: &[u8]) -> SpecError {
+    let line = 1 + before.iter().filter(|&&byte| byte == b'\n').count();
+    SpecError::new(format!(
+        "line {line} of the table opens a quote (\") that the file never closes, so the next rows would be part of one cell: close the quote or remove it"
+    ))
 }
 
 #[cfg(test)]

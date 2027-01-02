@@ -161,7 +161,7 @@ def _spec_from_directory(path: Path, conventions: list[str], name: str) -> Datas
     _propose_source_delimiters(spec_dict, refs)
     key_sources_by_id(spec_dict, refs)
     if not spec_dict.get("sources"):
-        raise SpecError(f"no dataset files recognized in {path} with conventions {conventions}; unmatched: {result.unmatched}")
+        raise SpecError(f"no dataset files recognized in {path} with conventions {conventions}; unmatched: {result.unmatched}. Use names such as Xcal.csv, Ycal.csv, Xtest.csv or folds.csv, or give each file a role in a dataset configuration.")
     return DatasetSpec.from_dict(spec_dict)
 
 

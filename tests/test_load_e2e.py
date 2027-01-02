@@ -373,7 +373,7 @@ def test_delimiter_resolution_bounded_prefix_preserves_later_reader_data(tmp_pat
     # Over 8 MiB of nonblank, quote-aware one-column text, with no alternate
     # candidate. A cap in the final quoted record must not create new evidence.
     path.write_text('"a,b"\n' + ('"Smith, J"\n' * 50) + ('"' + 'z' * _DIALECT_SAMPLE_BYTES + '"\n'))
-    text, truncated = _delimiter_sample(path, LoadingParams())
+    text, truncated, _ = _delimiter_sample(path, LoadingParams())
     assert len(text.encode()) == _DIALECT_SAMPLE_BYTES
     assert truncated
     # A source with more than 50 valid numeric rows still retains the tail.

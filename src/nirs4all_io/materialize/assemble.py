@@ -309,7 +309,7 @@ def _source_lexical_keys(source: SourceSpec, spec: DatasetSpec) -> set[str]:
 
 
 def _load_source_frame(
-    source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict]
+    source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict], warnings: list[str]
 ) -> tuple[pd.DataFrame, str, str | None, list[str] | None, dict[str, str], pd.DataFrame | None, str | list[str], _MetadataScope, list[int] | None, pd.DataFrame | None, _NumericScope]:
     params = effective_params(spec.params, source.params)
     # The NA policy depends on each column's role, so it is applied once roles
@@ -322,6 +322,7 @@ def _load_source_frame(
     for path, table in zip(paths, tables, strict=True):
         if table.text_tokens:
             refuse_undeclared_delimiter(path, params, source.id)
+        warnings.extend(f"source '{source.id}', table '{path.name}': {warning}" for warning in table.warnings)
     numeric_keys = list(_source_key_columns(source, spec))
     lexical_keys = _source_lexical_keys(source, spec)
     for table in tables:
@@ -558,7 +559,7 @@ def _resolve_auto_selector(
 
 
 def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, audits: list[dict], warnings: list[str], options: NumericStorageOptions) -> SourceTable:
-    df, header_unit, signal, origins, source_dtypes, raw_text, decimal, text_tokens, row_counts, typed_cells, numeric_scope = _load_source_frame(source, spec, base_dir, audits)
+    df, header_unit, signal, origins, source_dtypes, raw_text, decimal, text_tokens, row_counts, typed_cells, numeric_scope = _load_source_frame(source, spec, base_dir, audits, warnings)
     for column in df.columns:
         if column.startswith(_ROW_IDX_PREFIX):
             raise SpecError(f"source '{source.id}': reserved column name '{column}' collides with a user-supplied column; rename it")
@@ -631,7 +632,7 @@ def _build_source_table(source: SourceSpec, spec: DatasetSpec, base_dir: Path, a
     df[row_idx_name] = np.arange(len(df), dtype=np.int64)
     key = source.key if isinstance(source.key, list) else [source.key] if source.key else None
     partition = source.partition.value if source.partition else None
-    variations, variation_dtypes, remove_rows = _load_variations(source, spec, base_dir, df, roles, remove_rows, options)
+    variations, variation_dtypes, remove_rows = _load_variations(source, spec, base_dir, df, roles, remove_rows, options, warnings)
     return SourceTable(
         source_id=source.id,
         df=df,
@@ -657,7 +658,7 @@ def _resolve_variation_inputs(input_val: Any, base_dir: Path) -> list[Path]:
     return _resolve_input_values(input_val, base_dir)
 
 
-def _read_variation_frame(variation: VariationSpec, spec: DatasetSpec, source: SourceSpec, base_dir: Path) -> tuple[pd.DataFrame, dict[str, str], _NumericScope]:
+def _read_variation_frame(variation: VariationSpec, spec: DatasetSpec, source: SourceSpec, base_dir: Path, warnings: list[str]) -> tuple[pd.DataFrame, dict[str, str], _NumericScope]:
     """Load (and concatenate, if multi-file) a variation into a single frame.
 
     A variation file has the same row order as the parent source's loaded frame
@@ -677,6 +678,7 @@ def _read_variation_frame(variation: VariationSpec, spec: DatasetSpec, source: S
     for path, table in zip(paths, tables, strict=True):
         if table.text_tokens:
             refuse_undeclared_delimiter(path, params, source.id)
+        warnings.extend(f"source '{source.id}', table '{path.name}': {warning}" for warning in table.warnings)
     frames = [t.df for t in tables]
     frame = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     if any(t.raw is not None for t in tables):
@@ -692,7 +694,7 @@ def _read_variation_frame(variation: VariationSpec, spec: DatasetSpec, source: S
 
 
 def _load_variations(
-    source: SourceSpec, spec: DatasetSpec, base_dir: Path, parent_df: pd.DataFrame, roles: dict[str, str], remove_rows: np.ndarray | None, options: NumericStorageOptions
+    source: SourceSpec, spec: DatasetSpec, base_dir: Path, parent_df: pd.DataFrame, roles: dict[str, str], remove_rows: np.ndarray | None, options: NumericStorageOptions, warnings: list[str]
 ) -> tuple[list[tuple[str, np.ndarray]], list[str | None], np.ndarray | None]:
     """Materialize a feature source's named preprocessing variants into arrays.
 
@@ -723,7 +725,7 @@ def _load_variations(
         if variation.name in seen:
             raise SpecError(f"source '{source.id}': duplicate variation name '{variation.name}'")
         seen.add(variation.name)
-        vdf, vdf_dtypes, vdf_scope = _read_variation_frame(variation, spec, source, base_dir)
+        vdf, vdf_dtypes, vdf_scope = _read_variation_frame(variation, spec, source, base_dir, warnings)
         if len(vdf) != parent_n:
             raise SpecError(f"source '{source.id}': variation '{variation.name}' has {len(vdf)} rows, expected {parent_n} (must row-align with the parent source)")
         params = effective_params(effective_params(spec.params, source.params), variation.params)
@@ -1235,7 +1237,7 @@ def _assemble_block(tables: dict[str, SourceTable], spec: DatasetSpec, audits: l
             enc, mapping = encode_categorical(combined[c], target_mode, decimal_view)
             # Class labels are never rounded by a numeric storage request: they stay exact
             # here and the package applies the portable cap and exact-F32 rule.
-            classification = mapping is not None or spec.task_type.value in ("binary", "multiclass")
+            classification = mapping is not None or spec.task_type.value in ("binary", "multiclass", "classification")
             y_series.append(exact_float64(enc, None if classification else options.targets, decimal_view))
             if mapping:
                 cats[header] = {**mapping, "source_dtype": declared} if declared is not None else mapping

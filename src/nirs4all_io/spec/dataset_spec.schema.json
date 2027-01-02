@@ -18,7 +18,8 @@
         "auto",
         "regression",
         "binary",
-        "multiclass"
+        "multiclass",
+        "classification"
       ]
     },
     "signal_type": {

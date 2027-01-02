@@ -429,16 +429,6 @@ pub fn written_unit(labels: &[String]) -> Option<&'static str> {
     (unit != "um" && units.all(|other| other == Some(unit))).then_some(unit)
 }
 
-/// The unit of the titles of a table in memory, when nobody declared one: the unit that they all
-/// write, or nanometres for bare numbers. `None` for names, for column numbers and for other units.
-pub fn titles_unit(labels: &[String]) -> Option<&'static str> {
-    let bare = |label: &String| written_band(label).is_some_and(|(_, unit)| unit.is_none());
-    match labels.iter().all(bare) {
-        true => undeclared_positions(labels).map(|_| "nm"),
-        false => written_unit(labels),
-    }
-}
-
 /// The positions in the names of columns whose unit nobody declared. Whole numbers from 0 or 1 count
 /// the columns, as in a table that pandas wrote, with a gap where a target was: they are only names.
 /// So are those of one column in four, such as 1, 5, 9.

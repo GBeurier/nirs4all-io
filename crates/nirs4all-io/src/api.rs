@@ -973,7 +973,7 @@ fn spec_from_directory(
                 .collect(),
         ));
         return Err(SpecError::new(format!(
-            "no dataset files recognized in {p} with conventions {conv:?}; unmatched: {unmatched}"
+            "no dataset files recognized in {p} with conventions {conv:?}; unmatched: {unmatched}. Use names such as Xcal.csv, Ycal.csv, Xtest.csv or folds.csv, or give each file a role in a dataset configuration."
         )));
     }
     DatasetSpec::from_value(&spec_dict)
@@ -1185,7 +1185,7 @@ fn check_discovery_tables(
         let mut params = LoadingParams::from_value(source.get("params"))?;
         params.na.policy = NaPolicy::Ignore;
         for bytes in inputs {
-            let Some(prefix) = discovery_prefix(&bytes, &params) else {
+            let Some((prefix, params)) = discovery_prefix(&bytes, &params) else {
                 continue;
             };
             if let Err(error) = read_table_bytes_with_limits(&prefix, &params, limits.tabular()) {

@@ -12,6 +12,7 @@ pub mod arrays;
 pub mod assemble;
 pub mod envi;
 pub mod envi_region;
+pub mod filters;
 pub mod folds;
 pub mod frame;
 mod full_wire;
@@ -21,6 +22,7 @@ pub mod loaders;
 pub mod numeric;
 pub mod package;
 pub mod projection;
+mod text_options;
 pub use numeric::{NumericStorage, NumericStorageOptions, PrecisionOrigin, PrecisionRecord};
 pub use projection::{ExecutedProjectionIdentityV1, EXECUTED_PROJECTION_PROFILE};
 

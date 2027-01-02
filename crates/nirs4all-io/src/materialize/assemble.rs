@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use nirs4all_io_core::materialize::filters::filter_columns;
 use nirs4all_io_core::materialize::loaders::effective_params;
 use nirs4all_io_core::materialize::{
     assemble_in_memory_with_tabular_limits, InMemorySource, SourcePayload,
@@ -29,8 +30,8 @@ use super::archive::is_archive;
 use super::folds::{parse_fold_file_with_budget, FoldFile};
 use super::limits::{LoadLimits, ReadBudget};
 use super::loaders::{
-    decode_arrays, decode_workbook, is_array_path, is_parquet_path, is_spreadsheet_path,
-    read_archive_member, read_source_bytes,
+    archive_password, decode_arrays, decode_parquet_folder, decode_workbook, is_array_path,
+    is_parquet_path, is_spreadsheet_path, read_archive_member, read_source_bytes,
 };
 
 pub use nirs4all_io_core::materialize::{
@@ -157,14 +158,15 @@ fn update_projection(
     path: &Path,
     params: &LoadingParams,
 ) -> Result<(), SpecError> {
-    if !is_parquet_path(path) {
+    if !is_parquet_path(path) && !path.is_dir() {
         return Ok(());
     }
     let key = path_key(path);
-    let Some(requested) = requested_parquet_columns(params)? else {
+    let Some(mut requested) = requested_parquet_columns(params)? else {
         projections.insert(key, None);
         return Ok(());
     };
+    requested.extend(filter_columns(params)?);
     let entry = projections.entry(key).or_insert_with(|| Some(Vec::new()));
     if let Some(union) = entry {
         for column in requested {
@@ -207,17 +209,18 @@ fn gather_sources(
 ) -> Result<Vec<InMemorySource>, SpecError> {
     let parquet_projections = gather_parquet_projections(spec, base_dir)?;
     // Each input with the archive members that its sources read: `None` is a
-    // source that names no member.
-    let mut inputs: IndexMap<String, (PathBuf, Vec<Option<Value>>)> = IndexMap::new();
+    // source that names no member. Each member has its password.
+    let mut inputs: IndexMap<String, (PathBuf, Vec<Member>)> = IndexMap::new();
     let mut add_input = |input: &Value, params: &LoadingParams| -> Result<(), SpecError> {
         let member = params.format.values.get("member").filter(|v| !v.is_null());
+        let password = archive_password(params)?;
         for (name, path) in resolve_named(input, base_dir)? {
             if supplied.iter().any(|table| table.name == name) {
                 continue;
             }
             let (_, members) = inputs.entry(name).or_insert_with(|| (path, Vec::new()));
-            if !members.iter().any(|known| known.as_ref() == member) {
-                members.push(member.cloned());
+            if !members.iter().any(|(known, _)| known.as_ref() == member) {
+                members.push((member.cloned(), password.clone()));
             }
         }
         Ok(())
@@ -238,8 +241,13 @@ fn gather_sources(
             let parquet_columns = parquet_projections
                 .get(&path_key(&path))
                 .and_then(|columns| columns.as_deref());
-            let bytes = read_source_bytes(&path, budget)?;
-            decode_payload(&path, bytes, parquet_columns, budget)?
+            match decode_parquet_folder(&path, parquet_columns, budget)? {
+                Some(table) => SourcePayload::Frame(table),
+                None => {
+                    let bytes = read_source_bytes(&path, budget)?;
+                    decode_payload(&path, bytes, parquet_columns, budget)?
+                }
+            }
         };
         out.push(InMemorySource { name, payload });
     }
@@ -255,17 +263,21 @@ fn variation_params(source: &LoadingParams, variation: &LoadingParams) -> Loadin
     }
 }
 
+/// The `member` of an archive that a source names, and its password.
+type Member = (Option<Value>, Option<String>);
+
 /// The members of an archive that its sources read, each decoded by its own
 /// extension. The archive is read once.
 fn archive_payload(
     path: &Path,
-    members: Vec<Option<Value>>,
+    members: Vec<Member>,
     budget: &mut ReadBudget,
 ) -> Result<SourcePayload, SpecError> {
     let raw = budget.read_archive(path)?;
     let mut payloads = Vec::with_capacity(members.len());
-    for member in members {
-        let (entry, bytes) = read_archive_member(path, &raw, member.as_ref(), budget)?;
+    for (member, password) in members {
+        let (entry, bytes) =
+            read_archive_member(path, &raw, member.as_ref(), password.as_deref(), budget)?;
         payloads.push((member, decode_payload(&entry, bytes, None, budget)?));
     }
     if payloads.len() == 1 {

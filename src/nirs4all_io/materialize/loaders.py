@@ -11,30 +11,34 @@ spectroscopy files are decoded through ``nirs4all-formats`` — never reparsed h
 
 from __future__ import annotations
 
-import codecs
+import bz2
 import datetime
 import gzip
 import io
 import itertools
+import lzma
 import re
 import struct
 import tempfile
 import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 
-from ..spec.dataset_spec import LoadingParams, NaConfig
+from ..spec.dataset_spec import FormatParams, LoadingParams, NaConfig
 from ..spec.enums import FillMethod, NaPolicy, SpecError
 from ..strict_json import NumberDomainError, check_integer, decimal_float
 from .archive import select_entry
 from .numeric import NumericContractError, to_ir_f64
+from .text_options import TEXT_OPTIONS, decoded, filter_columns, filtered_rows, given_names, plain_lines, plain_table, row_count, sheet_columns, skipped_rows
 
 _Decimals = str | tuple[str, ...] | list[str]
 
@@ -80,6 +84,8 @@ class LoadedTable:
     # parquet) BEFORE any widening. Text formats (CSV/Excel) declare nothing:
     # their dtypes are parser inference, never a source declaration.
     source_dtypes: dict[str, str] = field(default_factory=dict)
+    # What the user must know about the reading, such as the records that ``on_bad_lines: warn`` leaves out.
+    warnings: list[str] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- #
@@ -103,8 +109,6 @@ def effective_params(global_params: LoadingParams | None, source_params: Loading
     over = source_params or LoadingParams()
     na = _merge_na(base.na, over.na)
     fmt_values = {**base.format.values, **over.format.values}
-    from ..spec.dataset_spec import FormatParams
-
     merged = LoadingParams(
         delimiter=over.delimiter or base.delimiter,
         decimal_separator=over.decimal_separator or base.decimal_separator,
@@ -284,34 +288,29 @@ def _undeclared_delimiter(text: str, *, truncated: bool = False) -> tuple[str, t
     return ("detected" if len(candidates) == 1 and not comma_pair else "ambiguous"), tuple(candidates)
 
 
-def _delimiter_sample(path: Path, params: LoadingParams) -> tuple[str, bool]:
-    """Read at most 8 MiB of decoded CSV payload, including gzip and the ZIP member that is read."""
-    def prefix(stream: Any) -> bytes:
-        return stream.read(_DIALECT_SAMPLE_BYTES)
-
+def _content(path: Path, params: LoadingParams, size: int = -1) -> bytes:
+    """The content of a text file, or its first bytes: that of a gzip, bzip2 or xz file, or of the ZIP member that is read."""
     lower = path.name.lower()
-    if lower.endswith(".gz"):
-        with gzip.open(path, "rb") as stream:
-            data = prefix(stream)
-    elif lower.endswith(".zip"):
+    if lower.endswith(".zip"):
         with zipfile.ZipFile(path) as archive:
             entry = select_entry(path, archive.namelist(), params.format.values.get("member"))
-            with archive.open(archive.infolist()[entry]) as member:
-                data = prefix(member)
-    else:
-        with path.open("rb") as plain:
-            data = prefix(plain)
-    try:
-        decoder = codecs.getincrementaldecoder(params.encoding or "utf-8")()
-        text = decoder.decode(data, final=len(data) < _DIALECT_SAMPLE_BYTES)
-    except UnicodeDecodeError:
-        text = data.decode("latin-1")
-    return text.removeprefix("\ufeff"), len(data) == _DIALECT_SAMPLE_BYTES
+            return _member_bytes(path, archive, entry, params)[: size if size >= 0 else None]
+    opened: Any = gzip.open if lower.endswith(".gz") else bz2.open if lower.endswith(".bz2") else lzma.open if lower.endswith(".xz") else open
+    with opened(path, "rb") as stream:
+        return stream.read(size)
+
+
+def _delimiter_sample(path: Path, params: LoadingParams) -> tuple[str, bool, LoadingParams]:
+    """The text of at most 8 MiB of decoded CSV payload, without the lines that the options leave out, and the parameters still to apply."""
+    data = _content(path, params, _DIALECT_SAMPLE_BYTES)
+    truncated = len(data) == _DIALECT_SAMPLE_BYTES
+    text, params = plain_lines(decoded(data, params.encoding, final=not truncated), params)
+    return text, truncated, params
 
 
 def proposed_delimiter(path: Path, params: LoadingParams) -> str | None:
     """Propose an unambiguous alternative for an automatically generated source."""
-    text, truncated = _delimiter_sample(path, params)
+    text, truncated, _ = _delimiter_sample(path, params)
     verdict, delimiters = _undeclared_delimiter(text, truncated=truncated)
     return delimiters[0] if verdict == "detected" else None
 
@@ -320,7 +319,7 @@ def refuse_undeclared_delimiter(path: Path, params: LoadingParams, source_id: st
     """Refuse alternate dialect evidence before assembly coerces text to numbers."""
     if params.delimiter:
         return
-    text, truncated = _delimiter_sample(path, params)
+    text, truncated, _ = _delimiter_sample(path, params)
     verdict, delimiters = _undeclared_delimiter(text, truncated=truncated)
     if verdict != "default":
         detail = f"splits consistently on {delimiters[0]!r}" if verdict == "detected" else f"has ambiguous delimiters {list(delimiters)!r} (and params.decimal_separator if ',' is the decimal mark)"
@@ -333,13 +332,13 @@ def discovery_table(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, pd
     Profiles select column names only. Full typed-key validation and NA policy
     remain with materialization; no key equality is decided from this preview.
     """
-    text, truncated = _delimiter_sample(path, params)
+    text, truncated, params = _delimiter_sample(path, params)
     if not params.delimiter and _undeclared_delimiter(text, truncated=truncated)[0] != "default":
         return None
     records = _dialect_records(text, params.delimiter or ";", truncated)
     if not records:
         return None
-    prefix = "\n".join(raw for _, raw in records)
+    prefix, params, _ = plain_table("\n".join(raw for _, raw in records), params)
     options = _csv_options(params)
     options["skip_blank_lines"] = True
     try:
@@ -399,6 +398,21 @@ def _csv_options(params: LoadingParams) -> dict[str, Any]:
 
 
 def _read_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.DataFrame | None]:
+    """Read a delimited text. Pandas reads the table that the options of :data:`TEXT_OPTIONS` leave."""
+    data = _content(path, params)
+    given = decoded(data, params.encoding)
+    text, plain, warnings = plain_table(given, params)
+    if text == given and plain.delimiter == params.delimiter and data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+        return _read_plain_csv(path, replace(plain, encoding=params.encoding))
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "table.csv"
+        file.write_bytes(text.encode())
+        df, unit, raw = _read_plain_csv(file, plain)
+    df.attrs["warnings"] = warnings
+    return df, unit, raw
+
+
+def _read_plain_csv(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, pd.DataFrame | None]:
     decimal = params.decimal_separator or "."
     has_header = True if params.has_header is None else params.has_header
     encoding = params.encoding or "utf-8"
@@ -634,13 +648,65 @@ def _read_numpy(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
 def _read_parquet(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str]:
     fmt = params.format.values
     read_kwargs: dict[str, Any] = {}
-    if fmt.get("columns") is not None:
-        read_kwargs["columns"] = fmt["columns"]
+    chosen = fmt.get("columns")
+    if chosen is not None:
+        chosen = [chosen] if isinstance(chosen, str) else chosen
+        read_kwargs["columns"] = list(dict.fromkeys([*chosen, *filter_columns(params)]))
     _refuse_oversized_unsigned(path, read_kwargs.get("columns"))
     df = pd.read_parquet(path, **read_kwargs)
     df = _exact_nullable_integers(path, df, read_kwargs.get("columns"))
     df.columns = [str(c) for c in df.columns]
-    return df, params.header_unit.value if params.header_unit else "text"
+    df = filtered_rows(df, params)
+    return df if chosen is None else df[chosen], params.header_unit.value if params.header_unit else "text"
+
+
+def _read_parquet_folder(path: Path, files: list[Path], params: LoadingParams) -> LoadedTable:
+    """The rows of the Parquet files of a folder and of its subfolders, in the order of their names.
+
+    Each subfolder ``site=A`` gives its value to a column of the rows below it, after the columns of the files. As in
+    pyarrow, a name that begins with ``_`` or ``.`` holds no data.
+    """
+    values = params.format.values
+    chosen = [values["columns"]] if isinstance(values.get("columns"), str) else values.get("columns")
+    partitions: list[str] = []
+    tables, dtypes = [], []
+    for file in files:
+        pairs = [folder.split("=", 1) for folder in file.relative_to(path).parts[:-1] if "=" in folder]
+        parts = {unquote(column): None if value == "__HIVE_DEFAULT_PARTITION__" else unquote(value) for column, value in pairs}
+        partitions = list(parts)
+        stored = {} if chosen is None else {"columns": [name for name in dict.fromkeys([*chosen, *filter_columns(params)]) if name not in parts]}
+        df, unit = _read_parquet(file, replace(params, format=FormatParams(values=stored)))
+        for column, value in parts.items():
+            if column in df.columns:
+                raise LoaderError(f"folder '{path}' of Parquet files: '{column}' is a column and a subfolder")
+            df[column] = pd.Series([value] * len(df), index=df.index, dtype=object)
+        if tables and list(tables[0].columns) != list(df.columns):
+            raise LoaderError(f"folder '{path}' of Parquet files: '{files[0]}' has the columns {list(tables[0].columns)!r}, and '{file}' has {list(df.columns)!r}")
+        tables.append(df)
+        dtypes.append(_declared_dtypes(file, ".parquet", df))
+    table = pd.concat(tables, ignore_index=True)
+    for column in partitions:
+        cells = table[column].dropna()
+        if len(cells) and cells.map(lambda cell: re.fullmatch("0|-?[1-9][0-9]*", cell) is not None).all():  # ``01`` is a name
+            whole = cells.astype(int)
+            table[column] = whole if len(whole) == len(table) else whole.reindex(table.index)
+    table = filtered_rows(table, params)
+    _refuse_unapplied_options(params, {"columns", "filters"}, list(table.columns), path)
+    table = _blank_declared(table if chosen is None else table[chosen], params, np.nan)
+    table, na_report = apply_na_policy(table, params.na)
+    return LoadedTable(df=table, headers=list(table.columns), header_unit=unit, dtypes=infer_dtypes(table), na_report=na_report, source=str(path), source_dtypes={name: dtype for name, dtype in dtypes[0].items() if name in table.columns})
+
+
+def _parquet_files(folder: Path) -> list[Path]:
+    files: list[Path] = []
+    for path in sorted(folder.iterdir()):
+        if path.name.startswith(("_", ".")):
+            continue
+        if path.is_dir():
+            files += _parquet_files(path)
+        elif path.suffix.lower() in {".parquet", ".pq"}:
+            files.append(path)
+    return files
 
 
 def _refuse_oversized_unsigned(path: Path, columns: list[str] | None) -> None:
@@ -804,10 +870,19 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
     fmt = params.format.values
     has_header = True if params.has_header is None else params.has_header
     kwargs: dict[str, Any] = {"sheet_name": fmt.get("sheet_name", 0), "header": 0 if has_header else None}
-    if fmt.get("usecols") is not None:
-        kwargs["usecols"] = fmt["usecols"]
     if fmt.get("skiprows") is not None:
-        kwargs["skiprows"] = fmt["skiprows"]
+        kwargs["skiprows"] = skipped_rows(params)
+    titles: list[str] | None = None
+    if fmt.get("usecols") is not None or fmt.get("names") is not None:
+        head = pd.read_excel(path, **kwargs, **({} if fmt.get("names") else {"nrows": 1}))
+        head = next(iter(head.values())) if isinstance(head, dict) else head
+        titles = given_names(params, head.shape[1])
+        positions = sheet_columns(params, titles or [str(column) for column in head.columns])
+        if positions is not None:
+            kwargs["usecols"] = positions
+            titles = titles and [titles[place] for place in positions]
+    if fmt.get("skipfooter"):
+        kwargs["skipfooter"] = row_count(params, "skipfooter")
     df = pd.read_excel(path, **kwargs, na_values=[*sorted(_vocabulary(params)), *(params.na_values or [])], keep_default_na=False)
     if isinstance(df, dict):
         kwargs["sheet_name"], df = next(iter(df.items()))
@@ -845,6 +920,10 @@ def _read_excel(path: Path, params: LoadingParams) -> tuple[pd.DataFrame, str, p
             elif missing.any() and cells and all(isinstance(cell, (bool, np.bool_)) for cell in cells):
                 df[column] = pd.Series([None if is_missing else bool(cell) for cell, is_missing in zip(raw[column], missing, strict=True)], index=df.index, dtype=object)
         _restore_excel_floats(path, kwargs, df, raw)
+    if titles:
+        df.columns = _unique_names(titles)
+        if raw is not None:
+            raw.columns = df.columns
     return df, params.header_unit.value if params.header_unit else "text", raw
 
 
@@ -929,6 +1008,8 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
         raise LoaderError(f"file not found: {path}")
     if re.search(r"\.(tar(\.(gz|bz2|xz))?|t[gx]z|tbz2)$", path.name, re.IGNORECASE):  # pandas would open some of them
         raise LoaderError(f"tar archives are not supported: {path}")
+    if path.is_dir() and (files := _parquet_files(path)):
+        return _read_parquet_folder(path, files, params)
     if path.suffix.lower() == ".zip":
         return _read_zip_member(path, params)
     ext = _ext(path)
@@ -937,26 +1018,27 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
     applied: set[str] = set()
     if ext in _CSV_EXTS or ext in _CSV_COMPOUND or (ext == ".gz" and ".csv" in path.name.lower()):
         df, unit, raw = _read_csv(path, params)
-        applied = {"usecols"}
+        applied = {"usecols", *TEXT_OPTIONS}
     elif ext in {".npy", ".npz"}:
         df, unit = _read_numpy(path, params)
     elif ext in {".parquet", ".pq"}:
         df, unit = _read_parquet(path, params)
-        applied = {"columns"}
+        applied = {"columns", "filters"}
     elif ext in {".xlsx", ".xls", ".xlsm"}:
         df, unit, raw = _read_excel(path, params)
-        applied = {"usecols", "skiprows"}
+        applied = {"usecols", "skiprows", "skipfooter", "names"}
     elif ext in _VENDOR_HINT_EXTS:
         df, unit = _read_vendor(path, params)
     else:
         # unknown extension: try CSV (nirs4all fallback), then vendor formats.
         try:
             df, unit, raw = _read_csv(path, params)
-            applied = {"usecols"}
+            applied = {"usecols", *TEXT_OPTIONS}
         except Exception:
             df, unit = _read_vendor(path, params)
     _refuse_unapplied_options(params, applied, list(df.columns), path)
     source_dtypes = _declared_dtypes(path, ext, df)
+    warnings = df.attrs.pop("warnings", [])
     if raw is None:
         df = _blank_declared(df, params, np.nan)
     df, na_report = apply_na_policy(df, params.na)
@@ -971,19 +1053,24 @@ def read_table(path: str | Path, params: LoadingParams | None = None) -> LoadedT
         raw=raw if raw is not None and len(raw) == len(df) else None,
         decimal="." if ext in {".xlsx", ".xls", ".xlsm"} else params.decimal_separator or ".",
         text_tokens=raw is not None and ext not in {".xlsx", ".xls", ".xlsm"},
+        warnings=warnings,
     )
 
 
 def _refuse_unapplied_options(params: LoadingParams, applied: set[str], columns: list[str], path: Path) -> None:
     """Refuse a declared option that the reader does not apply when the table would differ from the requested one."""
-    for name in sorted({"usecols", "columns", "skiprows"} - applied):
+    for name in sorted({"usecols", "columns", "filters", *TEXT_OPTIONS} - applied):
         value = params.format.values.get(name)
-        if value is None or (name == "skiprows" and value in (0, [])):
+        if value is None or value == [] or (name in {"skiprows", "skipfooter"} and value == 0) or (name == "on_bad_lines" and value == "error"):
             continue
         selected = value if isinstance(value, list) else [value]
-        if name != "skiprows" and len(selected) == len(columns) and all(s in (i, c) for i, (s, c) in enumerate(zip(selected, columns, strict=True))):
+        if name in {"usecols", "columns"} and len(selected) == len(columns) and all(s in (i, c) for i, (s, c) in enumerate(zip(selected, columns, strict=True))):
             continue
-        advice = "remove these rows from the file" if name == "skiprows" else "select columns with the source `columns` selectors"
+        advice = (
+            "select columns with the source `columns` selectors" if name in {"usecols", "columns"}
+            else "remove these rows from the file" if name in {"skiprows", "skipfooter", "filters"}
+            else "it belongs to text files"
+        )
         raise LoaderError(f"loading.format.{name} is not supported for {path.name}; {advice}")
 
 
@@ -997,8 +1084,29 @@ def _read_zip_member(path: Path, params: LoadingParams) -> LoadedTable:
             raise LoaderError(f"'{path}' holds the compressed file '{names[entry]}'; extract it first")
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / name
-            file.write_bytes(archive.read(archive.infolist()[entry]))
+            file.write_bytes(_member_bytes(path, archive, entry, params))
             return replace(read_table(file, params), source=str(path))
+
+
+def _member_bytes(path: Path, archive: zipfile.ZipFile, entry: int, params: LoadingParams) -> bytes:
+    """The content of an entry. No message holds the password."""
+    password = params.format.values.get("password")
+    if password is not None and (isinstance(password, bool) or not isinstance(password, (str, int, float))):
+        raise LoaderError("loading.format.password must be a text")
+    info = archive.infolist()[entry]
+    encrypted = bool(info.flag_bits & 1)
+    if encrypted and password is None:
+        raise LoaderError(f"'{path}' is protected: declare the loading parameter `password`")
+    if info.compress_type == 99:
+        raise LoaderError(f"'{path}' has the AES protection, which is not read: extract it first")
+    try:
+        return archive.read(info, pwd=None if password is None else str(password).encode())
+    except RuntimeError as error:
+        raise LoaderError(f"the `password` does not open '{path}'") from error
+    except (zipfile.BadZipFile, zlib.error) as error:
+        if not encrypted:
+            raise
+        raise LoaderError(f"the `password` does not open '{path}', or the file is damaged") from error
 
 
 def _arrow_dtype(arrow_type: Any) -> str:

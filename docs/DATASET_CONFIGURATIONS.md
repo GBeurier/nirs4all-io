@@ -55,7 +55,7 @@ Pipeline: **Resolve** (normalize input) → **Infer** (optional, scored) →
 schema_version: 1                 # required (migration-gated)
 name: mango                       # dataset name
 description: "..."
-task_type: auto                   # auto | regression | binary | multiclass
+task_type: auto                   # auto | regression | binary | multiclass | classification
 sample_index: { ... }             # identity (§3)
 signal_type: auto                 # global default (§9)
 conventions: [nirs4all-classic]   # profiles applied during inference (§10)
@@ -71,7 +71,7 @@ validation: { check_file_existence: true, allow_train_only: true, allow_test_onl
 | Field | Status | Values |
 |---|---|---|
 | `schema_version` | ✅ | `1` |
-| `task_type` | ✅ | `auto` (default, detected at build), `regression`, `binary`, `multiclass` |
+| `task_type` | ✅ | `auto` (default, detected at build), `regression`, `binary`, `multiclass`, `classification` (the targets tell two classes from several) |
 | `signal_type` | ✅ | see §9 |
 | `conventions` | ✅ | list of profile names / paths / inline dicts |
 | `sources` | ✅ | ordered list, ≥1 must yield features |
@@ -343,12 +343,19 @@ params:
     sheet_name: 0              # Excel
     usecols: null              # CSV/Excel: names or positions of the columns to read
     index_col: null            # CSV/Excel: names or positions of columns to leave out
-    skiprows: 0                # CSV/Excel: number of lines above the column names
+    names: null                # CSV/Excel: names of all the columns; declare has_header too
+    skiprows: 0                # CSV/Excel: number of lines above the table, or a list of lines to leave out, from 0
+    skipfooter: 0              # CSV/Excel: number of lines to leave out at the end
     nrows: null                # CSV/Excel: number of rows to read
+    comment: null              # CSV: the character that starts a comment
+    thousands: null            # CSV: the mark in 1,234.5
+    on_bad_lines: error        # CSV: error | warn | skip, for a row with too many fields
     columns: null              # Parquet
+    filters: null              # Parquet: [[site, ==, A]], the rows to read
     variable: null             # .mat: name of the array to read
     key: null                  # .npz: name of the array to read
     member: null               # .zip, .tar: name of the file to read, such as data/x.csv
+    password: null             # .zip with the ZipCrypto protection
     signal: null               # vendor records: name of the signal to load
 ```
 
@@ -374,8 +381,25 @@ metadata or groups gives one value for each sample. Python objects, complex numb
 sparse matrices are refused with the name of the array, and so is a whole number above 2^53
 that double precision would round.
 
-`usecols`, `index_col`, `skiprows` and `nrows` act on delimited text and spreadsheets, and `columns` on
-Parquet. In Parquet, a date or a timestamp gives a text such as `2024-01-31 00:00:00`, in UTC
+`usecols`, `index_col`, `names`, `skiprows`, `skipfooter` and `nrows` act on delimited text and spreadsheets,
+`comment`, `thousands` and `on_bad_lines` on delimited text, and `columns` and `filters` on Parquet. They have the
+names and the effect of `pandas.read_csv`. In a worksheet, `usecols` also takes letters such as `A:C,E`.
+`skiprows` counts the lines of the file, and a `header` row further down those that stay. `comment` leaves out the
+end of a line, or the whole line. In quotes and in a word such as `#N/A`, the character has no effect. `skipfooter`
+counts the comments and the empty lines. `thousands` acts on the columns of numbers, and refuses `1.5` when `.` is
+the mark. `on_bad_lines: skip` and `warn` remove rows, so join the other files by a key. A row with too few fields
+ends with missing cells.
+
+`delimiter` is one ASCII character or a regular expression such as `\s+`, for any number of spaces. An
+expression ignores the spaces around a line, and look-around and back references are refused.
+
+A text in UTF-16 that begins with its byte order mark is read as it is. Without this mark, declare `utf-16-le` or
+`utf-16-be`; `utf-16` stands for `utf-16-le`.
+
+`filters` has the form of pyarrow: a list of conditions that all hold, or a list of such lists, of which one holds.
+The operators are `=`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in` and `not in`. A missing cell only meets `not in`. A
+folder of Parquet files is one table, in the order of the names. Each subfolder `site=A` adds a column `site`.
+Browsers do not read Parquet. In Parquet, a date or a timestamp gives a text such as `2024-01-31 00:00:00`, in UTC
 when the column has a time zone, and a category gives its label.
 A request that the format does not apply is refused, as is a `header` row
 other than the first. These options have the same effect in `format` and beside the
@@ -408,6 +432,9 @@ extension belongs to no format of the
 [nirs4all-formats catalogue](https://github.com/GBeurier/nirs4all-formats/blob/main/docs/SUPPORTED_FORMATS.md).
 An archive with several data files is refused, and the message lists them. For
 other files, `member` has no effect.
+
+`password` opens a `.zip` file with the ZipCrypto protection, which `zip -P` and Windows write. The AES protection is
+refused: extract the file first. The password stays in the configuration, and no dataset or message holds it.
 
 Native IO refuses explicit `mean` and `median` fill methods at spec admission,
 including under inactive `ignore` or drop policies and without missing data.

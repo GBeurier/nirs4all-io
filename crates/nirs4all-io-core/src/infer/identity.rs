@@ -817,7 +817,7 @@ pub fn refuse_generated_identity(
                 return Err(SpecError::new(format!("source '{}': file {} missing identity key '{key}'; declare compatible keys/partitions",source["id"],source["input"])));
             }
             if params.decimal_separator.as_deref() == Some(",") {
-                let Some(prefix) = discovery_prefix(&bytes, &params) else {
+                let Some((prefix, params)) = discovery_prefix(&bytes, &params) else {
                     continue;
                 };
                 let delimiter = params

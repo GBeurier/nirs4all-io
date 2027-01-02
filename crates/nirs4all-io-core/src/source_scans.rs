@@ -560,7 +560,7 @@ fn read_record(record: &Value) -> Result<Option<(Repetitions, Joined)>> {
 /// When `repetitions` is wrong, or when it refuses the scans: see [`Repetitions::join`].
 pub(crate) fn join_record(record: &mut Value) -> Result<Option<String>> {
     let Some((how, joined)) = read_record(record)? else {
-        if let Some(data) = record["dataset"].as_object_mut() {
+        if let Some(data) = record.get_mut("dataset").and_then(Value::as_object_mut) {
             data.shift_remove("repetitions");
         }
         return Ok(None);

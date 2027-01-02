@@ -214,7 +214,7 @@ pub fn rows_of_shapes(
                 .map(crate::pyfmt::py_str_scalar)
                 .collect();
             let unit = match declared {
-                Value::Null => json!(crate::bands::titles_unit(&labels)),
+                Value::Null => json!(crate::bands::written_unit(&labels)),
                 unit => unit,
             };
             source.insert("unit".into(), unit);

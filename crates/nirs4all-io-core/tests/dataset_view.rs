@@ -484,7 +484,35 @@ fn a_change_to_one_aggregate_setting_keeps_the_others() {
     assert!(d
         .change("declare", json!({"aggregate_fields":{"method":"sum"}}))
         .is_err());
+    for (column, message) in [
+        (json!(true), "the target does not name the samples"),
+        (json!(1), "`aggregate` is a metadata column"),
+        (json!(["site"]), "`aggregate` is a metadata column"),
+    ] {
+        let refused = d
+            .change("declare", json!({"aggregate_fields":{"column":column}}))
+            .unwrap_err();
+        assert!(refused.contains(message), "{refused}");
+    }
+    assert_eq!(
+        d.ask("summary", &json!({})).unwrap()["aggregate"],
+        json!("site")
+    );
     assert!(d.change("declare", json!({"repetition":"farm"})).unwrap()["warning"].is_string());
+}
+
+#[test]
+fn a_tag_can_be_removed() {
+    let mut d = wheat();
+    d.change(
+        "set_tag",
+        json!({"name":"flag","sample":[0,1],"values":true}),
+    )
+    .unwrap();
+    d.change("remove_tag", json!({"name":"flag"})).unwrap();
+    assert_eq!(d.ask("summary", &json!({})).unwrap()["tags"], json!([]));
+    let refused = d.change("remove_tag", json!({"name":"flag"})).unwrap_err();
+    assert_eq!(refused, "Unknown tag 'flag'");
 }
 
 #[test]
@@ -995,6 +1023,24 @@ fn signal_request_keeps_the_requested_confidence() {
             threshold
         );
     }
+}
+
+#[test]
+fn preprocessed_spectra_have_their_own_signal() {
+    use nirs4all_io_core::dataset_view::signal_result;
+    let answer = |reason: &str| {
+        signal_result(&json!([
+            {"name":"signal_type","value":0.0}, {"name":"confidence","value":0.9},
+            {"name":"reason","values":[reason]},
+        ]))
+        .unwrap()["signal"]
+            .take()
+    };
+    assert_eq!(
+        answer("Data appears preprocessed (centered/normalized)"),
+        "preprocessed"
+    );
+    assert_eq!(answer("All-NaN data"), "unknown");
 }
 
 #[test]

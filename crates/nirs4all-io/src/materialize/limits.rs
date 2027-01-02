@@ -8,6 +8,7 @@ use nirs4all_io_core::materialize::TabularReadLimits;
 use nirs4all_io_core::spec::SpecError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zip::result::ZipError;
 
 use super::archive::{is_archive, is_bzip2, is_gzip, is_xz, is_zip, select_entry, tar_files};
 
@@ -291,7 +292,7 @@ impl ReadBudget {
     pub fn read(&mut self, path: &Path) -> Result<Vec<u8>, SpecError> {
         if is_archive(path) {
             let raw = self.read_archive(path)?;
-            return Ok(self.archive_member(path, &raw, None)?.1);
+            return Ok(self.archive_member(path, &raw, None, None)?.1);
         }
         let bytes = self.read_decompressed(path)?;
         self.charge_decoded(bytes.len() as u64)?;
@@ -354,6 +355,7 @@ impl ReadBudget {
         path: &Path,
         raw: &[u8],
         member: Option<&Value>,
+        password: Option<&str>,
     ) -> Result<(String, Vec<u8>), SpecError> {
         if !is_zip(path) {
             let (mut names, contents): (Vec<_>, Vec<_>) = tar_files(path, raw)?.into_iter().unzip();
@@ -369,13 +371,37 @@ impl ReadBudget {
             .collect::<Result<_, _>>()
             .map_err(|e| SpecError::new(format!("zip open failed for {}: {e}", path.display())))?;
         let index = select_entry(path, &names, member)?;
-        let entry = archive.by_index(index).map_err(|e| {
-            SpecError::new(format!("zip entry read failed for {}: {e}", path.display()))
+        let entry = match password {
+            Some(password) => archive.by_index_decrypt(index, password.as_bytes()),
+            None => archive.by_index(index),
+        };
+        let entry = entry.map_err(|error| {
+            let path = path.display();
+            SpecError::new(match error {
+                ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => {
+                    format!("'{path}' is protected: declare the loading parameter `password`")
+                }
+                ZipError::UnsupportedArchive(reason) if reason.starts_with("AES") => {
+                    format!("'{path}' has the AES protection, which is not read: extract it first")
+                }
+                ZipError::InvalidPassword => format!("the `password` does not open '{path}'"),
+                error => format!("zip entry read failed for {path}: {error}"),
+            })
         })?;
         if entry.size() > self.decoded_allowance() {
             return Err(limit_error("zip decoded bytes", self.decoded_allowance()));
         }
-        let bytes = read_bounded(entry, self.decoded_allowance(), "zip decoded bytes")?;
+        let encrypted = entry.encrypted();
+        let bytes = read_bounded(entry, self.decoded_allowance(), "zip decoded bytes").map_err(
+            // The check of the format lets one wrong password in 256 begin to read.
+            |error| match encrypted && !error.message.starts_with("load limit") {
+                true => SpecError::new(format!(
+                    "the `password` does not open '{}', or the file is damaged",
+                    path.display()
+                )),
+                false => error,
+            },
+        )?;
         self.charge_decoded(bytes.len() as u64)?;
         Ok((names.swap_remove(index), bytes))
     }

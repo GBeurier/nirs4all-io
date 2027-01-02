@@ -811,17 +811,19 @@ fn frame_from_source(
     params: &LoadingParams,
     tabular_limits: Option<TabularReadLimits>,
     lexical_keys: &HashSet<String>,
+    warnings: &mut Vec<String>,
 ) -> Result<Frame, SpecError> {
     match read_payload(src, params)? {
         SourcePayload::Bytes(bytes) => {
             refuse_undeclared_delimiter(bytes, params, &source.id, &src.name)?;
-            let read = read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys);
+            let place = format!("source '{}', table '{}': ", source.id, src.name);
+            let mut found = Vec::new();
+            let read =
+                read_table_bytes_for_keys(bytes, params, tabular_limits, lexical_keys, &mut found);
+            warnings.extend(found.iter().map(|warning| format!("{place}{warning}")));
             read.map_err(|mut error| {
                 if !error.message.contains(&src.name) {
-                    error.message = format!(
-                        "source '{}', table '{}': {}",
-                        source.id, src.name, error.message
-                    );
+                    error.message.insert_str(0, &place);
                 }
                 error
             })
@@ -874,6 +876,8 @@ fn frame_requested_columns(params: &LoadingParams) -> Result<Option<Vec<String>>
 
 /// Apply the loading parameters to a table that has its own types.
 pub fn frame_with_params(frame: &Frame, params: &LoadingParams) -> Result<Frame, SpecError> {
+    let rows = super::filters::filtered_rows(frame, params)?;
+    let frame = rows.as_ref().unwrap_or(frame);
     let mut out = if let Some(columns) = frame_requested_columns(params)? {
         for name in &columns {
             if !frame.has_column(name) {
@@ -916,9 +920,13 @@ fn load_source_frame_mem(
         )));
     }
     let lexical_keys = source_lexical_keys(source, spec);
+    let mut warnings = Vec::new();
     let mut frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
+        .map(|s| {
+            let limits = tabular_limits;
+            frame_from_source(s, source, &params, limits, &lexical_keys, &mut warnings)
+        })
         .collect::<Result<_, _>>()?;
     for frame in &frames {
         if let Some(report) = super::loaders::ignored_input_na_report(frame) {
@@ -930,9 +938,9 @@ fn load_source_frame_mem(
     let header = frames.iter().find(|frame| !frame.numbered);
     let counted = header.is_none();
     let header_unit = header.unwrap_or(&frames[0]).header_unit.clone();
-    let mut warnings = Vec::new();
     if source.merge == MergeMode::ConcatSamples {
-        warnings = super::join::align_samples(&mut frames, source.role, &matched)?;
+        let aligned = super::join::align_samples(&mut frames, source.role, &matched)?;
+        warnings.extend(aligned);
     } else if !counted && matches!(source.merge, MergeMode::ConcatFeatures | MergeMode::ByKey) {
         // Name the joined columns before resolving collisions and decimal separators.
         // A shared key appears once and keeps its name for each successive join.
@@ -1654,7 +1662,10 @@ fn read_variation_frame_mem(
     let lexical_keys = HashSet::new();
     let mut frames: Vec<Frame> = matched
         .iter()
-        .map(|s| frame_from_source(s, source, &params, tabular_limits, &lexical_keys))
+        .map(|s| {
+            let limits = tabular_limits;
+            frame_from_source(s, source, &params, limits, &lexical_keys, warnings)
+        })
         .collect::<Result<_, _>>()?;
     common_axis(&matched, &params)?;
     warnings.extend(super::join::align_samples(

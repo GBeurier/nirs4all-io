@@ -840,8 +840,7 @@ fn infer_single_file(
 }
 
 pub(crate) fn describe_bytes(file: &NamedBytes) -> FileDescription {
-    let text = String::from_utf8_lossy(&file.bytes);
-    describe_text(&text, 50)
+    describe_text(&crate::materialize::loaders::lossy_text(&file.bytes), 50)
 }
 
 pub(crate) fn source_first_input(src: &Value) -> Option<String> {
@@ -1736,15 +1735,13 @@ fn infer_identity_and_alignment(
     let Some(file) = by_name.get(&first) else {
         return;
     };
-    let Some(preview) = crate::materialize::loaders::discovery_prefix(
+    let Some((preview, params)) = crate::materialize::loaders::discovery_prefix(
         &file.bytes,
         &params_from(feature_src, spec_dict.get("params")),
     ) else {
         return;
     };
-    let Some(table) =
-        read_table_bytes(&preview, &params_from(feature_src, spec_dict.get("params")))
-    else {
+    let Some(table) = read_table_bytes(&preview, &params) else {
         return;
     };
     let profile = table.to_table_profile();

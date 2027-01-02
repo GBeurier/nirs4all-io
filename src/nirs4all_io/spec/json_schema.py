@@ -25,7 +25,7 @@ DATASET_SPEC_SCHEMA: dict[str, Any] = {
         "schema_version": {"const": 1},
         "name": {"type": "string"},
         "description": {"type": "string"},
-        "task_type": {"enum": ["auto", "regression", "binary", "multiclass"]},
+        "task_type": {"enum": ["auto", "regression", "binary", "multiclass", "classification"]},
         "signal_type": {"enum": ["auto", "absorbance", "reflectance", "reflectance%", "transmittance", "transmittance%", "log(1/R)", "log(1/T)", "kubelka-munk", "preprocessed", "unknown"]},
         "conventions": {"type": "array", "items": {"type": "string"}},
         "sample_index": {

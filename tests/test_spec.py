@@ -261,3 +261,10 @@ def test_a_signal_has_the_names_of_the_rust_owner():
         assert validate_dict({"signal_type": name, "sources": [source]}).to_dict()["signal_type"] == signal
     with pytest.raises(SpecError, match="'volts' is not valid; expected one of 'auto', 'absorbance'"):
         validate_dict({"signal_type": "volts", "sources": [source]})
+
+
+@pytest.mark.parametrize("text", ["classification", "clf"])
+def test_task_type_classification_leaves_the_classes_to_the_targets(text):
+    from nirs4all_io.spec.enums import TaskType
+
+    assert TaskType.coerce(text, field="task_type") is TaskType.CLASSIFICATION

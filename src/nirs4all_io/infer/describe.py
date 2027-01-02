@@ -214,8 +214,10 @@ def detect_header_unit(header_row: list[str]) -> tuple[str, float]:
 def describe(source: str | Path, *, sample_lines: int = 50) -> FileDescription:
     """Describe a delimited text file (neutral structural evidence)."""
     path = Path(source)
-    if path.name.lower().endswith((".gz", ".zip")):
-        text, _ = _delimiter_sample(path, LoadingParams())
+    with path.open("rb") as file:
+        utf16 = file.read(2) in (b"\xff\xfe", b"\xfe\xff")
+    if utf16 or path.name.lower().endswith((".gz", ".zip")):
+        text, _, _ = _delimiter_sample(path, LoadingParams())
     else:
         text = path.read_text(encoding="utf-8", errors="replace").removeprefix("\ufeff")
     lines = [ln.strip() for ln in text.split("\n")[:sample_lines] if ln.strip()]
@@ -248,7 +250,7 @@ def describe(source: str | Path, *, sample_lines: int = 50) -> FileDescription:
 
 def proposed_decimal(path: Path, params: LoadingParams, *, key: str | None = None) -> str | None:
     """Propose comma decimals from resolved records, excluding the selected key."""
-    text, truncated = _delimiter_sample(path, params)
+    text, truncated, params = _delimiter_sample(path, params)
     records = _dialect_records(text, params.delimiter or ";", truncated)
     lines = [raw for _, raw in records]
     if not lines or _detect_delimiter(lines)[2]:

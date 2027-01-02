@@ -135,7 +135,9 @@ str_enum! {
         Regression => "regression",
         Binary => "binary",
         Multiclass => "multiclass",
+        Classification => "classification",
     }
+    aliases { "reg" => "regression", "clf" => "classification" }
 }
 
 str_enum! {
@@ -343,7 +345,7 @@ mod tests {
         let err = TaskType::coerce(&json!(5), "task_type").unwrap_err();
         assert_eq!(
             err.message,
-            "task_type: 5 is not valid; expected one of 'auto', 'regression', 'binary', 'multiclass'"
+            "task_type: 5 is not valid; expected one of 'auto', 'regression', 'binary', 'multiclass', 'classification'"
         );
     }
 }

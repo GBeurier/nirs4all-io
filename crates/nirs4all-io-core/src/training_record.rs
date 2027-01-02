@@ -23,9 +23,19 @@ pub fn partitions(record: &Value) -> impl Iterator<Item = &str> {
 
 /// Give the rows of the partition `from` to the partition `to`.
 pub fn rename_partition(record: &mut Value, from: &str, to: &str) {
-    let values = record["dataset"]["partitions"]["values"].as_array_mut();
+    let given = &mut record["dataset"]["partitions"];
+    let values = match given.is_array() {
+        true => given.as_array_mut(),
+        false => given["values"].as_array_mut(),
+    };
     for value in values.into_iter().flatten().filter(|value| *value == from) {
         *value = json!(to);
+    }
+    // The width of a text array holds its longest name.
+    let width = partitions(record).map(|name| name.chars().count()).max();
+    let given = &mut record["dataset"]["partitions"];
+    if let (Some(dtype), Some(width)) = (given.get_mut("dtype"), width) {
+        *dtype = json!(format!("<U{}", width.max(1)));
     }
 }
 

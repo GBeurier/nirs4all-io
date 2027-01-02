@@ -1,8 +1,8 @@
 //! New rows take the bands of a training: by coordinate, by name, or by position. Every cell of a
 //! column holds the number of its band in `NM`, so the values show which columns were read.
 use nirs4all_io_core::bands::{
-    band_positions, bands_in, in_unit, partition_columns, take_training_bands, titles_unit,
-    training_columns, unchecked_bands, undeclared_positions, FileBands,
+    band_positions, bands_in, in_unit, partition_columns, take_training_bands, training_columns,
+    unchecked_bands, undeclared_positions, written_unit, FileBands,
 };
 use nirs4all_io_core::public_dataset::{normalize_dataset, public_source_schema};
 use serde_json::{json, Value};
@@ -404,7 +404,7 @@ fn bands_are_given_in_a_declared_unit() {
     let waves = ["1000", "1002"].map(String::from);
     assert_eq!(undeclared_positions(&waves), Some(vec![1000.0, 1002.0]));
     for (labels, unit) in [
-        (["1000", "1002"], Some("nm")),
+        (["1000", "1002"], None),
         (["5000 cm-1", "4000 cm⁻¹"], Some("cm-1")),
         (["1 nm", "2_nm"], Some("nm")),
         (["1.1 µm", "1.2 um"], None),
@@ -412,7 +412,7 @@ fn bands_are_given_in_a_declared_unit() {
         (["1", "2"], None),
         (["1000", "ash"], None),
     ] {
-        assert_eq!(titles_unit(&labels.map(String::from)), unit, "{labels:?}");
+        assert_eq!(written_unit(&labels.map(String::from)), unit, "{labels:?}");
     }
     for (labels, unit, message) in [
         (["1000", "1100"], "text", "declare `header_unit`"),

@@ -578,6 +578,14 @@ fn a_request_replaces_the_settings_of_a_configuration_one_by_one() {
         (&how[2], &data(&made)["task_type"]),
         (&json!("vote"), &json!("classification"))
     );
+    for classification in ["classification", "clf"] {
+        let config = json!({"train_y": "C.csv", "task_type": classification});
+        let (by_key, _) = settings(config, json!({})).unwrap();
+        let argument = json!({"task_type": classification});
+        let (by_argument, _) = settings(json!({"train_y": "C.csv"}), argument).unwrap();
+        assert_eq!(data(&by_key), data(&by_argument));
+        assert_eq!(data(&by_key)["task_type"], "classification");
+    }
     let (made, _) = settings(
         json!({"task_type": "multiclass"}),
         json!({"task_type": "regression"}),

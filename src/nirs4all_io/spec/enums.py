@@ -79,6 +79,7 @@ class TaskType(_StrEnum):
     REGRESSION = "regression"
     BINARY = "binary"
     MULTICLASS = "multiclass"
+    CLASSIFICATION = "classification"  # binary or multiclass: the targets decide
 
 
 class SampleIndexBy(_StrEnum):
@@ -188,6 +189,7 @@ _ALIASES.update(
     {
         Role: {"x": "features", "y": "targets", "meta": "metadata", "m": "metadata", "weight": "weights"},
         Partition: {"calibration": "train", "cal": "train", "validation": "val", "holdout": "test", "inference": "predict"},
+        TaskType: {"reg": "regression", "clf": "classification"},
         HeaderUnit: {"wavenumber": "cm-1", "nanometer": "nm", "nanometers": "nm", "cm1": "cm-1", "cm_1": "cm-1"},
         SignalType: {
             **dict.fromkeys(("a", "abs", "absorption"), "absorbance"),

@@ -33,6 +33,10 @@ use nirs4all_io_core::materialize::arrays::array_table;
 use nirs4all_io_core::materialize::assemble::frame_with_params;
 use nirs4all_io_core::materialize::envi::{envi_table_refusal, ENVI_CUBE_FORMAT};
 #[cfg(not(target_arch = "wasm32"))]
+use nirs4all_io_core::materialize::filters::{filter_columns, filtered_rows};
+#[cfg(not(target_arch = "wasm32"))]
+use nirs4all_io_core::materialize::join::concat_samples_with_limits;
+#[cfg(not(target_arch = "wasm32"))]
 use nirs4all_io_core::materialize::loaders::{apply_na_policy, refuse_unapplied_options};
 use nirs4all_io_core::materialize::loaders::{
     read_sheet, read_table_bytes_with_limits, Sheet, SheetCell,
@@ -130,12 +134,23 @@ pub(crate) fn read_archive_member(
     path: &Path,
     raw: &[u8],
     member: Option<&Value>,
+    password: Option<&str>,
     budget: &mut ReadBudget,
 ) -> Result<(PathBuf, Vec<u8>), SpecError> {
-    let (name, bytes) = budget.archive_member(path, raw, member)?;
+    let (name, bytes) = budget.archive_member(path, raw, member, password)?;
     let entry = path.join(name);
     check_tabular_bytes(&entry, &bytes)?;
     Ok((entry, bytes))
+}
+
+/// The password of a `.zip` file. Nothing writes it in a message or in a dataset.
+pub(crate) fn archive_password(params: &LoadingParams) -> Result<Option<String>, SpecError> {
+    match params.format.values.get("password") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(password)) => Ok(Some(password.clone())),
+        Some(Value::Number(password)) => Ok(Some(password.to_string())),
+        Some(_) => Err(SpecError::new("loading.format.password must be a text")),
+    }
 }
 
 pub(crate) fn is_parquet_path(path: &Path) -> bool {
@@ -739,6 +754,14 @@ fn decode_parquet(
         let hidden = !index.is_empty() && !data.is_empty();
         hidden.then(|| data.into_iter().cloned().collect())
     });
+    let chosen = requested.clone();
+    let filters = filter_columns(params)?;
+    let requested = requested.map(|mut columns| {
+        columns.extend(filters);
+        let mut seen = std::collections::HashSet::new();
+        columns.retain(|column| seen.insert(column.clone()));
+        columns
+    });
     let rows = u64::try_from(builder.metadata().file_metadata().num_rows())
         .map_err(|_| SpecError::new("negative parquet row count"))?;
     let columns = requested
@@ -857,7 +880,10 @@ fn decode_parquet(
         counted: false,
         joined: None,
     };
-    if let Some(columns) = requested {
+    if let Some(rows) = filtered_rows(&frame, params)? {
+        frame = rows;
+    }
+    if let Some(columns) = chosen {
         frame = frame.select(&columns);
     }
     refuse_unapplied_options(params, &frame.columns, "Parquet files")?;
@@ -882,6 +908,138 @@ pub(crate) fn decode_parquet_columns(
     decode_parquet(path, raw, &params, budget)
 }
 
+/// The Parquet files of a folder and of its subfolders, in the order of their names. As in pyarrow,
+/// a name that begins with `_` or `.` holds no data.
+#[cfg(not(target_arch = "wasm32"))]
+fn parquet_files(folder: &Path) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+    paths.retain(|path| {
+        let name = path.file_name().unwrap_or_default();
+        !name.to_string_lossy().starts_with(['_', '.'])
+    });
+    paths.sort();
+    let files = paths.into_iter().flat_map(|path| {
+        if path.is_dir() {
+            parquet_files(&path)
+        } else {
+            Vec::from_iter(is_parquet_path(&path).then_some(path))
+        }
+    });
+    files.collect()
+}
+
+/// A name of a partition, where `%20` stands for a space.
+#[cfg(not(target_arch = "wasm32"))]
+fn partition_text(text: &str) -> String {
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        bytes.extend_from_slice(before.as_bytes());
+        match after.get(..2).map(|code| u8::from_str_radix(code, 16)) {
+            Some(Ok(byte)) => {
+                bytes.push(byte);
+                rest = &after[2..];
+            }
+            _ => {
+                bytes.push(b'%');
+                rest = after;
+            }
+        }
+    }
+    bytes.extend_from_slice(rest.as_bytes());
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// The table of a folder of Parquet files, or `None` if the path is no such folder. Each subfolder
+/// `site=A` gives its value to a column of the rows below it, after the columns of the files.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn decode_parquet_folder(
+    folder: &Path,
+    columns: Option<&[String]>,
+    budget: &mut ReadBudget,
+) -> Result<Option<Frame>, SpecError> {
+    let files = parquet_files(folder);
+    let refused = |detail: String| {
+        SpecError::new(format!(
+            "folder '{}' of Parquet files: {detail}",
+            folder.display()
+        ))
+    };
+    let mut frames: Vec<Frame> = Vec::with_capacity(files.len());
+    let mut partitions: Vec<String> = Vec::new();
+    for file in &files {
+        let inside = file.strip_prefix(folder).unwrap_or(file);
+        let names = inside.parent().into_iter().flat_map(Path::iter);
+        let names = names.map(|name| name.to_string_lossy());
+        let parts: Vec<(String, Option<String>)> = names
+            .filter_map(|name| {
+                let (column, value) = name.split_once('=')?;
+                let given = value != "__HIVE_DEFAULT_PARTITION__";
+                Some((partition_text(column), given.then(|| partition_text(value))))
+            })
+            .collect();
+        partitions = parts.iter().map(|(column, _)| column.clone()).collect();
+        let stored = columns.map(|columns| {
+            let columns = columns.iter().filter(|name| !partitions.contains(name));
+            columns.cloned().collect::<Vec<_>>()
+        });
+        let raw = budget.read_raw(file)?;
+        let mut frame = decode_parquet_columns(file, raw, stored.as_deref(), budget)?;
+        for (column, value) in parts {
+            if frame.has_column(&column) {
+                return Err(refused(format!("'{column}' is a column and a subfolder")));
+            }
+            let cells = std::iter::repeat_n(value, frame.n_rows);
+            frame.columns.push(Column::text(&column, cells));
+        }
+        let first = frames.first().unwrap_or(&frame);
+        if first.column_names() != frame.column_names() {
+            return Err(refused(format!(
+                "'{}' has the columns {:?}, and '{}' has {:?}",
+                files[0].display(),
+                first.column_names(),
+                file.display(),
+                frame.column_names()
+            )));
+        }
+        frames.push(frame);
+    }
+    if frames.is_empty() {
+        return Ok(None);
+    }
+    let names = vec![String::new(); frames.len()];
+    let limits = Some(budget.limits.tabular());
+    let (mut table, _, _) = concat_samples_with_limits(&frames, &names, limits)?;
+    for column in &mut table.columns {
+        if partitions.contains(&column.name) {
+            // `01` is a name, and `1` a number.
+            let number = |cell: &Cell| match cell {
+                Cell::Str(text) => {
+                    let number = text.parse::<i64>().ok()?;
+                    (number.to_string() == *text).then_some(Cell::Int(number))
+                }
+                cell => Some(cell.clone()),
+            };
+            let numbers: Option<Vec<Cell>> = column.values.iter().map(number).collect();
+            if let Some(numbers) = numbers {
+                *column = Column::from_cells(&column.name, numbers);
+            }
+        }
+    }
+    Ok(Some(table))
+}
+
+/// Without a reader of Parquet, no folder is a table.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn decode_parquet_folder(
+    _folder: &Path,
+    _columns: Option<&[String]>,
+    _budget: &mut ReadBudget,
+) -> Result<Option<Frame>, SpecError> {
+    Ok(None)
+}
+
 /// Read a tabular file into a [`Frame`]: a spreadsheet worksheet, a Parquet
 /// table, or bytes (+ gzip/zip) run through the shared core CSV decoder.
 /// numpy/vendor readers land with the broader load path; until then other
@@ -901,7 +1059,8 @@ pub(crate) fn table_bytes(
     }
     let raw = budget.read_archive(path)?;
     let member = params.format.values.get("member");
-    read_archive_member(path, &raw, member, budget)
+    let password = archive_password(params)?;
+    read_archive_member(path, &raw, member, password.as_deref(), budget)
 }
 
 /// Read one table with explicit host budgets (including gzip/ZIP/Parquet).

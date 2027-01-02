@@ -73,6 +73,11 @@ fn v3_ragged_refuses_malformed_masks_and_legacy_projection() {
         .unwrap_err()
         .contains("Unsupported public dataset schema"));
 
+    // The name of a file in place of the dataset is refused, and not a panic.
+    let mut text = record.clone();
+    text["dataset"] = json!("wheat.csv");
+    assert!(normalize_dataset(&text).is_err());
+
     let mut absent_mask = record.clone();
     absent_mask["dataset"]["sources"][0]
         .as_object_mut()

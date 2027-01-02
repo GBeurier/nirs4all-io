@@ -104,7 +104,7 @@ class NaConfig:
 
 
 # Options that choose a part of a file: read in ``format`` and beside it.
-_TABLE_KEYS = "sheet_name member usecols columns skiprows key variable allow_pickle"
+_TABLE_KEYS = "sheet_name member password usecols columns filters skiprows skipfooter comment thousands names on_bad_lines key variable allow_pickle"
 _LOADING_KEYS = "delimiter decimal_separator decimal has_header header header_unit signal_type encoding na na_policy na_fill_config na_values keep_default_na categorical format"
 # Accepted without effect: an SDK option (classes are always encoded), what the inference of decoded records notes, and what the shared ingestion vectors keep.
 _INERT_KEYS = "categorical_mode"

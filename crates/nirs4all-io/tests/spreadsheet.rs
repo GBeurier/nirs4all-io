@@ -139,7 +139,8 @@ fn refuses_unknown_worksheets_and_unsupported_options() {
     );
     for (option, value) in [
         ("columns", json!([0])),
-        ("skiprows", json!([0])),
+        ("skiprows", json!([-1])),
+        ("comment", json!("#")),
         ("usecols", json!(["absent"])),
     ] {
         let err = read_error("spectra_refs.xlsx", &with_format(option, value));
@@ -153,6 +154,10 @@ fn refuses_unknown_worksheets_and_unsupported_options() {
     assert_eq!(read("skiprows", json!(1)).n_rows, whole.n_rows - 1);
     let first = read("usecols", json!([0]));
     assert_eq!(first.column_names(), whole.column_names()[..1]);
+    assert_eq!(read("skiprows", json!([1])).n_rows, whole.n_rows - 1);
+    assert_eq!(read("skipfooter", json!(1)).n_rows, whole.n_rows - 1);
+    let last = read("usecols", json!("B:C"));
+    assert_eq!(last.column_names(), whole.column_names()[1..]);
 }
 
 #[test]

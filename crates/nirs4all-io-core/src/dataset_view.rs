@@ -1205,7 +1205,7 @@ impl DatasetView {
                         }
                         *value = if how["column"] == false {
                             json!(false)
-                        } else if how["column"].as_str().unwrap_or_default().is_empty()
+                        } else if (how["column"].is_null() || how["column"] == "")
                             && how["method"].is_null()
                             && how["exclude_outliers"] != true
                         {
@@ -1223,7 +1223,9 @@ impl DatasetView {
                     if let Some(fields) = value.as_object_mut() {
                         fields.remove("threshold");
                     }
-                    let method = value["method"].as_str().map(str::to_owned);
+                    let named = value["column"].is_string();
+                    let method = value["method"].as_str().filter(|_| named);
+                    let method = method.map(str::to_owned);
                     self.rows.aggregate = read(value.take()).map_err(|error| match method {
                         Some(method) if key == "aggregate_fields" => {
                             format!("Invalid aggregation method: {method}. Must be one of ('mean', 'median', 'vote')")
@@ -1298,6 +1300,13 @@ impl DatasetView {
                     tag[i] = v;
                 }
                 Ok(Value::Null)
+            }
+            "remove_tag" => {
+                let name = options["name"].as_str().unwrap_or_default();
+                match self.tags.shift_remove(name) {
+                    Some(_) => Ok(Value::Null),
+                    None => Err(format!("Unknown tag '{name}'")),
+                }
             }
             "set_folds" => {
                 self.rows.set_folds(read(options["folds"].take())?);
@@ -1494,6 +1503,15 @@ pub fn signal_result(outputs: &Value) -> Result<Value> {
     let confidence = field("confidence")?["value"]
         .as_f64()
         .ok_or("Expected a numeric confidence")?;
-    let signal = SIGNALS.get(code).ok_or("Unknown signal type")?;
-    Ok(json!({"signal":signal,"confidence":confidence,"reason":field("reason")?["values"][0]}))
+    let reason = &field("reason")?["values"][0];
+    // Methods has no code for it, and answers `unknown` with this reason.
+    let preprocessed = reason
+        .as_str()
+        .is_some_and(|text| text.starts_with("Data appears preprocessed"));
+    let signal = if preprocessed {
+        SignalType::Preprocessed.value()
+    } else {
+        *SIGNALS.get(code).ok_or("Unknown signal type")?
+    };
+    Ok(json!({"signal":signal,"confidence":confidence,"reason":reason}))
 }

@@ -46,7 +46,7 @@ fn an_option_the_text_reader_does_not_apply_is_refused() {
         ("b.csv", "columns", json!(["d"])),
         ("b.csv", "usecols", json!(["misspelt"])),
         ("b.csv", "usecols", json!([3])),
-        ("b.csv", "skiprows", json!([1])),
+        ("b.csv", "skiprows", json!([-1])),
         ("b.csv", "nrows", json!(-1)),
     ] {
         let error = load(input, json!({ option: value })).expect_err(option);
