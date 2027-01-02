@@ -119,6 +119,7 @@ fn held_out_rows_are_test_rows_and_unused_rows_leave() {
         id: "f".into(),
         train: [0, 1].into(),
         validation: [2].into(),
+        repetition: 0,
     }];
     let data = data.check().unwrap();
     let held = data.hold_out(&[1], &[0]).unwrap();

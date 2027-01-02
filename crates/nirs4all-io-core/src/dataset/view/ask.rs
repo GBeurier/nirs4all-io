@@ -312,7 +312,8 @@ impl DatasetView {
     }
 
     /// What the dataset has. `folds` has the name of each fold, or null, and the lists
-    /// `fold.<number>.train` and `fold.<number>.validation` its rows.
+    /// `fold.<number>.train` and `fold.<number>.validation` its rows. `fold_repetitions` has the
+    /// number of its cross-validation.
     fn summary(&self) -> Result<Message> {
         let rows = &self.rows;
         let parts = self.parts();
@@ -357,6 +358,7 @@ impl DatasetView {
                 .or_else(|| rows.repetition.as_ref().and_then(Declared::given)),
         };
         let folds = rows.folds.iter().map(|fold| &fold.id).collect::<Vec<_>>();
+        let repetitions = rows.folds.iter().map(|fold| fold.repetition);
         let task = rows.task_type.as_deref();
         let answer = json!({
             "name": rows.name, "target_names": names, "num_samples": self.len(),
@@ -366,6 +368,7 @@ impl DatasetView {
             "task_type_declared": task.is_some(), "num_classes": classes,
             "metadata_columns": rows.metadata.keys().collect::<Vec<_>>(),
             "tags": self.tags.keys().collect::<Vec<_>>(), "folds": folds,
+            "fold_repetitions": repetitions.collect::<Vec<_>>(),
             "groups_column": rows.group_column(), "independent_unit_ids": rows.independent_unit_ids,
             "identity": rows.identity, "repetition": rows.sample_column(), "aggregate": joined,
             "settings": {

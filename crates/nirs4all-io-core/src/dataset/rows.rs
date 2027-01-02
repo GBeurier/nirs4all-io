@@ -114,6 +114,7 @@ fn folds_at(folds: &[ListedFold], place: impl Fn(u32) -> u32) -> Vec<ListedFold>
         id: Arc::clone(&fold.id),
         train: at(&fold.train),
         validation: at(&fold.validation),
+        repetition: fold.repetition,
     };
     folds.iter().map(fold).collect()
 }

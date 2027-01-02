@@ -417,11 +417,15 @@ pub(super) fn item(data: &Dataset, out: &mut Beside) -> Value {
     let mut item = Map::from_iter([("dataset".to_owned(), record(data, out))]);
     if !data.listed_folds.is_empty() {
         let folds = data.listed_folds.iter().enumerate().map(|(at, fold)| {
-            json!({
+            let mut written = json!({
                 "fold_id": *fold.id,
                 "train_sample_ids": out.rows(&format!("fold.{at}.train"), &fold.train, &data.rows),
                 "validation_sample_ids": out.rows(&format!("fold.{at}.validation"), &fold.validation, &data.rows),
-            })
+            });
+            if fold.repetition > 0 {
+                written["metadata"] = json!({"repetition": fold.repetition});
+            }
+            written
         });
         item.insert("folds".into(), folds.collect());
     }

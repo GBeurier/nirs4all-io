@@ -14,8 +14,8 @@ use serde_json::{json, Map, Value};
 
 use crate::bands::band_positions;
 use crate::dataset::{
-    as_is, one_kind, Built, Column, GivenFold, GivenGroups, GivenPartitions, GivenRows,
-    GivenSource, Parts, Read,
+    as_is, fold_repetition, one_kind, Built, Column, GivenFold, GivenGroups, GivenPartitions,
+    GivenRows, GivenSource, Parts, Read,
 };
 use crate::public_dataset::{metadata_text, name_samples, row_numbers, DECLARED_COLUMNS, NUMBERED};
 use crate::pyfmt::{py_repr_str, py_str_scalar};
@@ -123,6 +123,9 @@ pub enum RowFold {
         fold_id: Option<String>,
         train_sample_ids: Vec<Value>,
         validation_sample_ids: Vec<Value>,
+        /// `repetition` is the number of the cross-validation that the fold is a part of, from 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        metadata: Option<Value>,
     },
 }
 
@@ -681,21 +684,23 @@ fn typed_labels(labels: Option<Vec<String>>) -> Option<Codes> {
 }
 
 /// A fold with a column for each side.
-fn typed_fold(fold: RowFold) -> GivenFold {
-    let (id, train, validation) = match fold {
-        RowFold::Pair(train, held) => (None, train, held),
+fn typed_fold(fold: RowFold) -> Result<GivenFold> {
+    let (id, train, validation, metadata) = match fold {
+        RowFold::Pair(train, held) => (None, train, held, None),
         RowFold::Named {
             fold_id,
             train_sample_ids,
             validation_sample_ids,
-        } => (fold_id, train_sample_ids, validation_sample_ids),
+            metadata,
+        } => (fold_id, train_sample_ids, validation_sample_ids, metadata),
     };
     let side = |cells: Vec<Value>| as_is(cells.iter().map(read_cell));
-    GivenFold {
+    Ok(GivenFold {
         id,
         train: side(train),
         validation: side(validation),
-    }
+        repetition: fold_repetition(metadata.as_ref())?,
+    })
 }
 
 impl DatasetRows {
@@ -768,7 +773,11 @@ impl DatasetRows {
             counted_targets: self.counted_targets,
             metadata,
             copies: copies.map_err(|_| "A dataset has less than 2^32 rows")?,
-            folds: self.folds.into_iter().map(typed_fold).collect(),
+            folds: self
+                .folds
+                .into_iter()
+                .map(typed_fold)
+                .collect::<Result<_>>()?,
             folds_by_row: self.folds_by_row,
             task_type: self.task_type,
             refuse_missing: self.refuse_missing,
@@ -1529,21 +1538,27 @@ impl DatasetRows {
         let held_out = held_out.filter(|(_, part)| matches!(part.as_str(), "test" | "predict"));
         let held_out: HashSet<_> = held_out.map(|(name, _)| name).collect();
         let sides = self.folds.iter().map(|fold| match fold {
-            RowFold::Pair(train, held) => (None, train, held),
+            RowFold::Pair(train, held) => (None, train, held, None),
             RowFold::Named {
                 fold_id,
                 train_sample_ids,
                 validation_sample_ids,
-            } => (fold_id.as_ref(), train_sample_ids, validation_sample_ids),
+                metadata,
+            } => (
+                fold_id.as_ref(),
+                train_sample_ids,
+                validation_sample_ids,
+                metadata.as_ref(),
+            ),
         });
-        if !self.folds.is_empty() && sides.clone().all(|(_, _, held)| held.is_empty()) {
+        if !self.folds.is_empty() && sides.clone().all(|(_, _, held, _)| held.is_empty()) {
             let count = self.folds.len();
             return Err(format!(
                 "None of the {count} folds attached to the dataset has validation rows."
             ));
         }
-        let folds = sides.filter(|(_, _, held)| !held.is_empty()).enumerate();
-        let folds = folds.map(|(number, (name, train, held))| {
+        let folds = sides.filter(|(_, _, held, _)| !held.is_empty()).enumerate();
+        let folds = folds.map(|(number, (name, train, held, metadata))| {
             let name = name.cloned().unwrap_or_else(|| format!("fold{number}"));
             let known = |row: &Value| names.get(&py_str_scalar(row));
             let mut lost = train.iter().chain(held).filter(|row| known(row).is_none()).peekable();
@@ -1556,7 +1571,12 @@ impl DatasetRows {
             if let Some(first) = apart.first() {
                 return Err(format!("The fold {number} attached to the dataset has {} rows of the partition `test` or `predict`, as {first}. A fold has training rows only.", apart.len()));
             }
-            Ok(json!({"fold_id": name, "train_sample_ids": named(train), "validation_sample_ids": named(held)}))
+            let mut fold = json!({"fold_id": name, "train_sample_ids": named(train), "validation_sample_ids": named(held)});
+            let repetition = fold_repetition(metadata)?;
+            if repetition > 0 {
+                fold["metadata"] = json!({"repetition": repetition});
+            }
+            Ok(fold)
         });
         folds.collect()
     }

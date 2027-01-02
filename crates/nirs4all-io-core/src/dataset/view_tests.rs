@@ -26,6 +26,7 @@ pub(super) fn given(fields: Value, shapes: &[(usize, usize)]) -> GivenRows {
         id: None,
         train: list(&fold[0]),
         validation: list(&fold[1]),
+        repetition: 0,
     });
     let metadata = message["metadata"].as_object().into_iter().flatten();
     let groups = match &message["groups"] {
@@ -474,7 +475,7 @@ fn folds_and_declarations_reach_the_dataset_but_tags_stay_local() {
     let mut d = wheat();
     let fields = json!({"aggregate":{"column":"site","method":"median","exclude_outliers":true},"independent_unit_ids":"site"});
     change(&mut d, "declare", fields).unwrap();
-    let folds = json!({"folds":[null],"fold.0.train":[0,1],"fold.0.validation":[2,3]});
+    let folds = json!({"folds":[null],"fold_repetitions":[1],"fold.0.train":[0,1],"fold.0.validation":[2,3]});
     change(&mut d, "set_folds", folds).unwrap();
     change(
         &mut d,
@@ -489,9 +490,11 @@ fn folds_and_declarations_reach_the_dataset_but_tags_stay_local() {
         AggregateMethod::Median
     );
     assert_eq!(*data.listed_folds[0].validation, [2, 3]);
+    assert_eq!(data.listed_folds[0].repetition, 1);
     assert!(!data.metadata.contains_key("marked"));
     let summary = ask(&d, "summary", json!({})).unwrap();
     assert_eq!(summary["folds"], json!([null]));
+    assert_eq!(summary["fold_repetitions"], json!([1]));
     assert_eq!(list(&summary, "fold.0.train"), json!([0, 1]));
     // A saved dataset keeps its folds and how its scans are joined.
     let opened = DatasetView::open(&data).unwrap().dataset(vec![]).unwrap();

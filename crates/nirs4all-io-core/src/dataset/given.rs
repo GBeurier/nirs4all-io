@@ -90,6 +90,8 @@ pub struct GivenFold {
     pub id: Option<String>,
     pub train: Column,
     pub validation: Column,
+    /// The number of the cross-validation that the fold is a part of, from 0.
+    pub repetition: u32,
 }
 
 impl GivenRows {

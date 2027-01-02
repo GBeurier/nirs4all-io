@@ -411,6 +411,21 @@ pub(super) fn read_item(item: &Value, blocks: &Blocks) -> Result<Built> {
     Ok(built)
 }
 
+/// The number of the cross-validation that a fold is a part of, from its metadata `repetition`.
+pub(crate) fn fold_repetition(metadata: Option<&Value>) -> Result<u32> {
+    let Some(metadata) = is_given(metadata) else {
+        return Ok(0);
+    };
+    closed(metadata, &[], &["repetition"])?;
+    let Some(number) = is_given(metadata.get("repetition")) else {
+        return Ok(0);
+    };
+    let read = number
+        .as_u64()
+        .and_then(|number| u32::try_from(number).ok());
+    read.ok_or_else(|| format!("The `repetition` of a fold is the number of its cross-validation, 0 for the first one, and not {number}"))
+}
+
 fn read_fold(
     number: usize,
     fold: &Value,
@@ -418,7 +433,8 @@ fn read_fold(
     blocks: &Blocks,
 ) -> Result<ListedFold> {
     let sides = ["train_sample_ids", "validation_sample_ids"];
-    closed(fold, &sides, &["fold_id"])?;
+    closed(fold, &sides, &["fold_id", "metadata"])?;
+    let repetition = fold_repetition(fold.get("metadata"))?;
     let id = text(fold.get("fold_id").unwrap_or(&Value::Null), "fold_id")?;
     let id = id.map_or_else(|| format!("fold{number}"), str::to_owned);
     let count = places.len();
@@ -428,6 +444,7 @@ fn read_fold(
             id: id.into(),
             train: train.into(),
             validation: validation.into(),
+            repetition,
         });
     }
     let side = |key: &str| blocks.labels(&fold[key], false);
@@ -453,6 +470,7 @@ fn read_fold(
         id: id.into(),
         train: rows(&train),
         validation: rows(&validation),
+        repetition,
     })
 }
 

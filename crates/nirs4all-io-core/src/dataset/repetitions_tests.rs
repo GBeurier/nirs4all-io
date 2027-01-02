@@ -294,6 +294,7 @@ fn a_sample_that_cannot_be_one_row_is_refused() {
             id: "f".into(),
             train: [0, 1].into(),
             validation: [2, 4].into(),
+            repetition: 0,
         }];
     });
     refused(
@@ -332,6 +333,7 @@ fn a_listed_fold_keeps_its_samples() {
         id: "f".into(),
         train: [1, 4].into(),
         validation: [0, 2].into(),
+        repetition: 0,
     }];
     let made = reshape(&data, json!("leaf")).unwrap().dataset;
     let fold = &made.listed_folds[0];

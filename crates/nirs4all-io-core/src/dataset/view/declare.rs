@@ -28,9 +28,19 @@ impl Message {
     }
 
     /// The folds: `folds` has the name of each one, or null, and the lists `fold.<number>.train`
-    /// and `fold.<number>.validation` have its rows.
+    /// and `fold.<number>.validation` have its rows. `fold_repetitions` has the number of its
+    /// cross-validation, from 0, for the folds of several ones.
     pub(super) fn folds(&self) -> Result<Vec<GivenFold>> {
         let names = self.read::<Vec<Option<String>>>("folds")?;
+        let repetitions = self.read::<Option<Vec<u32>>>("fold_repetitions")?;
+        let repetitions = repetitions.unwrap_or_else(|| vec![0; names.len()]);
+        if repetitions.len() != names.len() {
+            return Err(format!(
+                "`fold_repetitions` has {} numbers for {} folds",
+                repetitions.len(),
+                names.len()
+            ));
+        }
         let folds = names.into_iter().enumerate().map(|(number, id)| {
             let rows = |side: &str| {
                 let name = format!("fold.{number}.{side}");
@@ -41,6 +51,7 @@ impl Message {
                 id,
                 train: rows("train")?,
                 validation: rows("validation")?,
+                repetition: repetitions[number],
             })
         });
         folds.collect()
@@ -74,7 +85,7 @@ impl DatasetView {
         for (name, cells) in &options.columns {
             match name.as_str() {
                 "groups" => self.set_groups(Some(GivenGroups::Rows(cells.clone()))),
-                name if name.starts_with("fold.") => {}
+                name if name == "fold_repetitions" || name.starts_with("fold.") => {}
                 name => return Err(format!("Unknown dataset declaration '{name}'")),
             }
         }
@@ -117,7 +128,9 @@ impl DatasetView {
                 self.rows.target_names = names.names;
             }
             "folds" => self.set_folds(options)?,
-            key if ABOUT_SIGNAL.contains(&key) || key.starts_with("fold.") => {}
+            key if ABOUT_SIGNAL.contains(&key)
+                || key == "fold_repetitions"
+                || key.starts_with("fold.") => {}
             "identity" => {
                 for (role, column) in value.as_object().into_iter().flatten() {
                     self.check_column(column.as_str(), &format!("identity role {role}"))?;

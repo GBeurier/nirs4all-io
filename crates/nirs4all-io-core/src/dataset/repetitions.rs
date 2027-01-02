@@ -516,6 +516,7 @@ impl Samples {
                 id: Arc::clone(&fold.id),
                 train,
                 validation,
+                repetition: fold.repetition,
             })
         };
         data.listed_folds.iter().map(fold).collect()

@@ -41,6 +41,7 @@ pub(crate) use given::{as_is, one_kind, Read};
 pub use given::{GivenFold, GivenGroups, GivenPartitions, GivenRows, GivenSource};
 pub use identity::CONTENT_PROFILE;
 pub use metadata::{name_samples, Selector};
+pub(crate) use record::fold_repetition;
 pub use repetitions::{first_scan_name, Reshaped};
 pub use scans::{Join, Repetitions, ScanTable, Weight, SAMPLE};
 pub use series::PackedSeries;

@@ -250,6 +250,7 @@ fn the_rows_of_a_sample_have_its_labels() {
         id: "f".into(),
         train: [0].into(),
         validation: [1].into(),
+        repetition: 0,
     }];
     let how = json!({"join": "rows"});
     let made = join(data.clone(), how.clone(), &tables()).unwrap().dataset;

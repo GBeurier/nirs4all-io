@@ -740,6 +740,8 @@ pub struct ListedFold {
     pub id: FoldId,
     pub train: Arc<[u32]>,
     pub validation: Arc<[u32]>,
+    /// The number of the cross-validation that the fold is a part of, from 0.
+    pub repetition: u32,
 }
 
 /// The scans of one sample.

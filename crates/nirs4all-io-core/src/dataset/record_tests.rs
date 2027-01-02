@@ -237,6 +237,7 @@ fn whole() -> Dataset {
         id: "of the user".into(),
         train: [0].into(),
         validation: [2, 1].into(),
+        repetition: 1,
     }];
     data.scans = Scans {
         repetition: Some("lot".into()),
@@ -499,7 +500,7 @@ fn a_refusal_names_what_is_wrong() {
 #[test]
 fn a_fold_has_rows_of_the_dataset() {
     let item = |validation: Value| {
-        let fold = json!({"train_sample_ids": ["a"], "validation_sample_ids": validation});
+        let fold = json!({"train_sample_ids": ["a"], "validation_sample_ids": validation, "metadata": {"repetition": 2}});
         Dataset::from_item(&json!({"dataset": example(), "folds": [fold]}))
     };
     let folds = item(json!(["b"])).unwrap().dataset.listed_folds;
@@ -507,6 +508,7 @@ fn a_fold_has_rows_of_the_dataset() {
         id: "fold0".into(),
         train: [0].into(),
         validation: [1].into(),
+        repetition: 2,
     };
     assert_eq!(folds, [expected]);
     let refused = item(json!(["z"])).unwrap_err();

@@ -118,6 +118,7 @@ impl GivenRows {
                 id: id.into(),
                 train,
                 validation,
+                repetition: fold.repetition,
             });
         }
         Ok(listed)

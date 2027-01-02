@@ -274,6 +274,7 @@ fn a_listed_fold_has_training_rows_on_separate_sides() {
             id: "fold0".into(),
             train: train.into(),
             validation: validation.into(),
+            repetition: 0,
         }]
     };
     let parts = ["train", "train", "val", "test"];

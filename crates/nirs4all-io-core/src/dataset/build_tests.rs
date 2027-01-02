@@ -158,7 +158,8 @@ fn a_partition_with_another_name_is_apart() {
         [ListedFold {
             id: "fold0".into(),
             train: [0].into(),
-            validation: [1].into()
+            validation: [1].into(),
+            repetition: 0,
         }]
     );
 }
@@ -524,6 +525,7 @@ fn folds_have_the_rows_of_the_dataset() {
         id: id.into(),
         train: train.into(),
         validation: validation.into(),
+        repetition: 0,
     };
     let built = folds(json!([[[0, 1], [2]], [[1], []], [[2], [0]]]), Value::Null).unwrap();
     assert_eq!(

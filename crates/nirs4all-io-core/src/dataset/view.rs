@@ -157,6 +157,7 @@ impl DatasetView {
             id: Some(fold.id.to_string()),
             train: named(&fold.train),
             validation: named(&fold.validation),
+            repetition: fold.repetition,
         });
         let folds = folds.collect();
         let task = data.task.map(|task| task.text().to_owned());

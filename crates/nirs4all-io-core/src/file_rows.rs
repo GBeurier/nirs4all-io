@@ -652,6 +652,7 @@ pub fn given_files(mut package: DatasetPackage) -> Result<(GivenRows, Vec<String
         id: None,
         train: side(train),
         validation: side(held),
+        repetition: 0,
     });
     let blocks = blocks.into_iter().map(|blocks| Some(Parts::new(blocks)));
     let rows = GivenRows {
