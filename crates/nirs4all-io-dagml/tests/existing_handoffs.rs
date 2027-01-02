@@ -75,7 +75,7 @@ fn joined_tabular_metadata_weights_masks_and_spectra_follow_the_same_ids() {
         &["010", "002", "001"],
         "fit",
     );
-    let rows = provider.view_identity(view).unwrap().records;
+    let rows = provider.view_identity(view).unwrap().into_value().records;
     assert_eq!(
         rows.iter()
             .map(|row| row.sample_id.as_str())

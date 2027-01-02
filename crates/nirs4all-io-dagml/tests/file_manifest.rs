@@ -196,7 +196,7 @@ fn mixed_originals_rebind_and_project_by_exact_identity() {
             .unwrap()
             .handle
             .handle;
-        let rows = provider.view_identity(view).unwrap().records;
+        let rows = provider.view_identity(view).unwrap().into_value().records;
         assert_eq!(rows[0].metadata["input_origin_id"], "scan-base");
         assert_eq!(rows[0].metadata["fold_id"], "fold.1");
         assert_eq!(rows[0].rep_id.as_deref(), Some("second"));

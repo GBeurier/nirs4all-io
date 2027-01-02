@@ -105,7 +105,7 @@ fn projected(
     assert!(values.row_presence.is_none());
     assert!(validity.row_presence.is_none());
 
-    let rows = provider.view_identity(view).unwrap().records;
+    let rows = provider.view_identity(view).unwrap().into_value().records;
     assert_eq!(
         rows.iter()
             .map(|row| row.metadata["partition"].clone())
@@ -143,7 +143,7 @@ fn projected(
         .unwrap()
         .handle
         .handle;
-    let test_rows = provider.view_identity(test).unwrap().records;
+    let test_rows = provider.view_identity(test).unwrap().into_value().records;
     assert_eq!(test_rows.len(), 1);
     assert_eq!(test_rows[0].sample_id.as_str(), "010");
     assert_eq!(test_rows[0].group_id.as_ref().unwrap().as_str(), "g2");

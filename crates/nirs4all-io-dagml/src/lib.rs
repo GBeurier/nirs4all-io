@@ -34,7 +34,7 @@ use dag_ml_data::{
     DataPlanStep, DataPlanStepKind, DataView, DatasetSchema, FitScope, FoldSpec, GroupId,
     GroupKind, GroupSpec, MetadataFieldSpec, MetadataSchema, MetadataValueKind,
     NumericFeatureBufferStore, NumericFeatureMatrixF64, ObservationId, OriginId, RepetitionId,
-    RepresentationId, RepresentationSpec, SampleId, SampleRelation, SampleRelationTable,
+    RepresentationId, RepresentationSpec, SampleId, SampleRelation, SampleRelationTable, Shared,
     SignalKind, SourceDescriptor, SourceGranularity, SourceId, TargetId,
     REPRESENTATION_FEATURE_BLOCK_SET, REPRESENTATION_SAMPLE_METADATA,
 };
@@ -1717,8 +1717,9 @@ impl PackageProvider {
                 "complete multi-target records keep one DMD matrix target; project it with target_block".into(),
             ));
         }
+        let relations = self.provider.view_identity(view_handle)?;
         project_target_tables(
-            self.provider.view_identity(view_handle)?,
+            &relations,
             &self.target_ids,
             &self.target_tables,
             view_handle,
@@ -1764,7 +1765,7 @@ impl PackageProvider {
 }
 
 fn project_target_tables(
-    relations: CoordinatorRelationSet,
+    relations: &CoordinatorRelationSet,
     target_ids: &[TargetId],
     target_tables: &BTreeMap<TargetId, CoordinatorTargetTable>,
     view_handle: u64,
@@ -1957,7 +1958,10 @@ impl DagMlDataProvider for PackageProvider {
         self.provider.make_view(data_handle, view)
     }
 
-    fn view_identity(&self, view_handle: u64) -> dag_ml_data::Result<CoordinatorRelationSet> {
+    fn view_identity(
+        &self,
+        view_handle: u64,
+    ) -> dag_ml_data::Result<Shared<CoordinatorRelationSet>> {
         self.provider.view_identity(view_handle)
     }
 

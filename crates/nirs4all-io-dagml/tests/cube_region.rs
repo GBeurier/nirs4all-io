@@ -128,7 +128,7 @@ fn envi_windows_project_by_sample_with_distinct_observed_zero_and_missing_voxels
     assert_eq!(targets.sample_ids, [b, a]);
     assert_eq!(targets.validity_masks, [vec![false, true]]);
     assert_eq!(targets.values, [vec![json!(null), json!(1.25)]]);
-    let rows = provider.view_identity(view).unwrap().records;
+    let rows = provider.view_identity(view).unwrap().into_value().records;
     for row in &rows {
         assert_eq!(row.group_id.as_ref().unwrap().as_str(), "plant1");
         assert_eq!(row.metadata["input_origin_id"], "base-scan");

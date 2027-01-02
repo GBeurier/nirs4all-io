@@ -10,7 +10,7 @@ use dag_ml_data::{
     DataPlanStep, DataPlanStepKind, DataView, DatasetSchema, FitScope, GroupId, GroupKind,
     GroupSpec, MixedTable, MixedTableBlock, NdTensorBlock, NdTensorDType, NdTensorInput,
     NdTensorStore, NumericFeatureBufferStore, ObservationId, PackedSeries, PackedSeriesBlock,
-    RepresentationSpec, SampleId, SampleRelation, SampleRelationTable, SourceDescriptor,
+    RepresentationSpec, SampleId, SampleRelation, SampleRelationTable, Shared, SourceDescriptor,
     SourceGranularity, SourceId, TargetId, REPRESENTATION_SERIES_MV,
 };
 use dag_ml_data_provider::{DagMlDataProvider, InMemoryProvider};
@@ -252,12 +252,8 @@ impl SourceProvider {
                 "masked target projection requires declared scalar target tables".into(),
             ));
         }
-        project_target_tables(
-            self.provider.view_identity(view)?,
-            &self.target_ids,
-            &self.target_tables,
-            view,
-        )
+        let relations = self.provider.view_identity(view)?;
+        project_target_tables(&relations, &self.target_ids, &self.target_tables, view)
     }
 
     /// Return the owned row-major values and bool validity tensors for a view.
@@ -276,7 +272,8 @@ impl SourceProvider {
                 "source has no packed series payload".into(),
             ));
         };
-        series.project(&self.provider.view_identity(view)?)
+        let relations = self.provider.view_identity(view)?;
+        series.project(&relations)
     }
 
     /// Project mixed columns and per-field validity by observation identity.
@@ -286,7 +283,8 @@ impl SourceProvider {
                 "source has no mixed table payload".into(),
             ));
         };
-        table.project(&self.provider.view_identity(view)?)
+        let relations = self.provider.view_identity(view)?;
+        table.project(&relations)
     }
 }
 
@@ -311,7 +309,7 @@ impl DagMlDataProvider for SourceProvider {
         self.provider.make_view(data, view)
     }
 
-    fn view_identity(&self, view: u64) -> dag_ml_data::Result<CoordinatorRelationSet> {
+    fn view_identity(&self, view: u64) -> dag_ml_data::Result<Shared<CoordinatorRelationSet>> {
         self.provider.view_identity(view)
     }
 
